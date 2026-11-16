@@ -64,25 +64,17 @@ function sleep(ms) {
 /**
  * Slices a UTF-8 Buffer to at most \`maxBytes\` bytes without splitting a multi-byte
  * UTF-8 codepoint at the boundary (RFC 3629 section 3).
+ * In UTF-8, continuation bytes and only continuation bytes have top bits \`10xxxxxx\` (\`0x80..0xBF\`),
+ * so walking backwards from \`maxBytes\` while \`(buf[end] & 0xc0) === 0x80\` lands on the start of the
+ * split character (or stays at \`maxBytes\` if \`buf[maxBytes]\` is already a character boundary).
  */
 function truncateUtf8Buffer(buf, maxBytes) {
   if (buf.byteLength <= maxBytes) {
     return { text: buf.toString("utf8"), truncated: false };
   }
   let end = maxBytes;
-  // Walk back over UTF-8 continuation bytes (0b10xxxxxx = 0x80..0xBF).
   while (end > 0 && (buf[end] & 0xc0) === 0x80) {
     end -= 1;
-  }
-  if (end > 0) {
-    const lead = buf[end];
-    let expectedLength = 1;
-    if ((lead & 0xe0) === 0xc0) expectedLength = 2;
-    else if ((lead & 0xf0) === 0xe0) expectedLength = 3;
-    else if ((lead & 0xf8) === 0xf0) expectedLength = 4;
-    if (end + expectedLength > maxBytes) {
-      end -= 1;
-    }
   }
   return { text: buf.subarray(0, end).toString("utf8"), truncated: true };
 }

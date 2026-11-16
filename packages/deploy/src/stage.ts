@@ -12,12 +12,21 @@ export const STAGE_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,18}[a-z0-9])?$/;
 /** Actions that the deploy workflow can execute. */
 export const WORKFLOW_ACTIONS = ["deploy", "remove", "diff", "oidc-probe"] as const;
 
-/** Zod schema for the workflow action name. */
-export const WorkflowAction = z.enum(WORKFLOW_ACTIONS, {
-  errorMap: () => ({
+const WORKFLOW_ACTION_SET: ReadonlySet<string> = new Set(WORKFLOW_ACTIONS);
+
+/**
+ * Zod schema for the workflow action name.
+ * Uses `.refine` rather than `z.enum` so a rejected string is never echoed in `ZodError.issues`.
+ */
+export const WorkflowAction = z
+  .string({
+    errorMap: () => ({
+      message: "Invalid workflow action: expected deploy, remove, diff, or oidc-probe.",
+    }),
+  })
+  .refine((value): value is (typeof WORKFLOW_ACTIONS)[number] => WORKFLOW_ACTION_SET.has(value), {
     message: "Invalid workflow action: expected deploy, remove, diff, or oidc-probe.",
-  }),
-});
+  });
 export type WorkflowAction = z.infer<typeof WorkflowAction>;
 
 /**

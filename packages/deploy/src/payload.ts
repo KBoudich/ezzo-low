@@ -11,12 +11,21 @@ export const MAX_STATE_EXPORT_BYTES = 262_144;
 /** Possible outcomes of the SST step in the deploy workflow. */
 export const REPORT_RESULTS = ["success", "failure", "cancelled", "skipped"] as const;
 
-/** Zod schema for the outcome of the deploy step (`steps.<id>.outcome` in GitHub Actions). */
-export const ReportResult = z.enum(REPORT_RESULTS, {
-  errorMap: () => ({
+const REPORT_RESULT_SET: ReadonlySet<string> = new Set(REPORT_RESULTS);
+
+/**
+ * Zod schema for the outcome of the deploy step (`steps.<id>.outcome` in GitHub Actions).
+ * Uses `.refine` rather than `z.enum` so a rejected string is never echoed in `ZodError.issues`.
+ */
+export const ReportResult = z
+  .string({
+    errorMap: () => ({
+      message: "Invalid deploy result: expected success, failure, cancelled, or skipped.",
+    }),
+  })
+  .refine((value): value is (typeof REPORT_RESULTS)[number] => REPORT_RESULT_SET.has(value), {
     message: "Invalid deploy result: expected success, failure, cancelled, or skipped.",
-  }),
-});
+  });
 export type ReportResult = z.infer<typeof ReportResult>;
 
 /**

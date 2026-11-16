@@ -1,0 +1,299 @@
+import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import Ajv from "ajv";
+import { parse as parseYaml } from "yaml";
+import { z } from "zod";
+import {
+  AWS_ROLE_ARN,
+  deployFiles,
+  OIDC_CLAIMS_SCRIPT_FILE,
+  PINNED_ACTIONS,
+  PLATFORM_REPORT_URL,
+  REPORT_SCRIPT_FILE,
+  WORKFLOW_FILE,
+} from "../src";
+import workflowSchema from "./schemas/github-workflow.json";
+import { GITHUB_WORKFLOW_SCHEMA_SOURCE } from "./schemas/github-workflow.source";
+
+const WorkflowStep = z.object({
+  name: z.string().optional(),
+  id: z.string().optional(),
+  if: z.string().optional(),
+  uses: z.string().optional(),
+  run: z.string().optional(),
+  env: z.record(z.string(), z.string()).optional(),
+  with: z.record(z.string(), z.unknown()).optional(),
+});
+
+const WorkflowJob = z.object({
+  name: z.string().optional(),
+  needs: z.union([z.string(), z.array(z.string())]).optional(),
+  "runs-on": z.string(),
+  if: z.string().optional(),
+  outputs: z.record(z.string(), z.string()).optional(),
+  concurrency: z
+    .object({
+      group: z.string(),
+      "cancel-in-progress": z.boolean(),
+    })
+    .optional(),
+  steps: z.array(WorkflowStep),
+});
+
+const ParsedWorkflow = z.object({
+  name: z.string(),
+  on: z.object({
+    push: z.object({
+      branches: z.array(z.string()),
+    }),
+    pull_request: z.object({
+      types: z.array(z.string()),
+    }),
+    workflow_dispatch: z.object({
+      inputs: z.object({
+        action: z.object({
+          type: z.literal("choice"),
+          required: z.boolean(),
+          options: z.array(z.string()),
+        }),
+        stage: z.object({
+          type: z.literal("string"),
+          required: z.boolean(),
+        }),
+      }),
+    }),
+  }),
+  permissions: z.record(z.string(), z.string()),
+  jobs: z.object({
+    check: WorkflowJob,
+    deploy: WorkflowJob,
+  }),
+});
+
+/**
+ * Scans every `run:` script in a parsed workflow for forbidden GitHub Actions expression
+ * interpolations (`${{ github.event.`, `${{ github.head_ref`, `${{ inputs.`, or any `${{`).
+ */
+function findUnsafeRunExpressions(workflowYaml: string): string[] {
+  const doc = ParsedWorkflow.parse(parseYaml(workflowYaml));
+  const violations: string[] = [];
+  const forbiddenPatterns = ["${{ github.event.", "${{ github.head_ref", "${{ inputs.", "${{"];
+
+  for (const [jobName, job] of Object.entries(doc.jobs)) {
+    for (const step of job.steps) {
+      if (!step.run) continue;
+      for (const pattern of forbiddenPatterns) {
+        if (step.run.includes(pattern)) {
+          violations.push(`${jobName} -> ${step.name ?? "unnamed"}: contains ${pattern}`);
+        }
+      }
+    }
+  }
+  return violations;
+}
+
+describe("generated file map and schema validation", () => {
+  test("returns the workflow and both helper scripts at their expected repository paths", () => {
+    const files = deployFiles({
+      appName: "orders-app",
+      defaultBranch: "main",
+      packageManager: "bun",
+      awsRegion: "eu-west-1",
+    });
+
+    expect(Object.keys(files).sort()).toEqual(
+      [WORKFLOW_FILE, REPORT_SCRIPT_FILE, OIDC_CLAIMS_SCRIPT_FILE].sort(),
+    );
+    expect(GITHUB_WORKFLOW_SCHEMA_SOURCE.url).toBe(
+      "https://json.schemastore.org/github-workflow.json",
+    );
+  });
+
+  test("validates the generated workflow YAML against the vendored SchemaStore GitHub workflow schema", () => {
+    const ajv = new Ajv({ strict: false, allErrors: true });
+    const validate = ajv.compile(workflowSchema);
+
+    for (const packageManager of ["bun", "npm"] as const) {
+      const files = deployFiles({
+        appName: "orders-app",
+        defaultBranch: "main",
+        nodeVersion: "22",
+        packageManager,
+        awsRegion: "eu-west-1",
+        reportUrlVariable: "CUSTOM_REPORT_ENDPOINT",
+      });
+
+      const parsed = parseYaml(files[WORKFLOW_FILE] ?? "");
+      const valid = validate(parsed);
+      expect(validate.errors).toBeNull();
+      expect(valid).toBe(true);
+    }
+  });
+});
+
+describe("workflow triggers, permissions, jobs, and concurrency", () => {
+  test("configures push, pull_request, and workflow_dispatch triggers and minimal top-level permissions", () => {
+    const files = deployFiles({
+      appName: "orders-app",
+      defaultBranch: "trunk",
+      packageManager: "bun",
+      awsRegion: "us-east-1",
+    });
+    const wf = ParsedWorkflow.parse(parseYaml(files[WORKFLOW_FILE] ?? ""));
+
+    expect(wf.on.push.branches).toEqual(["trunk"]);
+    expect(wf.on.pull_request.types).toEqual(["opened", "synchronize", "reopened", "closed"]);
+    expect(wf.on.workflow_dispatch.inputs.action.options).toEqual([
+      "deploy",
+      "remove",
+      "diff",
+      "oidc-probe",
+    ]);
+    expect(wf.on.workflow_dispatch.inputs.stage.type).toBe("string");
+
+    // Permissions must be minimal and explicit: contents: read and id-token: write only.
+    expect(wf.permissions).toEqual({
+      contents: "read",
+      "id-token": "write",
+    });
+  });
+
+  test("separates the AWS-free check job from the OIDC deploy job and emits a notice when AWS is not connected", () => {
+    const files = deployFiles({
+      appName: "orders-app",
+      defaultBranch: "main",
+      packageManager: "bun",
+      awsRegion: "eu-west-1",
+    });
+    const wf = ParsedWorkflow.parse(parseYaml(files[WORKFLOW_FILE] ?? ""));
+
+    // Check job must not use configure-aws-credentials and must run tsc --noEmit conditionally.
+    const checkUses = wf.jobs.check.steps.map((s) => s.uses).filter(Boolean);
+    expect(checkUses).toContain(PINNED_ACTIONS.checkout);
+    expect(checkUses).toContain(PINNED_ACTIONS.setupNode);
+    expect(checkUses).toContain(PINNED_ACTIONS.setupBun);
+    expect(checkUses).not.toContain(PINNED_ACTIONS.configureAwsCredentials);
+
+    const typecheckStep = wf.jobs.check.steps.find((s) => s.name === "Typecheck");
+    expect(typecheckStep?.run).toContain("if [ -f tsconfig.json ]");
+    expect(typecheckStep?.run).toContain("tsc --noEmit");
+
+    const noticeStep = wf.jobs.check.steps.find(
+      (s) => s.name === "Notice when AWS is not connected",
+    );
+    expect(noticeStep?.if).toBe(`vars.${AWS_ROLE_ARN} == ''`);
+    expect(noticeStep?.run).toContain("::notice");
+
+    // Deploy job depends on check, requires AWS_ROLE_ARN, and skips fork pull requests.
+    expect(wf.jobs.deploy.needs).toBe("check");
+    expect(wf.jobs.deploy.if).toContain(`vars.${AWS_ROLE_ARN} != ''`);
+    expect(wf.jobs.deploy.if).toContain("github.event.pull_request.head.repo.fork == false");
+  });
+
+  test("serializes deploys per stage without cancelling in-progress deploys and always runs the report step when configured", () => {
+    const files = deployFiles({
+      appName: "orders-app",
+      defaultBranch: "main",
+      packageManager: "npm",
+      awsRegion: "ap-southeast-1",
+    });
+    const wf = ParsedWorkflow.parse(parseYaml(files[WORKFLOW_FILE] ?? ""));
+
+    expect(wf.jobs.deploy.concurrency?.["cancel-in-progress"]).toBe(false);
+    expect(wf.jobs.deploy.concurrency?.group).toContain("deploy-");
+
+    // npm projects must not include setup-bun and must use npx.
+    const deployUses = wf.jobs.deploy.steps.map((s) => s.uses).filter(Boolean);
+    expect(deployUses).not.toContain(PINNED_ACTIONS.setupBun);
+    expect(deployUses).toContain(PINNED_ACTIONS.configureAwsCredentials);
+
+    const awsStep = wf.jobs.deploy.steps.find((s) => s.name === "Configure AWS credentials");
+    expect(awsStep?.with).toMatchObject({
+      "role-to-assume": `\${{ vars.${AWS_ROLE_ARN} }}`,
+      "aws-region": "ap-southeast-1",
+    });
+
+    const sstStep = wf.jobs.deploy.steps.find((s) => s.id === "sst");
+    expect(sstStep?.run).toContain('npx sst deploy --stage "$STAGE"');
+    expect(sstStep?.run).toContain('npx sst remove --stage "$STAGE"');
+    expect(sstStep?.run).toContain('npx sst diff --stage "$STAGE"');
+    expect(sstStep?.run).toContain(`node ${OIDC_CLAIMS_SCRIPT_FILE}`);
+
+    const reportStep = wf.jobs.deploy.steps.find((s) => s.name === "Report deploy result");
+    expect(reportStep?.if).toBe(`always() && vars.${PLATFORM_REPORT_URL} != ''`);
+    expect(reportStep?.run).toBe(`node ${REPORT_SCRIPT_FILE}`);
+  });
+});
+
+describe("workflow security and runtime compatibility", () => {
+  test("never interpolates github.event, github.head_ref, inputs, or any expression inside a run block", () => {
+    for (const packageManager of ["bun", "npm"] as const) {
+      const files = deployFiles({
+        appName: "orders-app",
+        defaultBranch: "main",
+        packageManager,
+        awsRegion: "eu-west-1",
+      });
+      const yamlText = files[WORKFLOW_FILE] ?? "";
+      expect(findUnsafeRunExpressions(yamlText)).toEqual([]);
+    }
+
+    // Verify that the scanner detects an unsafe interpolation when one is present.
+    const files = deployFiles({
+      appName: "orders-app",
+      defaultBranch: "main",
+      packageManager: "bun",
+      awsRegion: "eu-west-1",
+    });
+    const ghExpr = (expr: string) => `$${`{{ ${expr} }}`}`;
+    const tampered = (files[WORKFLOW_FILE] ?? "").replace(
+      "run: bun install",
+      `run: echo ${ghExpr("inputs.stage")} && echo ${ghExpr("github.event.pull_request.title")} && echo ${ghExpr("github.head_ref")}`,
+    );
+    const detected = findUnsafeRunExpressions(tampered);
+    expect(detected.length).toBeGreaterThanOrEqual(3);
+  });
+
+  test("pins every third-party action to an explicit version tag", () => {
+    const files = deployFiles({
+      appName: "orders-app",
+      defaultBranch: "main",
+      packageManager: "bun",
+      awsRegion: "eu-west-1",
+    });
+    const wf = ParsedWorkflow.parse(parseYaml(files[WORKFLOW_FILE] ?? ""));
+    const allSteps = [...wf.jobs.check.steps, ...wf.jobs.deploy.steps];
+
+    for (const step of allSteps) {
+      if (step.uses) {
+        expect(step.uses).toMatch(/^[a-z0-9-]+\/[a-z0-9-]+@v\d+$/);
+        expect(Object.values(PINNED_ACTIONS)).toContain(
+          step.uses as (typeof PINNED_ACTIONS)[keyof typeof PINNED_ACTIONS],
+        );
+      }
+    }
+  });
+
+  test("keeps the package source free of node: imports and Node-only globals for browser and Worker compatibility", () => {
+    const srcDir = join(import.meta.dir, "..", "src");
+    const files = readdirSync(srcDir).filter((f) => f.endsWith(".ts"));
+    expect(files.length).toBeGreaterThan(0);
+
+    for (const file of files) {
+      const source = readFileSync(join(srcDir, file), "utf8");
+      if (file === "scripts.ts") {
+        // scripts.ts returns string literals containing the Node CLI scripts committed to the repo;
+        // check the TypeScript module header before `export function`.
+        const moduleHeader = source.split("export function")[0] ?? "";
+        expect(moduleHeader).not.toContain("node:");
+        expect(moduleHeader).not.toMatch(/\bBuffer\b/);
+        expect(moduleHeader).not.toMatch(/\bprocess\b/);
+        continue;
+      }
+      expect(source).not.toContain("node:");
+      expect(source).not.toMatch(/\bBuffer\b/);
+      expect(source).not.toMatch(/\bprocess\b/);
+    }
+  });
+});
