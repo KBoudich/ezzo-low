@@ -44,6 +44,9 @@ test("a frontend node brings its starter project, wired to the API it is connect
   expect(files["packages/web/astro.config.mjs"]).toContain("astro-sst");
   expect(files["packages/web/src/pages/index.astro"]).toBeDefined();
   expect(files["infra/app.ts"]).toContain("PUBLIC_API_URL: api.url");
+  // The API client follows the canvas: it has a function per route of the connected API.
+  expect(files["packages/web/src/lib/api.ts"]).toContain("postOrders<T = unknown>(body: unknown)");
+  expect(files["packages/web/src/lib/api.ts"]).toContain("import.meta.env.PUBLIC_API_URL");
   // Edited later by the user or the assistant: never replaced.
   const again = projectFiles(g, { ...files, "packages/web/src/pages/index.astro": "mine" });
   expect(again["packages/web/src/pages/index.astro"]).toBe("mine");

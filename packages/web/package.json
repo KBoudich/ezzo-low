@@ -4,17 +4,19 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --port 5199 --strictPort",
-    "build": "vite build",
+    "dev": "bun scripts/copy-wasm.ts && vite --port 5199 --strictPort",
+    "build": "bun scripts/copy-wasm.ts && vite build",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
     "@ezzo-low/ai": "workspace:*",
     "@ezzo-low/catalog": "workspace:*",
     "@ezzo-low/graph": "workspace:*",
+    "@ezzo-low/preview": "workspace:*",
     "@ezzo-low/sync": "workspace:*",
     "@ezzo-low/templates": "workspace:*",
     "@xyflow/react": "^13.0.0",
+    "esbuild-wasm": "^0.28.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

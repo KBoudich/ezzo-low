@@ -31,7 +31,7 @@ bun run dev      # designer at http://localhost:5199
 | `@ezzo-low/ai` | What a model may do: typed canvas operations and checked file writes, with an OpenAI-compatible client. |
 | `@ezzo-low/templates` | Starter projects per frontend framework (React + Vite, Astro) and what the AI may do in each. |
 | `@ezzo-low/preview` | Runs a generated frontend in the browser. |
-| `@ezzo-low/web` | The designer app. |
+| `@ezzo-low/web` | The designer app: canvas, assistant, and a workbench for frontend code with live preview. |
 
 ## Checks
 

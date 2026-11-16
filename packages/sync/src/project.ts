@@ -1,6 +1,6 @@
-import { sstVersion } from "@ezzo-low/catalog";
+import { frontends, sstVersion } from "@ezzo-low/catalog";
 import type { Files, Graph } from "@ezzo-low/graph";
-import { filesAt, templateFor } from "@ezzo-low/templates";
+import { apiClientSource, filesAt, templateFor } from "@ezzo-low/templates";
 import { emitConfig, emitFile } from "./emit";
 
 export const INFRA_FILE = "infra/app.ts";
@@ -82,6 +82,14 @@ export function projectFiles(g: Graph, existing: Files = {}): Files {
     for (const [path, contents] of Object.entries(filesAt(template, n.props.path))) {
       once(path, contents);
     }
+    // The API client is the exception: it follows the routes of the API the frontend is
+    // connected to, so it is rewritten every time.
+    const api = g.edges.find((e) => e.kind === "url" && e.from === n.id)?.to;
+    const routes = g.edges
+      .filter((e) => e.kind === "route" && e.from === api)
+      .map((e) => String(e.props.route));
+    const client = filesAt({ ...template, files: { [template.ai.apiClient]: "" } }, n.props.path);
+    files[Object.keys(client)[0]!] = apiClientSource(routes, frontends[n.kind]!.env);
   }
   return files;
 }

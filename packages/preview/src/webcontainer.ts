@@ -16,6 +16,20 @@ function tree(files: Files): FileSystemTree {
   return root;
 }
 
+/** Process output as log lines, without terminal control codes and spinner frames. */
+function output(log: (line: string) => void) {
+  return new WritableStream<string>({
+    write(chunk) {
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping ANSI escape codes is the point
+      const text = chunk.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "");
+      for (const line of text.split(/\r?\n/)) {
+        const clean = line.trim();
+        if (clean.length > 1) log(clean.slice(0, 160));
+      }
+    },
+  });
+}
+
 // Only one WebContainer may boot per page.
 let booted: Promise<WebContainer> | undefined;
 
@@ -31,11 +45,7 @@ export class WebContainerRuntime implements PreviewRuntime {
     await this.wc.mount(tree(files));
     log("npm install");
     const install = await this.wc.spawn("npm", ["install", "--no-audit", "--no-fund"]);
-    install.output.pipeTo(
-      new WritableStream({
-        write: (chunk) => void (chunk.trim() && log(chunk.trim().slice(0, 160))),
-      }),
-    );
+    install.output.pipeTo(output(log));
     const code = await install.exit;
     if (code !== 0) throw new Error(`npm install exited with ${code}`);
     log("npm run dev");
@@ -43,11 +53,7 @@ export class WebContainerRuntime implements PreviewRuntime {
       this.wc!.on("server-ready", (_port, url) => resolve(url)),
     );
     const dev = await this.wc.spawn("npm", ["run", "dev"]);
-    dev.output.pipeTo(
-      new WritableStream({
-        write: (chunk) => void (chunk.trim() && log(chunk.trim().slice(0, 160))),
-      }),
-    );
+    dev.output.pipeTo(output(log));
     const url = await ready;
     log(`server ready at ${url}`);
     await new Promise<void>((resolve) => {
@@ -64,5 +70,12 @@ export class WebContainerRuntime implements PreviewRuntime {
     }
     // Vite's hot reload picks the change up; give it a moment to land.
     await new Promise((r) => setTimeout(r, 1500));
+  }
+
+  async stop() {
+    // Only one WebContainer can exist per page, so the next start has to boot a fresh one.
+    this.wc?.teardown();
+    this.wc = undefined;
+    booted = undefined;
   }
 }

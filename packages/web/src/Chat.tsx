@@ -1,37 +1,12 @@
-import {
-  applyOps,
-  askForOps,
-  describeChange,
-  OPENROUTER,
-  placeNew,
-  userPrompt,
-} from "@ezzo-low/ai";
+import { applyOps, askForOps, describeChange, placeNew, userPrompt } from "@ezzo-low/ai";
 import type { Graph } from "@ezzo-low/graph";
 import { useEffect, useRef, useState } from "react";
+import { SettingsForm, useSettings } from "./settings";
 
 /** A change the assistant suggests. Nothing on the canvas changes until it is accepted. */
 export type Proposal = { graph: Graph; summary: string[]; skipped: string[] };
 
-type Settings = { apiKey: string; model: string; baseUrl: string };
 type Message = { role: "user" | "assistant" | "error"; text: string; list?: string[] };
-
-const STORAGE_KEY = "ezzo-low.ai";
-const DEFAULTS: Settings = { apiKey: "", model: "anthropic/claude-haiku-5.5", baseUrl: OPENROUTER };
-const MODELS = [
-  "anthropic/claude-haiku-5.5",
-  "anthropic/claude-sonnet-5.5",
-  "openai/gpt-6-luna",
-  "deepseek/deepseek-v4.1-flash",
-];
-
-// The key lives in this browser only. It is sent to the model provider and nowhere else.
-function loadSettings(): Settings {
-  try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") };
-  } catch {
-    return DEFAULTS;
-  }
-}
 
 export function Chat({
   graph,
@@ -44,21 +19,12 @@ export function Chat({
   onPropose: (p: Proposal | undefined) => void;
   onAccept: () => void;
 }) {
-  const [settings, setSettings] = useState(loadSettings);
-  const [showSettings, setShowSettings] = useState(() => !loadSettings().apiKey);
+  const settings = useSettings();
+  const [showSettings, setShowSettings] = useState(() => !settings.apiKey);
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLDivElement>(null);
-
-  const save = (next: Settings) => {
-    setSettings(next);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Private windows may refuse storage; the key then lasts for this page only.
-    }
-  };
 
   // Keep the newest message in view.
   // biome-ignore lint/correctness/useExhaustiveDependencies: scrolling follows these on purpose
@@ -154,46 +120,7 @@ export function Chat({
         <div ref={end} />
       </div>
 
-      {showSettings && (
-        <div className="chat-settings">
-          <label className="field">
-            <span>API key</span>
-            <input
-              type="password"
-              autoComplete="off"
-              placeholder="Your OpenRouter key"
-              value={settings.apiKey}
-              onChange={(e) => save({ ...settings, apiKey: e.target.value })}
-            />
-          </label>
-          <label className="field">
-            <span>Model</span>
-            <input
-              type="text"
-              list="models"
-              value={settings.model}
-              onChange={(e) => save({ ...settings, model: e.target.value })}
-            />
-          </label>
-          <datalist id="models">
-            {MODELS.map((m) => (
-              <option key={m} value={m} />
-            ))}
-          </datalist>
-          <label className="field">
-            <span>Endpoint</span>
-            <input
-              type="text"
-              value={settings.baseUrl}
-              onChange={(e) => save({ ...settings, baseUrl: e.target.value })}
-            />
-          </label>
-          <div className="sub">
-            Your key is stored in this browser only and sent only to the endpoint above. Any
-            OpenAI-compatible endpoint works, including a local one.
-          </div>
-        </div>
-      )}
+      {showSettings && <SettingsForm />}
 
       <form
         className="chat-input"

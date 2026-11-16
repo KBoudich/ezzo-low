@@ -10,4 +10,6 @@ export interface PreviewRuntime {
   start(files: Files, frame: HTMLIFrameElement, log: (line: string) => void): Promise<void>;
   /** Apply changed files (an AI edit or a keystroke). Resolves when the preview reflects them. */
   update(changed: Files): Promise<void>;
+  /** Free whatever the preview holds. The runtime can be started again afterwards. */
+  stop(): Promise<void>;
 }

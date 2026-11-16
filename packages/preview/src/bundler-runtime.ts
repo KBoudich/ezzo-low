@@ -34,6 +34,10 @@ export class BundlerRuntime implements PreviewRuntime {
     await this.render();
   }
 
+  async stop() {
+    if (this.frame) this.frame.srcdoc = "";
+  }
+
   private async render() {
     const started = performance.now();
     const b = await bundle(esbuild, this.files);

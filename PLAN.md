@@ -294,10 +294,28 @@ Findings worth remembering:
   and Astro 7 needs Node 22.23.4 or newer. The Astro template is pinned to Astro 5, which builds.
 - Cloudflare Astro needs a different adapter; it has no template yet.
 
-Not in the monorepo yet: the frontend workbench in the designer (file tree, editor, preview,
-AI file edits), project storage, API, auth, the platform's own `sst.config.ts`, deploy.
-Not verified: that the Astro template runs in a WebContainer preview. Each chat request is
-independent: the assistant sees the current canvas, not earlier messages.
+**Workbench (2026-11-16).** Opened from a frontend component that has a starter. File list,
+editor, live preview, and an assistant that writes files as a proposal you accept or discard;
+the proposal is shown in the editor and the preview first. The API client is generated from the
+routes of the API the frontend is connected to and is read-only; with no API URL it answers from
+an in-memory stand-in, so screens can be tried before any deploy. The project (canvas, code,
+files) is saved in the browser's local storage until there is a server to save it to.
+
+Checked in Chrome with the React + Vite template: preview starts, typed edits and accepted
+proposals show up in it, a refused write (`package.json`) is reported, the project survives a
+reload. The assistant path was exercised with the fake endpoint, not a real model.
+
+**Known problem: the Astro preview does not start.** In a WebContainer, `npm install` for the
+Astro starter prints its first lines and then stalls (over two and a half minutes, no registry
+activity), and the tab eventually became unresponsive. The same runtime on the same page installs
+the React + Vite starter in 13 seconds, so it is specific to the Astro project's dependencies
+(`astro` 5 and `astro-sst`), cause not yet found. The Astro starter itself is fine: it installs
+and builds outside the browser. Until this is solved, Astro projects can be edited and generated
+in the workbench but not previewed.
+
+Not in the monorepo yet: project storage on a server, API, auth, the platform's own
+`sst.config.ts`, deploy. Each assistant request is independent: it sees the current canvas or
+files, not earlier messages. The editor is a plain text area (no syntax highlighting, no diff view).
 
 Licence: MIT (owner's decision, 2026-11-16).
 

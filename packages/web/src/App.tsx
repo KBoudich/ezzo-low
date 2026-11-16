@@ -7,6 +7,7 @@ import {
 } from "@ezzo-low/catalog";
 import {
   edgeId,
+  type Files,
   type Edge as GEdge,
   type Node as GNode,
   type Graph,
@@ -15,8 +16,8 @@ import {
   ROUTE,
 } from "@ezzo-low/graph";
 import { sample } from "@ezzo-low/graph/sample";
-import { emitFile, parse, patch } from "@ezzo-low/sync";
-import { templateFor } from "@ezzo-low/templates";
+import { emitFile, INFRA_FILE, parse, patch, projectFiles } from "@ezzo-low/sync";
+import { type Template, templateFor } from "@ezzo-low/templates";
 import {
   Background,
   type Connection,
@@ -35,6 +36,7 @@ import {
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Chat, type Proposal } from "./Chat";
+import { Workbench } from "./Workbench";
 
 const kebab = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
 
@@ -68,9 +70,29 @@ function edgeFor(g: Graph, fromId: string, toId: string): Omit<GEdge, "id"> | st
   return `${label(from.kind)} cannot connect to ${to.managed ? label(to.kind) : "this code"}.`;
 }
 
+/** The project is kept in this browser until there is a server to save it to. */
+const PROJECT_KEY = "ezzo-low.project";
+type Saved = { graph: Graph; code: string; userFiles: Files };
+
+function loadProject(): Saved {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PROJECT_KEY) ?? "null") as Saved | null;
+    if (saved?.graph?.version === 1 && typeof saved.code === "string") {
+      return { graph: saved.graph, code: saved.code, userFiles: saved.userFiles ?? {} };
+    }
+  } catch {
+    // Unreadable or blocked storage: start from the sample.
+  }
+  return { graph: sample, code: emitFile(sample), userFiles: {} };
+}
+
 function Designer() {
-  const [graph, setGraph] = useState<Graph>(sample);
-  const [code, setCode] = useState(() => emitFile(sample));
+  const [initial] = useState(loadProject);
+  const [graph, setGraph] = useState<Graph>(initial.graph);
+  const [code, setCode] = useState(initial.code);
+  // Files the user or the assistant has written: frontend sources, handlers.
+  const [userFiles, setUserFiles] = useState<Files>(initial.userFiles);
+  const [workbench, setWorkbench] = useState<string>();
   const [rfNodes, setRfNodes] = useState<RFNode[]>([]);
   const [rfEdges, setRfEdges] = useState<RFEdge[]>([]);
   const [selected, setSelected] = useState<{ type: "node" | "edge"; id: string } | undefined>();
@@ -80,6 +102,8 @@ function Designer() {
   const [tab, setTab] = useState<"properties" | "assistant">("properties");
   const [proposal, setProposal] = useState<Proposal>();
   const live = useRef({ graph, code });
+  // A component just added from the palette: select it once it is on the canvas.
+  const selectNext = useRef<string>(undefined);
   const flow = useReactFlow();
 
   const say = useCallback((msg: string) => {
@@ -134,6 +158,8 @@ function Designer() {
   useEffect(() => {
     const shown = proposal?.graph ?? graph;
     const existing = new Set(graph.nodes.map((n) => n.id));
+    const pick = selectNext.current;
+    selectNext.current = undefined;
     setRfNodes((prev) => {
       const old = new Map(prev.map((n) => [n.id, n]));
       return shown.nodes.map((n) => ({
@@ -142,6 +168,7 @@ function Designer() {
         type: "low",
         position: n.position,
         data: { node: n, proposed: !!proposal && !existing.has(n.id) },
+        ...(pick ? { selected: n.id === pick } : {}),
       }));
     });
     setRfEdges((prev) => {
@@ -208,6 +235,20 @@ function Designer() {
       applyCanvas({ ...g, edges: g.edges.filter((e) => !removed.has(e.id)) });
   };
 
+  // React Flow calls this again whenever the handler's identity changes, so it must be stable
+  // and must not set state when nothing changed. Otherwise every render triggers another.
+  const onSelectionChange = useCallback(
+    ({ nodes, edges }: { nodes: RFNode[]; edges: RFEdge[] }) => {
+      const next = nodes[0]
+        ? ({ type: "node", id: nodes[0].id } as const)
+        : edges[0]
+          ? ({ type: "edge", id: edges[0].id } as const)
+          : undefined;
+      setSelected((prev) => (prev?.type === next?.type && prev?.id === next?.id ? prev : next));
+    },
+    [],
+  );
+
   const onConnect = (c: Connection) => {
     const g = live.current.graph;
     const made = edgeFor(g, c.source, c.target);
@@ -235,6 +276,7 @@ function Designer() {
           ? { schedule: "rate(1 day)" }
           : (templateFor(kind)?.nodeProps(`packages/${kebab(name)}`) ?? {});
     applyCanvas({ ...g, nodes: [...g.nodes, { id, kind, name, props, position, managed: true }] });
+    selectNext.current = id;
     setSelected({ type: "node", id });
   };
 
@@ -242,6 +284,44 @@ function Designer() {
     const g = live.current.graph;
     applyCanvas({ ...g, nodes: g.nodes.map((n) => (n.id === id ? change(n) : n)) });
   };
+
+  // The whole project as files: what would be deployed, and what the workbench edits.
+  const project = useMemo(
+    () => projectFiles(graph, { ...userFiles, [INFRA_FILE]: code }),
+    [graph, code, userFiles],
+  );
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(PROJECT_KEY, JSON.stringify({ graph, code, userFiles }));
+      } catch {
+        // Storage full or blocked: the project then lasts for this page only.
+      }
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [graph, code, userFiles]);
+
+  const reset = () => {
+    live.current = { graph: sample, code: emitFile(sample) };
+    setGraph(sample);
+    setCode(live.current.code);
+    setUserFiles({});
+    setProposal(undefined);
+    setWorkbench(undefined);
+  };
+
+  const site = workbench ? graph.nodes.find((n) => n.id === workbench) : undefined;
+  const siteTemplate = site ? templateFor(site.kind) : undefined;
+  const siteRoot = site && typeof site.props.path === "string" ? `${site.props.path}/` : undefined;
+  const siteFiles = useMemo(() => {
+    if (!siteRoot) return {};
+    return Object.fromEntries(
+      Object.entries(project)
+        .filter(([path]) => path.startsWith(siteRoot))
+        .map(([path, contents]) => [path.slice(siteRoot.length), contents]),
+    );
+  }, [project, siteRoot]);
 
   const palette = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -263,6 +343,13 @@ function Designer() {
       <header>
         <b>ezzo-low</b>
         <span className="pill">SST {sstVersion}</span>
+        <button
+          type="button"
+          onClick={reset}
+          title="Discard this project and start from the sample"
+        >
+          Reset
+        </button>
         <span className="status">
           {graph.nodes.length} components · {graph.edges.length} connections · {lockedCount} locked
           · last change from {origin}
@@ -320,15 +407,7 @@ function Designer() {
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
-          onSelectionChange={({ nodes, edges }) =>
-            setSelected(
-              nodes[0]
-                ? { type: "node", id: nodes[0].id }
-                : edges[0]
-                  ? { type: "edge", id: edges[0].id }
-                  : undefined,
-            )
-          }
+          onSelectionChange={onSelectionChange}
           nodesDraggable={!proposal}
           nodesConnectable={!proposal}
           elementsSelectable={!proposal}
@@ -396,6 +475,11 @@ function Designer() {
                   node={selNode}
                   graph={graph}
                   update={(fn) => updateNode(selNode.id, fn)}
+                  openWorkbench={
+                    templateFor(selNode.kind) && typeof selNode.props.path === "string"
+                      ? () => setWorkbench(selNode.id)
+                      : undefined
+                  }
                 />
               ) : selEdge ? (
                 <EdgeInspector
@@ -425,6 +509,24 @@ function Designer() {
           <textarea spellCheck={false} value={code} onChange={(e) => applyCode(e.target.value)} />
         </div>
       </section>
+
+      {site && siteTemplate && siteRoot && (
+        <Workbench
+          key={site.id}
+          node={site}
+          template={siteTemplate as Template}
+          files={siteFiles}
+          onWrite={(changed) =>
+            setUserFiles((f) => ({
+              ...f,
+              ...Object.fromEntries(
+                Object.entries(changed).map(([path, contents]) => [siteRoot + path, contents]),
+              ),
+            }))
+          }
+          onClose={() => setWorkbench(undefined)}
+        />
+      )}
     </div>
   );
 }
@@ -433,10 +535,13 @@ function NodeInspector({
   node,
   graph,
   update,
+  openWorkbench,
 }: {
   node: GNode;
   graph: Graph;
   update: (fn: (n: GNode) => GNode) => void;
+  /** Set when this component is a frontend we have a starter for. */
+  openWorkbench?: () => void;
 }) {
   const [name, setName] = useState(node.name);
   const entry = entries.get(node.kind);
@@ -468,6 +573,11 @@ function NodeInspector({
     <>
       <h3>{label(node.kind)}</h3>
       <div className="sub">{entry?.description ?? node.kind}</div>
+      {openWorkbench && (
+        <button type="button" className="primary open-wb" onClick={openWorkbench}>
+          Open workbench
+        </button>
+      )}
       <div
         className="field"
         title="The component's name in SST. Must start with a capital letter and be unique."
