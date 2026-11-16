@@ -42,7 +42,13 @@ export function projectFiles(g: Graph, existing: Files = {}): Files {
         type: "module",
         scripts: { deploy: "sst deploy", remove: "sst remove" },
         dependencies: { sst: sstVersion },
-        devDependencies: { typescript: "^5.6.0", "@types/aws-lambda": "^8.10.145" },
+        devDependencies: {
+          typescript: "^5.6.0",
+          "@types/aws-lambda": "^8.10.145",
+          // SST's own type definitions (installed by `sst install`) refer to Node types; without this
+          // package `tsc --noEmit` fails inside SST's files on a fresh checkout.
+          "@types/node": "^22.0.0",
+        },
       },
       null,
       2,

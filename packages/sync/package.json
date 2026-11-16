@@ -8,7 +8,8 @@
   },
   "scripts": {
     "typecheck": "tsc -p .",
-    "check:sst": "bun scripts/check-sst.ts"
+    "check:sst": "bun scripts/check-sst.ts",
+    "check:fresh": "bun scripts/check-fresh.ts"
   },
   "dependencies": {
     "@ezzo-low/catalog": "workspace:*",

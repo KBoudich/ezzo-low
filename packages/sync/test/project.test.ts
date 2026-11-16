@@ -199,3 +199,10 @@ test("a frontend node brings its starter project, wired to the API it is connect
   const again = projectFiles(g, { ...files, "packages/web/src/pages/index.astro": "mine" });
   expect(again["packages/web/src/pages/index.astro"]).toBe("mine");
 });
+
+test("the generated package.json includes the type packages a fresh typecheck needs", () => {
+  const dev = JSON.parse(projectFiles(sample)["package.json"]!).devDependencies;
+  expect(Object.keys(dev)).toEqual(
+    expect.arrayContaining(["typescript", "@types/node", "@types/aws-lambda"]),
+  );
+});
