@@ -30,9 +30,12 @@ header button:hover, .inspector button:hover, .chat button:hover, .banner button
 
 .canvas { position: relative; min-width: 0; }
 .react-flow { background: var(--bg); }
-.node { min-width: 148px; padding: 8px 12px; border: 1px solid var(--line); border-left: 4px solid var(--aws); border-radius: 8px; background: var(--panel); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / 0.06); }
-.node.cloudflare { border-left-color: var(--cf); }
-.node.custom { border-left-color: var(--lock); border-style: dashed; border-left-style: solid; }
+/* The provider is shown by the same small square the palette uses, not by a coloured edge. */
+.node { min-width: 148px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / 0.06); }
+.node-kind::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 2px; background: var(--aws); }
+.node.cloudflare .node-kind::before { background: var(--cf); }
+.node.custom .node-kind::before { background: var(--lock); }
+.node.custom { border-style: dashed; }
 .node.sel { outline: 2px solid var(--accent); outline-offset: 1px; }
 .node-kind { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
 .node-name { font-weight: 600; font-size: 13px; }
