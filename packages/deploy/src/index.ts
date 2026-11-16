@@ -1,8 +1,12 @@
 export {
   MAX_STATE_EXPORT_BYTES,
+  MAX_STATE_EXPORT_GZIP_BYTES,
   REPORT_RESULTS,
   ReportPayload,
   ReportResult,
+  STATE_EXPORT_SKIP_REASONS,
+  STATE_EXPORT_TIMEOUT_MS,
+  StateExportSkipReason,
 } from "./payload";
 export {
   oidcClaimsScriptSource,

@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { deployFiles, OIDC_CLAIMS_SCRIPT_FILE, REPORT_SCRIPT_FILE, ReportPayload } from "../src";
 
 function makeFakeJwt(
@@ -30,15 +32,21 @@ function makeFakeJwt(
 function runNodeScript(
   scriptPath: string,
   cwd: string,
-  env: Record<string, string>,
+  env: Record<string, string | undefined>,
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolveRun, rejectRun) => {
+    const cleanEnv: Record<string, string> = {
+      PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+    };
+    for (const [k, v] of Object.entries(env)) {
+      if (v !== undefined) {
+        cleanEnv[k] = v;
+      }
+    }
+
     const child = spawn("node", [scriptPath], {
       cwd,
-      env: {
-        PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
-        ...env,
-      },
+      env: cleanEnv,
       stdio: ["ignore", "pipe", "pipe"],
     });
 
@@ -58,7 +66,7 @@ function runNodeScript(
 }
 
 describe("report.mjs end-to-end execution against local fake servers", () => {
-  test("requests an OIDC token for the report URL origin and POSTs a valid ReportPayload with outputs and state", async () => {
+  test("requests an OIDC token for the report URL origin and POSTs a valid ReportPayload with outputs and gzip+base64 state", async () => {
     const workDir = mkdtempSync(join(tmpdir(), "ezzo-report-ok-"));
     const files = deployFiles({
       appName: "orders-app",
@@ -173,19 +181,125 @@ describe("report.mjs end-to-end execution against local fake servers", () => {
           ApiUrl: "https://api.orders.example.com",
           WebPort: "3000",
         },
-        stateExport: fakeState,
-        truncated: false,
+        stateExportGzipBase64: parsed.stateExportGzipBase64,
+        stateExportBytes: Buffer.byteLength(fakeState, "utf8"),
         startedAt: "2026-11-17T00:00:00Z",
         finishedAt: parsed.finishedAt,
       });
+
+      const decompressed = gunzipSync(
+        new Uint8Array(Buffer.from(parsed.stateExportGzipBase64 ?? "", "base64")),
+      ).toString("utf8");
+      expect(JSON.parse(decompressed)).toEqual(JSON.parse(fakeState));
     } finally {
       server.stop(true);
       rmSync(workDir, { recursive: true, force: true });
     }
   });
 
-  test("truncates sst state export cleanly on UTF-8 codepoint boundaries and marks truncated true", async () => {
-    const workDir = mkdtempSync(join(tmpdir(), "ezzo-report-trunc-"));
+  test("fails closed and sends nothing to the server when DEPLOY_STAGE is missing, when GITHUB_REPOSITORY is missing, or when GITHUB_RUN_ID is malformed", async () => {
+    const workDir = mkdtempSync(join(tmpdir(), "ezzo-report-fail-closed-"));
+    const files = deployFiles({
+      appName: "orders-app",
+      defaultBranch: "main",
+      packageManager: "bun",
+      awsRegion: "eu-west-1",
+    });
+    const scriptPath = join(workDir, "report.mjs");
+    writeFileSync(scriptPath, files[REPORT_SCRIPT_FILE] ?? "", "utf8");
+
+    let serverHits = 0;
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch() {
+        serverHits += 1;
+        return Response.json({ ok: true });
+      },
+    });
+
+    try {
+      const origin = `http://127.0.0.1:${server.port}`;
+      const validBaseEnv: Record<string, string | undefined> = {
+        PLATFORM_REPORT_URL: `${origin}/v1/deploy-report`,
+        ACTIONS_ID_TOKEN_REQUEST_URL: `${origin}/oidc`,
+        ACTIONS_ID_TOKEN_REQUEST_TOKEN: "req_tok_fail_closed",
+        GITHUB_REPOSITORY: "acme/orders-app",
+        GITHUB_RUN_ID: "42",
+        GITHUB_RUN_ATTEMPT: "1",
+        GITHUB_SHA: "0123456789abcdef0123456789abcdef01234567",
+        GITHUB_REF: "refs/heads/main",
+        DEPLOY_STAGE: "production",
+        DEPLOY_ACTION: "deploy",
+        DEPLOY_RESULT: "success",
+      };
+
+      const invalidCases: Array<{
+        label: string;
+        overrides: Record<string, string | undefined>;
+        expectedVarName: string;
+      }> = [
+        {
+          label: "missing DEPLOY_STAGE",
+          overrides: { DEPLOY_STAGE: undefined },
+          expectedVarName: "DEPLOY_STAGE",
+        },
+        {
+          label: "malformed DEPLOY_STAGE",
+          overrides: { DEPLOY_STAGE: "Invalid Stage!" },
+          expectedVarName: "DEPLOY_STAGE",
+        },
+        {
+          label: "missing GITHUB_REPOSITORY",
+          overrides: { GITHUB_REPOSITORY: undefined },
+          expectedVarName: "GITHUB_REPOSITORY",
+        },
+        {
+          label: "malformed GITHUB_REPOSITORY without slash",
+          overrides: { GITHUB_REPOSITORY: "acme-only" },
+          expectedVarName: "GITHUB_REPOSITORY",
+        },
+        {
+          label: "malformed GITHUB_RUN_ID",
+          overrides: { GITHUB_RUN_ID: "not-a-number" },
+          expectedVarName: "GITHUB_RUN_ID",
+        },
+        {
+          label: "missing DEPLOY_ACTION",
+          overrides: { DEPLOY_ACTION: undefined },
+          expectedVarName: "DEPLOY_ACTION",
+        },
+        {
+          label: "missing GITHUB_SHA",
+          overrides: { GITHUB_SHA: undefined },
+          expectedVarName: "GITHUB_SHA",
+        },
+        {
+          label: "missing GITHUB_REF",
+          overrides: { GITHUB_REF: undefined },
+          expectedVarName: "GITHUB_REF",
+        },
+      ];
+
+      for (const c of invalidCases) {
+        serverHits = 0;
+        const result = await runNodeScript(scriptPath, workDir, {
+          ...validBaseEnv,
+          ...c.overrides,
+        });
+        expect(result.code).toBe(0);
+        expect(serverHits).toBe(0);
+        expect(result.stderr).toContain("::warning");
+        expect(result.stderr).toContain(c.expectedVarName);
+      }
+    } finally {
+      server.stop(true);
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  test("round-trips a large sst state export via gzip+base64 and handles too_large, timeout, failed, and not_applicable states", async () => {
+    const workDir = mkdtempSync(join(tmpdir(), "ezzo-report-states-"));
     const files = deployFiles({
       appName: "orders-app",
       defaultBranch: "main",
@@ -198,12 +312,8 @@ describe("report.mjs end-to-end execution against local fake servers", () => {
     const binDir = join(workDir, "node_modules", ".bin");
     mkdirSync(binDir, { recursive: true });
     const fakeSstPath = join(binDir, "sst");
-    // Repeat a 3-byte UTF-8 character ("€") 50 times = 150 UTF-8 bytes; cap at 64 bytes.
-    const multiByteState = "€".repeat(50);
-    writeFileSync(fakeSstPath, `#!/bin/sh\nprintf '%s' '${multiByteState}'\n`, "utf8");
-    chmodSync(fakeSstPath, 0o755);
 
-    const { jwt: fakeOidcToken } = makeFakeJwt({ sub: "repo:acme/orders-app" }, "sig_trunc_123456");
+    const { jwt: fakeOidcToken } = makeFakeJwt({ sub: "repo:acme/orders-app" }, "sig_state_123456");
     let receivedBody: unknown = null;
 
     const server = Bun.serve({
@@ -221,29 +331,122 @@ describe("report.mjs end-to-end execution against local fake servers", () => {
 
     try {
       const origin = `http://127.0.0.1:${server.port}`;
-      const runResult = await runNodeScript(scriptPath, workDir, {
+      const baseEnv: Record<string, string | undefined> = {
         PLATFORM_REPORT_URL: `${origin}/report`,
         ACTIONS_ID_TOKEN_REQUEST_URL: `${origin}/oidc`,
-        ACTIONS_ID_TOKEN_REQUEST_TOKEN: "req_token_trunc",
+        ACTIONS_ID_TOKEN_REQUEST_TOKEN: "req_token_state",
         GITHUB_REPOSITORY: "acme/orders-app",
         GITHUB_RUN_ID: "10",
         GITHUB_RUN_ATTEMPT: "1",
-        GITHUB_SHA: "abcdef",
+        GITHUB_SHA: "abcdef0123456789",
         GITHUB_REF: "refs/heads/main",
         DEPLOY_STAGE: "pr-7",
         DEPLOY_ACTION: "deploy",
         DEPLOY_RESULT: "success",
-        REPORT_MAX_STATE_BYTES: "64",
-      });
+      };
 
-      expect(runResult.code).toBe(0);
-      const parsed = ReportPayload.parse(receivedBody);
-      expect(parsed.truncated).toBe(true);
-      expect(parsed.stateExport).toBeDefined();
-      const exportedBytes = Buffer.byteLength(parsed.stateExport ?? "", "utf8");
-      // 21 "€" characters = 63 bytes (<= 64), and must not contain a split replacement character.
-      expect(exportedBytes).toBe(63);
-      expect(parsed.stateExport).not.toContain("\uFFFD");
+      // (1) Large JSON state (> 400 KiB uncompressed) compresses below 256 KiB and round-trips intact.
+      const largeStateObj = {
+        version: 3,
+        deployment: {
+          resources: Array.from({ length: 2500 }, (_, i) => ({
+            urn: `urn:pulumi:pr-7::orders-app::aws:lambda/function:Function::Handler${i}`,
+            custom: true,
+            id: `orders-app-pr-7-handler-${i}`,
+            type: "aws:lambda/function:Function",
+            outputs: {
+              arn: `arn:aws:lambda:eu-west-1:123456789012:function:orders-app-pr-7-handler-${i}`,
+              memorySize: 512,
+              runtime: "nodejs22.x",
+              description: " Unicode check: € £ ¥ 🚀 ",
+            },
+          })),
+        },
+      };
+      const largeStateJson = JSON.stringify(largeStateObj);
+      const largeStateFile = join(workDir, "large-state.json");
+      writeFileSync(largeStateFile, largeStateJson, "utf8");
+      expect(Buffer.byteLength(largeStateJson, "utf8")).toBeGreaterThan(400_000);
+
+      writeFileSync(fakeSstPath, `#!/bin/sh\ncat "${largeStateFile}"\n`, "utf8");
+      chmodSync(fakeSstPath, 0o755);
+
+      receivedBody = null;
+      const largeRun = await runNodeScript(scriptPath, workDir, baseEnv);
+      expect(largeRun.code).toBe(0);
+      const largeParsed = ReportPayload.parse(receivedBody);
+      expect(largeParsed.stateExportSkipped).toBeUndefined();
+      expect(largeParsed.stateExportBytes).toBe(Buffer.byteLength(largeStateJson, "utf8"));
+      expect(largeParsed.stateExportGzipBase64).toBeDefined();
+      const roundTripped = JSON.parse(
+        gunzipSync(
+          new Uint8Array(Buffer.from(largeParsed.stateExportGzipBase64 ?? "", "base64")),
+        ).toString("utf8"),
+      );
+      expect(roundTripped).toEqual(largeStateObj);
+
+      // (2) Export whose compressed form exceeds the cap is skipped with `too_large` and no state is sent.
+      const incompressibleJson = JSON.stringify({
+        blob: randomBytes(2048).toString("base64"),
+      });
+      const incompressibleFile = join(workDir, "incompressible-state.json");
+      writeFileSync(incompressibleFile, incompressibleJson, "utf8");
+      writeFileSync(fakeSstPath, `#!/bin/sh\ncat "${incompressibleFile}"\n`, "utf8");
+      chmodSync(fakeSstPath, 0o755);
+
+      receivedBody = null;
+      const tooLargeRun = await runNodeScript(scriptPath, workDir, {
+        ...baseEnv,
+        REPORT_MAX_STATE_GZIP_BYTES: "256",
+      });
+      expect(tooLargeRun.code).toBe(0);
+      expect(tooLargeRun.stderr).toContain("::warning");
+      const tooLargeParsed = ReportPayload.parse(receivedBody);
+      expect(tooLargeParsed.stateExportGzipBase64).toBeUndefined();
+      expect(tooLargeParsed.stateExportSkipped).toBe("too_large");
+      expect(tooLargeParsed.stateExportBytes).toBe(Buffer.byteLength(incompressibleJson, "utf8"));
+
+      // (3) Hung export is killed after REPORT_STATE_TIMEOUT_MS and skipped with `timeout`.
+      writeFileSync(fakeSstPath, "#!/bin/sh\nsleep 10\n", "utf8");
+      chmodSync(fakeSstPath, 0o755);
+
+      receivedBody = null;
+      const timeoutRun = await runNodeScript(scriptPath, workDir, {
+        ...baseEnv,
+        REPORT_STATE_TIMEOUT_MS: "150",
+      });
+      expect(timeoutRun.code).toBe(0);
+      const timeoutParsed = ReportPayload.parse(receivedBody);
+      expect(timeoutParsed.stateExportGzipBase64).toBeUndefined();
+      expect(timeoutParsed.stateExportSkipped).toBe("timeout");
+
+      // (4) Failing export (non-zero exit code) is skipped with `failed`, and missing DEPLOY_RESULT becomes `failure`.
+      writeFileSync(fakeSstPath, "#!/bin/sh\nexit 2\n", "utf8");
+      chmodSync(fakeSstPath, 0o755);
+
+      receivedBody = null;
+      const failedRun = await runNodeScript(scriptPath, workDir, {
+        ...baseEnv,
+        DEPLOY_RESULT: undefined,
+      });
+      expect(failedRun.code).toBe(0);
+      const failedParsed = ReportPayload.parse(receivedBody);
+      expect(failedParsed.stateExportGzipBase64).toBeUndefined();
+      expect(failedParsed.stateExportSkipped).toBe("failed");
+      expect(failedParsed.result).toBe("failure");
+
+      // (5) `diff` and `oidc-probe` actions skip state export with `not_applicable`.
+      for (const nonStateAction of ["diff", "oidc-probe"] as const) {
+        receivedBody = null;
+        const naRun = await runNodeScript(scriptPath, workDir, {
+          ...baseEnv,
+          DEPLOY_ACTION: nonStateAction,
+        });
+        expect(naRun.code).toBe(0);
+        const naParsed = ReportPayload.parse(receivedBody);
+        expect(naParsed.stateExportGzipBase64).toBeUndefined();
+        expect(naParsed.stateExportSkipped).toBe("not_applicable");
+      }
     } finally {
       server.stop(true);
       rmSync(workDir, { recursive: true, force: true });

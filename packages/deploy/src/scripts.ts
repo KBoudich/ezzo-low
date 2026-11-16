@@ -1,14 +1,20 @@
-import { MAX_STATE_EXPORT_BYTES } from "./payload";
+import { MAX_STATE_EXPORT_GZIP_BYTES, STATE_EXPORT_TIMEOUT_MS } from "./payload";
 
 /**
  * Returns the source of `.github/scripts/report.mjs`.
  *
  * The generated script is plain Node 22 ESM with zero external dependencies.
- * It requests a GitHub Actions OIDC token whose audience is the origin of `PLATFORM_REPORT_URL`,
- * gathers `.sst/outputs.json` and `sst state export` (capped at `MAX_STATE_EXPORT_BYTES` UTF-8
- * bytes), and POSTs a `ReportPayload` JSON body to `PLATFORM_REPORT_URL`.
+ * It validates required workflow environment variables (failing closed with a plain warning
+ * if any is missing or malformed), requests a GitHub Actions OIDC token whose audience is the
+ * origin of `PLATFORM_REPORT_URL`, gathers `.sst/outputs.json` and a gzip+base64-encoded
+ * `sst state export` snapshot (capped at `MAX_STATE_EXPORT_GZIP_BYTES` compressed bytes with its
+ * own `STATE_EXPORT_TIMEOUT_MS` timeout), and POSTs a `ReportPayload` JSON body to
+ * `PLATFORM_REPORT_URL`.
  *
  * Security & reliability invariants enforced by the script:
+ * - Fails closed when `DEPLOY_STAGE`, `DEPLOY_ACTION`, `GITHUB_REPOSITORY`, `GITHUB_RUN_ID`,
+ *   `GITHUB_SHA`, or `GITHUB_REF` is missing or malformed: prints one plain warning naming the
+ *   variable and sends nothing rather than inventing fallback values.
  * - Neither `ACTIONS_ID_TOKEN_REQUEST_TOKEN` nor the issued OIDC JWT (nor any segment of it)
  *   is ever printed, even if a server error response echoes the `Authorization` header back.
  * - Retries transient network errors and HTTP 408/429/5xx responses with exponential backoff
@@ -19,19 +25,33 @@ export function reportScriptSource(): string {
   return `#!/usr/bin/env node
 // .github/scripts/report.mjs
 // Plain Node 22 ESM script (zero dependencies) that reports deploy status, SST outputs,
-// and a size-capped \`sst state export\` snapshot back to the ezzo-low platform API,
+// and a gzip-compressed \`sst state export\` snapshot back to the ezzo-low platform API,
 // authenticating with a GitHub Actions OIDC token scoped to the report URL's origin.
 
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { delimiter, resolve } from "node:path";
+import { gzipSync } from "node:zlib";
 
-const DEFAULT_MAX_STATE_BYTES = ${MAX_STATE_EXPORT_BYTES};
+// Maximum gzip-compressed byte size for \`sst state export\` (256 KiB = 262,144 bytes).
+// Base64 encoding expands 256 KiB to ~349 KiB in the JSON body, keeping the request well
+// within typical 1 MiB–6 MiB serverless payload caps while holding several megabytes of
+// uncompressed Pulumi/SST JSON state without ever truncating JSON.
+const DEFAULT_MAX_STATE_GZIP_BYTES = ${MAX_STATE_EXPORT_GZIP_BYTES};
+
+// \`sst state export\` must start up the SST CLI and read state from the backend, which can
+// take tens of seconds on a cold runner. Give it its own 60-second timeout independent of
+// the HTTP retry deadline for OIDC token acquisition and report delivery.
+const STATE_EXPORT_TIMEOUT_MS = ${STATE_EXPORT_TIMEOUT_MS};
+
 const DEFAULT_MAX_DURATION_MS = 15_000;
 const DEFAULT_INITIAL_BACKOFF_MS = 400;
 const MAX_ATTEMPTS = 4;
 const VALID_RESULTS = new Set(["success", "failure", "cancelled", "skipped"]);
 const VALID_ACTIONS = new Set(["deploy", "remove", "diff", "oidc-probe"]);
+const STAGE_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,18}[a-z0-9])?$/;
+const POSITIVE_INT_PATTERN = /^[1-9][0-9]*$/;
+const NON_WHITESPACE_PATTERN = /^\\S+$/;
 
 /**
  * Replaces every known secret or token fragment in \`text\` with \`[REDACTED]\`
@@ -62,24 +82,6 @@ function sleep(ms) {
 }
 
 /**
- * Slices a UTF-8 Buffer to at most \`maxBytes\` bytes without splitting a multi-byte
- * UTF-8 codepoint at the boundary (RFC 3629 section 3).
- * In UTF-8, continuation bytes and only continuation bytes have top bits \`10xxxxxx\` (\`0x80..0xBF\`),
- * so walking backwards from \`maxBytes\` while \`(buf[end] & 0xc0) === 0x80\` lands on the start of the
- * split character (or stays at \`maxBytes\` if \`buf[maxBytes]\` is already a character boundary).
- */
-function truncateUtf8Buffer(buf, maxBytes) {
-  if (buf.byteLength <= maxBytes) {
-    return { text: buf.toString("utf8"), truncated: false };
-  }
-  let end = maxBytes;
-  while (end > 0 && (buf[end] & 0xc0) === 0x80) {
-    end -= 1;
-  }
-  return { text: buf.subarray(0, end).toString("utf8"), truncated: true };
-}
-
-/**
  * Reads \`.sst/outputs.json\` if present and coerces every value to a string
  * so it matches \`ReportPayload.outputs\` (\`Record<string, string>\`).
  */
@@ -102,12 +104,12 @@ async function readSstOutputs(outputsPath) {
 }
 
 /**
- * Runs \`sst state export --stage <stage>\` with \`node_modules/.bin\` on PATH
- * and caps the captured stdout at \`maxBytes\` UTF-8 bytes.
- * Stops accumulating stdout chunks once \`maxBytes + 4\` bytes have been seen
- * so a large Pulumi state never exhausts runner memory.
+ * Runs \`sst state export --stage <stage>\` with \`node_modules/.bin\` on PATH,
+ * compresses the full output with gzip, and base64-encodes it.
+ * Never truncates JSON: if the compressed size exceeds \`maxGzipBytes\`, omits the state
+ * and returns \`stateExportSkipped: "too_large"\`.
  */
-function exportSstState(stage, maxBytes, timeoutMs) {
+function exportSstState(stage, maxGzipBytes, timeoutMs, secrets) {
   return new Promise((resolveState) => {
     const localBin = resolve(process.cwd(), "node_modules", ".bin");
     const envPath = process.env.PATH ? \`\${localBin}\${delimiter}\${process.env.PATH}\` : localBin;
@@ -119,12 +121,11 @@ function exportSstState(stage, maxBytes, timeoutMs) {
         stdio: ["ignore", "pipe", "ignore"],
       });
     } catch {
-      resolveState({ stateExport: undefined, truncated: false });
+      resolveState({ stateExportSkipped: "failed" });
       return;
     }
 
     const chunks = [];
-    let collectedBytes = 0;
     let settled = false;
 
     const finish = (value) => {
@@ -136,39 +137,53 @@ function exportSstState(stage, maxBytes, timeoutMs) {
 
     const timer = setTimeout(() => {
       try {
+        child.stdout?.destroy();
         child.kill("SIGKILL");
+        child.unref();
       } catch {
         // Ignore kill errors when process already exited.
       }
-      finish({ stateExport: undefined, truncated: false });
+      finish({ stateExportSkipped: "timeout" });
     }, timeoutMs);
 
     child.stdout.on("data", (chunk) => {
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      if (collectedBytes <= maxBytes) {
-        chunks.push(buf);
-      }
-      collectedBytes += buf.byteLength;
+      chunks.push(buf);
     });
 
     child.on("error", () => {
-      finish({ stateExport: undefined, truncated: false });
+      finish({ stateExportSkipped: "failed" });
     });
 
     child.on("close", (code) => {
-      if (code !== 0 && collectedBytes === 0) {
-        finish({ stateExport: undefined, truncated: false });
+      if (code !== 0) {
+        finish({ stateExportSkipped: "failed" });
         return;
       }
       const combined = Buffer.concat(chunks);
       if (combined.byteLength === 0) {
-        finish({ stateExport: undefined, truncated: false });
+        finish({ stateExportSkipped: "failed" });
         return;
       }
-      const sliced = truncateUtf8Buffer(combined, maxBytes);
+      const stateExportBytes = combined.byteLength;
+      let compressed;
+      try {
+        compressed = gzipSync(combined);
+      } catch {
+        finish({ stateExportBytes, stateExportSkipped: "failed" });
+        return;
+      }
+      if (compressed.byteLength > maxGzipBytes) {
+        warnSafely(
+          \`Compressed sst state export (\${compressed.byteLength} bytes) exceeds cap of \${maxGzipBytes} bytes; omitting state from report.\`,
+          secrets,
+        );
+        finish({ stateExportBytes, stateExportSkipped: "too_large" });
+        return;
+      }
       finish({
-        stateExport: sliced.text,
-        truncated: sliced.truncated || collectedBytes > maxBytes,
+        stateExportGzipBase64: compressed.toString("base64"),
+        stateExportBytes,
       });
     });
   });
@@ -274,6 +289,71 @@ async function main() {
       return;
     }
 
+    // Fail closed on required workflow and GitHub environment variables: never invent defaults
+    // such as stage="production" or repo="unknown/unknown" that could report a deploy that
+    // never happened.
+    const stage = process.env.DEPLOY_STAGE ?? "";
+    if (!STAGE_PATTERN.test(stage)) {
+      warnSafely("DEPLOY_STAGE is missing or malformed; skipping deploy report.", secrets);
+      return;
+    }
+
+    const action = process.env.DEPLOY_ACTION ?? "";
+    if (!VALID_ACTIONS.has(action)) {
+      warnSafely("DEPLOY_ACTION is missing or malformed; skipping deploy report.", secrets);
+      return;
+    }
+
+    const repoFull = process.env.GITHUB_REPOSITORY ?? "";
+    const slashIndex = repoFull.indexOf("/");
+    const hasSingleSlash =
+      slashIndex > 0 &&
+      slashIndex < repoFull.length - 1 &&
+      repoFull.indexOf("/", slashIndex + 1) === -1;
+    if (!hasSingleSlash || !NON_WHITESPACE_PATTERN.test(repoFull)) {
+      warnSafely("GITHUB_REPOSITORY is missing or malformed; skipping deploy report.", secrets);
+      return;
+    }
+    const owner = repoFull.slice(0, slashIndex);
+    const name = repoFull.slice(slashIndex + 1);
+
+    const runIdRaw = process.env.GITHUB_RUN_ID ?? "";
+    const runIdParsed = POSITIVE_INT_PATTERN.test(runIdRaw) ? Number.parseInt(runIdRaw, 10) : NaN;
+    if (!Number.isSafeInteger(runIdParsed) || runIdParsed <= 0) {
+      warnSafely("GITHUB_RUN_ID is missing or malformed; skipping deploy report.", secrets);
+      return;
+    }
+    const runId = runIdParsed;
+
+    const runAttemptRaw = process.env.GITHUB_RUN_ATTEMPT ?? "1";
+    const runAttemptParsed = POSITIVE_INT_PATTERN.test(runAttemptRaw)
+      ? Number.parseInt(runAttemptRaw, 10)
+      : NaN;
+    if (!Number.isSafeInteger(runAttemptParsed) || runAttemptParsed <= 0) {
+      warnSafely("GITHUB_RUN_ATTEMPT is malformed; skipping deploy report.", secrets);
+      return;
+    }
+    const runAttempt = runAttemptParsed;
+
+    const sha = process.env.GITHUB_SHA ?? "";
+    if (!NON_WHITESPACE_PATTERN.test(sha)) {
+      warnSafely("GITHUB_SHA is missing or malformed; skipping deploy report.", secrets);
+      return;
+    }
+
+    const ref = process.env.GITHUB_REF ?? "";
+    if (!NON_WHITESPACE_PATTERN.test(ref)) {
+      warnSafely("GITHUB_REF is missing or malformed; skipping deploy report.", secrets);
+      return;
+    }
+
+    // \`report.mjs\` runs in an \`if: always()\` step after the SST step. If \`DEPLOY_RESULT\`
+    // (\`steps.sst.outcome\`) is missing or holds an unrecognised string (for example the runner
+    // aborted the step before recording an outcome), default to "failure" so an incomplete or
+    // broken run is never recorded as having succeeded.
+    const rawResult = process.env.DEPLOY_RESULT ?? "";
+    const result = VALID_RESULTS.has(rawResult) ? rawResult : "failure";
+
     const requestUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL ?? "";
     if (!requestUrl || !requestToken) {
       warnSafely(
@@ -283,61 +363,59 @@ async function main() {
       return;
     }
 
-    const maxDurationMs = Number.parseInt(
+    const maxDurationParsed = Number.parseInt(
       process.env.REPORT_MAX_DURATION_MS ?? String(DEFAULT_MAX_DURATION_MS),
       10,
     );
-    const initialBackoffMs = Number.parseInt(
+    const httpDurationMs =
+      Number.isFinite(maxDurationParsed) && maxDurationParsed > 0
+        ? maxDurationParsed
+        : DEFAULT_MAX_DURATION_MS;
+
+    const initialBackoffParsed = Number.parseInt(
       process.env.REPORT_INITIAL_BACKOFF_MS ?? String(DEFAULT_INITIAL_BACKOFF_MS),
       10,
     );
-    const maxStateBytes = Number.parseInt(
-      process.env.REPORT_MAX_STATE_BYTES ?? String(DEFAULT_MAX_STATE_BYTES),
+    const initialBackoffMs =
+      Number.isFinite(initialBackoffParsed) && initialBackoffParsed > 0
+        ? initialBackoffParsed
+        : DEFAULT_INITIAL_BACKOFF_MS;
+
+    const maxStateGzipParsed = Number.parseInt(
+      process.env.REPORT_MAX_STATE_GZIP_BYTES ??
+        process.env.REPORT_MAX_STATE_BYTES ??
+        String(DEFAULT_MAX_STATE_GZIP_BYTES),
       10,
     );
+    const stateGzipCap =
+      Number.isFinite(maxStateGzipParsed) && maxStateGzipParsed > 0
+        ? maxStateGzipParsed
+        : DEFAULT_MAX_STATE_GZIP_BYTES;
 
-    const deadlineMs = Date.now() + (Number.isFinite(maxDurationMs) && maxDurationMs > 0 ? maxDurationMs : DEFAULT_MAX_DURATION_MS);
-    const retryOptions = {
-      deadlineMs,
-      initialBackoffMs:
-        Number.isFinite(initialBackoffMs) && initialBackoffMs > 0
-          ? initialBackoffMs
-          : DEFAULT_INITIAL_BACKOFF_MS,
-      secrets,
-    };
+    const stateTimeoutParsed = Number.parseInt(
+      process.env.REPORT_STATE_TIMEOUT_MS ?? String(STATE_EXPORT_TIMEOUT_MS),
+      10,
+    );
+    const stateTimeoutMs =
+      Number.isFinite(stateTimeoutParsed) && stateTimeoutParsed > 0
+        ? stateTimeoutParsed
+        : STATE_EXPORT_TIMEOUT_MS;
 
     const audience = reportUrl.origin;
-    const oidcToken = await requestOidcToken(requestUrl, requestToken, audience, retryOptions);
+    const oidcToken = await requestOidcToken(requestUrl, requestToken, audience, {
+      deadlineMs: Date.now() + httpDurationMs,
+      initialBackoffMs,
+      secrets,
+    });
     secrets.push(oidcToken);
-
-    const repoFull = process.env.GITHUB_REPOSITORY ?? "";
-    const slashIndex = repoFull.indexOf("/");
-    const owner = slashIndex > 0 ? repoFull.slice(0, slashIndex) : "unknown";
-    const name = slashIndex > 0 && slashIndex < repoFull.length - 1 ? repoFull.slice(slashIndex + 1) : "unknown";
-
-    const runIdParsed = Number.parseInt(process.env.GITHUB_RUN_ID ?? "1", 10);
-    const runAttemptParsed = Number.parseInt(process.env.GITHUB_RUN_ATTEMPT ?? "1", 10);
-    const runId = Number.isSafeInteger(runIdParsed) && runIdParsed > 0 ? runIdParsed : 1;
-    const runAttempt = Number.isSafeInteger(runAttemptParsed) && runAttemptParsed > 0 ? runAttemptParsed : 1;
-
-    const sha = process.env.GITHUB_SHA || "unknown";
-    const ref = process.env.GITHUB_REF || "refs/heads/main";
-    const stage = process.env.DEPLOY_STAGE || "production";
-    const rawAction = process.env.DEPLOY_ACTION || "deploy";
-    const action = VALID_ACTIONS.has(rawAction) ? rawAction : "deploy";
-    const rawResult = process.env.DEPLOY_RESULT || "failure";
-    const result = VALID_RESULTS.has(rawResult) ? rawResult : "failure";
 
     const outputsPath = process.env.SST_OUTPUTS_PATH || ".sst/outputs.json";
     const outputs = await readSstOutputs(outputsPath);
 
-    const stateCap =
-      Number.isFinite(maxStateBytes) && maxStateBytes > 0 ? maxStateBytes : DEFAULT_MAX_STATE_BYTES;
-    const stateTimeoutMs = Math.max(500, Math.min(5_000, deadlineMs - Date.now()));
-    const { stateExport, truncated } =
-      action === "oidc-probe"
-        ? { stateExport: undefined, truncated: false }
-        : await exportSstState(stage, stateCap, stateTimeoutMs);
+    const stateOutcome =
+      action === "oidc-probe" || action === "diff"
+        ? { stateExportSkipped: "not_applicable" }
+        : await exportSstState(stage, stateGzipCap, stateTimeoutMs, secrets);
 
     const startedAt = process.env.DEPLOY_STARTED_AT || undefined;
     const finishedAt = new Date().toISOString();
@@ -353,8 +431,15 @@ async function main() {
       action,
       result,
       outputs,
-      ...(stateExport !== undefined ? { stateExport } : {}),
-      truncated,
+      ...(stateOutcome.stateExportGzipBase64 !== undefined
+        ? { stateExportGzipBase64: stateOutcome.stateExportGzipBase64 }
+        : {}),
+      ...(stateOutcome.stateExportBytes !== undefined
+        ? { stateExportBytes: stateOutcome.stateExportBytes }
+        : {}),
+      ...(stateOutcome.stateExportSkipped !== undefined
+        ? { stateExportSkipped: stateOutcome.stateExportSkipped }
+        : {}),
       ...(startedAt ? { startedAt } : {}),
       finishedAt,
     };
@@ -369,7 +454,11 @@ async function main() {
         },
         body: JSON.stringify(payload),
       },
-      retryOptions,
+      {
+        deadlineMs: Date.now() + httpDurationMs,
+        initialBackoffMs,
+        secrets,
+      },
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

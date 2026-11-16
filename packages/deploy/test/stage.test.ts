@@ -266,7 +266,7 @@ describe("stage computation and agreement with the workflow shell script", () =>
   });
 });
 
-describe("secret non-disclosure in thrown validation errors", () => {
+describe("secret non-disclosure and self-reported payload documentation", () => {
   test("never includes a token or key given to stageFor, validateStage, actionFor, deployFiles, or ReportPayload in any thrown error message", () => {
     const fakeSecret = "SECRET_TOKEN_PROBE_9f8e7d6c5b4a3210_DO_NOT_ECHO";
 
@@ -318,7 +318,7 @@ describe("secret non-disclosure in thrown validation errors", () => {
           action: fakeSecret,
           result: fakeSecret,
           outputs: {},
-          truncated: false,
+          stateExportSkipped: fakeSecret,
         }),
     ];
 
@@ -331,6 +331,23 @@ describe("secret non-disclosure in thrown validation errors", () => {
       }
       expect(caughtError).toBeDefined();
       expect(caughtError?.message).not.toContain(fakeSecret);
+    }
+  });
+
+  test("labels self-reported fields in the ReportPayload doc comment and states the required OIDC token claim comparisons", () => {
+    const payloadSource = readFileSync(join(import.meta.dir, "..", "src", "payload.ts"), "utf8");
+    const docCommentMatch = payloadSource.match(
+      /\/\*\*[\s\S]*?\*\/\s*export const ReportPayload\b/,
+    );
+    expect(docCommentMatch).not.toBeNull();
+    const docComment = docCommentMatch?.[0] ?? "";
+
+    expect(docComment).toContain("self-reported");
+    for (const selfReportedField of ["repo", "runId", "sha", "ref", "stage"]) {
+      expect(docComment).toContain(`\`${selfReportedField}\``);
+    }
+    for (const oidcClaim of ["repository", "repository_id", "run_id", "sha", "ref"]) {
+      expect(docComment).toContain(`\`${oidcClaim}\``);
     }
   });
 });
