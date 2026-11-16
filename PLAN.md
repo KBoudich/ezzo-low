@@ -344,6 +344,38 @@ three-request conversation ("add a nightly job", then "make it run at 2am").
   never saw a canvas larger than about 12 components; frontend generation was not re-run with a
   real model against the new generated API client.
 
+**Three more spikes, delegated and reviewed (2026-11-16).** Two Codex workers and two Antigravity
+workers each took one spike in an isolated git worktree; the coordinator reviewed every diff,
+re-ran the checks, probed claims independently, and sent findings back until each passed. Workers
+ran with all permission prompts off (that is how `omc ask` launches them), with AWS credentials
+removed from their environment and a hard-rules brief; transcripts were scanned afterwards.
+Review found real defects in three of the four first deliveries, none visible from green tests.
+
+*Which providers allow browser calls* (`docs/provider-browser-access.md`, real unauthenticated
+preflights): OpenRouter, OpenAI, Anthropic, Google Gemini, Mistral, DeepSeek, Groq, Together,
+Fireworks, Perplexity and Cerebras allow direct calls with an Authorization header. xAI does not:
+it answers `Access-Control-Allow-Headers: *`, which the Fetch spec says does not cover
+`Authorization`. So the relay Worker is needed for xAI only. Whether Cerebras error responses are
+readable by a browser is unknown without a real key. Ollama and LM Studio were not running.
+Review caught a wrong Anthropic row: the first probe omitted the headers the real client sends.
+
+*Cloudflare code generation* (merged): rules for Worker, Queue, Cron and storage components; an
+app-level `home`; providers declared only when used; queue consumers and cron workers emitted
+inline exactly once (SST takes a handler or inline config there, not a Worker component); role
+correct stubs (handlers on the default export, which is the only place the runtime looks). A
+Cloudflare-only and a mixed project now typecheck against SST's types, with a built-in negative
+check. Review caught: a broken round trip, duplicate workers, and stubs that would never have
+run. Not verified: deploying any of it to Cloudflare.
+
+*Real-time collaboration on a Durable Object* (merged, `packages/collab`): ran on the real
+`workerd` runtime through Miniflare. Two clients editing the graph and a file concurrently
+converge, a late joiner gets the full state, state survives a runtime restart, local round trip
+is about 1 to 2 ms, a sample project plus React starter persists at about 13 KB. Open problems:
+the whole document is stored under one key, which Cloudflare caps at 128 KiB, so production needs
+incremental updates with compaction; no authentication on rooms; true hibernation eviction cannot
+be forced locally; the package's main entry mixes client and server code; the Cloudflare types
+are hand-written.
+
 Not in the monorepo yet: project storage on a server, API, auth, the platform's own
 `sst.config.ts`, deploy. Each assistant request is independent: it sees the current canvas or
 files, not earlier messages. The editor is a plain text area (no syntax highlighting, no diff view).
