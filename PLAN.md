@@ -428,6 +428,31 @@ deploy and removal. Findings:
   hardcoded local path in a tracked file and a type break from the earlier Cloudflare change.
 - Not verified: the layout of state and history for `home: "aws"` (an S3 bucket), which needs AWS.
 
+*GitHub deploy flow, first half (2026-11-16/17): packages, delegated and reviewed.* Two Codex
+workers and one Antigravity worker built `packages/github`, `packages/trust` and
+`packages/deploy` in parallel worktrees; the coordinator re-ran the checks, wrote probes
+independent of the workers' tests, and sent findings back. What review caught, none of it visible
+from green tests:
+- *trust:* the token verifier let a repository **name without an owner match any owner**, and
+  an omitted `expected` option accepted a token from **any repository on GitHub** (both fixed:
+  owner and repo are now required, numeric ids enforced, names compared case-insensitively). A
+  later "fix" rejected every real token because GitHub sends `repository_id` as a **string**; the
+  fixtures had used numbers. Fixtures now mirror GitHub's documented example token.
+- *github:* the log download used the run-archive endpoint (a ZIP) as if it were text; the client
+  sent its token to any host named in a pagination `Link` header; branch names with slashes were
+  encoded in a way GitHub probably rejects. Every endpoint now goes through a helper typed
+  against GitHub's OpenAPI `paths`, so an invented path or disallowed method fails the compiler.
+- *deploy (in progress):* the generated check job failed on every fresh repo (SST's types do not
+  exist until `sst install`, and `@types/node` was missing); closed pull requests could not be
+  removed; the report script substituted invented values for missing ones; truncated state
+  exports were unparseable JSON.
+Lessons: a fake server written from the client's own assumptions cannot reveal a wrong
+assumption, so tie fakes to an independent source (OpenAPI types, documented example tokens) and
+run the generated artifact itself (`check:fresh`). Merged: `trust`, `github`. Pending: `deploy`.
+Still unverified until the live check: the API version header, slash branch names, whether a
+GitHub App can push to a repo it created in a personal account, the real token claims, and that
+the generated workflow runs green on GitHub.
+
 Not in the monorepo yet: project storage on a server, API, auth, the platform's own
 `sst.config.ts`, deploy. Each assistant request is independent: it sees the current canvas or
 files, not earlier messages. The editor is a plain text area (no syntax highlighting, no diff view).
