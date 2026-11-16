@@ -1,0 +1,148 @@
+import type { Files } from "@ezzo-low/graph";
+
+/** Minimal slice of the esbuild API, so the same code runs with esbuild-wasm (browser) and esbuild (tests). */
+type Esbuild = {
+  build(options: Record<string, unknown>): Promise<{ outputFiles?: { text: string }[] }>;
+};
+
+/** The part of esbuild's plugin API used here. */
+type PluginBuild = {
+  onResolve(
+    options: { filter: RegExp },
+    callback: (args: { path: string; importer: string; kind: string }) => unknown,
+  ): void;
+  onLoad(
+    options: { filter: RegExp; namespace?: string },
+    callback: (args: { path: string }) => unknown,
+  ): void;
+};
+
+const EXT = ["", ".tsx", ".ts", ".jsx", ".js", ".css", "/index.tsx", "/index.ts"];
+
+function resolve(files: Files, from: string, spec: string): string | undefined {
+  const base = spec.startsWith("/")
+    ? spec.slice(1)
+    : [...from.split("/").slice(0, -1), spec].join("/");
+  const parts: string[] = [];
+  for (const p of base.split("/")) {
+    if (p === "..") parts.pop();
+    else if (p && p !== ".") parts.push(p);
+  }
+  const path = parts.join("/");
+  return EXT.map((e) => path + e).find((p) => p in files);
+}
+
+export type Bundle = { js: string; css: string; packages: string[] };
+
+/**
+ * Bundles the project's own source with esbuild. npm packages are left as bare imports
+ * and listed, so the page can load them from a CDN through an import map.
+ */
+export async function bundle(
+  esbuild: Esbuild,
+  files: Files,
+  entry = "src/main.tsx",
+): Promise<Bundle> {
+  const packages = new Set<string>();
+  const css: string[] = [];
+  const result = await esbuild.build({
+    entryPoints: [entry],
+    bundle: true,
+    write: false,
+    // Errors are returned to the caller, which decides how to show them.
+    logLevel: "silent",
+    format: "esm",
+    jsx: "automatic",
+    target: "es2022",
+    define: {
+      "import.meta.env.VITE_API_URL": "undefined",
+      "import.meta.env.DEV": "true",
+      "import.meta.env.MODE": '"preview"',
+    },
+    plugins: [
+      {
+        name: "project-files",
+        setup(build: PluginBuild) {
+          build.onResolve(
+            { filter: /.*/ },
+            (args: { path: string; importer: string; kind: string }) => {
+              if (args.kind === "entry-point")
+                return { path: args.path.replace(/^\.?\//, ""), namespace: "project" };
+              if (args.path.startsWith(".") || args.path.startsWith("/")) {
+                const found = resolve(files, args.importer, args.path);
+                if (!found)
+                  return {
+                    errors: [{ text: `Cannot find "${args.path}" imported from ${args.importer}` }],
+                  };
+                return { path: found, namespace: "project" };
+              }
+              packages.add(args.path);
+              return { path: args.path, external: true };
+            },
+          );
+          build.onLoad({ filter: /.*/, namespace: "project" }, (args: { path: string }) => {
+            const contents = files[args.path]!;
+            if (args.path.endsWith(".css")) {
+              css.push(contents);
+              return { contents: "", loader: "js" };
+            }
+            return {
+              contents,
+              loader: args.path.endsWith(".tsx")
+                ? "tsx"
+                : args.path.endsWith(".ts")
+                  ? "ts"
+                  : args.path.endsWith(".jsx")
+                    ? "jsx"
+                    : "js",
+            };
+          });
+        },
+      },
+    ],
+  });
+  return { js: result.outputFiles![0]!.text, css: css.join("\n"), packages: [...packages].sort() };
+}
+
+/** A self-contained page for the preview iframe. */
+export function previewHtml(files: Files, b: Bundle): string {
+  const deps: Record<string, string> = {
+    ...JSON.parse(files["package.json"] ?? "{}").dependencies,
+  };
+  const version = (pkg: string) => (deps[pkg] ?? "latest").replace(/^[\^~]/, "");
+  const imports: Record<string, string> = {};
+  // React is always mapped: packages loaded with ?external=react import it by bare name
+  // even when the app's own code does not.
+  for (const spec of new Set([...b.packages, "react", "react-dom"])) {
+    const name = spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0]!;
+    const sub = spec.slice(name.length);
+    // Every package must share one copy of React, so React is kept external for the others.
+    const external =
+      name === "react"
+        ? ""
+        : name === "react-dom"
+          ? "?external=react"
+          : "?external=react,react-dom";
+    imports[spec] = `https://esm.sh/${name}@${version(name)}${sub}${external}`;
+  }
+  const usesTailwind = /@tailwind\s/.test(b.css);
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script type="importmap">${JSON.stringify({ imports })}</script>
+    ${usesTailwind ? '<script src="https://cdn.tailwindcss.com"></script>' : ""}
+    <style${usesTailwind ? ' type="text/tailwindcss"' : ""}>${b.css.replace(/<\/style/g, "<\\/style")}</style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      window.addEventListener("error", (e) => parent.postMessage({ type: "preview-error", message: String(e.message) }, "*"));
+      window.addEventListener("unhandledrejection", (e) => parent.postMessage({ type: "preview-error", message: String(e.reason) }, "*"));
+    </script>
+    <script type="module">${b.js.replace(/<\/script/g, "<\\/script")}
+parent.postMessage({ type: "preview-ready" }, "*");</script>
+  </body>
+</html>`;
+}

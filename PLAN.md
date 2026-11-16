@@ -1,0 +1,431 @@
+# ezzo-low: AI-driven low-code builder for SST apps on AWS and Cloudflare
+
+Plan date: 2026-11-16. Status: six spikes passed, one parked (deploy). The monorepo exists: graph, catalog, sync, AI, preview and designer packages, running locally. No hosted service, sign-in or deploy yet.
+
+## 1. What this is
+
+An open-source builder with three ways to work on the same project:
+
+1. **Canvas**: a draw.io-style designer where you drop components and wire them together.
+2. **Chat**: describe the system or a screen, and an AI drafts the system design and the web
+   frontend, in the style of bolt.diy. You bring your own model key (BYOK).
+3. **Code**: a real SST v4 monorepo you can read, edit and take away.
+
+All three edit one project. It deploys to your own AWS and Cloudflare accounts.
+
+The reason this is tractable: SST's model is already a graph. Components are nodes
+(`new sst.aws.Function("Api", {...})`), and `link: [...]`, `.route()`, `.subscribe()` are edges.
+The canvas is a second view of the same thing, not a separate abstraction to keep alive.
+
+## 2. Assumptions I made (correct any of these)
+
+| #   | Assumption                                                                                                                                                                                                       | Why it matters                                                                                                   |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| A1  | **Changed by the owner.** Scope is the whole app: system design (infra + handlers) **and web frontends**, with AI chat as a first-class way to create both. Data modelling and CRUD generation still come later. | Roughly doubles the work before a public release. See §8.                                                        |
+| A7  | **Confirmed: BYOK.** Users supply their own model provider keys; the project never pays for inference.                                                                                                           | No AI cost on the public instance; decides where keys live (§6b).                                                |
+| A8  | Frontends are **generated code, not a drag-and-drop page builder**. The AI writes a normal React app; you refine it by chat or by editing code, with a live preview.                                             | A WYSIWYG page builder is a separate product. This is what bolt.diy does, and it keeps the output ordinary code. |
+| A9  | The AI changes infrastructure through **typed canvas operations** (add component, connect, set property), not by writing `infra/*.ts` freely. It writes files directly only for frontend and handler code.       | Keeps AI output inside what the canvas can show and validate.                                                    |
+| A2  | **Confirmed.** The project is open source, not sold. A user signs up, designs, and only when they want to test or deploy are they asked to connect their own AWS account, as SST Console does.                   | Decides the whole security and runner design. No billing. Must be self-hostable.                                 |
+| A3  | The **project's file tree is the source of truth** (graph JSON + generated code). The platform stores it by default; connecting a GitHub repo is optional and moves the truth there.                             | Lets someone design and deploy without a repo, while "sync code" still works for developers who connect one.     |
+| A5  | "Run/test" means deploying a personal test stage into the user's account, not a local `sst dev` session.                                                                                                         | A hosted designer cannot run `sst dev` on the user's machine.                                                    |
+| A6  | **SST v4, latest** (4.17.2 on npm as of 2026-11-16), for both the platform and generated projects. v4 moves to Pulumi AWS provider v7; SST's own docs say components need no code changes from v3.               | `ezzo` is still on v3, so do not copy its provider version pins.                                                 |
+| A4  | Stack follows `ezzo` conventions: Bun workspaces, Hono + tRPC, Drizzle + Postgres, OpenAuth, React + Vite + Tailwind, Biome.                                                                                     | Reuse what you already operate.                                                                                  |
+
+## 3. What the research found
+
+**From the local `sst/console` checkout** (last commit there: Aug 2025)
+
+- Account connection (`infra/connect.ts`): a public CloudFormation template creates an IAM role
+  `sst-<workspaceID>` that trusts the Console's AWS account, with `sts:ExternalId = workspaceID`.
+  It attaches `AdministratorAccess`. Copy the pattern, not the policy breadth.
+- Deploys (`packages/core/src/run/codebuild-runner.ts`, `infra/autodeploy.ts`): the Console creates a
+  CodeBuild project **in the customer's account** and starts builds there, with a versioned buildspec
+  in S3, a public ECR build image, and EventBridge Scheduler for timeout monitoring and runner cleanup.
+- State (`packages/core/src/state/index.ts`): it never parses source. It reads the Pulumi state and
+  event log from the app's state bucket (`receiveUpdate`, `receiveLock`, `receiveSummary`,
+  `refreshState`) to show resources and their relations.
+- Stack: SolidJS, Hono, Drizzle, OpenAuth, Replicache moving to Zero, PlanetScale plus Postgres.
+- Licence: not confirmed. Check the repo's LICENSE before copying code rather than patterns.
+
+**From the local `ezzo` repo**
+
+- `sst.config.ts` + `infra/*.ts` split, `home: "aws"`, eu-west-1, Cloudflare used for DNS only.
+- A real gotcha recorded in its config: Pulumi validates a declared provider's credentials at init,
+  so the `cloudflare` provider is only declared for stages that use it. The generator must emit
+  providers conditionally the same way.
+
+**From the web**
+
+- SST v3 supports AWS and Cloudflare components in one config, and `home` can be either.
+- SST's original team moved to OpenCode in 2025 and the repo is now `anomalyco/sst`, run with
+  community maintainers. It is shipping: v4.0.0 came out in Feb 2026 and 4.17.2 in Oct 2026.
+  The Console's future is less clear than the framework's.
+- AWS Infrastructure Composer is the closest prior art: canvas and template stay in sync both ways.
+  It can do that because CloudFormation is data. TypeScript is a program, so we need the rules in §6.
+- Brainboard is diagram to Terraform; round trip from code is unconfirmed.
+- Two sync patterns exist in low-code: database-canonical with git export (Appsmith) and git-first
+  where the editor opens pull requests (Builder.io Fusion). A3 picks the second.
+- Canvas libraries: React Flow (`@xyflow/react`, now v13) is MIT. tldraw needs a paid licence to remove
+  its watermark. The draw.io embed is an iframe, which makes typed property panels awkward.
+- Cloudflare Dynamic Workers (Worker Loader) run code supplied at runtime in an isolate. Reported as
+  open beta in Aug 2026. Workers for Platforms is the GA option for per-tenant Workers.
+- bolt.diy (MIT, about 20k stars): chat on one side, a workbench with editor, terminal, diff view and
+  live preview on the other. It runs the generated app in the browser with WebContainers. It supports
+  22+ providers including local ones (Ollama, LM Studio), and keeps API keys in browser cookies.
+- WebContainers are not open source. StackBlitz says the API is free for open-source use and needs a
+  commercial licence for production use in a for-profit setting. Anyone self-hosting ezzo-low inside
+  a company would have to check that for themselves.
+- Alternatives to WebContainers named in bolt.diy's issue tracker (Wasmer's JS SDK, Nodepod) turn
+  out not to be plain open source either; see spike (f).
+
+## 4. Architecture
+
+```
+      Browser (most of the product runs here)
+ ┌───────────────────────────────────────────────────────────────────────────────────┐
+ │ Canvas │ Chat │ Workbench: file tree, editor, live preview (in-browser Node runtime) │
+ │ Sync engine (ts-morph, web worker) │ Model keys (BYOK, kept in the browser)          │
+ └───────────────┬───────────────────────────────────────────────┬───────────────────┘
+                 │                                               │ user's own key
+            Cloudflare                                           ▼
+ ┌──────────────────────────────┐                     Model provider (or local Ollama)
+ │ App shell (Worker assets)    │
+ │ Model relay Worker: stateless│        AWS (control plane, home)
+ │   streaming, for providers   │        ┌──────────────────────────────────────────┐
+ │   that block browser calls   │──tRPC─▶│ API (Lambda, Hono + tRPC)                │
+ │ Collab room: Durable Object  │        │ Postgres (Drizzle): workspaces, projects │
+ │   per project (Yjs)          │        │ Project files (S3)                       │
+ │ DNS                          │        │ OpenAuth, EventBridge bus                │
+ └──────────────────────────────┘        │ GitHub App webhooks                      │
+                                         └───────────────┬──────────────────────────┘
+                                                         │ sts:AssumeRole + ExternalId
+                                          ┌──────────────▼──────────────────────────┐
+                                          │ Customer AWS account                    │
+                                          │ CodeBuild runner: `sst deploy --stage`  │
+                                          │ State bucket ──events──▶ our bus        │
+                                          │ Deployed app (+ customer Cloudflare)    │
+                                          └─────────────────────────────────────────┘
+```
+
+Where each cloud is used:
+
+- **AWS**: control-plane API, database, auth, event bus, and the runner in the customer account.
+- **Cloudflare**: app hosting, the model relay, real-time collaboration (one Durable Object per
+  project), DNS. Also a deploy **target**: Worker, R2, D1, KV, Queue nodes in the palette.
+- **Browser**: sync engine, AI orchestration, and the frontend preview. This keeps the public
+  instance cheap and keeps model keys off our servers.
+
+## 5. The graph model (the contract everything shares)
+
+Stored in the generated repo as `lowcode/app.graph.json`, validated with Zod.
+
+```ts
+type Graph = {
+  version: 1;
+  app: { name: string; home: "aws" | "cloudflare"; region: string };
+  nodes: Array<{
+    id: string; // stable, survives renames
+    kind: string; // "aws.Function", "aws.ApiGatewayV2", "cloudflare.Worker", ...
+    name: string; // SST component name
+    props: Record<string, unknown>;
+    position: { x: number; y: number };
+    file: string; // infra file that owns it
+    managed: boolean; // false = hand-written, shown locked
+  }>;
+  edges: Array<{
+    id: string;
+    from: string;
+    to: string;
+    kind: "link" | "route" | "subscribe" | "schedule" | "dns";
+    props: Record<string, unknown>; // e.g. { route: "GET /orders" }
+  }>;
+};
+```
+
+A **component catalog** (one entry per node kind) drives the palette, the property form, the legal
+edge kinds, and the emitter. Generate the catalog's prop schemas from SST's own types in
+`.sst/platform` so it tracks the pinned SST version.
+
+v1 palette: `aws.Function`, `ApiGatewayV2`, `Bucket`, `Dynamo`, `Postgres`, `Queue`, `SnsTopic`,
+`Bus`, `Cron`, `StaticSite`, `Nextjs`, `Secret`, `Email`, `Router`, and `cloudflare.Worker`, `Bucket`
+(R2), `D1`, `Kv`, `Queue`.
+
+## 6. Code sync rules
+
+Generated repo layout (mirrors `ezzo`):
+
+```
+sst.config.ts            imports infra/*.ts, providers emitted conditionally
+infra/<group>.ts         one file per canvas group, managed statements only
+packages/functions/src/  handler stubs: written once, then owned by the developer
+packages/web/            frontend app: AI- and user-written, never regenerated
+lowcode/app.graph.json   the graph
+```
+
+1. **Canvas to code.** A deterministic emitter writes one statement per node, tagged
+   `// @low:node <id>`. ts-morph replaces only tagged statements, so comments and hand-written code
+   around them survive. Output is Biome-formatted. Each save is a commit on a `designer/*` branch.
+2. **Code to canvas.** A GitHub App webhook fires on push. ts-morph reads `infra/*.ts`:
+   `new sst.<ns>.<Comp>("Name", { literal props })` becomes a node; `link: [...]`, `.route()`,
+   `.subscribe()`, `.notify()` become edges.
+3. **Escape hatch.** Anything not statically readable (loops, conditionals, computed props,
+   `transform`) becomes a locked "custom code" node that opens the file. It is never rewritten.
+4. **Truth check.** After each deploy, reconcile the canvas with the real resource graph read from
+   Pulumi state, the way the Console does. Mismatches show as drift badges, not silent edits.
+5. **Conflicts.** The designer works on a branch; merging is ordinary git. The graph JSON is sorted
+   and one-node-per-line so three-way merges stay readable.
+
+Rule 3 is what keeps this honest: full round trip for the declarative subset, visible and safe
+for everything else. Trying to round-trip arbitrary TypeScript is the way this project fails.
+
+## 6a. Web frontends
+
+A frontend is a node on the canvas (`aws.StaticSite`, later `aws.Nextjs` and `cloudflare.StaticSite`)
+plus a folder of ordinary code.
+
+- **Stack for generated frontends:** React + Vite + Tailwind in `packages/web`, a typed API client
+  generated from the canvas routes, and SST `link` for the API URL. One starter template first.
+- **Canvas link:** connecting a site node to an API node is what gives the frontend its API URL and
+  tells the AI which endpoints exist. The canvas knows the node and its connections; it does not
+  model pages or components.
+- **Workbench:** file tree, code editor, diff view and live preview, opened from the site node.
+- **Preview:** the app runs in the browser behind a small runtime interface. Default: bundle with
+  esbuild in the browser and load npm packages from a CDN (open source, sub-second). Opt-in:
+  WebContainers for projects that need a real Node dev server (see spike (f) and §3 on licensing). API calls in preview go to a mock generated from the routes, or to the user's
+  deployed test stage once one exists.
+- **Ownership:** frontend and handler files belong to the user. The designer never regenerates
+  them; the AI changes them only as reviewable edits.
+
+## 6b. AI assistant (BYOK)
+
+One chat, two kinds of output:
+
+| The user asks for                                                    | The AI produces                                                                                 | How it is applied                                                                                   |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| A system design ("an orders API with a queue and a nightly cleanup") | Canvas operations: `addNode`, `connect`, `setProp`, `removeNode`, validated against the catalog | Shown as a proposed change on the canvas; accept or discard. Code follows from the canvas as usual. |
+| A frontend or handler ("a page that lists orders and creates one")   | File operations: write file, edit file, install package, run command                            | Streamed into the workbench bolt-style, visible in the diff view, previewed live.                   |
+
+- **Context given to the model:** the graph, the catalog entries for components in use, the routes,
+  and the relevant files. Not the whole SST documentation.
+- **Providers:** Vercel AI SDK (already used in `ezzo`) for Anthropic, OpenAI, Google, OpenRouter
+  and any OpenAI-compatible endpoint, which covers Ollama and LM Studio locally.
+- **Keys:** stored in the browser only, per provider, entered in settings and validated on entry.
+  Calls go straight from the browser to the provider where the provider allows it. For those that
+  do not, a stateless relay Worker forwards the request and streams the reply; it stores and logs
+  nothing. Self-hosters can instead set keys as environment variables for their own instance.
+- **Later, optional:** workspace-shared keys encrypted with KMS, for teams.
+- **Reuse from bolt.diy:** its prompt structure and file-action protocol are MIT and worth studying.
+  I would borrow the patterns, not fork it: our shell is the canvas, and bolt.diy is a Remix app
+  built around chat alone.
+- **Guardrails:** AI never deploys by itself; deploy stays a user action. Infra changes are
+  always a reviewable proposal. Generated code runs only in the browser sandbox until deployed.
+
+## 7. Deploy pipeline
+
+1. Connect AWS: launch a CloudFormation stack that creates a role trusting our account, with
+   `ExternalId = workspaceID`. Offer a scoped policy by default, admin as an explicit opt-in.
+2. Connect Cloudflare: API token scoped to the account, stored in the customer's SSM, not ours.
+3. Connect GitHub: GitHub App with access to the chosen repo.
+4. Deploy: assume role, ensure a CodeBuild project exists in the customer account, start a build
+   that checks out the commit and runs `sst deploy --stage <stage>`.
+5. Observe: state-bucket events land on our bus; we store runs, resources, outputs and URLs.
+6. Stages: `production` from the main branch, `pr-<n>` per pull request, personal stages on demand.
+
+## 8. Phases
+
+Durations are my estimates for one developer working with coding agents.
+
+| Phase                          | Outcome                                                                                                                                                      | Est.               |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------ |
+| 0. Spikes                      | Done: round trip, catalog, designer, AI to canvas operations, frontend preview and generation. Parked: deploy into a connected account.                      | done except deploy |
+| 1. Foundation                  | Public repo, licence, SST v4 monorepo, OpenAuth, workspaces, Postgres schema, project file storage, tRPC API, CI, one-command self-host.                     | 2 wk               |
+| 2. Designer                    | React Flow canvas, palette, property inspector with nested forms, groups, auto-layout, undo/redo, draw.io XML import/export.                                 | 3 wk               |
+| 3. Codegen and in-browser sync | Emitter and parser as packages, sync in a web worker, handler stubs, code view, download as zip.                                                             | 2 wk               |
+| 4. AI system design (BYOK)     | Provider settings, key storage, relay Worker, chat panel, canvas operations with accept/discard.                                                             | 2 wk               |
+| 5. Frontend workbench          | Site node, starter template, file tree, editor, diff view, in-browser preview, AI file operations, typed API client, mock API.                               | 4 wk               |
+| 6. Connect and deploy          | "Connect AWS" prompt on first test/deploy, role stack, CodeBuild runner, run logs, test and production stages, remove stage. Frontend deploys with the rest. | 3 wk               |
+| 7. State and drift             | State ingestion, resource view, outputs and URLs, drift badges, function logs. Preview can call the deployed test stage.                                     | 2 wk               |
+| 8. Two-way sync with GitHub    | GitHub App, push webhooks, branch and PR flow.                                                                                                               | 2 wk               |
+| 9. Cloudflare                  | Cloudflare target nodes, Durable Object collaboration, token handling.                                                                                       | 2 wk               |
+| 10. Data layer                 | Entity nodes to Drizzle schema + CRUD API, which the AI can then build screens against.                                                                      | open               |
+
+That is about 23 weeks to phase 9, up from 16 before frontends and AI were added. The first
+version worth showing is the end of phase 5: design by canvas or chat, generate a frontend, preview
+it, all without an AWS account. The first real deploy is the end of phase 6.
+
+Spikes (e) and (f) come before more product work for the same reason as the first ones: they test
+whether a model reliably produces valid canvas operations from the catalog, and whether a generated
+frontend can be previewed in the browser under an open-source licence story we are comfortable with.
+
+### Monorepo status (2026-11-16)
+
+Bun workspaces under `packages/`, Biome, TypeScript, a CI workflow, 33 tests.
+
+| Package | State |
+|---|---|
+| `graph` | Schema, ids, sample project. |
+| `catalog` | 52 components extracted from SST 4.17.2 (v1 duplicates now excluded); hand-written connection rules for Function, ApiGatewayV2, Queue, Cron; `link` for anything with a `link` prop. |
+| `sync` | Emit, parse, patch, and `projectFiles` (the whole deployable project as a file map). `check:sst` typechecks generated code against SST's types. |
+| `ai` | Canvas operations with validation, prompt built from the catalog, checked file writes for frontends, OpenAI-compatible client with the `tool_choice` fallback. Eval via `bun run ai:eval`. |
+| `preview` | esbuild-in-browser runtime (default) and WebContainer runtime (separate entry point). |
+| `web` | The designer: canvas, palette, property panel, two-way code panel. |
+
+Not in the monorepo yet: chat panel and preview inside the designer, key settings, project
+storage, API, auth, the platform's own `sst.config.ts`, deploy.
+
+Licence: MIT (owner's decision, 2026-11-16).
+
+### Spike results
+
+The spike code lived in a `spikes/` folder that has since been deleted; what was worth keeping
+is in `packages/`. Paths below are historical.
+
+**(a) Round trip: passed, 2026-11-16.** Code in `spikes/roundtrip` (throwaway).
+
+- Six components (`Function`, `ApiGatewayV2`, `Bucket`, `Dynamo`, `Queue`, `Cron`) and four edge
+  kinds (`link`, `route`, `subscribe`, `schedule`).
+- 11 tests pass: graph to code to graph is lossless; hand-edited props and hand-written components
+  are picked up; non-literal code becomes a locked node; canvas edits patch the file while
+  hand-written code survives byte-for-byte.
+- The generated project typechecks against the real SST 4.17.2 platform types.
+- Known gaps: canvas positions are not in code (they live in the graph JSON); if a hand edit makes
+  a managed statement reference something declared later in the file, the patcher does not reorder;
+  a managed node may only link to variables declared in the same file.
+
+**(b) Deploy into a connected account: parked.** Waiting until the owner can watch a deploy and
+choose the AWS account. Nothing has been deployed.
+
+**(c) Catalog from SST's own types: passed with a caveat, 2026-11-16.** Code in `spikes/catalog`.
+
+- Reads `.sst/platform/src/components/{aws,cloudflare}` from an installed SST 4.17.2 project and
+  produces `out/catalog.json`: 58 constructible components (44 AWS, 14 Cloudflare), 47 linkable,
+  with each prop's type, description, default and deprecation, plus public methods
+  (`route`, `subscribe`, `notify`, ...) as candidates for connection types.
+- Caveat: of 324 non-deprecated props, only 121 (37%) map to a simple form control (text, number,
+  switch, select, duration, size). 152 are nested objects, arrays or mixed unions and 51 are
+  `transform` hooks. The property panel needs recursive forms for nested objects, and a JSON
+  fallback, before it covers most real configuration.
+- Six components appear twice because SST keeps a v1 class with the same name; the catalog must
+  key on the exported name (`Postgres` vs `PostgresV1`).
+- Connection types still need hand-written rules per component: types alone do not say that
+  `queue.subscribe(fn)` is an edge to a function.
+
+**(d) Designer canvas: passed, 2026-11-16.** Code in `spikes/designer` (`bun run dev`, port 5199).
+
+- React Flow 13 canvas, searchable palette of all 52 catalog components, property panel generated
+  from the catalog, editable code panel.
+- Verified in Chrome: changing a prop in the panel rewrites the code; typing a new component and
+  route into the code adds the node and connections on the canvas; removing a link in code removes
+  the edge; non-literal code appears as a locked node and is left untouched; dragging between two
+  nodes creates the right connection type and invalid pairs are refused.
+- ts-morph runs in the browser, so sync needs no server round trip. Cost: the production bundle is 7.7 MB, so it
+  should be loaded lazily or moved to a web worker.
+- React Flow is now v13, not v12: change handlers receive a changeset object, not an array.
+- Not built: undo/redo, auto-layout, groups, multi-file projects, nested property forms, renaming a
+  component without breaking hand-written references to its variable.
+
+**(e) AI to canvas operations: passed, 2026-11-16.** Code in `spikes/ai-ops` (`bun run eval`).
+
+- Five operations (`addNode`, `connect`, `setProp`, `removeNode`, `disconnect`) that refer to
+  components by name. Each is validated against the catalog and the connection rules; a bad one
+  is skipped with a message specific enough to feed back to the model
+  ("aws.Bucket cannot connect to aws.Function. Did you mean Cleanup -> Receipts?").
+- The system prompt is generated from the catalog and is about 3,000 characters for six components.
+- Eval through OpenRouter: 5 requests (three new systems from an empty canvas, one multi-part edit,
+  one removal) x 4 models, temperature 0, one retry with the validation errors fed back.
+
+| Model                        | Valid on first try | Valid after retry | Does what was asked | Code typechecks | Avg time | Avg tokens |
+| ---------------------------- | ------------------ | ----------------- | ------------------- | --------------- | -------- | ---------- |
+| anthropic/claude-sonnet-5.5  | 5/5                | 5/5               | 5/5                 | 5/5             | 4.3 s    | 2,565      |
+| anthropic/claude-haiku-5.5   | 4/5                | 5/5               | 5/5                 | 5/5             | 1.9 s    | 3,144      |
+| openai/gpt-6-luna            | 5/5                | 5/5               | 5/5                 | 5/5             | 3.1 s    | 1,329      |
+| deepseek/deepseek-v4.1-flash | 5/5                | 5/5               | 5/5                 | 5/5             | 1.8 s    | 1,944      |
+
+- Limits of this result: 20 runs is a small sample; the palette was six components, not 58; the
+  "does what was asked" checks are structural (right components and connections), not a review of
+  design quality; no local or very small models were tried.
+- Provider quirk found: Claude Sonnet 5.5 rejects a forced tool call (`tool_choice` naming the
+  tool). The client now falls back to `tool_choice: "auto"`. Expect more per-provider differences
+  like this; BYOK means handling them.
+- The retry loop earned its place: Haiku needed it on the same case in both runs.
+
+**(f) Frontend preview in the browser: passed for both runtimes, 2026-11-16.** Code in `spikes/preview`
+(`bun run dev`, port 5198).
+
+Same starter (React 18, Vite, Tailwind 3, typed API client with mock data) and the same "AI edit"
+(a hand-written orders screen standing in for model output), measured in Chrome on this machine:
+
+|               | WebContainer                                        | esbuild in the browser + CDN                                |
+| ------------- | --------------------------------------------------- | ----------------------------------------------------------- |
+| First preview | 37 s (26 s of it `npm install`)                     | 0.6 s                                                       |
+| Apply an edit | under 1.5 s (Vite hot reload)                       | 0.13 s                                                      |
+| Runs          | the real project: npm, Vite dev server              | bundles the project's source; npm packages load from esm.sh |
+| Tailwind      | real PostCSS build                                  | Tailwind's CDN script                                       |
+| Can run       | anything Node can, including a dev server or SSR    | client-side React apps only                                 |
+| Licence       | proprietary runtime (the npm client package is MIT) | esbuild is MIT                                              |
+| Needs         | cross-origin isolated page, network to StackBlitz   | network to esm.sh and the Tailwind CDN                      |
+
+- Both sit behind one small `PreviewRuntime` interface (`start`, `update`), so the choice is reversible.
+- **Recommendation: make the esbuild runtime the default.** It is open source, about 60 times
+  faster to first preview, and enough for what we generate (a static React site). Offer
+  WebContainer as an opt-in for projects that need a real Node dev server.
+- Caveat on the esbuild route: preview and production build differ (CDN packages and CDN Tailwind
+  versus a real Vite build), so something can work in preview and fail in the deploy build. The
+  deploy step must surface build errors clearly.
+- The two "open alternatives" are not plain open source: Nodepod is MIT with the Commons Clause
+  (source-available), and Wasmer's JS SDK uses a "Modified MIT" licence. Neither was tested.
+- Model-generated frontends (`bun run generate`): each of the same four models was asked once for
+  an orders screen (table, add form, total count) through a `write_files` tool that refuses writes
+  outside `src/` and to locked files. All four: stayed inside the rules, added no packages,
+  bundled, passed a strict TypeScript check, rendered in the esbuild preview with the mock data,
+  and adding an order through the form worked. Time to generate: 8 to 21 s, about 3,300 to 3,900 tokens.
+- Limits: one request per model, one small screen, mock API only. Multi-screen apps, routing,
+  follow-up edits to existing code and real API calls are untested.
+
+### Open-source specifics
+
+- Licence: MIT for the platform; generated projects belong to the user with no licence attached.
+- Self-host: the control plane is itself one SST app, so `sst deploy` into your own account gives a private instance. In that mode the trusted principal in the connect template is the self-hoster's account.
+- Cost: builds run in the user's account, so the public instance only pays for the API, database and designer hosting.
+- Trust: the connect template, runner buildspec and build image are all in the public repo. `sst deploy` creates IAM roles, so the connected role needs near-admin rights; offer a permissions boundary and recommend a dedicated AWS account for first use.
+- No stored credentials: short-lived STS sessions only, `ExternalId` unique per workspace.
+
+## 9. Risks
+
+| Risk                                   | Mitigation                                                                                                                                                                                                          |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SST is community-maintained            | Keep the graph model SST-agnostic; the emitter is the only SST-specific part and could target plain Pulumi. Pin SST and provider versions per project.                                                              |
+| Round trip drifts on real code         | Rule 3 (locked nodes) and rule 4 (state reconciliation).                                                                                                                                                            |
+| Admin role in customer accounts        | Scoped default policy, ExternalId, runner runs in their account, no long-lived keys on our side.                                                                                                                    |
+| Dynamic Workers still beta             | Previews are phase 6+, optional; Workers for Platforms is the fallback.                                                                                                                                             |
+| Scope is now much larger               | Phase 5 is the first shippable point; data layer stays last. No page builder (A8).                                                                                                                                  |
+| AI produces invalid or sprawling infra | A9: typed operations validated against the catalog, always a proposal.                                                                                                                                              |
+| Preview runtime is proprietary         | Runtime interface from day one; evaluate open alternatives in spike (f).                                                                                                                                            |
+| Model keys leak                        | Browser-only storage, direct calls where possible, relay stores and logs nothing, never sent to the control plane. A cross-site scripting bug would still expose them, so a strict content security policy matters. |
+| Weak or local models give poor results | BYOK means quality varies. Publish which models were tested; keep operations small and typed so weaker models can still do them.                                                                                    |
+
+## 10. Not verified
+
+- Whether the SST Console's runner and state format work unchanged with v4 state (the local Console checkout pins `sst` 3.12.5).
+- The Console repository's licence.
+- Whether Brainboard or Plasmic do true code-to-canvas round trips.
+- Current tldraw licence terms after its SDK 4.0 change.
+- Whether WebContainers' free open-source terms cover a hosted public instance of this project.
+- AI behaviour beyond the small evals in spikes (e) and (f): the full 58-component palette, larger apps, follow-up edits, local models.
+- Which providers currently allow direct browser calls; this decides how much traffic needs the relay.
+- bolt.diy's internals: I read its README, not its source.
+
+## Sources
+
+- [SST providers](https://sst.dev/docs/providers), [config](https://sst.dev/docs/reference/config), [state](https://sst.dev/docs/state), [components](https://sst.dev/docs/components), [Console](https://sst.dev/docs/console)
+- [Is SST still actively maintained? (issue 6215)](https://github.com/anomalyco/sst/issues/6215), [anomalyco/sst](https://github.com/anomalyco/sst)
+- [Northflank on SST in 2026](https://northflank.com/blog/sst-alternatives-serverless-stack), [Encore on SST alternatives](https://encore.dev/articles/sst-alternatives)
+- [AWS Application Composer launch post](https://aws.amazon.com/blogs/compute/visualize-and-create-your-serverless-workloads-with-aws-application-composer/), [features](https://aws.amazon.com/application-composer/features)
+- [Brainboard design to code](https://www.brainboard.co/marketplace/features/ai-diagram-and-code)
+- [Appsmith git implementation](https://dev.to/appsmith/git-in-appsmith-the-details-behind-our-implementation-3mg0), [Builder.io Fusion projects](https://www.builder.io/c/docs/fusion-projects-overview)
+- [React Flow attribution and licence](https://reactflow.dev/attribution), [tldraw SDK licence](https://tldraw.dev/legal/tldraw-license)
+- [Workers for Platforms](https://developers.cloudflare.com/cloudflare-for-platforms/workers-for-platforms), [Dynamic Workflows](https://developers.cloudflare.com/dynamic-workers/usage/dynamic-workflows), [InfoQ on Dynamic Workflows](https://www.infoq.com/news/2026/05/cloudflare-dynamic-workflows)
+- [bolt.diy](https://github.com/stackblitz-labs/bolt.diy), [alternatives to WebContainers (bolt.diy issue 2008)](https://github.com/stackblitz-labs/bolt.diy/issues/2008)
+- [WebContainers commercial usage](https://webcontainers.io/enterprise), [WebContainer API announcement](https://blog.stackblitz.com/posts/webcontainer-api-is-here)
+- [Pulumi multi-account guidance](https://www.pulumi.com/blog/organizing-aws-accounts-with-pulumi/)
+- Local: `~/repos/console` (`infra/connect.ts`, `infra/autodeploy.ts`, `packages/core/src/run/codebuild-runner.ts`, `packages/core/src/state/index.ts`), `~/repos/ezzo` (`sst.config.ts`, `infra/`)

@@ -1,0 +1,135 @@
+import { components, rulesFor } from "@ezzo-low/catalog";
+import { type Edge, type Graph, type Node, varOf } from "@ezzo-low/graph";
+
+export const NODE_TAG = "// @low:node ";
+export const EDGE_TAG = "// @low:edge ";
+
+/** Marks a value that must be printed as raw code instead of a literal. */
+class Raw {
+  constructor(readonly code: string) {}
+}
+
+const IDENT = /^[A-Za-z_$][\w$]*$/;
+
+function print(value: unknown, indent: string): string {
+  if (value instanceof Raw) return value.code;
+  if (value === null) return "null";
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  const inner = `${indent}  `;
+  if (Array.isArray(value)) {
+    if (value.length === 0) return "[]";
+    if (value.every((v) => v instanceof Raw || typeof v !== "object" || v === null)) {
+      return `[${value.map((v) => print(v, inner)).join(", ")}]`;
+    }
+    return `[\n${value.map((v) => `${inner}${print(v, inner)},`).join("\n")}\n${indent}]`;
+  }
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (entries.length === 0) return "{}";
+    return `{\n${entries
+      .map(([k, v]) => `${inner}${IDENT.test(k) ? k : JSON.stringify(k)}: ${print(v, inner)},`)
+      .join("\n")}\n${indent}}`;
+  }
+  throw new Error(`cannot print ${typeof value}`);
+}
+
+export type Emitted = { id: string; type: "node" | "edge"; varName?: string; text: string };
+
+/** Nodes in dependency order: anything referenced inline is declared first. */
+function sortNodes(g: Graph): Node[] {
+  const byId = new Map(g.nodes.map((n) => [n.id, n]));
+  const inlineDeps = new Map<string, string[]>();
+  for (const e of g.edges) {
+    const from = byId.get(e.from);
+    const syntax = from && rulesFor(from.kind).find((s) => s.kind === e.kind);
+    if (syntax && syntax.syntax !== "call") {
+      inlineDeps.set(e.from, [...(inlineDeps.get(e.from) ?? []), e.to]);
+    }
+  }
+  const out: Node[] = [];
+  const seen = new Set<string>();
+  const visit = (n: Node) => {
+    if (seen.has(n.id)) return;
+    seen.add(n.id);
+    for (const dep of inlineDeps.get(n.id) ?? []) {
+      const d = byId.get(dep);
+      if (d) visit(d);
+    }
+    out.push(n);
+  };
+  g.nodes.forEach(visit);
+  return out;
+}
+
+function emitNode(n: Node, g: Graph): string {
+  const entry = components.get(n.kind);
+  if (!entry) throw new Error(`unknown component kind "${n.kind}"`);
+  const byId = new Map(g.nodes.map((x) => [x.id, x]));
+  const args: Record<string, unknown> = { ...n.props };
+  for (const syntax of rulesFor(n.kind)) {
+    if (syntax.syntax === "call") continue;
+    const targets = g.edges
+      .filter((e) => e.from === n.id && e.kind === syntax.kind)
+      .map((e) => byId.get(e.to))
+      .filter((t): t is Node => !!t);
+    if (targets.length === 0) continue;
+    if (syntax.syntax === "inline-array") args[syntax.prop] = targets.map((t) => new Raw(varOf(t)));
+    else args[syntax.prop] = new Raw(`${varOf(targets[0]!)}.arn`);
+  }
+  const argText = Object.keys(args).length ? `, ${print(args, "")}` : "";
+  return `${NODE_TAG}${n.id}\nexport const ${varOf(n)} = new ${entry.ctor}(${JSON.stringify(n.name)}${argText});`;
+}
+
+function emitEdge(e: Edge, g: Graph): string | undefined {
+  const from = g.nodes.find((n) => n.id === e.from);
+  const to = g.nodes.find((n) => n.id === e.to);
+  if (!from || !to) return undefined;
+  const syntax = rulesFor(from.kind).find((s) => s.kind === e.kind);
+  if (syntax?.syntax !== "call") return undefined;
+  const args = [
+    ...(syntax.argProp ? [JSON.stringify(e.props[syntax.argProp])] : []),
+    `${varOf(to)}.arn`,
+  ];
+  return `${EDGE_TAG}${e.id}\n${varOf(from)}.${syntax.method}(${args.join(", ")});`;
+}
+
+/** One entry per managed statement, in the order they must appear. Custom nodes are never emitted. */
+export function emitStatements(g: Graph): Emitted[] {
+  const out: Emitted[] = [];
+  for (const n of sortNodes(g)) {
+    if (!n.managed) continue;
+    out.push({ id: n.id, type: "node", varName: varOf(n), text: emitNode(n, g) });
+  }
+  for (const e of g.edges) {
+    const text = emitEdge(e, g);
+    if (text) out.push({ id: e.id, type: "edge", text });
+  }
+  return out;
+}
+
+/** A fresh infra file for a graph that has no code yet. */
+export function emitFile(g: Graph): string {
+  return `${emitStatements(g)
+    .map((s) => s.text)
+    .join("\n\n")}\n`;
+}
+
+export function emitConfig(g: Graph): string {
+  return `/// <reference path="./.sst/platform/config.d.ts" />
+
+export default $config({
+  app(input) {
+    return {
+      name: ${JSON.stringify(g.app.name)},
+      home: "aws",
+      removal: input?.stage === "production" ? "retain" : "remove",
+      providers: { aws: { region: ${JSON.stringify(g.app.region)} } },
+    };
+  },
+  async run() {
+    await import("./infra/app");
+  },
+});
+`;
+}

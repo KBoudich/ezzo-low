@@ -1,0 +1,263 @@
+import { kindByCtor, rulesFor } from "@ezzo-low/catalog";
+import { CUSTOM_KIND, type Edge, edgeId, type Graph, type Node, varOf } from "@ezzo-low/graph";
+import { Node as N, Project, type SourceFile, type Statement, SyntaxKind } from "ts-morph";
+import { EDGE_TAG, NODE_TAG } from "./emit";
+
+/** A top-level statement, classified. Ranges are offsets into the source text. */
+export type Segment = {
+  /** "node"/"edge" are designer-managed; "other" is left byte-for-byte alone. */
+  type: "node" | "edge" | "other";
+  id?: string;
+  /** Start of the statement's leading trivia (blank lines, comments). */
+  fullStart: number;
+  /** Where the managed text begins: the tag comment if present, else the statement itself. */
+  start: number;
+  end: number;
+};
+
+class NotLiteral extends Error {}
+
+/** Small stable hash (FNV-1a) so this runs in the browser as well as on a server. */
+function hash(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+function literal(expr: N): unknown {
+  if (N.isStringLiteral(expr) || N.isNoSubstitutionTemplateLiteral(expr))
+    return expr.getLiteralValue();
+  if (N.isNumericLiteral(expr)) return expr.getLiteralValue();
+  if (expr.getKind() === SyntaxKind.TrueKeyword) return true;
+  if (expr.getKind() === SyntaxKind.FalseKeyword) return false;
+  if (expr.getKind() === SyntaxKind.NullKeyword) return null;
+  if (N.isPrefixUnaryExpression(expr) && expr.getOperatorToken() === SyntaxKind.MinusToken) {
+    const v = literal(expr.getOperand());
+    if (typeof v === "number") return -v;
+  }
+  if (N.isArrayLiteralExpression(expr)) return expr.getElements().map(literal);
+  if (N.isObjectLiteralExpression(expr)) {
+    const out: Record<string, unknown> = {};
+    for (const p of expr.getProperties()) {
+      if (!N.isPropertyAssignment(p)) throw new NotLiteral();
+      const name = p.getNameNode();
+      if (!N.isIdentifier(name) && !N.isStringLiteral(name)) throw new NotLiteral();
+      out[N.isIdentifier(name) ? name.getText() : name.getLiteralValue()] = literal(
+        p.getInitializerOrThrow(),
+      );
+    }
+    return out;
+  }
+  throw new NotLiteral();
+}
+
+/** `x.arn` -> "x" */
+function arnRef(expr: N): string | undefined {
+  if (
+    N.isPropertyAccessExpression(expr) &&
+    expr.getName() === "arn" &&
+    N.isIdentifier(expr.getExpression())
+  ) {
+    return expr.getExpression().getText();
+  }
+  return undefined;
+}
+
+function tagOf(stmt: Statement, tag: string): { id: string; pos: number } | undefined {
+  for (const c of stmt.getLeadingCommentRanges()) {
+    const text = c.getText();
+    if (text.startsWith(tag)) return { id: text.slice(tag.length).trim(), pos: c.getPos() };
+  }
+  return undefined;
+}
+
+type PendingEdge = {
+  kind: Edge["kind"];
+  fromVar: string;
+  toVar: string;
+  props: Record<string, unknown>;
+};
+
+function sourceFile(code: string): SourceFile {
+  return new Project({ useInMemoryFileSystem: true }).createSourceFile("app.ts", code);
+}
+
+export type Parsed = { graph: Graph; segments: Segment[] };
+
+/**
+ * Reads an infra file into a graph.
+ * `previous` supplies what code cannot carry: app settings and canvas positions.
+ */
+export function parse(code: string, previous: Pick<Graph, "app" | "nodes">): Parsed {
+  const file = sourceFile(code);
+  const prevById = new Map(previous.nodes.map((n) => [n.id, n]));
+  const nodes: Node[] = [];
+  const pending: PendingEdge[] = [];
+  const segments: Segment[] = [];
+  const idByVar = new Map<string, string>();
+
+  const custom = (stmt: Statement, varName?: string) => {
+    const source = stmt.getText();
+    const id = `custom:${varName ?? hash(source)}`;
+    if (varName) idByVar.set(varName, id);
+    nodes.push({
+      id,
+      kind: CUSTOM_KIND,
+      name: varName ?? "code",
+      ...(varName ? { varName } : {}),
+      props: {},
+      position: prevById.get(id)?.position ?? { x: 0, y: 0 },
+      managed: false,
+      source,
+    });
+    segments.push({
+      type: "other",
+      fullStart: stmt.getFullStart(),
+      start: stmt.getStart(),
+      end: stmt.getEnd(),
+    });
+  };
+
+  for (const stmt of file.getStatements()) {
+    if (N.isImportDeclaration(stmt)) {
+      segments.push({
+        type: "other",
+        fullStart: stmt.getFullStart(),
+        start: stmt.getStart(),
+        end: stmt.getEnd(),
+      });
+      continue;
+    }
+
+    // `const x = new sst.aws.Thing("Name", { ... })`
+    if (N.isVariableStatement(stmt) && stmt.getDeclarations().length === 1) {
+      const decl = stmt.getDeclarations()[0]!;
+      const init = decl.getInitializer();
+      const varName = decl.getName();
+      const kind =
+        init && N.isNewExpression(init)
+          ? kindByCtor.get(init.getExpression().getText())
+          : undefined;
+      if (init && N.isNewExpression(init) && kind) {
+        const [nameArg, argsArg] = init.getArguments();
+        try {
+          if (!nameArg || !N.isStringLiteral(nameArg)) throw new NotLiteral();
+          if (argsArg && !N.isObjectLiteralExpression(argsArg)) throw new NotLiteral();
+          if (init.getArguments().length > 2) throw new NotLiteral();
+          const name = nameArg.getLiteralValue();
+          const props: Record<string, unknown> = {};
+          const edges: PendingEdge[] = [];
+          for (const p of argsArg && N.isObjectLiteralExpression(argsArg)
+            ? argsArg.getProperties()
+            : []) {
+            if (!N.isPropertyAssignment(p) || !N.isIdentifier(p.getNameNode()))
+              throw new NotLiteral();
+            const key = p.getName();
+            const value = p.getInitializerOrThrow();
+            const syntax = rulesFor(kind).find((s) => s.syntax !== "call" && s.prop === key);
+            if (syntax?.syntax === "inline-array") {
+              if (!N.isArrayLiteralExpression(value)) throw new NotLiteral();
+              for (const el of value.getElements()) {
+                if (!N.isIdentifier(el)) throw new NotLiteral();
+                edges.push({ kind: syntax.kind, fromVar: varName, toVar: el.getText(), props: {} });
+              }
+              continue;
+            }
+            if (syntax?.syntax === "inline-arn") {
+              const ref = arnRef(value);
+              if (ref) {
+                edges.push({ kind: syntax.kind, fromVar: varName, toVar: ref, props: {} });
+                continue;
+              }
+            }
+            props[key] = literal(value);
+          }
+          const tag = tagOf(stmt, NODE_TAG);
+          const id = tag?.id ?? `n_${name}`;
+          const node: Node = {
+            id,
+            kind,
+            name,
+            props,
+            position: prevById.get(id)?.position ?? { x: 0, y: 0 },
+            managed: true,
+          };
+          if (varOf(node) !== varName) node.varName = varName;
+          nodes.push(node);
+          pending.push(...edges);
+          idByVar.set(varName, id);
+          segments.push({
+            type: "node",
+            id,
+            fullStart: stmt.getFullStart(),
+            start: tag?.pos ?? stmt.getStart(),
+            end: stmt.getEnd(),
+          });
+          continue;
+        } catch (err) {
+          if (!(err instanceof NotLiteral)) throw err;
+          // Not statically readable: fall through and lock it.
+        }
+      }
+      custom(stmt, varName);
+      continue;
+    }
+
+    // `x.route("GET /", fn.arn)` / `q.subscribe(fn.arn)`
+    if (N.isExpressionStatement(stmt)) {
+      const call = stmt.getExpression();
+      if (N.isCallExpression(call) && N.isPropertyAccessExpression(call.getExpression())) {
+        const access = call.getExpression();
+        if (N.isPropertyAccessExpression(access) && N.isIdentifier(access.getExpression())) {
+          const fromVar = access.getExpression().getText();
+          const fromNode = nodes.find((n) => n.id === idByVar.get(fromVar));
+          const syntax = fromNode
+            ? rulesFor(fromNode.kind).find(
+                (s) => s.syntax === "call" && s.method === access.getName(),
+              )
+            : undefined;
+          const args = call.getArguments();
+          if (syntax?.syntax === "call" && args.length === (syntax.argProp ? 2 : 1)) {
+            const toVar = arnRef(args[args.length - 1]!);
+            const first = args[0]!;
+            const argOk = !syntax.argProp || N.isStringLiteral(first);
+            if (toVar && argOk) {
+              const props =
+                syntax.argProp && N.isStringLiteral(first)
+                  ? { [syntax.argProp]: first.getLiteralValue() }
+                  : {};
+              const edge: PendingEdge = { kind: syntax.kind, fromVar, toVar, props };
+              pending.push(edge);
+              const tag = tagOf(stmt, EDGE_TAG);
+              segments.push({
+                type: "edge",
+                // Resolved to a real id below, once every variable is known.
+                id: JSON.stringify(edge),
+                fullStart: stmt.getFullStart(),
+                start: tag?.pos ?? stmt.getStart(),
+                end: stmt.getEnd(),
+              });
+              continue;
+            }
+          }
+        }
+      }
+    }
+
+    custom(stmt);
+  }
+
+  const resolve = (e: PendingEdge): Edge | undefined => {
+    const from = idByVar.get(e.fromVar);
+    const to = idByVar.get(e.toVar);
+    if (!from || !to) return undefined;
+    const edge = { kind: e.kind, from, to, props: e.props };
+    return { id: edgeId(edge), ...edge };
+  };
+  const edges = pending.map(resolve).filter((e): e is Edge => !!e);
+  for (const s of segments) {
+    if (s.type === "edge" && s.id) s.id = resolve(JSON.parse(s.id) as PendingEdge)?.id;
+  }
+
+  return { graph: { version: 1, app: previous.app, nodes, edges }, segments };
+}

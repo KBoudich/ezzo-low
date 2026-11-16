@@ -1,0 +1,20 @@
+{
+  "name": "@ezzo-low/catalog",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "extract": "cd sst-project && bun install && bunx sst install && cd .. && bun scripts/extract.ts"
+  },
+  "dependencies": {
+    "@ezzo-low/graph": "workspace:*"
+  },
+  "devDependencies": {
+    "ts-morph": "^28.0.0"
+  },
+  "license": "MIT"
+}

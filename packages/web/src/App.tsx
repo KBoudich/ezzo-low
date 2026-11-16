@@ -1,0 +1,590 @@
+import {
+  connectionRule,
+  components as entries,
+  label,
+  namespace as ns,
+  sstVersion,
+} from "@ezzo-low/catalog";
+import {
+  edgeId,
+  type Edge as GEdge,
+  type Node as GNode,
+  type Graph,
+  nextNodeId,
+  PASCAL_CASE,
+  ROUTE,
+} from "@ezzo-low/graph";
+import { sample } from "@ezzo-low/graph/sample";
+import { emitFile, parse, patch } from "@ezzo-low/sync";
+import {
+  Background,
+  type Connection,
+  Controls,
+  Handle,
+  MarkerType,
+  type NodeProps,
+  type OnEdgesChange,
+  type OnNodesChange,
+  Position,
+  ReactFlow,
+  ReactFlowProvider,
+  type Edge as RFEdge,
+  type Node as RFNode,
+  useReactFlow,
+} from "@xyflow/react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+const kebab = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
+
+function LowNode({ data, selected }: NodeProps) {
+  const n = (data as { node: GNode }).node;
+  return (
+    <div className={`node ${ns(n.kind)} ${selected ? "sel" : ""}`}>
+      <Handle type="target" position={Position.Left} />
+      <div className="node-kind">
+        {n.managed ? `${ns(n.kind)} · ${label(n.kind)}` : "custom code"}
+      </div>
+      <div className="node-name">{n.name}</div>
+      {!n.managed && <div className="node-lock">locked · edit in code</div>}
+      <Handle type="source" position={Position.Right} />
+    </div>
+  );
+}
+const nodeTypes = { low: LowNode };
+
+/** Which edge a drag from one node to another means, if any. */
+function edgeFor(g: Graph, fromId: string, toId: string): Omit<GEdge, "id"> | string {
+  const from = g.nodes.find((n) => n.id === fromId);
+  const to = g.nodes.find((n) => n.id === toId);
+  if (!from || !to || from.id === to.id) return "Pick two different components.";
+  if (!from.managed) return "Custom code is locked. Edit it in the code panel.";
+  const rule = connectionRule(from, to);
+  if (rule) {
+    const props = rule.kind === "route" ? { route: `GET /${kebab(to.name)}` } : {};
+    return { kind: rule.kind, from: from.id, to: to.id, props };
+  }
+  return `${label(from.kind)} cannot connect to ${to.managed ? label(to.kind) : "this code"}.`;
+}
+
+function Designer() {
+  const [graph, setGraph] = useState<Graph>(sample);
+  const [code, setCode] = useState(() => emitFile(sample));
+  const [rfNodes, setRfNodes] = useState<RFNode[]>([]);
+  const [rfEdges, setRfEdges] = useState<RFEdge[]>([]);
+  const [selected, setSelected] = useState<{ type: "node" | "edge"; id: string } | undefined>();
+  const [toast, setToast] = useState<string>();
+  const [query, setQuery] = useState("");
+  const [origin, setOrigin] = useState<"canvas" | "code">("canvas");
+  const live = useRef({ graph, code });
+  const flow = useReactFlow();
+
+  const say = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast((t) => (t === msg ? undefined : t)), 2600);
+  }, []);
+
+  /** A canvas edit: the graph changes and the code is patched to match. */
+  const applyCanvas = useCallback(
+    (g: Graph, opts: { layoutOnly?: boolean } = {}) => {
+      try {
+        const nextCode = opts.layoutOnly ? live.current.code : patch(live.current.code, g);
+        live.current = { graph: g, code: nextCode };
+        setGraph(g);
+        setCode(nextCode);
+        setOrigin("canvas");
+      } catch (err) {
+        say(String(err));
+      }
+    },
+    [say],
+  );
+
+  /** A code edit: the text is kept as typed and the graph is re-read from it. */
+  const timer = useRef<number>(undefined);
+  const applyCode = (text: string) => {
+    live.current = { ...live.current, code: text };
+    setCode(text);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      try {
+        const g = parse(text, live.current.graph).graph;
+        let y = Math.max(0, ...live.current.graph.nodes.map((n) => n.position.y));
+        const known = new Set(live.current.graph.nodes.map((n) => n.id));
+        for (const n of g.nodes) {
+          if (known.has(n.id)) continue;
+          y += 110;
+          n.position = { x: 0, y };
+        }
+        live.current = { graph: g, code: text };
+        setGraph(g);
+        setOrigin("code");
+      } catch (err) {
+        say(String(err));
+      }
+    }, 250);
+  };
+
+  // React Flow keeps its own measured nodes; refresh them from the graph without losing that.
+  useEffect(() => {
+    setRfNodes((prev) => {
+      const old = new Map(prev.map((n) => [n.id, n]));
+      return graph.nodes.map((n) => ({
+        ...old.get(n.id),
+        id: n.id,
+        type: "low",
+        position: n.position,
+        data: { node: n },
+      }));
+    });
+    setRfEdges((prev) => {
+      const old = new Map(prev.map((e) => [e.id, e]));
+      return graph.edges.map((e) => ({
+        ...old.get(e.id),
+        id: e.id,
+        source: e.from,
+        target: e.to,
+        label: e.kind === "route" ? String(e.props.route) : e.kind,
+        markerEnd: { type: MarkerType.ArrowClosed },
+      }));
+    });
+  }, [graph]);
+
+  // React Flow 13 hands over a changeset object rather than an array.
+  const onNodesChange: OnNodesChange = (changeset) => {
+    const changes = changeset.toArray();
+    setRfNodes((n) => changeset.applyTo(n));
+    const g = live.current.graph;
+    const removed = new Set(changes.filter((c) => c.type === "remove").map((c) => c.id));
+    const locked = g.nodes.filter((n) => removed.has(n.id) && !n.managed);
+    if (locked.length) {
+      say("Custom code can only be removed in the code panel.");
+      setGraph({ ...g });
+      return;
+    }
+    if (removed.size) {
+      applyCanvas({
+        ...g,
+        nodes: g.nodes.filter((n) => !removed.has(n.id)),
+        edges: g.edges.filter((e) => !removed.has(e.from) && !removed.has(e.to)),
+      });
+      return;
+    }
+    const moved = changes.filter(
+      (c) => c.type === "position" && c.dragging === false && c.position,
+    );
+    if (moved.length) {
+      const pos = new Map(
+        moved.map((c) => [
+          c.type === "position" ? c.id : "",
+          c.type === "position" ? c.position! : { x: 0, y: 0 },
+        ]),
+      );
+      applyCanvas(
+        {
+          ...g,
+          nodes: g.nodes.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n)),
+        },
+        { layoutOnly: true },
+      );
+    }
+  };
+
+  const onEdgesChange: OnEdgesChange = (changeset) => {
+    const changes = changeset.toArray();
+    setRfEdges((e) => changeset.applyTo(e));
+    const removed = new Set(changes.filter((c) => c.type === "remove").map((c) => c.id));
+    const g = live.current.graph;
+    if (removed.size && g.edges.some((e) => removed.has(e.id)))
+      applyCanvas({ ...g, edges: g.edges.filter((e) => !removed.has(e.id)) });
+  };
+
+  const onConnect = (c: Connection) => {
+    const g = live.current.graph;
+    const made = edgeFor(g, c.source, c.target);
+    if (typeof made === "string") return say(made);
+    const edge = { id: edgeId(made), ...made };
+    if (g.edges.some((e) => e.id === edge.id)) return;
+    // A cron runs exactly one function, so a new one replaces the old.
+    const edges =
+      edge.kind === "schedule"
+        ? g.edges.filter((e) => !(e.kind === "schedule" && e.from === edge.from))
+        : g.edges;
+    applyCanvas({ ...g, edges: [...edges, edge] });
+  };
+
+  const addNode = (kind: string, position: { x: number; y: number }) => {
+    const g = live.current.graph;
+    const base = label(kind);
+    let name = base;
+    for (let i = 2; g.nodes.some((n) => n.name === name); i++) name = `${base}${i}`;
+    const id = nextNodeId(g);
+    const props: Record<string, unknown> =
+      kind === "aws.Function"
+        ? { handler: `packages/functions/src/${kebab(name)}.handler` }
+        : kind === "aws.Cron"
+          ? { schedule: "rate(1 day)" }
+          : {};
+    applyCanvas({ ...g, nodes: [...g.nodes, { id, kind, name, props, position, managed: true }] });
+    setSelected({ type: "node", id });
+  };
+
+  const updateNode = (id: string, change: (n: GNode) => GNode) => {
+    const g = live.current.graph;
+    applyCanvas({ ...g, nodes: g.nodes.map((n) => (n.id === id ? change(n) : n)) });
+  };
+
+  const palette = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = [...entries.values()].filter((e) => !q || e.kind.toLowerCase().includes(q));
+    return {
+      aws: list.filter((e) => ns(e.kind) === "aws"),
+      cloudflare: list.filter((e) => ns(e.kind) === "cloudflare"),
+    };
+  }, [query]);
+
+  const selNode =
+    selected?.type === "node" ? graph.nodes.find((n) => n.id === selected.id) : undefined;
+  const selEdge =
+    selected?.type === "edge" ? graph.edges.find((e) => e.id === selected.id) : undefined;
+  const lockedCount = graph.nodes.filter((n) => !n.managed).length;
+
+  return (
+    <div className="app">
+      <header>
+        <b>ezzo-low</b>
+        <span className="pill">SST {sstVersion}</span>
+        <span className="status">
+          {graph.nodes.length} components · {graph.edges.length} connections · {lockedCount} locked
+          · last change from {origin}
+        </span>
+      </header>
+
+      <aside className="palette">
+        <input
+          type="text"
+          placeholder="Search components"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        {(["aws", "cloudflare"] as const).map((group) => (
+          <div key={group}>
+            <h4>{group}</h4>
+            {palette[group].map((e) => (
+              <button
+                type="button"
+                key={e.kind}
+                className="item"
+                draggable
+                title={e.description}
+                onDragStart={(ev) => ev.dataTransfer.setData("application/low-kind", e.kind)}
+                onDoubleClick={() =>
+                  addNode(
+                    e.kind,
+                    flow.screenToFlowPosition({
+                      x: window.innerWidth / 2 - 100,
+                      y: window.innerHeight / 2,
+                    }),
+                  )
+                }
+              >
+                <span className={`dot ${group}`} />
+                {label(e.kind)}
+              </button>
+            ))}
+          </div>
+        ))}
+      </aside>
+
+      <main
+        className="canvas"
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          const kind = e.dataTransfer.getData("application/low-kind");
+          if (kind) addNode(kind, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
+        }}
+      >
+        <ReactFlow
+          nodes={rfNodes}
+          edges={rfEdges}
+          nodeTypes={nodeTypes}
+          onNodesChange={onNodesChange}
+          onEdgesChange={onEdgesChange}
+          onConnect={onConnect}
+          onSelectionChange={({ nodes, edges }) =>
+            setSelected(
+              nodes[0]
+                ? { type: "node", id: nodes[0].id }
+                : edges[0]
+                  ? { type: "edge", id: edges[0].id }
+                  : undefined,
+            )
+          }
+          fitView
+        >
+          <Background gap={20} />
+          <Controls showInteractive={false} />
+        </ReactFlow>
+        {toast && <div className="toast">{toast}</div>}
+      </main>
+
+      <section className="side">
+        <div className="inspector">
+          {selNode ? (
+            <NodeInspector
+              key={selNode.id}
+              node={selNode}
+              graph={graph}
+              update={(fn) => updateNode(selNode.id, fn)}
+            />
+          ) : selEdge ? (
+            <EdgeInspector
+              key={selEdge.id}
+              edge={selEdge}
+              graph={graph}
+              apply={applyCanvas}
+              select={(id) => setSelected({ type: "edge", id })}
+            />
+          ) : (
+            <>
+              <h3>Nothing selected</h3>
+              <div className="sub">
+                Drag a component from the left onto the canvas. Drag between two components to
+                connect them. Or edit the code below: the canvas follows.
+              </div>
+            </>
+          )}
+        </div>
+        <div className="codepane">
+          <div className="bar">
+            <span>infra/app.ts</span>
+            <span>editable · two-way sync</span>
+          </div>
+          <textarea spellCheck={false} value={code} onChange={(e) => applyCode(e.target.value)} />
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function NodeInspector({
+  node,
+  graph,
+  update,
+}: {
+  node: GNode;
+  graph: Graph;
+  update: (fn: (n: GNode) => GNode) => void;
+}) {
+  const [name, setName] = useState(node.name);
+  const entry = entries.get(node.kind);
+  if (!node.managed) {
+    return (
+      <>
+        <h3>{node.name}</h3>
+        <div className="sub">Custom code. The designer shows it but never rewrites it.</div>
+        <pre>{node.source}</pre>
+      </>
+    );
+  }
+  const props = (entry?.props ?? []).filter(
+    (p) => !p.deprecated && !["code-only", "link"].includes(p.control),
+  );
+  const simple = props.filter((p) => p.control !== "complex");
+  const complex = props.filter((p) => p.control === "complex");
+  const nameOk =
+    PASCAL_CASE.test(name) && !graph.nodes.some((n) => n.id !== node.id && n.name === name);
+  const set = (key: string, value: unknown) =>
+    update((n) => {
+      const next = { ...n.props };
+      if (value === undefined || value === "") delete next[key];
+      else next[key] = value;
+      return { ...n, props: next };
+    });
+
+  return (
+    <>
+      <h3>{label(node.kind)}</h3>
+      <div className="sub">{entry?.description ?? node.kind}</div>
+      <div
+        className="field"
+        title="The component's name in SST. Must start with a capital letter and be unique."
+      >
+        <span>component</span>
+        <input
+          aria-label="component"
+          type="text"
+          className={nameOk ? "" : "bad"}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onBlur={() => (nameOk ? update((n) => ({ ...n, name })) : setName(node.name))}
+        />
+      </div>
+      {simple.map((p) => {
+        const v = node.props[p.name];
+        const hint = p.default ? `default ${p.default}` : "";
+        return (
+          <div className="field" key={p.name} title={p.description}>
+            <span>{p.name}</span>
+            {p.control === "switch" ? (
+              <select
+                aria-label={p.name}
+                value={v === undefined ? "" : String(v)}
+                onChange={(e) =>
+                  set(p.name, e.target.value === "" ? undefined : e.target.value === "true")
+                }
+              >
+                <option value="">{hint || "not set"}</option>
+                <option value="true">true</option>
+                <option value="false">false</option>
+              </select>
+            ) : p.control === "select" ? (
+              <select
+                aria-label={p.name}
+                value={typeof v === "string" ? v : ""}
+                onChange={(e) => set(p.name, e.target.value)}
+              >
+                <option value="">{hint || "not set"}</option>
+                {p.options?.map((o) => (
+                  <option key={o}>{o}</option>
+                ))}
+              </select>
+            ) : p.control === "number" ? (
+              <input
+                aria-label={p.name}
+                type="number"
+                value={typeof v === "number" ? v : ""}
+                placeholder={hint}
+                onChange={(e) =>
+                  set(p.name, e.target.value === "" ? undefined : Number(e.target.value))
+                }
+              />
+            ) : (
+              <input
+                aria-label={p.name}
+                type="text"
+                value={typeof v === "string" ? v : ""}
+                placeholder={
+                  hint ||
+                  (p.control === "duration"
+                    ? "e.g. 30 seconds"
+                    : p.control === "size"
+                      ? "e.g. 512 MB"
+                      : "")
+                }
+                onChange={(e) => set(p.name, e.target.value)}
+              />
+            )}
+          </div>
+        );
+      })}
+      {complex.length > 0 && (
+        <details open={complex.some((p) => node.props[p.name] !== undefined)}>
+          <summary>Advanced ({complex.length}) · JSON</summary>
+          {complex.map((p) => (
+            <JsonField
+              key={p.name}
+              name={p.name}
+              title={p.description}
+              value={node.props[p.name]}
+              onCommit={(v) => set(p.name, v)}
+            />
+          ))}
+        </details>
+      )}
+    </>
+  );
+}
+
+function JsonField({
+  name,
+  title,
+  value,
+  onCommit,
+}: {
+  name: string;
+  title?: string;
+  value: unknown;
+  onCommit: (v: unknown) => void;
+}) {
+  const [text, setText] = useState(value === undefined ? "" : JSON.stringify(value));
+  const [bad, setBad] = useState(false);
+  return (
+    <div className="field" title={title}>
+      <span>{name}</span>
+      <input
+        aria-label={name}
+        type="text"
+        className={bad ? "bad" : ""}
+        value={text}
+        placeholder="not set"
+        onChange={(e) => setText(e.target.value)}
+        onBlur={() => {
+          if (text.trim() === "") return onCommit(undefined);
+          try {
+            onCommit(JSON.parse(text));
+            setBad(false);
+          } catch {
+            setBad(true);
+          }
+        }}
+      />
+    </div>
+  );
+}
+
+function EdgeInspector({
+  edge,
+  graph,
+  apply,
+  select,
+}: {
+  edge: GEdge;
+  graph: Graph;
+  apply: (g: Graph) => void;
+  select: (id: string) => void;
+}) {
+  const [route, setRoute] = useState(String(edge.props.route ?? ""));
+  const nameOf = (id: string) => graph.nodes.find((n) => n.id === id)?.name ?? id;
+  const routeOk = ROUTE.test(route);
+  return (
+    <>
+      <h3>{edge.kind}</h3>
+      <div className="sub">
+        {nameOf(edge.from)} → {nameOf(edge.to)}
+      </div>
+      {edge.kind === "route" && (
+        <div className="field">
+          <span>route</span>
+          <input
+            aria-label="route"
+            type="text"
+            className={routeOk ? "" : "bad"}
+            value={route}
+            onChange={(e) => setRoute(e.target.value)}
+            onBlur={() => {
+              if (!routeOk || route === edge.props.route) return setRoute(String(edge.props.route));
+              const next = { ...edge, props: { route } };
+              next.id = edgeId(next);
+              apply({ ...graph, edges: graph.edges.map((e) => (e.id === edge.id ? next : e)) });
+              select(next.id);
+            }}
+          />
+        </div>
+      )}
+      <button
+        type="button"
+        onClick={() => apply({ ...graph, edges: graph.edges.filter((e) => e.id !== edge.id) })}
+      >
+        Remove connection
+      </button>
+    </>
+  );
+}
+
+export function App() {
+  return (
+    <ReactFlowProvider>
+      <Designer />
+    </ReactFlowProvider>
+  );
+}

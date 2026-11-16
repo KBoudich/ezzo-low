@@ -1,0 +1,157 @@
+import { describe, expect, test } from "bun:test";
+import { emptyGraph } from "@ezzo-low/graph";
+import { sample } from "@ezzo-low/graph/sample";
+import { emitFile, parse } from "@ezzo-low/sync";
+import { cases } from "../scripts/cases";
+import { applyOps, askForOps, layout, opsJsonSchema, systemPrompt, userPrompt } from "../src";
+
+const empty = emptyGraph("t");
+
+// What a good model answer for the "todo-api" case looks like.
+const todoOps = [
+  { op: "addNode", kind: "aws.ApiGatewayV2", name: "Api" },
+  {
+    op: "addNode",
+    kind: "aws.Dynamo",
+    name: "Todos",
+    props: { fields: { todoId: "string" }, primaryIndex: { hashKey: "todoId" } },
+  },
+  {
+    op: "addNode",
+    kind: "aws.Function",
+    name: "CreateTodo",
+    props: { handler: "packages/functions/src/create-todo.handler" },
+  },
+  {
+    op: "addNode",
+    kind: "aws.Function",
+    name: "ListTodos",
+    props: { handler: "packages/functions/src/list-todos.handler" },
+  },
+  {
+    op: "addNode",
+    kind: "aws.Function",
+    name: "DeleteTodo",
+    props: { handler: "packages/functions/src/delete-todo.handler" },
+  },
+  { op: "connect", from: "Api", to: "CreateTodo", route: "POST /todos" },
+  { op: "connect", from: "Api", to: "ListTodos", route: "GET /todos" },
+  { op: "connect", from: "Api", to: "DeleteTodo", route: "DELETE /todos/{id}" },
+  { op: "connect", from: "CreateTodo", to: "Todos" },
+  { op: "connect", from: "ListTodos", to: "Todos" },
+  { op: "connect", from: "DeleteTodo", to: "Todos" },
+];
+
+describe("applying model operations", () => {
+  test("a good answer builds a graph that passes the case check and round-trips through code", () => {
+    const r = applyOps(empty, todoOps);
+    expect(r.errors).toEqual([]);
+    expect(cases.find((c) => c.id === "todo-api")!.check(r.graph)).toEqual([]);
+    const code = emitFile(layout(r.graph));
+    expect(code).toContain('api.route("DELETE /todos/{id}", deleteTodo.arn);');
+    expect(parse(code, r.graph).graph.edges).toHaveLength(6);
+  });
+
+  test("edits to an existing canvas touch only what was asked", () => {
+    const r = applyOps(sample, [
+      {
+        op: "addNode",
+        kind: "aws.Function",
+        name: "GetOrder",
+        props: { handler: "packages/functions/src/get-order.handler" },
+      },
+      { op: "connect", from: "Api", to: "GetOrder", route: "GET /orders/{id}" },
+      { op: "connect", from: "GetOrder", to: "Orders" },
+      { op: "setProp", name: "CreateOrder", prop: "memory", value: "1024 MB" },
+      { op: "disconnect", from: "CreateOrder", to: "Receipts" },
+    ]);
+    expect(r.errors).toEqual([]);
+    expect(cases.find((c) => c.id === "edit-existing")!.check(r.graph)).toEqual([]);
+  });
+
+  test("bad operations are rejected with messages a model can act on, and good ones still apply", () => {
+    const r = applyOps(sample, [
+      { op: "addNode", kind: "aws.Lambda", name: "X" },
+      { op: "addNode", kind: "aws.Function", name: "bad name" },
+      { op: "addNode", kind: "aws.Bucket", name: "Receipts" },
+      { op: "addNode", kind: "aws.Bucket", name: "Logs", props: { colour: "blue" } },
+      { op: "connect", from: "Receipts", to: "Cleanup" },
+      { op: "connect", from: "Api", to: "Fulfil" },
+      { op: "connect", from: "Api", to: "Ghost", route: "GET /x" },
+      { op: "setProp", name: "CreateOrder", prop: "transform", value: {} },
+      { op: "launchMissiles" },
+      { op: "addNode", kind: "aws.Bucket", name: "Exports" },
+    ]);
+    expect(r.applied).toBe(1);
+    expect(r.graph.nodes.some((n) => n.name === "Exports")).toBe(true);
+    expect(r.errors).toHaveLength(9);
+    expect(r.errors[0]).toContain('unknown kind "aws.Lambda"');
+    expect(r.errors[2]).toContain("already exists");
+    expect(r.errors[3]).toContain('no prop "colour"');
+    expect(r.errors[4]).toContain("Did you mean Cleanup -> Receipts?");
+    expect(r.errors[5]).toContain("needs a route");
+  });
+
+  test("the start graph is never mutated", () => {
+    const before = JSON.stringify(sample);
+    applyOps(sample, [{ op: "removeNode", name: "Nightly" }]);
+    expect(JSON.stringify(sample)).toBe(before);
+  });
+});
+
+describe("prompt", () => {
+  test("stays small and describes the canvas by name", () => {
+    const sys = systemPrompt();
+    expect(sys.length).toBeLessThan(6000);
+    expect(sys).toContain("aws.Queue");
+    const user = userPrompt(sample, "x");
+    expect(user).toContain("- Api -> CreateOrder (route POST /orders)");
+    expect(JSON.stringify(opsJsonSchema)).toContain("removeNode");
+  });
+});
+
+describe("model client", () => {
+  const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  const toolCall = {
+    choices: [
+      {
+        message: {
+          tool_calls: [{ function: { arguments: JSON.stringify({ operations: todoOps }) } }],
+        },
+      },
+    ],
+  };
+
+  test("returns the operations from the tool call", async () => {
+    const r = await askForOps({
+      apiKey: "k",
+      model: "m",
+      user: "u",
+      fetch: (async () => reply(toolCall)) as unknown as typeof fetch,
+    });
+    expect(applyOps(empty, r.operations).errors).toEqual([]);
+  });
+
+  test("falls back to tool_choice auto when a model refuses a forced tool call", async () => {
+    const choices: unknown[] = [];
+    const fake = (async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      choices.push(body.tool_choice);
+      return body.tool_choice === "auto"
+        ? reply(toolCall)
+        : reply({ error: 'tool_choice: type "tool" is not supported' }, 400);
+    }) as unknown as typeof fetch;
+    const r = await askForOps({ apiKey: "k", model: "m", user: "u", fetch: fake });
+    expect(choices).toHaveLength(2);
+    expect(choices[1]).toBe("auto");
+    expect(Array.isArray(r.operations)).toBe(true);
+  });
+
+  test("a reply without a tool call yields no operations instead of throwing", async () => {
+    const fake = (async () =>
+      reply({ choices: [{ message: { content: "Sure!" } }] })) as unknown as typeof fetch;
+    const r = await askForOps({ apiKey: "k", model: "m", user: "u", fetch: fake });
+    expect(r.operations).toBeUndefined();
+    expect(r.raw).toContain("Sure!");
+  });
+});

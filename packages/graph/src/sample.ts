@@ -1,0 +1,94 @@
+import { type Edge, type Graph, makeEdge } from "./index";
+
+const e = (
+  kind: Edge["kind"],
+  from: string,
+  to: string,
+  props: Record<string, unknown> = {},
+): Edge => makeEdge({ kind, from, to, props });
+
+/** An orders service used as the demo project and in tests: six component kinds, all four edge kinds. */
+export const sample: Graph = {
+  version: 1,
+  app: { name: "orders", region: "eu-west-1" },
+  nodes: [
+    {
+      id: "n1",
+      kind: "aws.ApiGatewayV2",
+      name: "Api",
+      props: {},
+      position: { x: 0, y: 0 },
+      managed: true,
+    },
+    {
+      id: "n2",
+      kind: "aws.Function",
+      name: "CreateOrder",
+      props: {
+        handler: "packages/functions/src/create-order.handler",
+        memory: "512 MB",
+        timeout: "10 seconds",
+      },
+      position: { x: 240, y: 0 },
+      managed: true,
+    },
+    {
+      id: "n3",
+      kind: "aws.Dynamo",
+      name: "Orders",
+      props: { fields: { orderId: "string" }, primaryIndex: { hashKey: "orderId" } },
+      position: { x: 480, y: -80 },
+      managed: true,
+    },
+    {
+      id: "n4",
+      kind: "aws.Bucket",
+      name: "Receipts",
+      props: {},
+      position: { x: 480, y: 80 },
+      managed: true,
+    },
+    {
+      id: "n5",
+      kind: "aws.Queue",
+      name: "Fulfilment",
+      props: {},
+      position: { x: 480, y: 200 },
+      managed: true,
+    },
+    {
+      id: "n6",
+      kind: "aws.Function",
+      name: "Fulfil",
+      props: { handler: "packages/functions/src/fulfil.handler" },
+      position: { x: 720, y: 200 },
+      managed: true,
+    },
+    {
+      id: "n7",
+      kind: "aws.Function",
+      name: "Cleanup",
+      props: { handler: "packages/functions/src/cleanup.handler" },
+      position: { x: 240, y: 320 },
+      managed: true,
+    },
+    {
+      id: "n8",
+      kind: "aws.Cron",
+      name: "Nightly",
+      props: { schedule: "rate(1 day)" },
+      position: { x: 0, y: 320 },
+      managed: true,
+    },
+  ],
+  edges: [
+    e("route", "n1", "n2", { route: "POST /orders" }),
+    e("link", "n2", "n3"),
+    e("link", "n2", "n4"),
+    e("link", "n2", "n5"),
+    e("subscribe", "n5", "n6"),
+    e("link", "n6", "n3"),
+    e("link", "n7", "n4"),
+    e("schedule", "n8", "n7"),
+  ],
+};

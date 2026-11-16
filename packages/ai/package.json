@@ -1,0 +1,22 @@
+{
+  "name": "@ezzo-low/ai",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "eval": "bun --env-file=../../.env.local scripts/eval.ts"
+  },
+  "dependencies": {
+    "@ezzo-low/catalog": "workspace:*",
+    "@ezzo-low/graph": "workspace:*",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@ezzo-low/sync": "workspace:*"
+  },
+  "license": "MIT"
+}

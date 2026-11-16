@@ -1,0 +1,88 @@
+/**
+ * The graph is the contract every part of the product shares: the canvas draws it,
+ * the sync engine turns it into SST code and back, and the AI edits it through operations.
+ */
+import { z } from "zod";
+
+export const EdgeKind = z.enum(["link", "route", "subscribe", "schedule"]);
+export type EdgeKind = z.infer<typeof EdgeKind>;
+
+/** Kind used for hand-written code the designer shows but never rewrites. */
+export const CUSTOM_KIND = "custom";
+
+export const Node = z.object({
+  id: z.string(),
+  /** Catalog kind, e.g. "aws.Function", or CUSTOM_KIND. */
+  kind: z.string(),
+  /** SST component name (first constructor argument). */
+  name: z.string(),
+  /** Variable name in code, only stored when it differs from the default derived from `name`. */
+  varName: z.string().optional(),
+  props: z.record(z.string(), z.unknown()),
+  position: z.object({ x: z.number(), y: z.number() }),
+  /** false = hand-written code: visible, locked, never regenerated. */
+  managed: z.boolean(),
+  /** Verbatim source, only for custom nodes. */
+  source: z.string().optional(),
+});
+export type Node = z.infer<typeof Node>;
+
+export const Edge = z.object({
+  id: z.string(),
+  from: z.string(),
+  to: z.string(),
+  kind: EdgeKind,
+  props: z.record(z.string(), z.unknown()),
+});
+export type Edge = z.infer<typeof Edge>;
+
+export const Graph = z.object({
+  version: z.literal(1),
+  app: z.object({ name: z.string(), region: z.string() }),
+  nodes: z.array(Node),
+  edges: z.array(Edge),
+});
+export type Graph = z.infer<typeof Graph>;
+
+export function emptyGraph(name = "my-app", region = "eu-west-1"): Graph {
+  return { version: 1, app: { name, region }, nodes: [], edges: [] };
+}
+
+/**
+ * Edge ids are derived from what the edge connects, so code that carries no id
+ * (an entry in `link: [...]`) still maps to a stable edge.
+ */
+export function edgeId(e: Pick<Edge, "kind" | "from" | "to" | "props">): string {
+  const suffix = e.kind === "route" ? `:${String(e.props.route)}` : "";
+  return `${e.kind}:${e.from}->${e.to}${suffix}`;
+}
+
+export function makeEdge(e: Omit<Edge, "id">): Edge {
+  return { id: edgeId(e), ...e };
+}
+
+/** The variable a component is assigned to in code. */
+export function varOf(n: Pick<Node, "name" | "varName">): string {
+  return n.varName ?? n.name.charAt(0).toLowerCase() + n.name.slice(1);
+}
+
+/** The next free node id of the form n1, n2, ... */
+export function nextNodeId(g: Graph): string {
+  const taken = new Set(g.nodes.map((n) => n.id));
+  for (let i = g.nodes.length + 1; ; i++) if (!taken.has(`n${i}`)) return `n${i}`;
+}
+
+/** Order-insensitive form, for comparing two graphs. */
+export function normalize(g: Graph): Graph {
+  return {
+    ...g,
+    nodes: [...g.nodes].sort((a, b) => a.id.localeCompare(b.id)),
+    edges: [...g.edges].sort((a, b) => a.id.localeCompare(b.id)),
+  };
+}
+
+/** A project as a flat map of path -> contents. No filesystem, so it works in the browser. */
+export type Files = Record<string, string>;
+
+export const PASCAL_CASE = /^[A-Z][A-Za-z0-9]*$/;
+export const ROUTE = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|ANY) \/\S*$|^\$default$/;

@@ -1,0 +1,9 @@
+{
+  "name": "catalog-sst-project",
+  "private": true,
+  "type": "module",
+  "description": "Exists only so `sst install` can download the platform sources the catalog is extracted from. The sst version here is the SST version the catalog describes.",
+  "dependencies": {
+    "sst": "4.17.2"
+  }
+}

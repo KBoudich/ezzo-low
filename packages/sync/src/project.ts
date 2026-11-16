@@ -1,0 +1,78 @@
+import { sstVersion } from "@ezzo-low/catalog";
+import type { Files, Graph } from "@ezzo-low/graph";
+import { emitConfig, emitFile } from "./emit";
+
+export const INFRA_FILE = "infra/app.ts";
+export const GRAPH_FILE = "lowcode/app.graph.json";
+
+/** Files the designer owns and rewrites. Everything else belongs to the user once created. */
+export const isManagedFile = (path: string) =>
+  path === INFRA_FILE || path === GRAPH_FILE || path === "sst.config.ts";
+
+function handlerStub(name: string, exportName: string): string {
+  return `// ${name}: created by the designer once. This file is yours; it is never regenerated.
+export async function ${exportName}(event: unknown) {
+  console.log(${JSON.stringify(name)}, JSON.stringify(event));
+  return { statusCode: 200, body: JSON.stringify({ ok: true, fn: ${JSON.stringify(name)} }) };
+}
+`;
+}
+
+/**
+ * The deployable SST project for a graph.
+ * `existing` is what the project already contains: user-owned files in it are never overwritten,
+ * and the infra file is passed through as-is because patching it is the sync engine's job.
+ */
+export function projectFiles(g: Graph, existing: Files = {}): Files {
+  const files: Files = { ...existing };
+  const once = (path: string, contents: string) => {
+    if (!(path in files)) files[path] = contents;
+  };
+
+  files["sst.config.ts"] = emitConfig(g);
+  files[GRAPH_FILE] = `${JSON.stringify(g, null, 2)}\n`;
+  once(INFRA_FILE, emitFile(g));
+  once(
+    "package.json",
+    `${JSON.stringify(
+      {
+        name: g.app.name,
+        private: true,
+        type: "module",
+        scripts: { deploy: "sst deploy", remove: "sst remove" },
+        dependencies: { sst: sstVersion },
+        devDependencies: { typescript: "^5.6.0", "@types/aws-lambda": "^8.10.145" },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  once(
+    "tsconfig.json",
+    `${JSON.stringify(
+      {
+        compilerOptions: {
+          target: "ESNext",
+          module: "ESNext",
+          moduleResolution: "Bundler",
+          strict: true,
+          noEmit: true,
+          skipLibCheck: true,
+        },
+        include: ["sst.config.ts", "infra", "packages"],
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  once(".gitignore", "node_modules\n.sst\n");
+
+  for (const n of g.nodes) {
+    const handler = n.props.handler;
+    if (n.kind !== "aws.Function" || typeof handler !== "string" || !handler.includes("."))
+      continue;
+    const dot = handler.lastIndexOf(".");
+    once(`${handler.slice(0, dot)}.ts`, handlerStub(n.name, handler.slice(dot + 1)));
+  }
+  return files;
+}

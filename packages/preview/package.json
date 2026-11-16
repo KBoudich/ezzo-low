@@ -1,0 +1,22 @@
+{
+  "name": "@ezzo-low/preview",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./webcontainer": "./src/webcontainer.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@ezzo-low/graph": "workspace:*",
+    "@webcontainer/api": "^1.6.4",
+    "esbuild-wasm": "^0.28.2"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "license": "MIT"
+}

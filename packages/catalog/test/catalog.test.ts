@@ -1,0 +1,30 @@
+import { expect, test } from "bun:test";
+import { components, connectionRule, kindByCtor, rulesFor, sstVersion } from "../src";
+
+const end = (kind: string, managed = true) => ({ kind, managed });
+
+test("the catalog describes a pinned SST version and has no duplicate kinds", () => {
+  expect(sstVersion).toMatch(/^4\./);
+  expect(components.size).toBeGreaterThan(40);
+  expect(kindByCtor.get("sst.aws.Function")).toBe("aws.Function");
+  expect(kindByCtor.size).toBe(components.size);
+});
+
+test("props carry what a form needs", () => {
+  const fn = components.get("aws.Function")!;
+  expect(fn.props.find((p) => p.name === "memory")?.control).toBe("size");
+  expect(fn.props.find((p) => p.name === "runtime")?.options).toContain("nodejs22.x");
+  expect(fn.props.some((p) => p.name.startsWith("_"))).toBe(false);
+});
+
+test("connection rules", () => {
+  expect(connectionRule(end("aws.Function"), end("aws.Bucket"))?.kind).toBe("link");
+  expect(connectionRule(end("aws.ApiGatewayV2"), end("aws.Function"))?.kind).toBe("route");
+  expect(connectionRule(end("aws.Queue"), end("aws.Function"))?.kind).toBe("subscribe");
+  expect(connectionRule(end("aws.Cron"), end("aws.Function"))?.kind).toBe("schedule");
+  expect(connectionRule(end("aws.Bucket"), end("aws.Queue"))).toBeUndefined();
+  expect(connectionRule(end("custom", false), end("aws.Bucket"))).toBeUndefined();
+  // A function may link to hand-written code: we cannot know it is not linkable.
+  expect(connectionRule(end("aws.Function"), end("custom", false))?.kind).toBe("link");
+  expect(rulesFor("cloudflare.Worker")[0]?.kind).toBe("link");
+});

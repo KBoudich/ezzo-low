@@ -1,0 +1,2932 @@
+{
+  "sstVersion": "4.17.2",
+  "components": [
+    {
+      "kind": "aws.Alb",
+      "ctor": "sst.aws.Alb",
+      "linkable": true,
+      "props": [
+        {
+          "name": "vpc",
+          "optional": false,
+          "type": "Vpc | Input<{ id: Input<string>; publicSubnets: Input<Input<string>[]>; privateSubnets: Input<Input<string>[]>; }>",
+          "control": "complex",
+          "description": "The VPC to deploy the ALB in. Can be an SST `Vpc` component or a custom VPC configuration."
+        },
+        {
+          "name": "public",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "description": "Configure if the load balancer should be public (internet-facing) or private (internal).",
+          "default": "true"
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "string | { name: string; aliases?: string[]; cert?: Input<string>; dns?: false | (Dns & {}); }",
+          "control": "complex",
+          "description": "Set a custom domain for the load balancer."
+        },
+        {
+          "name": "listeners",
+          "optional": false,
+          "type": "AlbListenerArgs[]",
+          "control": "complex",
+          "description": "The listeners for the load balancer. Each entry creates a listener on the specified port and protocol."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ loadBalancer?: Transform<lb.LoadBalancerArgs>; securityGroup?: Transform<ec2.SecurityGroupArgs>; listener?: Transform<lb.ListenerArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [
+        "getListener"
+      ],
+      "description": "The `Alb` component lets you create a standalone Application Load Balancer that can be shared across multiple services."
+    },
+    {
+      "kind": "aws.ApiGatewayV1",
+      "ctor": "sst.aws.ApiGatewayV1",
+      "linkable": true,
+      "props": [
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "string | Prettify<ApiGatewayV1DomainArgs>",
+          "control": "complex",
+          "description": "Set a custom domain for your REST API."
+        },
+        {
+          "name": "endpoint",
+          "optional": true,
+          "type": "{ type: \"edge\" | \"regional\" | \"private\"; vpcEndpointIds?: Input<Input<string>[]>; }",
+          "control": "complex",
+          "description": "Configure the type of API Gateway REST API endpoint.",
+          "default": "{type: \"edge\"}"
+        },
+        {
+          "name": "cors",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "description": "Enable the CORS or Cross-origin resource sharing for your API.",
+          "default": "true"
+        },
+        {
+          "name": "accessLog",
+          "optional": true,
+          "type": "{ retention?: Input<keyof typeof RETENTION>; }",
+          "control": "complex",
+          "description": "Configure the [API Gateway logs](https://docs.aws.amazon.com/apigateway/latest/developerguide/view-cloudwatch-log-events-in-cloudwatch-console.html) in CloudWatch. By default, access logs are enabled and retained for 1 month.",
+          "default": "{retention: \"1 month\"}"
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ api?: Transform<apigateway.RestApiArgs>; stage?: Transform<apigateway.StageArgs>; deployment?: Transform<apigateway.DeploymentArgs>; accessLog?: Transform<cloudwatch.LogGroupArgs>; domainName?: Transform<apigateway.DomainNameArgs>; route?: { handler?: Transform<FunctionArgs>; args?: Transform<ApiGatewayV1RouteArgs>; }; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [
+        "route",
+        "routeIntegration",
+        "addAuthorizer",
+        "addUsagePlan",
+        "deploy"
+      ],
+      "description": "The `ApiGatewayV1` component lets you add an [Amazon API Gateway REST API](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-rest-api.html) to your app."
+    },
+    {
+      "kind": "aws.ApiGatewayV2",
+      "ctor": "sst.aws.ApiGatewayV2",
+      "linkable": true,
+      "props": [
+        {
+          "name": "link",
+          "optional": true,
+          "type": "FunctionArgs[\"link\"]",
+          "control": "link",
+          "description": "[Link resources](/docs/linking/) to all your API Gateway routes."
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "string | Prettify<ApiGatewayV2DomainArgs>",
+          "control": "complex",
+          "description": "Set a custom domain for your HTTP API."
+        },
+        {
+          "name": "cors",
+          "optional": true,
+          "type": "boolean | Prettify<ApiGatewayV2CorsArgs>",
+          "control": "complex",
+          "description": "Customize the CORS (Cross-origin resource sharing) settings for your HTTP API.",
+          "default": "true"
+        },
+        {
+          "name": "accessLog",
+          "optional": true,
+          "type": "{ retention?: Input<keyof typeof RETENTION>; }",
+          "control": "complex",
+          "description": "Configure the [API Gateway logs](https://docs.aws.amazon.com/apigateway/latest/developerguide/view-cloudwatch-log-events-in-cloudwatch-console.html) in CloudWatch. By default, access logs are enabled and kept for 1 month.",
+          "default": "{retention: \"1 month\"}"
+        },
+        {
+          "name": "vpc",
+          "optional": true,
+          "type": "Vpc | Input<{ securityGroups: Input<Input<string>[]>; subnets: Input<Input<string>[]>; }>",
+          "control": "complex",
+          "description": "Configure the API to connect to private resources in a virtual private cloud or VPC. This creates a VPC link for your HTTP API."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ api?: Transform<apigatewayv2.ApiArgs>; stage?: Transform<apigatewayv2.StageArgs>; domainName?: Transform<apigatewayv2.DomainNameArgs>; vpcLink?: Transform<apigatewayv2.VpcLinkArgs>; logGroup?: Transform<cloudwatch.LogGroupArgs>; route?: { handler?: Transform<FunctionArgs>; args?: Transform<ApiGatewayV2RouteArgs>; }; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [
+        "route",
+        "routeUrl",
+        "routePrivate",
+        "addAuthorizer"
+      ],
+      "description": "The `ApiGatewayV2` component lets you add an [Amazon API Gateway HTTP API](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api.html) to your app."
+    },
+    {
+      "kind": "aws.ApiGatewayWebSocket",
+      "ctor": "sst.aws.ApiGatewayWebSocket",
+      "linkable": true,
+      "props": [
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "string | Prettify<ApiGatewayV2DomainArgs>",
+          "control": "complex",
+          "description": "Set a custom domain for your WebSocket API."
+        },
+        {
+          "name": "accessLog",
+          "optional": true,
+          "type": "{ retention?: Input<keyof typeof RETENTION>; }",
+          "control": "complex",
+          "description": "Configure the [API Gateway logs](https://docs.aws.amazon.com/apigateway/latest/developerguide/view-cloudwatch-log-events-in-cloudwatch-console.html) in CloudWatch. By default, access logs are enabled and kept for 1 month.",
+          "default": "{retention: \"1 month\"}"
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ api?: Transform<apigatewayv2.ApiArgs>; stage?: Transform<apigatewayv2.StageArgs>; domainName?: Transform<apigatewayv2.DomainNameArgs>; accessLog?: Transform<cloudwatch.LogGroupArgs>; route?: { handler?: Transform<FunctionArgs>; args?: Transform<ApiGatewayWebSocketRouteArgs>; }; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [
+        "route",
+        "addAuthorizer"
+      ],
+      "description": "The `ApiGatewayWebSocket` component lets you add an [Amazon API Gateway WebSocket API](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-websocket-api.html) to your app."
+    },
+    {
+      "kind": "aws.AppSync",
+      "ctor": "sst.aws.AppSync",
+      "linkable": true,
+      "props": [
+        {
+          "name": "schema",
+          "optional": false,
+          "type": "string",
+          "control": "text",
+          "description": "Path to the GraphQL schema file. This path is relative to your `sst.config.ts`."
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "string | { name: Input<string>; cert?: Input<string>; dns?: Input<false | (Dns & {})>; }",
+          "control": "complex",
+          "description": "Set a custom domain for your AppSync GraphQL API."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ api?: Transform<appsync.GraphQLApiArgs>; domainName?: Transform<appsync.DomainNameArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [
+        "addDataSource",
+        "addFunction",
+        "addResolver"
+      ],
+      "description": "The `AppSync` component lets you add an [Amazon AppSync GraphQL API](https://docs.aws.amazon.com/appsync/latest/devguide/what-is-appsync.html) to your app."
+    },
+    {
+      "kind": "aws.Aurora",
+      "ctor": "sst.aws.Aurora",
+      "linkable": true,
+      "props": [
+        {
+          "name": "engine",
+          "optional": false,
+          "type": "\"postgres\" | \"mysql\"",
+          "control": "select",
+          "options": [
+            "postgres",
+            "mysql"
+          ],
+          "description": "The Aurora engine to use."
+        },
+        {
+          "name": "version",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The version of the Aurora engine.",
+          "default": "\"17\" for Postgres, \"3.08.0\" for MySQL"
+        },
+        {
+          "name": "username",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The username of the master user.",
+          "default": "\"postgres\" for Postgres, \"root\" for MySQL"
+        },
+        {
+          "name": "password",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The password of the master user.",
+          "default": "A random password is generated."
+        },
+        {
+          "name": "database",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Name of a database that is automatically created inside the cluster.",
+          "default": "Based on the name of the current app"
+        },
+        {
+          "name": "scaling",
+          "optional": true,
+          "type": "{ min?: Input<ACU>; max?: Input<ACU>; pauseAfter?: Input<DurationHours>; }",
+          "control": "complex",
+          "description": "The Aurora Serverless v2 scaling config.",
+          "default": "{min: \"0 ACU\", max: \"4 ACU\"}"
+        },
+        {
+          "name": "replicas",
+          "optional": true,
+          "type": "number",
+          "control": "number",
+          "description": "The number of read-only Aurora replicas to create.",
+          "default": "0"
+        },
+        {
+          "name": "dataApi",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "description": "Enable [RDS Data API](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/data-api.html) for the database.",
+          "default": "false"
+        },
+        {
+          "name": "proxy",
+          "optional": true,
+          "type": "boolean | { credentials?: Input< Input<{ username: Input<string>; password: Input<string>; }>[] >; }",
+          "control": "complex",
+          "description": "Enable [RDS Proxy](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-proxy.html) for the database.",
+          "default": "false"
+        },
+        {
+          "name": "vpc",
+          "optional": false,
+          "type": "Vpc | Input<{ subnets: Input<Input<string>[]>; securityGroups: Input<Input<string>[]>; }>",
+          "control": "complex",
+          "description": "The VPC to use for the database cluster."
+        },
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "{ host?: Input<string>; port?: Input<number>; database?: Input<string>; username?: Input<string>; password?: Input<string>; }",
+          "control": "complex",
+          "description": "Configure how this component works in `sst dev`."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ subnetGroup?: Transform<rds.SubnetGroupArgs>; clusterParameterGroup?: Transform<rds.ClusterParameterGroupArgs>; instanceParameterGroup?: Transform<rds.ParameterGroupArgs>; cluster?: Transform<rds.ClusterArgs>; instance?: Transform<rds.ClusterInstanceArgs>; proxy?: Transform<rds.ProxyArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `Aurora` component lets you add a Aurora Postgres or MySQL cluster to your app using [Amazon Aurora Serverless v2](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2.html)."
+    },
+    {
+      "kind": "aws.Auth",
+      "ctor": "sst.aws.Auth",
+      "linkable": true,
+      "props": [
+        {
+          "name": "authorizer",
+          "optional": true,
+          "type": "string | FunctionArgs",
+          "control": "complex",
+          "description": "The issuer function.",
+          "deprecated": true
+        },
+        {
+          "name": "issuer",
+          "optional": true,
+          "type": "string | FunctionArgs",
+          "control": "complex",
+          "description": "The function that's running your OpenAuth server."
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "CdnArgs[\"domain\"]",
+          "control": "complex",
+          "description": "Set a custom domain for your Auth server."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ router?: Transform<RouterArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        },
+        {
+          "name": "forceUpgrade",
+          "optional": true,
+          "type": "\"v2\"",
+          "control": "select",
+          "options": [
+            "v2"
+          ],
+          "description": "Force upgrade from `Auth.v1` to the latest `Auth` version. The only valid value is `v2`, which is the version of the new `Auth`."
+        }
+      ],
+      "methods": [],
+      "description": "The `Auth` component lets you create centralized auth servers on AWS. It deploys [OpenAuth](https://openauth.js.org) to [AWS Lambda](https://aws.amazon.com/lambda/) and uses [Amazon DynamoDB](https://aws.amazon.com/dynamodb/) for storage."
+    },
+    {
+      "kind": "aws.Bucket",
+      "ctor": "sst.aws.Bucket",
+      "linkable": true,
+      "props": [
+        {
+          "name": "public",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "description": "Enable public read access for all the files in the bucket.",
+          "default": "false",
+          "deprecated": true
+        },
+        {
+          "name": "access",
+          "optional": true,
+          "type": "\"public\" | \"cloudfront\"",
+          "control": "select",
+          "options": [
+            "public",
+            "cloudfront"
+          ],
+          "description": "Enable public read access for all the files in the bucket. By default, no access is granted."
+        },
+        {
+          "name": "policy",
+          "optional": true,
+          "type": "Input<{ effect?: Input<\"allow\" | \"deny\">; actions: Input<Input<string>[]>; principals: Input< | \"*\" | Input<{ type: Input<\"aws\" | \"service\" | \"federated\" | \"canonical\">; identifiers: Input<Input<string>[]>; }>[] >; conditions?: Input< Input<{ test: Input<string>; variable: Input<string>; values: Input<Input<string>[]>; }>[] >; paths?: Input<Input<string>[]>; }>[]",
+          "control": "complex",
+          "description": "Configure the policy for the bucket."
+        },
+        {
+          "name": "enforceHttps",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "description": "Enforce HTTPS for all requests to the bucket.",
+          "default": "true"
+        },
+        {
+          "name": "cors",
+          "optional": true,
+          "type": "false | Prettify<BucketCorsArgs>",
+          "control": "complex",
+          "description": "The CORS configuration for the bucket. Defaults to `true`, which is the same as:",
+          "default": "true"
+        },
+        {
+          "name": "lifecycle",
+          "optional": true,
+          "type": "Input<Prettify<BucketLifecycleArgs>>[]",
+          "control": "complex",
+          "description": "The lifecycle configuration for the bucket."
+        },
+        {
+          "name": "versioning",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "description": "Enable versioning for the bucket.",
+          "default": "false"
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ bucket?: Transform<s3.BucketArgs>; cors?: Transform<s3.BucketCorsConfigurationArgs>; policy?: Transform<s3.BucketPolicyArgs>; versioning?: Transform<s3.BucketVersioningArgs>; lifecycle?: Transform<s3.BucketLifecycleConfigurationArgs>; publicAccessBlock?: Transform<s3.BucketPublicAccessBlockArgs> | false; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [
+        "notify",
+        "subscribe",
+        "subscribeQueue",
+        "subscribeTopic"
+      ],
+      "description": "The `Bucket` component lets you add an [AWS S3 Bucket](https://aws.amazon.com/s3/) to your app."
+    },
+    {
+      "kind": "aws.Bus",
+      "ctor": "sst.aws.Bus",
+      "linkable": true,
+      "props": [
+        {
+          "name": "logging",
+          "optional": true,
+          "type": "{ level: Input<\"error\" | \"info\" | \"trace\">; detail?: Input<boolean>; }",
+          "control": "complex",
+          "description": "Configure logging for the EventBus."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ bus?: Transform<cloudwatch.EventBusArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [
+        "subscribe",
+        "subscribeQueue"
+      ],
+      "description": "The `Bus` component lets you add an [Amazon EventBridge Event Bus](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-event-bus.html) to your app."
+    },
+    {
+      "kind": "aws.Cdn",
+      "ctor": "sst.aws.Cdn",
+      "linkable": false,
+      "props": [
+        {
+          "name": "comment",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "A comment to describe the distribution. It cannot be longer than 128 characters."
+        },
+        {
+          "name": "origins",
+          "optional": false,
+          "type": "cloudfront.DistributionArgs[\"origins\"]",
+          "control": "complex",
+          "description": "One or more origins for this distribution."
+        },
+        {
+          "name": "originGroups",
+          "optional": true,
+          "type": "cloudfront.DistributionArgs[\"originGroups\"]",
+          "control": "complex",
+          "description": "One or more origin groups for this distribution."
+        },
+        {
+          "name": "defaultCacheBehavior",
+          "optional": false,
+          "type": "cloudfront.DistributionArgs[\"defaultCacheBehavior\"]",
+          "control": "complex",
+          "description": "The default cache behavior for this distribution."
+        },
+        {
+          "name": "orderedCacheBehaviors",
+          "optional": true,
+          "type": "cloudfront.DistributionArgs[\"orderedCacheBehaviors\"]",
+          "control": "complex",
+          "description": "An ordered list of cache behaviors for this distribution. Listed in order of precedence. The first cache behavior will have precedence 0."
+        },
+        {
+          "name": "defaultRootObject",
+          "optional": true,
+          "type": "cloudfront.DistributionArgs[\"defaultRootObject\"]",
+          "control": "complex",
+          "description": "An object you want CloudFront to return when a user requests the root URL. For example, the `index.html`."
+        },
+        {
+          "name": "customErrorResponses",
+          "optional": true,
+          "type": "cloudfront.DistributionArgs[\"customErrorResponses\"]",
+          "control": "complex",
+          "description": "One or more custom error responses."
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "string | Prettify<CdnDomainArgs>",
+          "control": "complex",
+          "description": "Set a custom domain for your distribution."
+        },
+        {
+          "name": "wait",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "description": "Whether to wait for the CloudFront distribution to be deployed before completing the deployment of the app. This is necessary if you need to use the distribution URL in other resources.",
+          "default": "true"
+        },
+        {
+          "name": "tags",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Tags to apply to the distribution."
+        },
+        {
+          "name": "webAclArn",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The ARN of a WAF WebACL to associate with the CloudFront distribution."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ distribution: Transform<cloudfront.DistributionArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `Cdn` component is internally used by other components to deploy a CDN to AWS. It uses [Amazon CloudFront](https://aws.amazon.com/cloudfront/) and [Amazon Route 53](https://aws.amazon.com/route53/) to manage custom domains."
+    },
+    {
+      "kind": "aws.Cluster",
+      "ctor": "sst.aws.Cluster",
+      "linkable": false,
+      "props": [
+        {
+          "name": "vpc",
+          "optional": false,
+          "type": "Vpc | Input<Prettify<ClusterVpcArgs>>",
+          "control": "complex",
+          "description": "The VPC to use for the cluster."
+        },
+        {
+          "name": "forceUpgrade",
+          "optional": true,
+          "type": "\"v2\"",
+          "control": "select",
+          "options": [
+            "v2"
+          ],
+          "description": "Force upgrade from `Cluster.v1` to the latest `Cluster` version. The only valid value is `v2`, which is the version of the new `Cluster`."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ cluster?: Transform<ecs.ClusterArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [
+        "addService",
+        "addTask"
+      ],
+      "description": "The `Cluster` component lets you create an [ECS cluster](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/clusters.html) for your app. add `Service` and `Task` components to it."
+    },
+    {
+      "kind": "aws.CognitoIdentityPool",
+      "ctor": "sst.aws.CognitoIdentityPool",
+      "linkable": true,
+      "props": [
+        {
+          "name": "userPools",
+          "optional": true,
+          "type": "Input<{ userPool: Input<string>; client: Input<string>; }>[]",
+          "control": "complex",
+          "description": "Configure Cognito User Pools as identity providers to your identity pool."
+        },
+        {
+          "name": "permissions",
+          "optional": true,
+          "type": "{ authenticated?: FunctionArgs[\"permissions\"]; unauthenticated?: FunctionArgs[\"permissions\"]; }",
+          "control": "complex",
+          "description": "The permissions to attach to the authenticated and unauthenticated roles. This allows the authenticated and unauthenticated users to access other AWS resources."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ identityPool?: Transform<cognito.IdentityPoolArgs>; authenticatedRole?: Transform<iam.RoleArgs>; unauthenticatedRole?: Transform<iam.RoleArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `CognitoIdentityPool` component lets you add a [Amazon Cognito identity pool](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-identity.html) to your app."
+    },
+    {
+      "kind": "aws.CognitoUserPool",
+      "ctor": "sst.aws.CognitoUserPool",
+      "linkable": true,
+      "props": [
+        {
+          "name": "aliases",
+          "optional": true,
+          "type": "Input<\"email\" | \"phone\" | \"preferred_username\">[]",
+          "control": "complex",
+          "description": "Configure the different ways a user can sign in besides using their username.",
+          "default": "User can only sign in with their username."
+        },
+        {
+          "name": "usernames",
+          "optional": true,
+          "type": "Input<\"email\" | \"phone\">[]",
+          "control": "complex",
+          "description": "Allow users to be able to sign up and sign in with an email addresses or phone number as their username.",
+          "default": "User can only sign in with their username."
+        },
+        {
+          "name": "advancedSecurity",
+          "optional": true,
+          "type": "\"audit\" | \"enforced\"",
+          "control": "select",
+          "options": [
+            "audit",
+            "enforced"
+          ],
+          "description": "Enable advanced security features.",
+          "default": "Advanced security is disabled."
+        },
+        {
+          "name": "mfa",
+          "optional": true,
+          "type": "\"on\" | \"optional\"",
+          "control": "select",
+          "options": [
+            "on",
+            "optional"
+          ],
+          "description": "Configure the multi-factor authentication (MFA) settings for the User Pool.",
+          "default": "MFA is disabled."
+        },
+        {
+          "name": "sms",
+          "optional": true,
+          "type": "{ externalId: Input<string>; snsCallerArn: Input<string>; snsRegion?: Input<string>; }",
+          "control": "complex",
+          "description": "Configure the SMS settings for the User Pool.",
+          "default": "No SMS settings."
+        },
+        {
+          "name": "smsAuthenticationMessage",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The message template for SMS messages sent to users who are being authenticated.",
+          "default": "The default message template."
+        },
+        {
+          "name": "verify",
+          "optional": true,
+          "type": "{ emailSubject?: Input<string>; emailMessage?: Input<string>; smsMessage?: Input<string>; }",
+          "control": "complex",
+          "description": "Configure the verification message sent to users who are being authenticated."
+        },
+        {
+          "name": "softwareToken",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "description": "Enable software token MFA for the User Pool.",
+          "default": "false"
+        },
+        {
+          "name": "triggers",
+          "optional": true,
+          "type": "Triggers",
+          "control": "complex",
+          "description": "Configure triggers for this User Pool",
+          "default": "No triggers"
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "string | { prefix: Input<string>; } | { name: Input<string>; dns?: Input<false | (Dns & {})>; cert?: Input<string>; }",
+          "control": "complex",
+          "description": "Configure a domain for the User Pool's hosted UI."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ userPool?: Transform<cognito.UserPoolArgs>; domain?: Transform<cognito.UserPoolDomainArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [
+        "addClient",
+        "addIdentityProvider"
+      ],
+      "description": "The `CognitoUserPool` component lets you add a [Amazon Cognito User Pool](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-identity-pools.html) to your app."
+    },
+    {
+      "kind": "aws.Cron",
+      "ctor": "sst.aws.Cron",
+      "linkable": false,
+      "props": [
+        {
+          "name": "job",
+          "optional": true,
+          "type": "string | Workflow | Function | FunctionArgs | FunctionArn",
+          "control": "complex",
+          "description": "The function that'll be executed when the cron job runs.",
+          "deprecated": true
+        },
+        {
+          "name": "function",
+          "optional": true,
+          "type": "string | Workflow | Function | FunctionArgs | FunctionArn",
+          "control": "complex",
+          "description": "The function that'll be executed when the cron job runs."
+        },
+        {
+          "name": "task",
+          "optional": true,
+          "type": "Task",
+          "control": "complex",
+          "description": "The task that'll be executed when the cron job runs."
+        },
+        {
+          "name": "event",
+          "optional": true,
+          "type": "any",
+          "control": "complex",
+          "description": "The event that'll be passed to the function or task."
+        },
+        {
+          "name": "schedule",
+          "optional": false,
+          "type": "`rate(${string})` | `cron(${string})`",
+          "control": "complex",
+          "description": "The schedule for the cron job."
+        },
+        {
+          "name": "enabled",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "description": "Configures whether the cron job is enabled. When disabled, the cron job won't run.",
+          "default": "true"
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ rule?: Transform<cloudwatch.EventRuleArgs>; target?: Transform<cloudwatch.EventTargetArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `Cron` component has been deprecated. Use [`CronV2`](https://sst.dev/docs/component/aws/cron-v2) instead."
+    },
+    {
+      "kind": "aws.CronV2",
+      "ctor": "sst.aws.CronV2",
+      "linkable": false,
+      "props": [
+        {
+          "name": "job",
+          "optional": true,
+          "type": "string | Workflow | Function | FunctionArgs | FunctionArn",
+          "control": "complex",
+          "description": "The function that'll be executed when the cron job runs.",
+          "deprecated": true
+        },
+        {
+          "name": "function",
+          "optional": true,
+          "type": "string | Workflow | Function | FunctionArgs | FunctionArn",
+          "control": "complex",
+          "description": "The function that'll be executed when the cron job runs."
+        },
+        {
+          "name": "task",
+          "optional": true,
+          "type": "Task",
+          "control": "complex",
+          "description": "The task that'll be executed when the cron job runs."
+        },
+        {
+          "name": "event",
+          "optional": true,
+          "type": "any",
+          "control": "complex",
+          "description": "The event that'll be passed to the function or task."
+        },
+        {
+          "name": "schedule",
+          "optional": false,
+          "type": "`rate(${string})` | `cron(${string})` | `at(${string})`",
+          "control": "complex",
+          "description": "The schedule for the cron job."
+        },
+        {
+          "name": "timezone",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The IANA timezone for the cron schedule. When set, the cron expression is evaluated in this timezone, with automatic DST handling.",
+          "default": "\"UTC\""
+        },
+        {
+          "name": "enabled",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "description": "Configures whether the cron job is enabled. When disabled, the cron job won't run.",
+          "default": "true"
+        },
+        {
+          "name": "retries",
+          "optional": true,
+          "type": "number",
+          "control": "number",
+          "description": "The number of retry attempts for failed invocations. Between 0 and 185.",
+          "default": "0"
+        },
+        {
+          "name": "dlq",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The ARN of an SQS queue to use as a dead-letter queue. When all retry attempts are exhausted, failed events are sent to this queue."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ schedule?: Transform<scheduler.ScheduleArgs>; role?: Transform<iam.RoleArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `CronV2` component lets you add cron jobs to your app using [Amazon EventBridge Scheduler](https://docs.aws.amazon.com/scheduler/latest/UserGuide/what-is-scheduler.html). The cron job can invoke a `Function` or a container `Task`."
+    },
+    {
+      "kind": "aws.DnsValidatedCertificate",
+      "ctor": "sst.aws.DnsValidatedCertificate",
+      "linkable": false,
+      "props": [
+        {
+          "name": "domainName",
+          "optional": false,
+          "type": "string",
+          "control": "text",
+          "description": "The fully qualified domain name in the certificate."
+        },
+        {
+          "name": "alternativeNames",
+          "optional": true,
+          "type": "string[]",
+          "control": "complex",
+          "description": "Set of domains that should be SANs in the issued certificate"
+        },
+        {
+          "name": "dns",
+          "optional": false,
+          "type": "Dns & {}",
+          "control": "complex",
+          "description": "The DNS adapter you want to use for managing DNS records."
+        }
+      ],
+      "methods": []
+    },
+    {
+      "kind": "aws.Dsql",
+      "ctor": "sst.aws.Dsql",
+      "linkable": true,
+      "props": [
+        {
+          "name": "regions",
+          "optional": true,
+          "type": "{ witness: Input<string>; peer: Input<string>; }",
+          "control": "complex",
+          "description": "Configure multi-region cluster peering."
+        },
+        {
+          "name": "backup",
+          "optional": true,
+          "type": "boolean | { schedule?: Input<string>; retention?: Input<DurationDays>; }",
+          "control": "complex",
+          "description": "Configure automatic backups for the cluster using AWS Backup."
+        },
+        {
+          "name": "vpc",
+          "optional": true,
+          "type": "Vpc | { instance: Vpc; endpoints?: { management?: boolean; connection?: boolean; }; }",
+          "control": "complex",
+          "description": "Create AWS PrivateLink interface endpoints in a VPC for private connectivity. This allows lambdas placed inside a VPC without NAT gateways to connect to the DSQL instance."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ cluster?: Transform<dsql.ClusterArgs>; peerCluster?: Transform<dsql.ClusterArgs>; endpointSecurityGroup?: Transform<ec2.SecurityGroupArgs>; managementEndpoint?: Transform<ec2.VpcEndpointArgs>; connectionEndpoint?: Transform<ec2.VpcEndpointArgs>; backupVault?: Transform<backup.VaultArgs>; backupPlan?: Transform<backup.PlanArgs>; backupSelection?: Transform<backup.SelectionArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `Dsql` component lets you add an [Amazon Aurora DSQL](https://aws.amazon.com/rds/aurora/dsql/) cluster to your app."
+    },
+    {
+      "kind": "aws.Dynamo",
+      "ctor": "sst.aws.Dynamo",
+      "linkable": true,
+      "props": [
+        {
+          "name": "fields",
+          "optional": false,
+          "type": "Record<string, \"string\" | \"number\" | \"binary\">",
+          "control": "complex",
+          "description": "An object defining the fields of the table that'll be used to create indexes. The key is the name of the field and the value is the type."
+        },
+        {
+          "name": "primaryIndex",
+          "optional": false,
+          "type": "{ hashKey: Input<string>; rangeKey?: Input<string>; }",
+          "control": "complex",
+          "description": "Define the table's primary index. You can only have one primary index."
+        },
+        {
+          "name": "globalIndexes",
+          "optional": true,
+          "type": "Record< string, Input<{ hashKey: Input<string | string[]>; rangeKey?: Input<string | string[]>; projection?: Input<\"all\" | \"keys-only\" | Input<string>[]>; }> >",
+          "control": "complex",
+          "description": "Configure the table's global secondary indexes."
+        },
+        {
+          "name": "localIndexes",
+          "optional": true,
+          "type": "Record< string, Input<{ rangeKey: Input<string>; projection?: Input<\"all\" | \"keys-only\" | Input<string>[]>; }> >",
+          "control": "complex",
+          "description": "Configure the table's local secondary indexes."
+        },
+        {
+          "name": "stream",
+          "optional": true,
+          "type": "\"keys-only\" | \"new-image\" | \"old-image\" | \"new-and-old-images\"",
+          "control": "select",
+          "options": [
+            "keys-only",
+            "new-image",
+            "old-image",
+            "new-and-old-images"
+          ],
+          "description": "Enable [DynamoDB Streams](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Streams.html) for the table.",
+          "default": "Disabled"
+        },
+        {
+          "name": "ttl",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The field in the table to store the _Time to Live_ or TTL timestamp in. This field should be of type `number`. When the TTL timestamp is reached, the item will be deleted."
+        },
+        {
+          "name": "deletionProtection",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "description": "Enable deletion protection for the table. When enabled, the table cannot be deleted."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ table?: Transform<dynamodb.TableArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [
+        "subscribe"
+      ],
+      "description": "The `Dynamo` component lets you add an [Amazon DynamoDB](https://aws.amazon.com/dynamodb/) table to your app."
+    },
+    {
+      "kind": "aws.Efs",
+      "ctor": "sst.aws.Efs",
+      "linkable": false,
+      "props": [
+        {
+          "name": "throughput",
+          "optional": true,
+          "type": "\"provisioned\" | \"bursting\" | \"elastic\"",
+          "control": "select",
+          "options": [
+            "provisioned",
+            "bursting",
+            "elastic"
+          ],
+          "description": "The throughput mode for the EFS file system.",
+          "default": "\"elastic\""
+        },
+        {
+          "name": "performance",
+          "optional": true,
+          "type": "\"general-purpose\" | \"max-io\"",
+          "control": "select",
+          "options": [
+            "general-purpose",
+            "max-io"
+          ],
+          "description": "The performance mode for the EFS file system.",
+          "default": "\"general-purpose\""
+        },
+        {
+          "name": "vpc",
+          "optional": false,
+          "type": "Vpc | Input<{ id: Input<string>; subnets: Input<Input<string>[]>; }>",
+          "control": "complex",
+          "description": "The VPC to use for the EFS file system."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ fileSystem?: Transform<efs.FileSystemArgs>; accessPoint?: Transform<efs.AccessPointArgs>; securityGroup?: Transform<ec2.SecurityGroupArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `Efs` component lets you add [Amazon Elastic File System (EFS)](https://docs.aws.amazon.com/efs/latest/ug/whatisefs.html) to your app."
+    },
+    {
+      "kind": "aws.Email",
+      "ctor": "sst.aws.Email",
+      "linkable": true,
+      "props": [
+        {
+          "name": "sender",
+          "optional": false,
+          "type": "string",
+          "control": "text",
+          "description": "The email address or domain name that you want to send emails from."
+        },
+        {
+          "name": "dns",
+          "optional": true,
+          "type": "false | (Dns & {})",
+          "control": "complex",
+          "description": "The DNS adapter you want to use for managing DNS records. Only specify this if you are using a domain name as the `sender`.",
+          "default": "sst.aws.dns"
+        },
+        {
+          "name": "dmarc",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The DMARC policy for the domain. This'll create a DNS record with the given DMARC policy. Only specify this if you are using a domain name as the `sender`.",
+          "default": "\"v=DMARC1; p=none;\""
+        },
+        {
+          "name": "mailFrom",
+          "optional": true,
+          "type": "{ domain: Input<string>; rejectOnMxFailure?: Input<boolean>; }",
+          "control": "complex",
+          "description": "Configure a custom [MAIL FROM domain](https://docs.aws.amazon.com/ses/latest/dg/mail-from.html) for the emails you send. This sets the `Return-Path` (envelope sender) to use a subdomain of your own domain instead of the default `amazonses.com`. It improves SPF alignment for DMARC and routes bounce and complaint feedback through your domain.",
+          "default": "No custom MAIL FROM domain"
+        },
+        {
+          "name": "events",
+          "optional": true,
+          "type": "Prettify<Events>[]",
+          "control": "complex",
+          "description": "Configure event notifications for this Email component.",
+          "default": "No event notifications"
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ identity?: Transform<sesv2.EmailIdentityArgs>; configurationSet?: Transform<sesv2.ConfigurationSetArgs>; mailFromAttributes?: Transform<sesv2.EmailIdentityMailFromAttributesArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `Email` component lets you send emails in your app. It uses [Amazon Simple Email Service](https://aws.amazon.com/ses/)."
+    },
+    {
+      "kind": "aws.Function",
+      "ctor": "sst.aws.Function",
+      "linkable": true,
+      "props": [
+        {
+          "name": "live",
+          "optional": true,
+          "type": "false",
+          "control": "switch",
+          "description": "Disable running this function [Live](/docs/live/) in `sst dev`.",
+          "default": "true",
+          "deprecated": true
+        },
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "false",
+          "control": "switch",
+          "description": "Disable running this function [_Live_](/docs/live/) in `sst dev`.",
+          "default": "true"
+        },
+        {
+          "name": "retries",
+          "optional": true,
+          "type": "number",
+          "control": "number",
+          "description": "Configure the maximum number of retry attempts for this function when invoked asynchronously.",
+          "default": "2"
+        },
+        {
+          "name": "name",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The name for the function."
+        },
+        {
+          "name": "description",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "A description for the function. This is displayed in the AWS Console."
+        },
+        {
+          "name": "runtime",
+          "optional": true,
+          "type": "\"nodejs18.x\" | \"nodejs20.x\" | \"nodejs22.x\" | \"nodejs24.x\" | \"go\" | \"rust\" | \"provided.al2\" | \"provided.al2023\" | \"python3.9\" | \"python3.10\" | \"python3.11\" | \"python3.12\" | \"python3.13\" | \"python3.14\"",
+          "control": "select",
+          "options": [
+            "nodejs18.x",
+            "nodejs20.x",
+            "nodejs22.x",
+            "nodejs24.x",
+            "go",
+            "rust",
+            "provided.al2",
+            "provided.al2023",
+            "python3.9",
+            "python3.10",
+            "python3.11",
+            "python3.12",
+            "python3.13",
+            "python3.14"
+          ],
+          "description": "The language runtime for the function.",
+          "default": "\"nodejs24.x\""
+        },
+        {
+          "name": "bundle",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Path to the source code directory for the function. By default, the handler is bundled with [esbuild](https://esbuild.github.io/). Use `bundle` to skip bundling."
+        },
+        {
+          "name": "handler",
+          "optional": false,
+          "type": "string",
+          "control": "text",
+          "description": "Path to the handler for the function."
+        },
+        {
+          "name": "timeout",
+          "optional": true,
+          "type": "DurationMinutes",
+          "control": "duration",
+          "description": "The maximum amount of time the function can run. The minimum timeout is 1 second and the maximum is 900 seconds or 15 minutes.",
+          "default": "\"20 seconds\""
+        },
+        {
+          "name": "memory",
+          "optional": true,
+          "type": "Size",
+          "control": "size",
+          "description": "The amount of memory allocated for the function. Takes values between 128 MB and 10240 MB in 1 MB increments. The amount of memory affects the amount of virtual CPU available to the function.",
+          "default": "\"1024 MB\""
+        },
+        {
+          "name": "storage",
+          "optional": true,
+          "type": "Size",
+          "control": "size",
+          "description": "The amount of ephemeral storage allocated for the function. This sets the ephemeral storage of the lambda function (/tmp). Must be between \"512 MB\" and \"10240 MB\" (\"10 GB\") in 1 MB increments.",
+          "default": "\"512 MB\""
+        },
+        {
+          "name": "environment",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Key-value pairs of values that are set as [Lambda environment variables](https://docs.aws.amazon.com/lambda/latest/dg/configuration-envvars.html). The keys need to: - Start with a letter - Be at least 2 characters long - Contain only letters, numbers, or underscores"
+        },
+        {
+          "name": "permissions",
+          "optional": true,
+          "type": "Prettify<FunctionPermissionArgs>[]",
+          "control": "complex",
+          "description": "Permissions and the resources that the function needs to access. These permissions are used to create the function's IAM role."
+        },
+        {
+          "name": "policies",
+          "optional": true,
+          "type": "string[]",
+          "control": "complex",
+          "description": "Policies to attach to the function. These policies will be added to the function's IAM role."
+        },
+        {
+          "name": "link",
+          "optional": true,
+          "type": "any[]",
+          "control": "link",
+          "description": "[Link resources](/docs/linking/) to your function. This will:"
+        },
+        {
+          "name": "streaming",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "description": "Enable streaming for the function.",
+          "default": "false"
+        },
+        {
+          "name": "injections",
+          "optional": true,
+          "type": "string[]",
+          "control": "complex"
+        },
+        {
+          "name": "logging",
+          "optional": true,
+          "type": "false | { retention?: Input<keyof typeof RETENTION>; logGroup?: Input<string>; format?: Input<\"text\" | \"json\">; }",
+          "control": "complex",
+          "description": "Configure the function logs in CloudWatch. Or pass in `false` to disable writing logs.",
+          "default": "{retention: \"1 month\", format: \"text\"}"
+        },
+        {
+          "name": "architecture",
+          "optional": true,
+          "type": "\"x86_64\" | \"arm64\"",
+          "control": "select",
+          "options": [
+            "x86_64",
+            "arm64"
+          ],
+          "description": "The [architecture](https://docs.aws.amazon.com/lambda/latest/dg/foundation-arch.html) of the Lambda function.",
+          "default": "\"x86_64\""
+        },
+        {
+          "name": "role",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Assigns the given IAM role ARN to the function. This allows you to pass in a previously created role.",
+          "default": "Creates a new role"
+        },
+        {
+          "name": "url",
+          "optional": true,
+          "type": "boolean | { route?: Prettify<RouterRouteArgsDeprecated>; router?: Prettify<RouterRouteArgs>; authorization?: Input<\"none\" | \"iam\">; cors?: Input<boolean | Prettify<FunctionUrlCorsArgs>>; }",
+          "control": "complex",
+          "description": "Enable [Lambda function URLs](https://docs.aws.amazon.com/lambda/latest/dg/lambda-urls.html). These are dedicated endpoints for your Lambda functions.",
+          "default": "false"
+        },
+        {
+          "name": "nodejs",
+          "optional": true,
+          "type": "{ plugins?: Input<string>; loader?: Input<Record<string, Loader>>; install?: Input<string[] | Record<string, string>>; banner?: Input<string>; esbuild?: Input<EsbuildOptions>; minify?: Input<boolean>; format?: Input<\"cjs\" | \"esm\">; sourcemap?: Input<boolean>; splitting?: Input<boolean>; }",
+          "control": "complex",
+          "description": "Configure how your function is bundled."
+        },
+        {
+          "name": "python",
+          "optional": true,
+          "type": "{ container?: Input< | boolean | { cache?: Input<boolean>; } >; }",
+          "control": "complex",
+          "description": "Configure how your Python function is packaged."
+        },
+        {
+          "name": "copyFiles",
+          "optional": true,
+          "type": "{ from: Input<string>; to?: Input<string>; }[]",
+          "control": "complex",
+          "description": "Add additional files to copy into the function package. Takes a list of objects with `from` and `to` paths. These will be copied over before the function package is zipped up."
+        },
+        {
+          "name": "concurrency",
+          "optional": true,
+          "type": "{ provisioned?: Input<number>; reserved?: Input<number>; }",
+          "control": "complex",
+          "description": "Configure the concurrency settings for the function.",
+          "default": "No concurrency settings set"
+        },
+        {
+          "name": "versioning",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "description": "Enable versioning for the function.",
+          "default": "false"
+        },
+        {
+          "name": "layers",
+          "optional": true,
+          "type": "Input<string>[]",
+          "control": "complex",
+          "description": "A list of Lambda layer ARNs to add to the function."
+        },
+        {
+          "name": "volume",
+          "optional": true,
+          "type": "{ efs: Input<Efs | string>; path?: Input<string>; }",
+          "control": "complex",
+          "description": "Mount an EFS file system to the function."
+        },
+        {
+          "name": "tags",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "A list of tags to add to the function."
+        },
+        {
+          "name": "vpc",
+          "optional": true,
+          "type": "Vpc | Input<{ securityGroups: Input<Input<string>[]>; privateSubnets: Input<Input<string>[]>; subnets?: Input<Input<string>[]>; }>",
+          "control": "complex",
+          "description": "Configure the function to connect to private subnets in a virtual private cloud or VPC. This allows your function to access private resources."
+        },
+        {
+          "name": "hook",
+          "optional": true,
+          "type": "{ postbuild(dir: string): Promise<void>; }",
+          "control": "complex",
+          "description": "Hook into the Lambda function build process."
+        },
+        {
+          "name": "durable",
+          "optional": true,
+          "type": "boolean | { timeout?: Input<Duration>; retention?: Input<DurationDays>; }",
+          "control": "complex",
+          "description": "Configure the lambda function as a [AWS durable function](https://docs.aws.amazon.com/lambda/latest/dg/durable-functions.html)."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ function?: Transform<lambda.FunctionArgs>; role?: Transform<iam.RoleArgs>; logGroup?: Transform<cloudwatch.LogGroupArgs>; eventInvokeConfig?: Transform<lambda.FunctionEventInvokeConfigArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [
+        "addEnvironment"
+      ],
+      "description": "The `Function` component lets you add serverless functions to your app. It uses [AWS Lambda](https://aws.amazon.com/lambda/)."
+    },
+    {
+      "kind": "aws.KinesisStream",
+      "ctor": "sst.aws.KinesisStream",
+      "linkable": true,
+      "props": [
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ stream?: Transform<kinesis.StreamArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [
+        "subscribe"
+      ],
+      "description": "The `KinesisStream` component lets you add an [Amazon Kinesis Data Streams](https://docs.aws.amazon.com/streams/latest/dev/introduction.html) to your app."
+    },
+    {
+      "kind": "aws.Mysql",
+      "ctor": "sst.aws.Mysql",
+      "linkable": true,
+      "props": [
+        {
+          "name": "version",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The MySQL engine version. Check out the [available versions in your region](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/MySQL.Concepts.VersionMgmt.html).",
+          "default": "\"8.0.40\""
+        },
+        {
+          "name": "username",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The username of the master user.",
+          "default": "\"root\""
+        },
+        {
+          "name": "password",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The password of the master user.",
+          "default": "A random password is generated."
+        },
+        {
+          "name": "database",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Name of a database that is automatically created.",
+          "default": "Based on the name of the current app"
+        },
+        {
+          "name": "instance",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The type of instance to use for the database. Check out the [supported instance types](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.DBInstanceClass.Types.html).",
+          "default": "\"t4g.micro\""
+        },
+        {
+          "name": "storage",
+          "optional": true,
+          "type": "SizeGbTb",
+          "control": "size",
+          "description": "The maximum storage limit for the database.",
+          "default": "\"20 GB\""
+        },
+        {
+          "name": "proxy",
+          "optional": true,
+          "type": "boolean | { credentials?: Input< Input<{ username: Input<string>; password: Input<string>; }>[] >; }",
+          "control": "complex",
+          "description": "Enable [RDS Proxy](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-proxy.html) for the database.",
+          "default": "false"
+        },
+        {
+          "name": "multiAz",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "description": "Enable [Multi-AZ](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.html) deployment for the database.",
+          "default": "false"
+        },
+        {
+          "name": "blueGreen",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "description": "Enable [Blue/Green deployments](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/blue-green-deployments.html) for version, instance type, and parameter group upgrades. Learn more about [upgrading databases](/docs/upgrade-aws-databases/).",
+          "default": "false"
+        },
+        {
+          "name": "replicas",
+          "optional": true,
+          "type": "number",
+          "control": "number"
+        },
+        {
+          "name": "vpc",
+          "optional": false,
+          "type": "Vpc | Input<{ subnets: Input<Input<string>[]>; }>",
+          "control": "complex",
+          "description": "The VPC subnets to use for the database."
+        },
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "{ host?: Input<string>; port?: Input<number>; database?: Input<string>; username?: Input<string>; password?: Input<string>; }",
+          "control": "complex",
+          "description": "Configure how this component works in `sst dev`."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ subnetGroup?: Transform<rds.SubnetGroupArgs>; parameterGroup?: Transform<rds.ParameterGroupArgs>; instance?: Transform<rds.InstanceArgs>; proxy?: Transform<rds.ProxyArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `Mysql` component lets you add a MySQL database to your app using [Amazon RDS MySQL](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_MySQL.html)."
+    },
+    {
+      "kind": "aws.OpenControl",
+      "ctor": "sst.aws.OpenControl",
+      "linkable": false,
+      "props": [
+        {
+          "name": "server",
+          "optional": false,
+          "type": "string | FunctionArgs",
+          "control": "complex",
+          "description": "The function that's running your OpenControl server."
+        }
+      ],
+      "methods": [],
+      "description": "The `OpenControl` component has been deprecated. It should not be used for new projects."
+    },
+    {
+      "kind": "aws.OpenSearch",
+      "ctor": "sst.aws.OpenSearch",
+      "linkable": true,
+      "props": [
+        {
+          "name": "version",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The OpenSearch engine version. Check out the [available versions](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/what-is.html#choosing-version).",
+          "default": "\"OpenSearch_2.17\""
+        },
+        {
+          "name": "username",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The username of the master user.",
+          "default": "\"admin\""
+        },
+        {
+          "name": "password",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The password of the master user.",
+          "default": "A random password is generated."
+        },
+        {
+          "name": "instance",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The type of instance to use for the domain. Check out the [supported instance types](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/supported-instance-types.html).",
+          "default": "\"t3.small\""
+        },
+        {
+          "name": "storage",
+          "optional": true,
+          "type": "SizeGbTb",
+          "control": "size",
+          "description": "The storage limit for the domain.",
+          "default": "\"10 GB\""
+        },
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "{ url?: Input<string>; username?: Input<string>; password?: Input<string>; }",
+          "control": "complex",
+          "description": "Configure how this component works in `sst dev`."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ domain?: Transform<opensearch.DomainArgs>; policy?: Transform<opensearch.DomainPolicyArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `OpenSearch` component lets you add a deployed instance of OpenSearch, or an OpenSearch _domain_ to your app using [Amazon OpenSearch Service](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/what-is.html)."
+    },
+    {
+      "kind": "aws.Postgres",
+      "ctor": "sst.aws.Postgres",
+      "linkable": true,
+      "props": [
+        {
+          "name": "version",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The Postgres engine version. Check out the [available versions in your region](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.DBVersions.html).",
+          "default": "\"17\""
+        },
+        {
+          "name": "username",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The username of the master user.",
+          "default": "\"postgres\""
+        },
+        {
+          "name": "password",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The password of the master user.",
+          "default": "A random password is generated."
+        },
+        {
+          "name": "database",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Name of a database that is automatically created.",
+          "default": "Based on the name of the current app"
+        },
+        {
+          "name": "instance",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The type of instance to use for the database. Check out the [supported instance types](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.DBInstanceClass.Types.html).",
+          "default": "\"t4g.micro\""
+        },
+        {
+          "name": "storage",
+          "optional": true,
+          "type": "SizeGbTb",
+          "control": "size",
+          "description": "The maximum storage limit for the database.",
+          "default": "\"20 GB\""
+        },
+        {
+          "name": "proxy",
+          "optional": true,
+          "type": "boolean | { credentials?: Input< Input<{ username: Input<string>; password: Input<string>; }>[] >; }",
+          "control": "complex",
+          "description": "Enable [RDS Proxy](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-proxy.html) for the database.",
+          "default": "false"
+        },
+        {
+          "name": "multiAz",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "description": "Enable [Multi-AZ](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.html) deployment for the database.",
+          "default": "false"
+        },
+        {
+          "name": "blueGreen",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "description": "Enable [Blue/Green deployments](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/blue-green-deployments.html) for version, instance type, and parameter group upgrades. Learn more about [upgrading databases](/docs/upgrade-aws-databases/).",
+          "default": "false"
+        },
+        {
+          "name": "replicas",
+          "optional": true,
+          "type": "number",
+          "control": "number"
+        },
+        {
+          "name": "vpc",
+          "optional": false,
+          "type": "Vpc | Input<{ subnets: Input<Input<string>[]>; }>",
+          "control": "complex",
+          "description": "The VPC subnets to use for the database."
+        },
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "{ host?: Input<string>; port?: Input<number>; database?: Input<string>; username?: Input<string>; password?: Input<string>; }",
+          "control": "complex",
+          "description": "Configure how this component works in `sst dev`."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ subnetGroup?: Transform<rds.SubnetGroupArgs>; parameterGroup?: Transform<rds.ParameterGroupArgs>; instance?: Transform<rds.InstanceArgs>; proxy?: Transform<rds.ProxyArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `Postgres` component lets you add a Postgres database to your app using [Amazon RDS Postgres](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_PostgreSQL.html)."
+    },
+    {
+      "kind": "aws.Queue",
+      "ctor": "sst.aws.Queue",
+      "linkable": true,
+      "props": [
+        {
+          "name": "fifo",
+          "optional": true,
+          "type": "boolean | { contentBasedDeduplication?: Input<boolean>; }",
+          "control": "complex",
+          "description": "FIFO or _first-in-first-out_ queues are designed to guarantee that messages are processed exactly once and in the order that they are sent.",
+          "default": "false"
+        },
+        {
+          "name": "delay",
+          "optional": true,
+          "type": "DurationMinutes",
+          "control": "duration",
+          "description": "The period of time which the delivery of all messages in the queue is delayed.",
+          "default": "\"0 seconds\""
+        },
+        {
+          "name": "visibilityTimeout",
+          "optional": true,
+          "type": "DurationHours",
+          "control": "duration",
+          "description": "Visibility timeout is a period of time during which a message is temporarily invisible to other consumers after a consumer has retrieved it from the queue. This mechanism prevents other consumers from processing the same message concurrently, ensuring that each message is processed only once.",
+          "default": "\"30 seconds\""
+        },
+        {
+          "name": "dlq",
+          "optional": true,
+          "type": "string | { queue: Input<string>; retry: Input<number>; }",
+          "control": "complex",
+          "description": "Optionally add a dead-letter queue or DLQ for this queue."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ queue?: Transform<sqs.QueueArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [
+        "subscribe"
+      ],
+      "description": "The `Queue` component lets you add a serverless queue to your app. It uses [Amazon SQS](https://aws.amazon.com/sqs/)."
+    },
+    {
+      "kind": "aws.Realtime",
+      "ctor": "sst.aws.Realtime",
+      "linkable": true,
+      "props": [
+        {
+          "name": "authorizer",
+          "optional": false,
+          "type": "string | FunctionArgs",
+          "control": "complex",
+          "description": "The Lambda function that'll be used to authorize the client on connection."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ authorizer?: Transform<iot.AuthorizerArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this subscription creates its underlying resources."
+        }
+      ],
+      "methods": [
+        "subscribe"
+      ],
+      "description": "The `Realtime` component lets you publish and subscribe to messages in realtime."
+    },
+    {
+      "kind": "aws.Redis",
+      "ctor": "sst.aws.Redis",
+      "linkable": true,
+      "props": [
+        {
+          "name": "engine",
+          "optional": true,
+          "type": "\"redis\" | \"valkey\"",
+          "control": "select",
+          "options": [
+            "redis",
+            "valkey"
+          ],
+          "description": "The Redis engine to use. The following engines are supported:",
+          "default": "\"redis\""
+        },
+        {
+          "name": "version",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The version of Redis.",
+          "default": "\"7.1\" for Redis, \"7.2\" for Valkey"
+        },
+        {
+          "name": "instance",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The type of instance to use for the nodes of the Redis instance. Check out the [supported instance types](https://docs.aws.amazon.com/AmazonElastiCache/latest/red-ug/CacheNodes.SupportedTypes.html).",
+          "default": "\"t4g.micro\""
+        },
+        {
+          "name": "nodes",
+          "optional": true,
+          "type": "number",
+          "control": "number",
+          "deprecated": true
+        },
+        {
+          "name": "cluster",
+          "optional": true,
+          "type": "boolean | { nodes: Input<number>; }",
+          "control": "complex",
+          "description": "Configure cluster mode for Redis.",
+          "default": "{ nodes: 1 }"
+        },
+        {
+          "name": "parameters",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Key-value pairs that define custom parameters for the Redis's parameter group. These values override the defaults set by AWS."
+        },
+        {
+          "name": "vpc",
+          "optional": false,
+          "type": "Vpc | Input<{ subnets: Input<Input<string>[]>; securityGroups: Input<Input<string>[]>; }>",
+          "control": "complex",
+          "description": "The VPC to use for the Redis instance."
+        },
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "{ host?: Input<string>; port?: Input<number>; username?: Input<string>; password?: Input<string>; }",
+          "control": "complex",
+          "description": "Configure how this component works in `sst dev`."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ subnetGroup?: Transform<elasticache.SubnetGroupArgs>; parameterGroup?: Transform<elasticache.ParameterGroupArgs>; cluster?: Transform<elasticache.ReplicationGroupArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `Redis` component lets you add a Redis cluster to your app using [Amazon ElastiCache](https://docs.aws.amazon.com/AmazonElastiCache/latest/red-ug/WhatIs.html)."
+    },
+    {
+      "kind": "aws.Router",
+      "ctor": "sst.aws.Router",
+      "linkable": true,
+      "props": [
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "CdnArgs[\"domain\"]",
+          "control": "complex",
+          "description": "Set a custom domain for your Router."
+        },
+        {
+          "name": "routes",
+          "optional": true,
+          "type": "Record< string, Input<string | InlineUrlRouteArgs | InlineRouterBucketRouteArgs> >",
+          "control": "complex",
+          "description": "A map of routes to their destinations.",
+          "deprecated": true
+        },
+        {
+          "name": "edge",
+          "optional": true,
+          "type": "{ viewerRequest?: Input<{ injection: Input<string>; kvStore?: Input<string>; }>; viewerResponse?: Input<{ injection: Input<string>; kvStore?: Input<string>; }>; }",
+          "control": "complex",
+          "description": "Configure CloudFront Functions to customize the behavior of HTTP requests and responses at the edge."
+        },
+        {
+          "name": "invalidation",
+          "optional": true,
+          "type": "boolean | { wait?: Input<boolean>; token?: Input<string>; paths?: Input<Input<string>[]>; }",
+          "control": "complex",
+          "description": "Configure how the CloudFront cache invalidations are handled. :::tip You get 1000 free invalidations per month. After that you pay $0.005 per invalidation path. [Read more here](https://aws.amazon.com/cloudfront/pricing/). :::",
+          "default": "Invalidation is turned off"
+        },
+        {
+          "name": "protection",
+          "optional": true,
+          "type": "\"none\" | \"oac\" | \"oac-with-edge-signing\" | { mode: \"oac-with-edge-signing\"; edgeFunction?: { arn?: Input<FunctionArn>; memory?: Input<Size>; timeout?: Input<DurationSeconds>; }; }",
+          "control": "complex",
+          "description": "Configure Lambda function URL protection through CloudFront Origin Access Control.",
+          "default": "\"none\"\n\nThe available options are:\n- \"none\": Lambda URLs are publicly accessible.\n- \"oac\": Lambda URLs protected by CloudFront Origin Access Control. Requires\nmanual x-amz-content-sha256 header for POST requests.\n- \"oac-with-edge-signing\": Full protection with automatic header signing via\nLambda@Edge. Works with external webhooks and callbacks. Higher cost and latency\nbut works out of the box.\n\n:::note\nSwitching from \"none\" to \"oac\" or \"oac-with-edge-signing\" may cause brief\n403 errors (~10-60s) during deployment while CloudFront edge nodes pick up the new\nsigning configuration. For zero-disruption upgrades, set protection when first\ncreating the Router.\n:::\n\n:::note\nWhen using \"oac-with-edge-signing\", request bodies are limited to 1MB due to\nLambda@Edge payload limits. For file uploads larger than 1MB, consider using\npresigned S3 URLs or the \"oac\" mode with manual header signing.\n:::\n\n:::note\nWhen removing a stage that uses \"oac-with-edge-signing\", deletion may take\n5-10 minutes while AWS removes the Lambda@Edge replicated functions from all\nedge locations.\n:::"
+        },
+        {
+          "name": "waf",
+          "optional": true,
+          "type": "boolean | WafArgs",
+          "control": "complex",
+          "description": "Enable AWS WAF (Web Application Firewall) to protect your Router from common web exploits and bots.",
+          "default": "WAF is disabled"
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ cachePolicy?: Transform<cloudfront.CachePolicyArgs>; cdn?: Transform<CdnArgs>; waf?: Transform<wafv2.WebAclArgs>; wafLogGroup?: Transform<cloudwatch.LogGroupArgs>; wafLogging?: Transform<wafv2.WebAclLoggingConfigurationArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [
+        "route",
+        "routeBucket",
+        "routeSite"
+      ],
+      "description": "The `Router` component lets you use a CloudFront distribution to direct requests to various parts of your application like:"
+    },
+    {
+      "kind": "aws.Service",
+      "ctor": "sst.aws.Service",
+      "linkable": true,
+      "props": [
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "false | { url?: Input<string>; command?: Input<string>; autostart?: Input<boolean>; directory?: Input<string>; }",
+          "control": "complex",
+          "description": "Configure how this component works in `sst dev`."
+        },
+        {
+          "name": "public",
+          "optional": true,
+          "type": "{ domain?: Input< | string | { name: Input<string>; aliases?: Input<string[]>; cert?: Input<string>; dns?: Input<false | (Dns & {})>; } >; ports?: Input<Prettify<ServiceRules>[]>; rules?: Input<Prettify<ServiceRules>[]>; }",
+          "control": "complex",
+          "description": "Configure a public endpoint for the service. When configured, a load balancer will be created to route traffic to the containers. By default, the endpoint is an auto-generated load balancer URL.",
+          "deprecated": true
+        },
+        {
+          "name": "loadBalancer",
+          "optional": true,
+          "type": "{ public?: Input<boolean>; domain?: Input< | string | { name: Input<string>; aliases?: Input<string[]>; cert?: Input<string>; dns?: Input<false | (Dns & {})>; } >; ports?: Input<Prettify<ServiceRules>[]>; rules?: Input<Prettify<ServiceRules>[]>; health?: Input< Record< Port, Input<{ path?: Input<string>; interval?: Input<DurationMinutes>; timeout?: Input<DurationMinutes>; healthyThreshold?: Input<number>; unhealthyThreshold?: Input<number>; successCodes?: Input<string>; }> > >; } | { instance: Alb; rules: Prettify<ServiceAlbRule>[]; health?: Record< AlbPort, Input<{ path?: Input<string>; interval?: Input<DurationMinutes>; timeout?: Input<DurationMinutes>; healthyThreshold?: Input<number>; unhealthyThreshold?: Input<number>; successCodes?: Input<string>; }> >; }",
+          "control": "complex",
+          "description": "Configure a load balancer to route traffic to the containers.",
+          "default": "Load balancer is not created"
+        },
+        {
+          "name": "serviceRegistry",
+          "optional": true,
+          "type": "{ port: number; }",
+          "control": "complex",
+          "description": "Configure the CloudMap service registry for the service."
+        },
+        {
+          "name": "scaling",
+          "optional": true,
+          "type": "{ min?: Input<number>; max?: Input<number>; cpuUtilization?: Input<false | number>; memoryUtilization?: Input<false | number>; requestCount?: Input<false | number>; scaleInCooldown?: Input<DurationMinutes>; scaleOutCooldown?: Input<DurationMinutes>; }",
+          "control": "complex",
+          "description": "Configure the service to automatically scale up or down based on the CPU or memory utilization of a container. By default, scaling is disabled and the service will run in a single container.",
+          "default": "{ min: 1, max: 1 }"
+        },
+        {
+          "name": "capacity",
+          "optional": true,
+          "type": "\"spot\" | { fargate?: Input<{ base?: Input<number>; weight: Input<number>; }>; spot?: Input<{ base?: Input<number>; weight: Input<number>; }>; }",
+          "control": "complex",
+          "description": "Configure the capacity provider; regular Fargate or Fargate Spot, for this service.",
+          "default": "Regular Fargate"
+        },
+        {
+          "name": "health",
+          "optional": true,
+          "type": "{ command: Input<string[]>; startPeriod?: Input<DurationMinutes>; timeout?: Input<DurationMinutes>; interval?: Input<DurationMinutes>; retries?: Input<number>; }",
+          "control": "complex",
+          "description": "Configure the health check that ECS runs on your containers.",
+          "default": "Health check is disabled"
+        },
+        {
+          "name": "containers",
+          "optional": true,
+          "type": "Input<Prettify<ServiceContainerArgs>>[]",
+          "control": "complex",
+          "description": "The containers to run in the service."
+        },
+        {
+          "name": "wait",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "description": "Configure if `sst deploy` should wait for the service to be stable.",
+          "default": "false"
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "FargateBaseArgs[\"transform\"] & { service?: Transform<ecs.ServiceArgs>; loadBalancer?: Transform<lb.LoadBalancerArgs>; loadBalancerSecurityGroup?: Transform<ec2.SecurityGroupArgs>; listener?: Transform<lb.ListenerArgs>; target?: Transform<lb.TargetGroupArgs>; autoScalingTarget?: Transform<appautoscaling.TargetArgs>; listenerRule?: Transform<lb.ListenerRuleArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `Service` component lets you create containers that are always running, like web or application servers. It uses [Amazon ECS](https://aws.amazon.com/ecs/) on [AWS Fargate](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/AWS_Fargate.html)."
+    },
+    {
+      "kind": "aws.SnsTopic",
+      "ctor": "sst.aws.SnsTopic",
+      "linkable": true,
+      "props": [
+        {
+          "name": "fifo",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "description": "FIFO (First-In-First-Out) topics are designed to provide strict message ordering.",
+          "default": "false"
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ topic?: Transform<sns.TopicArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [
+        "subscribe",
+        "subscribeQueue"
+      ],
+      "description": "The `SnsTopic` component lets you add an [Amazon SNS Topic](https://docs.aws.amazon.com/sns/latest/dg/sns-create-topic.html) to your app."
+    },
+    {
+      "kind": "aws.StaticSite",
+      "ctor": "sst.aws.StaticSite",
+      "linkable": true,
+      "props": [
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "false | Prettify<BaseSiteDev>",
+          "control": "complex",
+          "description": "Configure how this component works in `sst dev`."
+        },
+        {
+          "name": "path",
+          "optional": true,
+          "type": "BaseStaticSiteArgs[\"path\"]",
+          "control": "complex",
+          "description": "Path to the directory where your static site is located. By default this assumes your static site is in the root of your SST app.",
+          "default": "\".\""
+        },
+        {
+          "name": "edge",
+          "optional": true,
+          "type": "{ viewerRequest?: Input<{ injection: Input<string>; kvStore?: Input<string>; kvStores?: Input<Input<string>[]>; }>; viewerResponse?: Input<{ injection: Input<string>; kvStore?: Input<string>; kvStores?: Input<Input<string>[]>; }>; }",
+          "control": "complex",
+          "description": "Configure CloudFront Functions to customize the behavior of HTTP requests and responses at the edge."
+        },
+        {
+          "name": "build",
+          "optional": true,
+          "type": "BaseStaticSiteArgs[\"build\"]",
+          "control": "complex",
+          "description": "Configure if your static site needs to be built. This is useful if you are using a static site generator."
+        },
+        {
+          "name": "assets",
+          "optional": true,
+          "type": "BaseStaticSiteAssets & { bucket?: Input<string>; path?: Input<string>; purge?: Input<boolean>; routes?: Input<Input<string>[]>; }",
+          "control": "complex",
+          "description": "Configure how the static site's assets are uploaded to S3.",
+          "default": "Object"
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "CdnArgs[\"domain\"]",
+          "control": "complex",
+          "description": "Set a custom domain for your static site. Supports domains hosted either on [Route 53](https://aws.amazon.com/route53/) or outside AWS."
+        },
+        {
+          "name": "route",
+          "optional": true,
+          "type": "RouterRouteArgsDeprecated",
+          "control": "complex",
+          "deprecated": true
+        },
+        {
+          "name": "router",
+          "optional": true,
+          "type": "RouterRouteArgs",
+          "control": "complex",
+          "description": "Serve your static site through a `Router` instead of a standalone CloudFront distribution."
+        },
+        {
+          "name": "invalidation",
+          "optional": true,
+          "type": "false | { wait?: Input<boolean>; paths?: Input<\"all\" | string[]>; }",
+          "control": "complex",
+          "description": "Configure how the CloudFront cache invalidations are handled. This is run after your static site has been deployed. :::tip You get 1000 free invalidations per month. After that you pay $0.005 per invalidation path. [Read more here](https://aws.amazon.com/cloudfront/pricing/). :::",
+          "default": "{paths: \"all\", wait: false}"
+        },
+        {
+          "name": "base",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "deprecated": true
+        },
+        {
+          "name": "cdn",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "deprecated": true
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ assets?: Transform<BucketArgs>; cdn?: Transform<CdnArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `StaticSite` component lets you deploy a static website to AWS. It uses [Amazon S3](https://aws.amazon.com/s3/) to store your files and [Amazon CloudFront](https://aws.amazon.com/cloudfront/) to serve them."
+    },
+    {
+      "kind": "aws.StepFunctions",
+      "ctor": "sst.aws.StepFunctions",
+      "linkable": true,
+      "props": [
+        {
+          "name": "type",
+          "optional": true,
+          "type": "\"standard\" | \"express\"",
+          "control": "select",
+          "options": [
+            "standard",
+            "express"
+          ],
+          "description": "The type of state machine workflow to create.",
+          "default": "\"standard\""
+        },
+        {
+          "name": "definition",
+          "optional": false,
+          "type": "State",
+          "control": "complex",
+          "description": "The definition of the state machine. It takes a chain of `State` objects."
+        },
+        {
+          "name": "logging",
+          "optional": true,
+          "type": "false | { retention?: Input<keyof typeof RETENTION>; includeData?: Input<boolean>; level?: Input<\"all\" | \"error\" | \"fatal\">; }",
+          "control": "complex",
+          "description": "Configure the execution logs in CloudWatch. Or pass in `false` to disable writing logs.",
+          "default": "{retention: \"1 month\", level: \"error\", includeData: false}"
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ stateMachine?: Transform<sfn.StateMachineArgs>; logGroup?: Transform<cloudwatch.LogGroupArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `StepFunctions` component lets you add state machines to your app using [AWS Step Functions](https://docs.aws.amazon.com/step-functions/latest/dg/welcome.html)."
+    },
+    {
+      "kind": "aws.Task",
+      "ctor": "sst.aws.Task",
+      "linkable": true,
+      "props": [
+        {
+          "name": "containers",
+          "optional": true,
+          "type": "Input<Prettify<FargateContainerArgs>>[]",
+          "control": "complex",
+          "description": "The containers to run in the task."
+        },
+        {
+          "name": "public",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "description": "Make the task publicly accessible from the internet.",
+          "default": "false"
+        },
+        {
+          "name": "publicIp",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "deprecated": true
+        },
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "false | { command?: Input<string>; directory?: Input<string>; }",
+          "control": "complex",
+          "description": "Configure how this component works in `sst dev`."
+        }
+      ],
+      "methods": [],
+      "description": "The `Task` component lets you create containers that are used for long running asynchronous work, like data processing. It uses [Amazon ECS](https://aws.amazon.com/ecs/) on [AWS Fargate](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/AWS_Fargate.html)."
+    },
+    {
+      "kind": "aws.Vector",
+      "ctor": "sst.aws.Vector",
+      "linkable": true,
+      "props": [
+        {
+          "name": "dimension",
+          "optional": false,
+          "type": "number",
+          "control": "number",
+          "description": "The dimension size of each vector."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ postgres?: Transform<PostgresArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `Vector` component has been deprecated. It should not be used for new projects."
+    },
+    {
+      "kind": "aws.Vpc",
+      "ctor": "sst.aws.Vpc",
+      "linkable": true,
+      "props": [
+        {
+          "name": "az",
+          "optional": true,
+          "type": "number | Input<string>[]",
+          "control": "complex",
+          "description": "Specify the Availability Zones or AZs for the VPC.",
+          "default": "2"
+        },
+        {
+          "name": "nat",
+          "optional": true,
+          "type": "\"ec2\" | \"managed\" | { type?: Input<\"ec2\" | \"managed\">; ip?: Input<Input<string>[]>; ec2?: Input<{ instance: Input<string>; ami?: Input<string>; role?: Input<string>; }>; }",
+          "control": "complex",
+          "description": "Configures NAT. Enabling NAT allows resources in private subnets to connect to the internet.",
+          "default": "NAT is disabled"
+        },
+        {
+          "name": "bastion",
+          "optional": true,
+          "type": "boolean | { instanceProfile: Input<string>; }",
+          "control": "complex",
+          "description": "Configures a bastion host that can be used to connect to resources in the VPC.",
+          "default": "false"
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ vpc?: Transform<ec2.VpcArgs>; internetGateway?: Transform<ec2.InternetGatewayArgs>; natGateway?: Transform<ec2.NatGatewayArgs>; natInstance?: Transform<ec2.InstanceArgs>; natSecurityGroup?: Transform<ec2.SecurityGroupArgs>; elasticIp?: Transform<ec2.EipArgs>; securityGroup?: Transform<ec2.SecurityGroupArgs>; publicSubnet?: Transform<ec2.SubnetArgs>; privateSubnet?: Transform<ec2.SubnetArgs>; publicRouteTable?: Transform<ec2.RouteTableArgs>; privateRouteTable?: Transform<ec2.RouteTableArgs>; bastionInstance?: Transform<ec2.InstanceArgs>; bastionSecurityGroup?: Transform<ec2.SecurityGroupArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `Vpc` component lets you add a VPC to your app. It uses [Amazon VPC](https://docs.aws.amazon.com/vpc/). This is useful for services like RDS and Fargate that need to be hosted inside a VPC."
+    },
+    {
+      "kind": "aws.Workflow",
+      "ctor": "sst.aws.Workflow",
+      "linkable": false,
+      "props": [
+        {
+          "name": "runtime",
+          "optional": true,
+          "type": "\"nodejs22.x\" | \"nodejs24.x\" | \"python3.13\"",
+          "control": "select",
+          "options": [
+            "nodejs22.x",
+            "nodejs24.x",
+            "python3.13"
+          ],
+          "description": "The language runtime for the workflow.",
+          "default": "\"nodejs24.x\""
+        },
+        {
+          "name": "retention",
+          "optional": true,
+          "type": "DurationDays",
+          "control": "duration",
+          "description": "Number of days to retain the workflow execution state.",
+          "default": "\"30 days\""
+        },
+        {
+          "name": "timeout",
+          "optional": true,
+          "type": "{ execution?: Input<Duration>; invocation?: Input<DurationMinutes>; }",
+          "control": "complex",
+          "description": "Configure timeout limits for the workflow execution and each underlying Lambda invocation."
+        },
+        {
+          "name": "logging",
+          "optional": true,
+          "type": "false | { format?: Input<\"json\">; retention?: Input<keyof typeof RETENTION>; logGroup?: Input<string>; }",
+          "control": "complex",
+          "description": "Configure the workflow logs in CloudWatch. Or pass in `false` to disable writing logs. The only supported log format is `json`.",
+          "default": "{retention: \"1 month\", format: \"json\"}"
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ function?: FunctionArgs[\"transform\"]; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [
+        "getFunction"
+      ],
+      "description": "The `Workflow` component lets you add serverless workflows to your app using [AWS Lambda Durable Functions](https://docs.aws.amazon.com/lambda/latest/dg/durable-functions.html)."
+    },
+    {
+      "kind": "cloudflare.Ai",
+      "ctor": "sst.cloudflare.Ai",
+      "linkable": true,
+      "props": [],
+      "methods": [],
+      "description": "The `Ai` component lets you add a [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/) binding to your app."
+    },
+    {
+      "kind": "cloudflare.Auth",
+      "ctor": "sst.cloudflare.Auth",
+      "linkable": true,
+      "props": [
+        {
+          "name": "authenticator",
+          "optional": false,
+          "type": "WorkerArgs",
+          "control": "complex"
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ bucketPolicy?: Transform<BucketPolicyArgs>; }",
+          "control": "code-only"
+        }
+      ],
+      "methods": []
+    },
+    {
+      "kind": "cloudflare.Bucket",
+      "ctor": "sst.cloudflare.Bucket",
+      "linkable": true,
+      "props": [
+        {
+          "name": "accountId",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The Cloudflare account ID to use for this R2 Bucket. Overrides the default account ID set via `CLOUDFLARE_DEFAULT_ACCOUNT_ID`."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ bucket?: Transform<cloudflare.R2BucketArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components/#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `Bucket` component lets you add a [Cloudflare R2 Bucket](https://developers.cloudflare.com/r2/) to your app."
+    },
+    {
+      "kind": "cloudflare.Cron",
+      "ctor": "sst.cloudflare.Cron",
+      "linkable": false,
+      "props": [
+        {
+          "name": "job",
+          "optional": true,
+          "type": "string | WorkerArgs",
+          "control": "complex",
+          "description": "The worker that'll be executed when the cron job runs.",
+          "deprecated": true
+        },
+        {
+          "name": "worker",
+          "optional": true,
+          "type": "string | WorkerArgs",
+          "control": "complex",
+          "description": "The worker that'll be executed when the cron job runs."
+        },
+        {
+          "name": "schedules",
+          "optional": false,
+          "type": "string[]",
+          "control": "complex",
+          "description": "The schedule for the cron job."
+        },
+        {
+          "name": "accountId",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The Cloudflare account ID to use for this Cron and its worker. Overrides the default account ID set via `CLOUDFLARE_DEFAULT_ACCOUNT_ID`."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ trigger?: Transform<cloudflare.WorkerCronTriggerArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components/#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `Cron` component lets you add cron jobs to your app using Cloudflare. It uses [Cloudflare Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)."
+    },
+    {
+      "kind": "cloudflare.D1",
+      "ctor": "sst.cloudflare.D1",
+      "linkable": true,
+      "props": [
+        {
+          "name": "accountId",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The Cloudflare account ID to use for this D1 database. Overrides the default account ID set via `CLOUDFLARE_DEFAULT_ACCOUNT_ID`."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ database?: Transform<cloudflare.D1DatabaseArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components/#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `D1` component lets you add a [Cloudflare D1 database](https://developers.cloudflare.com/d1/) to your app."
+    },
+    {
+      "kind": "cloudflare.DurableObject",
+      "ctor": "sst.cloudflare.DurableObject",
+      "linkable": true,
+      "props": [
+        {
+          "name": "className",
+          "optional": false,
+          "type": "string",
+          "control": "text",
+          "description": "The name of the class in your worker handler file that extends `DurableObject`."
+        }
+      ],
+      "methods": [],
+      "description": "Use the `DurableObject` component to register a [Cloudflare Durable Object](https://developers.cloudflare.com/durable-objects/) for a worker."
+    },
+    {
+      "kind": "cloudflare.Hyperdrive",
+      "ctor": "sst.cloudflare.Hyperdrive",
+      "linkable": true,
+      "props": [
+        {
+          "name": "caching",
+          "optional": true,
+          "type": "false | { maxAge?: Input<DurationHours>; staleWhileRevalidate?: Input<DurationHours>; }",
+          "control": "complex",
+          "description": "Configure caching for SQL queries sent through Hyperdrive."
+        },
+        {
+          "name": "mtls",
+          "optional": true,
+          "type": "{ caCertificateId?: Input<string>; mtlsCertificateId?: Input<string>; sslmode?: Input<string>; }",
+          "control": "complex",
+          "description": "Configure mTLS authentication when connecting to the origin database."
+        },
+        {
+          "name": "connectionLimit",
+          "optional": true,
+          "type": "number",
+          "control": "number",
+          "description": "The (soft) maximum number of connections the Hyperdrive is allowed to make to the origin database."
+        },
+        {
+          "name": "origin",
+          "optional": false,
+          "type": "{ accessClientId?: Input<string>; accessClientSecret?: Input<string>; database: Input<string>; host: Input<string>; password: Input<string>; port?: Input<number>; scheme: Input<\"postgres\" | \"mysql\">; user: Input<string>; }",
+          "control": "complex",
+          "description": "The connection details for the origin database Hyperdrive connects to."
+        },
+        {
+          "name": "accountId",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The Cloudflare account ID to use for this Hyperdrive. Overrides the default account ID set via `CLOUDFLARE_DEFAULT_ACCOUNT_ID`."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ hyperdrive?: Transform<cloudflare.HyperdriveConfigArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components/#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `Hyperdrive` component lets you add a [Cloudflare Hyperdrive](https://developers.cloudflare.com/hyperdrive/) to your app."
+    },
+    {
+      "kind": "cloudflare.Kv",
+      "ctor": "sst.cloudflare.Kv",
+      "linkable": true,
+      "props": [
+        {
+          "name": "accountId",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The Cloudflare account ID to use for this KV namespace. Overrides the default account ID set via `CLOUDFLARE_DEFAULT_ACCOUNT_ID`."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ namespace?: Transform<cloudflare.WorkersKvNamespaceArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components/#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `Kv` component lets you add a [Cloudflare KV storage namespace](https://developers.cloudflare.com/kv/) to your app."
+    },
+    {
+      "kind": "cloudflare.Queue",
+      "ctor": "sst.cloudflare.Queue",
+      "linkable": true,
+      "props": [
+        {
+          "name": "accountId",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The Cloudflare account ID to use for this Queue. Overrides the default account ID set via `CLOUDFLARE_DEFAULT_ACCOUNT_ID`."
+        },
+        {
+          "name": "dlq",
+          "optional": true,
+          "type": "{ queue: Input<string>; retry?: Input<number>; retryDelay?: Input<DurationSeconds>; }",
+          "control": "complex",
+          "description": "The dead letter queue to send messages that fail processing."
+        },
+        {
+          "name": "maxConcurrency",
+          "optional": true,
+          "type": "number",
+          "control": "number",
+          "description": "Maximum number of concurrent consumers that may consume from this Queue.",
+          "default": "null"
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ queue?: Transform<cloudflare.QueueArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components/#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [
+        "subscribe"
+      ],
+      "description": "The `Queue` component lets you add a [Cloudflare Queue](https://developers.cloudflare.com/queues/) to your app."
+    },
+    {
+      "kind": "cloudflare.RateLimit",
+      "ctor": "sst.cloudflare.RateLimit",
+      "linkable": true,
+      "props": [
+        {
+          "name": "namespaceId",
+          "optional": false,
+          "type": "number",
+          "control": "number",
+          "description": "A positive integer that uniquely defines this rate limiting namespace within your Cloudflare account."
+        },
+        {
+          "name": "limit",
+          "optional": false,
+          "type": "number",
+          "control": "number",
+          "description": "The number of allowed requests within the specified period of time."
+        },
+        {
+          "name": "period",
+          "optional": false,
+          "type": "\"10 seconds\" | \"1 minute\"",
+          "control": "select",
+          "options": [
+            "10 seconds",
+            "1 minute"
+          ],
+          "description": "The duration of the rate limit window. Must be either 10 seconds or 1 minute."
+        }
+      ],
+      "methods": [],
+      "description": "The `RateLimit` component lets you add a [Cloudflare Rate Limit](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) binding to your app."
+    },
+    {
+      "kind": "cloudflare.StaticSite",
+      "ctor": "sst.cloudflare.StaticSite",
+      "linkable": true,
+      "props": [
+        {
+          "name": "path",
+          "optional": true,
+          "type": "BaseStaticSiteArgs[\"path\"]",
+          "control": "complex",
+          "description": "Path to the directory where your static site is located. By default this assumes your static site is in the root of your SST app.",
+          "default": "\".\""
+        },
+        {
+          "name": "build",
+          "optional": true,
+          "type": "BaseStaticSiteArgs[\"build\"]",
+          "control": "complex",
+          "description": "Configure if your static site needs to be built. This is useful if you are using a static site generator."
+        },
+        {
+          "name": "assets",
+          "optional": true,
+          "type": "BaseStaticSiteAssets & {}",
+          "control": "complex",
+          "description": "Configure how the static site's assets are uploaded to KV.",
+          "default": "Object"
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "WorkerArgs[\"domain\"]",
+          "control": "complex",
+          "description": "Set a custom domain for your static site. Supports domains hosted on Cloudflare."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ assets?: Transform<KvArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        },
+        {
+          "name": "accountId",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The Cloudflare account ID to use for this StaticSite and its resources. Overrides the default account ID set via `CLOUDFLARE_DEFAULT_ACCOUNT_ID`."
+        }
+      ],
+      "methods": [],
+      "description": "The `StaticSite` component has been deprecated. Use [`StaticSiteV2`](/docs/component/cloudflare/static-site-v2) instead."
+    },
+    {
+      "kind": "cloudflare.StaticSiteV2",
+      "ctor": "sst.cloudflare.StaticSiteV2",
+      "linkable": true,
+      "props": [
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "false | Prettify<BaseSiteDev>",
+          "control": "complex",
+          "description": "Configure how this component works in `sst dev`."
+        },
+        {
+          "name": "path",
+          "optional": true,
+          "type": "BaseStaticSiteArgs[\"path\"]",
+          "control": "complex",
+          "description": "Path to the directory where your static site is located. By default this assumes your static site is in the root of your SST app.",
+          "default": "\".\""
+        },
+        {
+          "name": "build",
+          "optional": true,
+          "type": "BaseStaticSiteArgs[\"build\"]",
+          "control": "complex",
+          "description": "Configure if your static site needs to be built. This is useful if you are using a static site generator."
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "WorkerArgs[\"domain\"]",
+          "control": "complex",
+          "description": "Set a custom domain for your static site. Supports domains hosted on Cloudflare."
+        },
+        {
+          "name": "trailingSlash",
+          "optional": true,
+          "type": "\"auto\" | \"force\" | \"drop\"",
+          "control": "select",
+          "options": [
+            "auto",
+            "force",
+            "drop"
+          ],
+          "description": "Configure trailing slash behavior for HTML pages.",
+          "default": "\"auto\""
+        },
+        {
+          "name": "notFound",
+          "optional": true,
+          "type": "\"single-page-application\" | \"404\"",
+          "control": "select",
+          "options": [
+            "single-page-application",
+            "404"
+          ],
+          "description": "Configure the response when a request does not match a static asset.",
+          "default": "\"single-page-application\""
+        },
+        {
+          "name": "indexPage",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "deprecated": true
+        },
+        {
+          "name": "errorPage",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "deprecated": true
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ server?: Transform<WorkerArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        },
+        {
+          "name": "accountId",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The Cloudflare account ID to use for this StaticSiteV2 and its worker. Overrides the default account ID set via `CLOUDFLARE_DEFAULT_ACCOUNT_ID`."
+        }
+      ],
+      "methods": [],
+      "description": "The `StaticSiteV2` component lets you deploy a static website to Cloudflare. It uses [Cloudflare Workers](https://developers.cloudflare.com/workers/) with [static assets](https://developers.cloudflare.com/workers/static-assets/) to serve your files."
+    },
+    {
+      "kind": "cloudflare.Worker",
+      "ctor": "sst.cloudflare.Worker",
+      "linkable": true,
+      "props": [
+        {
+          "name": "handler",
+          "optional": false,
+          "type": "string",
+          "control": "text",
+          "description": "Path to the handler file for the worker."
+        },
+        {
+          "name": "url",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "description": "Enable a dedicated endpoint for your Worker.",
+          "default": "false"
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "string> | Prettify<WorkerDomainArgs",
+          "control": "complex",
+          "description": "Set a custom domain for your Worker. Supports domains hosted on Cloudflare."
+        },
+        {
+          "name": "build",
+          "optional": true,
+          "type": "{ loader?: Input<Record<string, Loader>>; banner?: Input<string>; esbuild?: Input<EsbuildOptions>; minify?: Input<boolean>; }",
+          "control": "complex",
+          "description": "Configure how your function is bundled."
+        },
+        {
+          "name": "compatibility",
+          "optional": true,
+          "type": "{ date?: Input<string>; flags?: Input<Input<string>[]>; }",
+          "control": "complex",
+          "description": "Configure Cloudflare compatibility for the Worker."
+        },
+        {
+          "name": "link",
+          "optional": true,
+          "type": "any[]",
+          "control": "link",
+          "description": "[Link resources](/docs/linking/) to your worker. This will:"
+        },
+        {
+          "name": "environment",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Key-value pairs that are set as [Worker environment variables](https://developers.cloudflare.com/workers/configuration/environment-variables/)."
+        },
+        {
+          "name": "migrations",
+          "optional": true,
+          "type": "Input<WorkerDurableObjectMigration>[]",
+          "control": "complex",
+          "description": "Durable Object migrations for this worker."
+        },
+        {
+          "name": "assets",
+          "optional": true,
+          "type": "{ directory: Input<string>; htmlHandling?: Input< | \"auto-trailing-slash\" | \"force-trailing-slash\" | \"drop-trailing-slash\" | \"none\" >; notFoundHandling?: Input<\"404-page\" | \"single-page-application\" | \"none\">; runWorkerFirst?: Input<boolean | Input<string>[]>; }",
+          "control": "complex"
+        },
+        {
+          "name": "placement",
+          "optional": true,
+          "type": "{ mode?: Input<string>; region?: Input<string>; host?: Input<string>; hostname?: Input<string>; }",
+          "control": "complex",
+          "description": "Configure [placement](https://developers.cloudflare.com/workers/configuration/placement/) for your Worker."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ worker?: Transform<cf.WorkersScriptArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components/#transform) how this component creates its underlying resources."
+        },
+        {
+          "name": "accountId",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The Cloudflare account ID to use for this Worker and all its sub-resources. Overrides the default account ID set via `CLOUDFLARE_DEFAULT_ACCOUNT_ID`."
+        },
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch"
+        }
+      ],
+      "methods": [],
+      "description": "The `Worker` component lets you create a Cloudflare Worker."
+    },
+    {
+      "kind": "cloudflare.Workflow",
+      "ctor": "sst.cloudflare.Workflow",
+      "linkable": true,
+      "props": [
+        {
+          "name": "handler",
+          "optional": false,
+          "type": "string",
+          "control": "text",
+          "description": "Path to the handler file that exports the class that extends `WorkflowEntrypoint`."
+        },
+        {
+          "name": "className",
+          "optional": false,
+          "type": "string",
+          "control": "text",
+          "description": "The name of the class in your handler file that extends `WorkflowEntrypoint`."
+        },
+        {
+          "name": "link",
+          "optional": true,
+          "type": "any[]",
+          "control": "link",
+          "description": "[Link resources](/docs/linking/) to your workflow. This will:"
+        },
+        {
+          "name": "environment",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Key-value pairs that are set as environment variables on the workflow's Worker."
+        },
+        {
+          "name": "accountId",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The Cloudflare account ID to use for this Workflow. Overrides the default account ID set via `CLOUDFLARE_DEFAULT_ACCOUNT_ID`."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ worker?: Transform<WorkerArgs>; workflow?: Transform<cf.WorkflowArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components/#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `Workflow` component lets you add [Cloudflare Workflows](https://developers.cloudflare.com/workflows/) to your app."
+    }
+  ]
+}

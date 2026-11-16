@@ -1,0 +1,147 @@
+import { describe, expect, test } from "bun:test";
+import { edgeId, type Graph, normalize } from "@ezzo-low/graph";
+import { sample } from "@ezzo-low/graph/sample";
+import { emitFile, parse, patch } from "../src";
+
+const clone = (g: Graph): Graph => structuredClone(g);
+
+describe("canvas -> code -> canvas", () => {
+  test("emit then parse returns the same graph", () => {
+    const code = emitFile(sample);
+    expect(normalize(parse(code, sample).graph)).toEqual(normalize(sample));
+  });
+
+  test("emit is stable across a round trip", () => {
+    const code = emitFile(sample);
+    expect(emitFile(parse(code, sample).graph)).toBe(code);
+  });
+
+  test("patching unchanged code with its own graph changes nothing", () => {
+    const code = emitFile(sample);
+    expect(patch(code, sample)).toBe(code);
+  });
+});
+
+describe("code -> canvas", () => {
+  test("a hand-edited prop shows up in the graph", () => {
+    const code = emitFile(sample).replace('"512 MB"', '"1024 MB"');
+    const g = parse(code, sample).graph;
+    expect(g.nodes.find((n) => n.id === "n2")?.props.memory).toBe("1024 MB");
+  });
+
+  test("a hand-written component is adopted as a node with its edges", () => {
+    const code = `${emitFile(sample)}
+const audit = new sst.aws.Function("Audit", {
+  handler: "packages/functions/src/audit.handler",
+  link: [orders],
+});
+api.route("GET /audit", audit.arn);
+`;
+    const g = parse(code, sample).graph;
+    const audit = g.nodes.find((n) => n.name === "Audit");
+    expect(audit).toMatchObject({ id: "n_Audit", kind: "aws.Function", managed: true });
+    expect(g.edges.map((e) => e.id)).toContain("link:n_Audit->n3");
+    expect(g.edges.map((e) => e.id)).toContain("route:n1->n_Audit:GET /audit");
+  });
+
+  test("a removed link disappears from the graph", () => {
+    const code = emitFile(sample).replace("link: [orders, receipts, fulfilment]", "link: [orders]");
+    const ids = parse(code, sample).graph.edges.map((e) => e.id);
+    expect(ids).toContain("link:n2->n3");
+    expect(ids).not.toContain("link:n2->n4");
+  });
+
+  test("code that is not statically readable becomes a locked custom node", () => {
+    const code = `${emitFile(sample)}
+const sized = new sst.aws.Function("Sized", {
+  handler: "packages/functions/src/sized.handler",
+  memory: $app.stage === "production" ? "1024 MB" : "256 MB",
+});
+
+for (const name of ["a", "b"]) {
+  new sst.aws.Bucket(\`Scratch\${name}\`);
+}
+`;
+    const g = parse(code, sample).graph;
+    const custom = g.nodes.filter((n) => n.kind === "custom");
+    expect(custom).toHaveLength(2);
+    expect(custom.every((n) => n.managed === false)).toBe(true);
+    expect(custom[0]?.id).toBe("custom:sized");
+    expect(custom[1]?.source).toContain("for (const name of");
+  });
+});
+
+describe("canvas edits applied to hand-edited code", () => {
+  const handEdited = `import { helper } from "./helper";
+
+// Team note: keep the API first.
+${emitFile(sample)}
+// A stage-dependent function the designer cannot model.
+const sized = new sst.aws.Function("Sized", {
+  handler: "packages/functions/src/sized.handler",
+  memory: $app.stage === "production" ? "1024 MB" : "256 MB",
+});
+
+helper(sized);
+`;
+
+  test("hand-written code survives byte-for-byte", () => {
+    const g = clone(parse(handEdited, sample).graph);
+    g.nodes.find((n) => n.id === "n2")!.props.memory = "2048 MB";
+    const out = patch(handEdited, g);
+    expect(out).toContain('memory: "2048 MB"');
+    expect(out).toContain('import { helper } from "./helper";');
+    expect(out).toContain("// Team note: keep the API first.");
+    expect(out).toContain(`// A stage-dependent function the designer cannot model.
+const sized = new sst.aws.Function("Sized", {
+  handler: "packages/functions/src/sized.handler",
+  memory: $app.stage === "production" ? "1024 MB" : "256 MB",
+});
+
+helper(sized);`);
+  });
+
+  test("adding a node and an edge on the canvas writes them to code", () => {
+    const g = clone(parse(handEdited, sample).graph);
+    g.nodes.push({
+      id: "n9",
+      kind: "aws.Bucket",
+      name: "Exports",
+      props: {},
+      position: { x: 0, y: 0 },
+      managed: true,
+    });
+    const link = { kind: "link" as const, from: "n6", to: "n9", props: {} };
+    g.edges.push({ id: edgeId(link), ...link });
+    const out = patch(handEdited, g);
+    // The new bucket must be declared before the function that links it.
+    expect(out.indexOf("export const exports")).toBeGreaterThan(-1);
+    expect(out.indexOf('new sst.aws.Bucket("Exports")')).toBeLessThan(
+      out.indexOf('new sst.aws.Function("Fulfil"'),
+    );
+    expect(normalize(parse(out, g).graph)).toEqual(normalize(g));
+  });
+
+  test("deleting a node on the canvas removes its statement and edges", () => {
+    const g = clone(parse(handEdited, sample).graph);
+    g.nodes = g.nodes.filter((n) => n.id !== "n8");
+    g.edges = g.edges.filter((e) => e.from !== "n8" && e.to !== "n8");
+    const out = patch(handEdited, g);
+    expect(out).not.toContain("Nightly");
+    expect(out).toContain("helper(sized);");
+    expect(normalize(parse(out, g).graph)).toEqual(normalize(g));
+  });
+
+  test("an adopted hand-written component gets tagged on the next save", () => {
+    const code = `${emitFile(sample)}
+// mine
+const audit = new sst.aws.Function("Audit", { handler: "packages/functions/src/audit.handler" });
+`;
+    const g = parse(code, sample).graph;
+    const out = patch(code, g);
+    expect(out).toContain(
+      "// mine\n// @low:node n_Audit\nexport const audit = new sst.aws.Function",
+    );
+    expect(patch(out, parse(out, g).graph)).toBe(out);
+  });
+});

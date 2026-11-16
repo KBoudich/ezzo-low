@@ -1,0 +1,127 @@
+import type { Files } from "@ezzo-low/graph";
+
+/** The starter every generated frontend begins from: React + Vite + Tailwind, with a typed API client. */
+export const starter: Files = {
+  "package.json": `${JSON.stringify(
+    {
+      name: "web",
+      private: true,
+      type: "module",
+      scripts: { dev: "vite", build: "vite build" },
+      dependencies: { react: "^18.3.1", "react-dom": "^18.3.1" },
+      devDependencies: {
+        "@vitejs/plugin-react": "^4.3.4",
+        autoprefixer: "^10.4.20",
+        postcss: "^8.4.49",
+        tailwindcss: "^3.4.17",
+        typescript: "^5.6.3",
+        vite: "^5.4.11",
+      },
+    },
+    null,
+    2,
+  )}\n`,
+  "index.html": `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>App</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+`,
+  "vite.config.ts": `import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+export default defineConfig({ plugins: [react()] });
+`,
+  "postcss.config.js": "export default { plugins: { tailwindcss: {}, autoprefixer: {} } };\n",
+  "tailwind.config.js": `/** @type {import('tailwindcss').Config} */
+export default { content: ["./index.html", "./src/**/*.{ts,tsx}"], theme: { extend: {} }, plugins: [] };
+`,
+  "src/index.css": "@tailwind base;\n@tailwind components;\n@tailwind utilities;\n",
+  "src/main.tsx": `import { createRoot } from "react-dom/client";
+import { App } from "./App";
+import "./index.css";
+
+createRoot(document.getElementById("root")!).render(<App />);
+`,
+  // Generated from the canvas routes. In preview there is no API yet, so it answers from memory.
+  "src/api.ts": `export type Order = { orderId: string; item: string; quantity: number };
+
+const base = import.meta.env.VITE_API_URL as string | undefined;
+const mock: Order[] = [
+  { orderId: "o-1001", item: "Espresso beans 1kg", quantity: 2 },
+  { orderId: "o-1002", item: "Paper filters", quantity: 5 },
+];
+
+export const api = {
+  /** GET /orders */
+  async listOrders(): Promise<Order[]> {
+    if (!base) return [...mock];
+    return (await fetch(\`\${base}/orders\`)).json();
+  },
+  /** POST /orders */
+  async createOrder(input: Omit<Order, "orderId">): Promise<Order> {
+    if (!base) {
+      const order = { orderId: \`o-\${1001 + mock.length}\`, ...input };
+      mock.push(order);
+      return order;
+    }
+    return (await fetch(\`\${base}/orders\`, { method: "POST", body: JSON.stringify(input) })).json();
+  },
+};
+`,
+  "src/App.tsx": `export function App() {
+  return (
+    <main className="mx-auto max-w-xl p-8">
+      <h1 className="text-2xl font-semibold">Starter</h1>
+      <p className="mt-2 text-slate-600">Ask the assistant for a screen.</p>
+    </main>
+  );
+}
+`,
+};
+
+/** A small hand-written screen, used in tests as a stand-in for model output. */
+export const ordersScreen: Files = {
+  "src/App.tsx": `import { useEffect, useState } from "react";
+import { api, type Order } from "./api";
+
+export function App() {
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [item, setItem] = useState("");
+  useEffect(() => {
+    api.listOrders().then(setOrders);
+  }, []);
+  const add = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!item.trim()) return;
+    await api.createOrder({ item, quantity: 1 });
+    setItem("");
+    setOrders(await api.listOrders());
+  };
+  return (
+    <main className="mx-auto max-w-xl p-8">
+      <h1 className="text-2xl font-semibold" data-testid="title">Orders</h1>
+      <form onSubmit={add} className="mt-4 flex gap-2">
+        <input className="flex-1 rounded border border-slate-300 px-3 py-2" placeholder="New order item" value={item} onChange={(e) => setItem(e.target.value)} />
+        <button className="rounded bg-orange-600 px-4 py-2 font-medium text-white">Add</button>
+      </form>
+      <ul className="mt-6 divide-y divide-slate-200 rounded border border-slate-200">
+        {orders.map((o) => (
+          <li key={o.orderId} className="flex justify-between px-4 py-3" data-testid="order">
+            <span>{o.item}</span>
+            <span className="text-slate-500">× {o.quantity}</span>
+          </li>
+        ))}
+      </ul>
+    </main>
+  );
+}
+`,
+};

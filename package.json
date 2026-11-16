@@ -1,0 +1,25 @@
+{
+  "name": "ezzo-low",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "bun run --filter=@ezzo-low/web dev",
+    "test": "bun test packages",
+    "typecheck": "bun run --filter='*' typecheck",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "check": "bun run lint && bun run typecheck && bun run test",
+    "catalog:extract": "bun run --filter=@ezzo-low/catalog extract",
+    "ai:eval": "bun run --filter=@ezzo-low/ai eval"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.8",
+    "@types/bun": "^1.4.4",
+    "typescript": "^7.0.2"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,10 @@
+node_modules
+.sst
+out
+dist
+.DS_Store
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+packages/web/public/esbuild.wasm
