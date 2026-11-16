@@ -1,4 +1,10 @@
-/** Allow one branch, environment, or pull-request subject for the repository. */
+/**
+ * Allow one branch, environment, or pull-request subject for the repository. With
+ * `{ pullRequests: true }`, anyone who can push a branch to the repository can open
+ * a pull request whose workflow assumes this role with its full permissions. Use that
+ * only for limited permissions or a sandbox account; a protected `{ environment }`
+ * is the safer production choice.
+ */
 export type RoleAllowRule = { branch: string } | { environment: string } | { pullRequests: true };
 /** Inputs used to produce a customer-owned CloudFormation OIDC role template. */
 export type OidcRoleTemplateOptions = {
@@ -115,6 +121,18 @@ export function oidcRoleTemplate(options: OidcRoleTemplateOptions): Template {
         Type: "String",
         Default: "",
         Description: "ARN of the existing GitHub OIDC provider when creation is disabled.",
+      },
+    },
+    Rules: {
+      ExistingProviderRequiredWhenReusing: {
+        RuleCondition: { "Fn::Equals": [{ Ref: "CreateOidcProvider" }, "false"] },
+        Assertions: [
+          {
+            Assert: { "Fn::Not": [{ "Fn::Equals": [{ Ref: "ExistingProviderArn" }, ""] }] },
+            AssertDescription:
+              "ExistingProviderArn must be provided when CreateOidcProvider is false.",
+          },
+        ],
       },
     },
     Conditions: {

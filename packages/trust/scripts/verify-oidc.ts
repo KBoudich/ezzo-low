@@ -24,31 +24,49 @@ export async function requestActionsToken(
 }
 
 if (import.meta.main) {
+  const [argumentOwner, argumentRepo] = process.argv.slice(2);
   const env = z
     .object({
       ACTIONS_ID_TOKEN_REQUEST_URL: z.string().url(),
       ACTIONS_ID_TOKEN_REQUEST_TOKEN: z.string().min(1),
       OIDC_AUDIENCE: z.string().min(1),
+      OIDC_OWNER: z.string().optional(),
+      OIDC_REPO: z.string().optional(),
+      GITHUB_REPOSITORY: z.string().optional(),
     })
     .safeParse(process.env);
   if (!env.success) {
     console.error("OIDC request environment is incomplete");
     process.exitCode = 1;
   } else {
-    try {
-      const value = await requestActionsToken({
-        requestUrl: env.data.ACTIONS_ID_TOKEN_REQUEST_URL,
-        requestToken: env.data.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
-        audience: env.data.OIDC_AUDIENCE,
-      });
-      const claims = await verifyGithubOidcToken(value, {
-        audience: env.data.OIDC_AUDIENCE,
-      });
-      console.log(JSON.stringify(claims));
-    } catch {
-      // Keep endpoint errors and both credentials out of logs.
-      console.error("OIDC token verification failed");
+    let runnerRepository: { owner: string; repo: string } | undefined;
+    if (!argumentOwner && !argumentRepo && !env.data.OIDC_OWNER && !env.data.OIDC_REPO) {
+      // GITHUB_REPOSITORY is the identity of this Actions runner, not an external security boundary.
+      const match = /^([^/]+)\/([^/]+)$/.exec(env.data.GITHUB_REPOSITORY ?? "");
+      if (match?.[1] && match[2]) runnerRepository = { owner: match[1], repo: match[2] };
+    }
+    const owner = argumentOwner ?? env.data.OIDC_OWNER ?? runnerRepository?.owner;
+    const repo = argumentRepo ?? env.data.OIDC_REPO ?? runnerRepository?.repo;
+    if (!owner || !repo || Boolean(argumentOwner) !== Boolean(argumentRepo)) {
+      console.error("Expected owner and repository are required");
       process.exitCode = 1;
+    } else {
+      try {
+        const value = await requestActionsToken({
+          requestUrl: env.data.ACTIONS_ID_TOKEN_REQUEST_URL,
+          requestToken: env.data.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
+          audience: env.data.OIDC_AUDIENCE,
+        });
+        const claims = await verifyGithubOidcToken(value, {
+          audience: env.data.OIDC_AUDIENCE,
+          expected: { owner, repo },
+        });
+        console.log(JSON.stringify(claims));
+      } catch {
+        // Keep endpoint errors and both credentials out of logs.
+        console.error("OIDC token verification failed");
+        process.exitCode = 1;
+      }
     }
   }
 }
