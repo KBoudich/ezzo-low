@@ -1,4 +1,40 @@
-import type { components } from "@octokit/openapi-types";
+import type { components, paths } from "@octokit/openapi-types";
+
+type HttpMethod = "get" | "post" | "patch" | "delete";
+type MethodFor<Path extends keyof paths> = Extract<keyof paths[Path], HttpMethod>;
+type FakeRoute = { method: HttpMethod; path: string };
+
+function route<Path extends keyof paths, Method extends MethodFor<Path>>(
+  method: Method,
+  path: Path,
+): FakeRoute {
+  return { method, path };
+}
+
+// Every fake route is compiled against GitHub's OpenAPI paths and allowed methods.
+const fakeRoutes = [
+  route("post", "/user/repos"),
+  route("post", "/orgs/{org}/repos"),
+  route("get", "/repos/{owner}/{repo}"),
+  route("delete", "/repos/{owner}/{repo}"),
+  route("get", "/repos/{owner}/{repo}/git/ref/{ref}"),
+  route("get", "/repos/{owner}/{repo}/git/commits/{commit_sha}"),
+  route("post", "/repos/{owner}/{repo}/git/blobs"),
+  route("get", "/repos/{owner}/{repo}/git/trees/{tree_sha}"),
+  route("post", "/repos/{owner}/{repo}/git/trees"),
+  route("post", "/repos/{owner}/{repo}/git/commits"),
+  route("patch", "/repos/{owner}/{repo}/git/refs/{ref}"),
+  route("post", "/repos/{owner}/{repo}/actions/variables"),
+  route("patch", "/repos/{owner}/{repo}/actions/variables/{name}"),
+  route("post", "/repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches"),
+  route("get", "/repos/{owner}/{repo}/actions/runs"),
+  route("get", "/repos/{owner}/{repo}/actions/runs/{run_id}"),
+  route("get", "/repos/{owner}/{repo}/actions/runs/{run_id}/jobs"),
+  route("get", "/repos/{owner}/{repo}/actions/jobs/{job_id}/logs"),
+  route("get", "/repos/{owner}/{repo}/actions/runs/{run_id}/logs"),
+  route("post", "/repos/{owner}/{repo}/actions/runs/{run_id}/cancel"),
+  route("post", "/repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs"),
+] as const;
 
 type RepoShape = Pick<components["schemas"]["repository"], "id" | "name" | "full_name"> & {
   owner: Pick<components["schemas"]["simple-user"], "login" | "id">;
@@ -13,8 +49,34 @@ type JobShape = Pick<
 >;
 type VariableShape = Pick<components["schemas"]["actions-variable"], "name" | "value">;
 
-/** Starts a local GitHub-shaped server used by this package's tests; it never contacts GitHub. */
-export function startFakeGitHub(options: { logUrl?: string; missingWorkflows?: boolean } = {}) {
+function matches(
+  method: string,
+  pathname: string,
+  wantedMethod: HttpMethod,
+  wantedPath: string,
+): boolean {
+  const registered = fakeRoutes.some(
+    (item) => item.method === wantedMethod && item.path === wantedPath,
+  );
+  if (!registered || method.toLowerCase() !== wantedMethod) return false;
+  const expression = wantedPath.replace(/\{ref\}/g, "(.+)").replace(/\{[^}]+\}/g, "[^/]+");
+  return new RegExp(`^${expression}$`).test(pathname);
+}
+
+function errorResponse(message: string, status: number, headers: Record<string, string>): Response {
+  const body: components["schemas"]["basic-error"] = { message };
+  return Response.json(body, { status, headers });
+}
+
+/** Starts a local GitHub-shaped server used by tests; it never contacts GitHub. */
+export function startFakeGitHub(
+  options: {
+    logUrl?: string;
+    missingWorkflows?: boolean;
+    nextLink?: string;
+    truncatedTree?: boolean;
+  } = {},
+) {
   const repo: RepoShape = {
     id: 90,
     name: "demo",
@@ -41,7 +103,8 @@ export function startFakeGitHub(options: { logUrl?: string; missingWorkflows?: b
     body: unknown;
   }> = [];
   let currentSha = "initial-sha";
-  const files = new Map<string, string>();
+  const fileShas = new Map<string, string>();
+  const blobs = new Map<string, string>();
   let pendingTree: Array<{ path: string; sha: string | null }> = [];
   let variableExists = false;
   const server = Bun.serve({
@@ -52,7 +115,7 @@ export function startFakeGitHub(options: { logUrl?: string; missingWorkflows?: b
       try {
         body = await request.json();
       } catch {
-        /* GET and empty requests have no JSON body. */
+        /* Empty request bodies are expected for GET and DELETE. */
       }
       calls.push({
         path: url.pathname + url.search,
@@ -69,154 +132,224 @@ export function startFakeGitHub(options: { logUrl?: string; missingWorkflows?: b
         "x-ratelimit-remaining": "4999",
         "x-ratelimit-reset": "1900000000",
         "retry-after": "60",
+        "x-github-api-version-selected": "2022-11-28",
       };
       if (request.headers.get("Authorization") !== "Bearer test-token")
-        return Response.json({ message: "Bad credentials test-token" }, { status: 401, headers });
+        return errorResponse("Bad credentials test-token", 401, headers);
+      // The real ref API is modeled as slash-separated ref components; encoded slashes are rejected here.
+      if (url.pathname.toLowerCase().includes("%2f"))
+        return errorResponse("Encoded slash in ref path", 404, headers);
       if (options.missingWorkflows && JSON.stringify(body).includes(".github/workflows/"))
-        return Response.json(
-          { message: "Resource not accessible by integration" },
-          { status: 403, headers },
-        );
-      if (url.pathname === "/user/repos" || url.pathname === "/orgs/acme/repos")
+        return errorResponse("Resource not accessible by integration", 403, headers);
+
+      if (
+        matches(request.method, url.pathname, "post", "/user/repos") ||
+        matches(request.method, url.pathname, "post", "/orgs/{org}/repos")
+      )
         return Response.json(repo satisfies RepoShape, { status: 201, headers });
-      if (url.pathname === "/repos/alice/demo" && request.method === "GET")
+      if (matches(request.method, url.pathname, "get", "/repos/{owner}/{repo}"))
         return Response.json(repo satisfies RepoShape, { headers });
-      if (url.pathname === "/repos/alice/demo" && request.method === "DELETE")
+      if (matches(request.method, url.pathname, "delete", "/repos/{owner}/{repo}"))
         return new Response(null, { status: 204, headers });
-      if (url.pathname.endsWith("/git/ref/heads/main"))
-        return Response.json({ object: { sha: currentSha } }, { headers });
-      if (/\/git\/commits\/[^/]+$/.test(url.pathname) && request.method === "GET")
+      if (matches(request.method, url.pathname, "get", "/repos/{owner}/{repo}/git/ref/{ref}"))
         return Response.json(
           {
-            sha: currentSha,
-            tree: { sha: "tree-sha" },
-            parents: [],
-          } satisfies Pick<components["schemas"]["git-commit"], "sha" | "parents"> & {
-            tree: Pick<components["schemas"]["git-tree"], "sha">;
-          },
+            object: {
+              sha: currentSha,
+              type: "commit",
+              url: "https://api.github.test/git/commits/initial-sha",
+            },
+          } satisfies Pick<components["schemas"]["git-ref"], "object">,
           { headers },
         );
       if (
-        url.pathname.endsWith("/git/trees/tree-sha?recursive=1") ||
-        (url.pathname.endsWith("/git/trees/tree-sha") && url.search)
+        matches(
+          request.method,
+          url.pathname,
+          "get",
+          "/repos/{owner}/{repo}/git/commits/{commit_sha}",
+        )
+      )
+        return Response.json(
+          { sha: currentSha, tree: { sha: "tree-sha" } } satisfies Pick<
+            components["schemas"]["git-commit"],
+            "sha"
+          > & { tree: Pick<components["schemas"]["git-tree"], "sha"> },
+          { headers },
+        );
+      if (
+        matches(request.method, url.pathname, "get", "/repos/{owner}/{repo}/git/trees/{tree_sha}")
       )
         return Response.json(
           {
-            tree: [...files].map(([path, content]) => ({
-              path,
-              sha: content,
-              type: "blob",
-              mode: "100644",
-            })) satisfies Pick<components["schemas"]["git-tree"], "tree">["tree"],
-          } satisfies Pick<components["schemas"]["git-tree"], "tree">,
+            tree: [...fileShas].map(([path, sha]) => ({ path, sha, type: "blob", mode: "100644" })),
+            truncated: options.truncatedTree ?? false,
+          } satisfies Pick<components["schemas"]["git-tree"], "tree" | "truncated">,
           { headers },
         );
-      if (url.pathname.endsWith("/git/blobs")) {
-        const encoded = (body as { content: string }).content;
-        const binary = atob(encoded);
-        const content = new TextDecoder().decode(
-          Uint8Array.from(binary, (character) => character.charCodeAt(0)),
-        );
-        const prefix = new TextEncoder().encode(
-          `blob ${new TextEncoder().encode(content).length}\0${content}`,
-        );
-        const digest = await crypto.subtle.digest("SHA-1", Uint8Array.from(prefix).buffer);
+      if (matches(request.method, url.pathname, "post", "/repos/{owner}/{repo}/git/blobs")) {
+        const content = atob((body as { content: string }).content);
+        const binary = Uint8Array.from(content, (char) => char.charCodeAt(0));
+        const decoded = new TextDecoder().decode(binary);
+        const bytes = new TextEncoder().encode(decoded);
+        const prefix = new TextEncoder().encode(`blob ${bytes.length}\0`);
+        const all = new Uint8Array(prefix.length + bytes.length);
+        all.set(prefix);
+        all.set(bytes, prefix.length);
+        const digest = await crypto.subtle.digest("SHA-1", all);
         const sha = Array.from(new Uint8Array(digest), (byte) =>
           byte.toString(16).padStart(2, "0"),
         ).join("");
+        blobs.set(sha, decoded);
         return Response.json({ sha } satisfies Pick<components["schemas"]["short-blob"], "sha">, {
           status: 201,
           headers,
         });
       }
-      if (
-        options.missingWorkflows &&
-        url.pathname.endsWith("/git/trees") &&
-        JSON.stringify(body).includes(".github/workflows/")
-      )
-        return Response.json(
-          { message: "Resource not accessible by integration" },
-          { status: 403, headers },
-        );
-      if (url.pathname.endsWith("/git/trees") && request.method === "POST") {
+      if (matches(request.method, url.pathname, "post", "/repos/{owner}/{repo}/git/trees")) {
         pendingTree = (body as { tree: Array<{ path: string; sha: string | null }> }).tree;
         return Response.json(
           { sha: "tree-next" } satisfies Pick<components["schemas"]["git-tree"], "sha">,
           { status: 201, headers },
         );
       }
-      if (url.pathname.endsWith("/git/commits") && request.method === "POST") {
+      if (matches(request.method, url.pathname, "post", "/repos/{owner}/{repo}/git/commits")) {
         currentSha = `commit-${calls.length}`;
-        for (const entry of pendingTree)
-          entry.sha === null ? files.delete(entry.path) : files.set(entry.path, entry.sha);
+        for (const entry of pendingTree) {
+          if (entry.sha === null) fileShas.delete(entry.path);
+          else if (entry.sha) fileShas.set(entry.path, entry.sha);
+        }
         return Response.json(
           { sha: currentSha } satisfies Pick<components["schemas"]["git-commit"], "sha">,
           { status: 201, headers },
         );
       }
-      if (url.pathname.endsWith("/git/refs/heads/main"))
+      if (matches(request.method, url.pathname, "patch", "/repos/{owner}/{repo}/git/refs/{ref}"))
         return Response.json({ ref: "refs/heads/main" }, { headers });
-      if (url.pathname.endsWith("/actions/variables") && request.method === "POST") {
-        if (variableExists)
-          return Response.json({ message: "Variable already exists" }, { status: 409, headers });
+      if (
+        matches(request.method, url.pathname, "post", "/repos/{owner}/{repo}/actions/variables")
+      ) {
+        if (variableExists) return errorResponse("Variable already exists", 409, headers);
         variableExists = true;
         return Response.json(
           { name: "AWS_ROLE_ARN", value: "arn:example" } satisfies VariableShape,
           { status: 201, headers },
         );
       }
-      if (url.pathname.endsWith("/actions/variables/AWS_ROLE_ARN") && request.method === "PATCH")
+      if (
+        matches(
+          request.method,
+          url.pathname,
+          "patch",
+          "/repos/{owner}/{repo}/actions/variables/{name}",
+        )
+      )
         return new Response(null, { status: 204, headers });
-      if (url.pathname.includes("/dispatches")) return new Response(null, { status: 204, headers });
-      if (url.pathname.includes("/actions/runs") && url.pathname.endsWith("/logs"))
-        return new Response(null, {
-          status: 302,
-          headers: { Location: options.logUrl ?? "http://127.0.0.1:1/archive", ...headers },
+      if (
+        matches(
+          request.method,
+          url.pathname,
+          "post",
+          "/repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches",
+        )
+      )
+        return new Response(null, { status: 204, headers });
+      if (
+        matches(
+          request.method,
+          url.pathname,
+          "get",
+          "/repos/{owner}/{repo}/actions/jobs/{job_id}/logs",
+        )
+      )
+        return options.logUrl
+          ? new Response(null, { status: 302, headers: { Location: options.logUrl, ...headers } })
+          : new Response("job log text", {
+              headers: { "Content-Type": "text/plain", "x-github-request-id": "FAKE-1" },
+            });
+      if (
+        matches(
+          request.method,
+          url.pathname,
+          "get",
+          "/repos/{owner}/{repo}/actions/runs/{run_id}/logs",
+        )
+      )
+        return new Response(Uint8Array.of(0x50, 0x4b, 0x03, 0x04, 0x00, 0x00), {
+          headers: { ...headers, "Content-Type": "application/zip" },
         });
-      if (url.pathname.includes("/actions/runs") && url.pathname.endsWith("/jobs"))
-        return Response.json(
+      if (
+        matches(
+          request.method,
+          url.pathname,
+          "get",
+          "/repos/{owner}/{repo}/actions/runs/{run_id}/jobs",
+        )
+      ) {
+        const secondPage = url.searchParams.get("page") === "2";
+        const jobs: JobShape[] = [
           {
-            total_count: 1,
-            jobs: [
+            id: secondPage ? 6 : 5,
+            run_id: 7,
+            name: secondPage ? "verify" : "deploy",
+            status: "completed",
+            conclusion: "success",
+            steps: [
               {
-                id: 5,
-                run_id: 7,
-                name: "deploy",
+                name: secondPage ? "Verify" : "Deploy",
                 status: "completed",
                 conclusion: "success",
-                steps: [{ name: "Deploy", status: "completed", conclusion: "success", number: 1 }],
+                number: 1,
               },
-            ] satisfies JobShape[],
-          } satisfies { total_count: number; jobs: JobShape[] },
+            ],
+          },
+        ];
+        const link = secondPage
+          ? null
+          : (options.nextLink ??
+            `<${url.origin}/repos/alice/demo/actions/runs/7/jobs?page=2>; rel="next"`);
+        return Response.json(
+          { total_count: 2, jobs } satisfies { total_count: number; jobs: JobShape[] },
           {
-            headers: new Headers({
-              ...headers,
-              ...(url.searchParams.get("page") === "2"
-                ? {}
-                : {
-                    Link: `<${url.origin}/repos/alice/demo/actions/runs/7/jobs?page=2>; rel="next"`,
-                  }),
-            }),
+            headers: new Headers({ ...headers, ...(link ? { Link: link } : {}) }),
           },
         );
-      if (url.pathname.includes("/actions/runs") && url.pathname.endsWith("/cancel"))
+      }
+      if (
+        matches(
+          request.method,
+          url.pathname,
+          "post",
+          "/repos/{owner}/{repo}/actions/runs/{run_id}/cancel",
+        )
+      )
         return new Response(null, { status: 202, headers });
-      if (url.pathname.includes("/actions/runs") && url.pathname.endsWith("/rerun-failed-jobs"))
+      if (
+        matches(
+          request.method,
+          url.pathname,
+          "post",
+          "/repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs",
+        )
+      )
         return new Response(null, { status: 201, headers });
-      if (url.pathname.endsWith("/actions/runs"))
+      if (matches(request.method, url.pathname, "get", "/repos/{owner}/{repo}/actions/runs")) {
+        const link = options.nextLink;
         return Response.json(
           { total_count: 1, workflow_runs: [run satisfies RunShape] } satisfies {
             total_count: number;
             workflow_runs: RunShape[];
           },
-          { headers },
+          {
+            headers: new Headers({ ...headers, ...(link ? { Link: link } : {}) }),
+          },
         );
-      if (/\/actions\/runs\/\d+$/.test(url.pathname))
+      }
+      if (
+        matches(request.method, url.pathname, "get", "/repos/{owner}/{repo}/actions/runs/{run_id}")
+      )
         return Response.json(run satisfies RunShape, { headers });
-      return Response.json(
-        { message: `Unhandled fake endpoint ${url.pathname}` },
-        { status: 404, headers },
-      );
+      return errorResponse(`Unhandled fake endpoint ${url.pathname}`, 404, headers);
     },
   });
   return {
@@ -224,7 +357,7 @@ export function startFakeGitHub(options: { logUrl?: string; missingWorkflows?: b
     calls,
     close: () => server.stop(),
     get files() {
-      return files;
+      return new Map([...fileShas].map(([path, sha]) => [path, blobs.get(sha) ?? ""]));
     },
   };
 }

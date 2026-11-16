@@ -20,27 +20,80 @@ function decodePart(part: string): Record<string, unknown> {
   >;
 }
 
+function client(url: string, token = "test-token") {
+  return createGitHubClient({ token, baseUrl: url, userAgent: "ezzo-test" });
+}
+
+const repoInput = { owner: "alice", repo: "demo" };
+const repoIdentity = { owner: "alice", repo: "demo", id: 90, ownerId: 42 };
+
 describe("GitHub App authentication", () => {
-  test("creates a correctly timed JWT from PKCS1 and PKCS8 keys", async () => {
-    for (const format of ["pkcs1", "pkcs8"] as const) {
-      const jwt = await createAppJwt({
-        appId: 123,
-        privateKeyPem: key(format),
-        now: 1_800_000_000_000,
-      });
-      const [header, claims, signature] = jwt.split(".");
-      expect(decodePart(header ?? "")).toEqual({ alg: "RS256", typ: "JWT" });
-      expect(decodePart(claims ?? "")).toEqual({
-        iat: 1_799_999_940,
-        exp: 1_800_000_600,
-        iss: "123",
-      });
-      expect(signature).toBeTruthy();
-    }
+  test("sets the expected RS256 JWT claims with clock-skew margin", async () => {
+    const jwt = await createAppJwt({
+      appId: 123,
+      privateKeyPem: key("pkcs8"),
+      now: 1_800_000_000_000,
+    });
+    const [header, claims, signature] = jwt.split(".");
+    expect(decodePart(header ?? "")).toEqual({ alg: "RS256", typ: "JWT" });
+    expect(decodePart(claims ?? "")).toEqual({
+      iat: 1_799_999_940,
+      exp: 1_800_000_540,
+      iss: "123",
+    });
+    expect(signature).toBeTruthy();
   });
 
-  test("shares concurrent token refreshes and reuses an unexpired token", async () => {
-    let calls = 0;
+  test("accepts a GitHub PKCS#1 private key", async () => {
+    expect((await createAppJwt({ appId: 1, privateKeyPem: key("pkcs1") })).split(".")).toHaveLength(
+      3,
+    );
+  });
+
+  test("accepts a PKCS#8 private key", async () => {
+    expect((await createAppJwt({ appId: 1, privateKeyPem: key("pkcs8") })).split(".")).toHaveLength(
+      3,
+    );
+  });
+
+  test("rejects a malformed key without echoing the supplied key", async () => {
+    const secretKey = "MALFORMED-PRIVATE-KEY-SECRET";
+    let errorMessage = "";
+    try {
+      await createAppJwt({
+        appId: 1,
+        privateKeyPem: `-----BEGIN PRIVATE KEY-----\n${secretKey}\n-----END PRIVATE KEY-----`,
+      });
+    } catch (error) {
+      errorMessage = (error as Error).message;
+    }
+    expect(errorMessage).toBeTruthy();
+    expect(errorMessage).not.toContain(secretKey);
+  });
+
+  test("caches an unexpired installation token", async () => {
+    let requests = 0;
+    const now = 1_800_000_000_000;
+    const provider = createInstallationTokenProvider({
+      appId: 1,
+      privateKeyPem: key("pkcs8"),
+      installationId: 2,
+      now: () => now,
+      fetch: async () => {
+        requests += 1;
+        return Response.json({
+          token: "cached",
+          expires_at: new Date(now + 60 * 60_000).toISOString(),
+        });
+      },
+    });
+    expect(await provider.getToken()).toBe("cached");
+    expect(await provider.getToken()).toBe("cached");
+    expect(requests).toBe(1);
+  });
+
+  test("refreshes an installation token when under five minutes remain", async () => {
+    let requests = 0;
     let now = 1_800_000_000_000;
     const provider = createInstallationTokenProvider({
       appId: 1,
@@ -48,226 +101,456 @@ describe("GitHub App authentication", () => {
       installationId: 2,
       now: () => now,
       fetch: async () => {
-        calls += 1;
+        requests += 1;
         return Response.json({
-          token: "installation-secret",
-          expires_at: "2027-01-15T08:30:00.000Z",
+          token: `token-${requests}`,
+          expires_at: new Date(now + 7 * 60_000).toISOString(),
+        });
+      },
+    });
+    expect(await provider.getToken()).toBe("token-1");
+    now += 3 * 60_000;
+    expect(await provider.getToken()).toBe("token-2");
+    expect(requests).toBe(2);
+  });
+
+  test("shares one installation-token request between concurrent callers", async () => {
+    let requests = 0;
+    const now = 1_800_000_000_000;
+    const provider = createInstallationTokenProvider({
+      appId: 1,
+      privateKeyPem: key("pkcs8"),
+      installationId: 2,
+      now: () => now,
+      fetch: async () => {
+        requests += 1;
+        return Response.json({
+          token: "shared",
+          expires_at: new Date(now + 60 * 60_000).toISOString(),
         });
       },
     });
     expect(
       await Promise.all([provider.getToken(), provider.getToken(), provider.getToken()]),
-    ).toEqual(["installation-secret", "installation-secret", "installation-secret"]);
-    expect(calls).toBe(1);
-    await provider.getToken();
-    expect(calls).toBe(1);
-    now += 26 * 60 * 1000;
-    await provider.getToken();
-    expect(calls).toBe(2);
+    ).toEqual(["shared", "shared", "shared"]);
+    expect(requests).toBe(1);
+  });
+
+  test("uses the configured API base URL for installation tokens", async () => {
+    let requestedUrl = "";
+    let requestedUserAgent = "";
+    const now = 1_800_000_000_000;
+    const provider = createInstallationTokenProvider({
+      appId: 1,
+      privateKeyPem: key("pkcs8"),
+      installationId: 22,
+      baseUrl: "https://example.test/api",
+      now: () => now,
+      fetch: async (input, init) => {
+        requestedUrl = String(input);
+        requestedUserAgent = new Headers(init?.headers).get("User-Agent") ?? "";
+        return Response.json({
+          token: "base-url",
+          expires_at: new Date(now + 60 * 60_000).toISOString(),
+        });
+      },
+    });
+    expect(await provider.getToken()).toBe("base-url");
+    expect(requestedUrl).toBe("https://example.test/api/app/installations/22/access_tokens");
+    expect(requestedUserAgent).toBe("ezzo-low");
   });
 });
 
 describe("repository operations", () => {
-  test("creates and reads repositories and deletes a repository", async () => {
+  test("creates a repository with an initial commit so the Git Data API can write to it", async () => {
     const fake = startFakeGitHub();
     try {
-      const client = createGitHubClient({
-        token: "test-token",
-        baseUrl: fake.url,
-        userAgent: "ezzo-test",
-      });
-      const expected = { owner: "alice", repo: "demo", id: 90, ownerId: 42 };
-      expect(await client.createRepoForAuthenticatedUser("demo")).toEqual(expected);
-      expect(await client.createRepoInOrg("acme", "demo")).toEqual(expected);
-      expect(await client.getRepo({ owner: "alice", repo: "demo" })).toEqual(expected);
-      await client.deleteRepo({ owner: "alice", repo: "demo" });
-      expect(fake.calls[0]?.accept).toBe("application/vnd.github+json");
-      expect(fake.calls[0]?.apiVersion).toBe("2022-11-28");
-      expect(fake.calls[0]?.userAgent).toBe("ezzo-test");
-      expect((fake.calls[0]?.body as { auto_init?: boolean } | undefined)?.auto_init).toBe(true);
-      expect((fake.calls[1]?.body as { auto_init?: boolean } | undefined)?.auto_init).toBe(true);
+      expect(await client(fake.url).createRepoForAuthenticatedUser("demo")).toEqual(repoIdentity);
+      expect(fake.calls[0]?.body).toMatchObject({ auto_init: true });
     } finally {
       fake.close();
     }
   });
 
-  test("commits UTF8 files, skips empty commits, and deletes paths", async () => {
+  test("creates an organization repository with an initial commit", async () => {
     const fake = startFakeGitHub();
     try {
-      const client = createGitHubClient({
-        token: "test-token",
-        baseUrl: fake.url,
+      expect(await client(fake.url).createRepoInOrg("acme", "demo")).toEqual(repoIdentity);
+      expect(fake.calls[0]?.path).toBe("/orgs/acme/repos");
+    } finally {
+      fake.close();
+    }
+  });
+
+  test("reads repository names and numeric identifiers", async () => {
+    const fake = startFakeGitHub();
+    try {
+      expect(await client(fake.url).getRepo(repoInput)).toEqual(repoIdentity);
+    } finally {
+      fake.close();
+    }
+  });
+
+  test("deletes a repository", async () => {
+    const fake = startFakeGitHub();
+    try {
+      await client(fake.url).deleteRepo(repoInput);
+      expect(fake.calls[0]?.method).toBe("DELETE");
+    } finally {
+      fake.close();
+    }
+  });
+
+  test("sends the required GitHub headers", async () => {
+    const fake = startFakeGitHub();
+    try {
+      await client(fake.url).getRepo(repoInput);
+      expect(fake.calls[0]).toMatchObject({
+        authorization: "Bearer test-token",
+        accept: "application/vnd.github+json",
+        apiVersion: "2022-11-28",
         userAgent: "ezzo-test",
       });
+    } finally {
+      fake.close();
+    }
+  });
+
+  test("commits project files and skips unchanged files without creating an empty commit", async () => {
+    const fake = startFakeGitHub();
+    try {
+      const api = client(fake.url);
       const input = {
-        owner: "alice",
-        repo: "demo",
+        ...repoInput,
         branch: "main",
-        message: "first",
-        files: { "src/message.txt": "été — 東京" },
+        message: "write",
+        files: { "src/a.txt": "first" },
       };
-      const first = await client.commitFiles(input);
-      const countCommits = () =>
-        fake.calls.filter((call) => call.path.endsWith("/git/commits") && call.method === "POST")
-          .length;
-      expect(first).toContain("commit-");
-      expect(countCommits()).toBe(1);
-      const unchanged = await client.commitFiles(input);
-      expect(unchanged).toBe(first);
-      expect(countCommits()).toBe(1);
-      await client.commitFiles({ ...input, files: { "src/message.txt": null } });
-      expect(countCommits()).toBe(2);
-      expect(fake.files.has("src/message.txt")).toBe(false);
+      const firstSha = await api.commitFiles(input);
+      const unchangedSha = await api.commitFiles(input);
+      const commits = fake.calls.filter(
+        (call) => call.path.endsWith("/git/commits") && call.method === "POST",
+      );
+      expect(unchangedSha).toBe(firstSha);
+      expect(commits).toHaveLength(1);
     } finally {
       fake.close();
     }
   });
 
-  test("identifies the missing Workflows permission and omits the supplied token from errors", async () => {
+  test("deletes a path from a commit tree", async () => {
+    const fake = startFakeGitHub();
+    try {
+      const api = client(fake.url);
+      await api.commitFiles({
+        ...repoInput,
+        branch: "main",
+        message: "add",
+        files: { "src/remove.txt": "remove me" },
+      });
+      await api.commitFiles({
+        ...repoInput,
+        branch: "main",
+        message: "delete",
+        files: { "src/remove.txt": null },
+      });
+      expect(fake.files.has("src/remove.txt")).toBe(false);
+    } finally {
+      fake.close();
+    }
+  });
+
+  test("preserves non-ASCII content when writing a blob", async () => {
+    const fake = startFakeGitHub();
+    try {
+      await client(fake.url).commitFiles({
+        ...repoInput,
+        branch: "main",
+        message: "unicode",
+        files: { "src/message.txt": "été — 東京" },
+      });
+      expect(fake.files.get("src/message.txt")).toBe("été — 東京");
+    } finally {
+      fake.close();
+    }
+  });
+
+  test("keeps slash separators in branch references", async () => {
+    const fake = startFakeGitHub();
+    try {
+      await client(fake.url).commitFiles({
+        ...repoInput,
+        branch: "designer/orders",
+        message: "branch",
+        files: { "order.txt": "ok" },
+      });
+      expect(fake.calls.some((call) => call.path.includes("/git/ref/heads/designer/orders"))).toBe(
+        true,
+      );
+      expect(fake.calls.some((call) => call.path.toLowerCase().includes("%2f"))).toBe(false);
+    } finally {
+      fake.close();
+    }
+  });
+
+  test("explains that workflow files need the Workflows permission", async () => {
     const fake = startFakeGitHub({ missingWorkflows: true });
     try {
-      const client = createGitHubClient({
-        token: "test-token",
-        baseUrl: fake.url,
-        userAgent: "ezzo-test",
+      const promise = client(fake.url).commitFiles({
+        ...repoInput,
+        branch: "main",
+        message: "workflow",
+        files: { ".github/workflows/deploy.yml": "name: deploy" },
       });
-      await expect(
-        client.commitFiles({
-          owner: "alice",
-          repo: "demo",
-          branch: "main",
-          message: "workflow",
-          files: { ".github/workflows/deploy.yml": "name: deploy" },
-        }),
-      ).rejects.toThrow("Workflows permission");
-      const badTokenClient = createGitHubClient({
-        token: "test-token-secret",
-        baseUrl: fake.url,
-        userAgent: "ezzo-test",
+      await expect(promise).rejects.toThrow("Workflows permission");
+    } finally {
+      fake.close();
+    }
+  });
+
+  test("refuses to commit when GitHub marks the recursive tree truncated", async () => {
+    const fake = startFakeGitHub({ truncatedTree: true });
+    try {
+      const promise = client(fake.url).commitFiles({
+        ...repoInput,
+        branch: "main",
+        message: "safe",
+        files: { a: "b" },
       });
-      try {
-        await badTokenClient.getRepo({ owner: "alice", repo: "demo" });
-      } catch (error) {
-        expect((error as Error).message).not.toContain("test-token-secret");
-      }
+      await expect(promise).rejects.toThrow("truncated recursive tree");
+    } finally {
+      fake.close();
+    }
+  });
+
+  test("creates an Actions variable", async () => {
+    const fake = startFakeGitHub();
+    try {
+      await client(fake.url).setActionsVariable({
+        ...repoInput,
+        name: "AWS_ROLE_ARN",
+        value: "arn:first",
+      });
+      expect(fake.calls[0]?.method).toBe("POST");
+    } finally {
+      fake.close();
+    }
+  });
+
+  test("updates an existing Actions variable after create returns conflict", async () => {
+    const fake = startFakeGitHub();
+    try {
+      const api = client(fake.url);
+      await api.setActionsVariable({ ...repoInput, name: "AWS_ROLE_ARN", value: "arn:first" });
+      await api.setActionsVariable({ ...repoInput, name: "AWS_ROLE_ARN", value: "arn:updated" });
+      expect(fake.calls.slice(-2).map((call) => call.method)).toEqual(["POST", "PATCH"]);
     } finally {
       fake.close();
     }
   });
 });
 
-describe("Actions and error handling", () => {
-  test("dispatches a workflow and reads runs and job steps", async () => {
+describe("Actions workflow operations", () => {
+  test("dispatches a workflow and returns after the 204 response", async () => {
     const fake = startFakeGitHub();
     try {
-      const client = createGitHubClient({
-        token: "test-token",
-        baseUrl: fake.url,
-        userAgent: "ezzo-test",
-      });
-      await client.dispatchWorkflow({
-        owner: "alice",
-        repo: "demo",
+      await client(fake.url).dispatchWorkflow({
+        ...repoInput,
         workflow: "deploy.yml",
         ref: "main",
         inputs: { stage: "production" },
       });
-      expect(fake.calls.some((call) => call.path.endsWith("/dispatches"))).toBe(true);
-      expect(
-        (
-          await client.listWorkflowRuns({
-            owner: "alice",
-            repo: "demo",
-            event: "workflow_dispatch",
-          })
-        ).length,
-      ).toBe(1);
-      expect((await client.getWorkflowRun({ owner: "alice", repo: "demo", runId: 7 })).id).toBe(7);
-      expect(
-        (await client.listRunJobs({ owner: "alice", repo: "demo", runId: 7 }))[0]?.steps?.[0]?.name,
-      ).toBe("Deploy");
-      expect((await client.listRunJobs({ owner: "alice", repo: "demo", runId: 7 })).length).toBe(2);
-      const run = await client.findDispatchedRun({
-        owner: "alice",
-        repo: "demo",
-        createdAfter: "2000-01-01T00:00:00.000Z",
-        timeoutMs: 0,
-        now: () => 1,
-      });
-      expect(run?.event).toBe("workflow_dispatch");
-      const noRun = await client.findDispatchedRun({
-        owner: "alice",
-        repo: "demo",
-        createdAfter: "2999-01-01T00:00:00.000Z",
-        timeoutMs: 0,
-        now: () => 1,
-      });
-      expect(noRun).toBeNull();
-      await client.setActionsVariable({
-        owner: "alice",
-        repo: "demo",
-        name: "AWS_ROLE_ARN",
-        value: "arn:example",
-      });
-      await client.setActionsVariable({
-        owner: "alice",
-        repo: "demo",
-        name: "AWS_ROLE_ARN",
-        value: "arn:updated",
-      });
-      await client.cancelRun({ owner: "alice", repo: "demo", runId: 7 });
-      await client.rerunFailedJobs({ owner: "alice", repo: "demo", runId: 7 });
+      expect(fake.calls[0]?.path).toContain("/actions/workflows/deploy.yml/dispatches");
     } finally {
       fake.close();
     }
   });
 
-  test("does not forward authorization to another host when downloading job logs", async () => {
-    let receivedAuthorization: string | null = null;
-    const logs = Bun.serve({
+  test("lists workflow runs", async () => {
+    const fake = startFakeGitHub();
+    try {
+      expect((await client(fake.url).listWorkflowRuns(repoInput)).map((run) => run.id)).toEqual([
+        7,
+      ]);
+    } finally {
+      fake.close();
+    }
+  });
+
+  test("follows a relative same-origin pagination link", async () => {
+    const relativeLink = '</repos/alice/demo/actions/runs/7/jobs?page=2>; rel="next"';
+    const fake = startFakeGitHub({ nextLink: relativeLink });
+    try {
+      expect(
+        (await client(fake.url).listRunJobs({ ...repoInput, runId: 7 })).map((job) => job.id),
+      ).toEqual([5, 6]);
+    } finally {
+      fake.close();
+    }
+  });
+
+  test("stops after the requested pagination page cap", async () => {
+    const fake = startFakeGitHub();
+    try {
+      expect(
+        (await client(fake.url).listRunJobs({ ...repoInput, runId: 7, maxPages: 1 })).length,
+      ).toBe(1);
+      expect(fake.calls).toHaveLength(1);
+    } finally {
+      fake.close();
+    }
+  });
+
+  test("refuses a pagination link to another origin before sending a request there", async () => {
+    let hostileRequests = 0;
+    const hostile = Bun.serve({
       port: 0,
-      fetch(request) {
-        receivedAuthorization = request.headers.get("Authorization");
-        return new Response("log archive");
+      fetch() {
+        hostileRequests += 1;
+        return Response.json({});
       },
     });
-    const fake = startFakeGitHub({ logUrl: `http://127.0.0.1:${logs.port}/archive` });
+    const fake = startFakeGitHub({
+      nextLink: `<http://127.0.0.1:${hostile.port}/steal>; rel="next"`,
+    });
     try {
-      const client = createGitHubClient({
-        token: "test-token",
-        baseUrl: fake.url,
-        userAgent: "ezzo-test",
-      });
-      expect(await client.getJobLogs({ owner: "alice", repo: "demo", runId: 7 })).toBe(
-        "log archive",
-      );
-      expect(receivedAuthorization).toBeNull();
+      let caught: unknown;
+      try {
+        await client(fake.url).listWorkflowRuns(repoInput);
+      } catch (error) {
+        caught = error;
+      }
+      expect(hostileRequests).toBe(0);
+      expect(caught).toBeInstanceOf(GitHubError);
+      expect((caught as GitHubError).message).toContain("Pagination link was refused");
+      expect(fake.calls).toHaveLength(1);
+    } finally {
+      fake.close();
+      hostile.stop();
+    }
+  });
+
+  test("gets a workflow run by ID", async () => {
+    const fake = startFakeGitHub();
+    try {
+      expect((await client(fake.url).getWorkflowRun({ ...repoInput, runId: 7 })).id).toBe(7);
+    } finally {
+      fake.close();
+    }
+  });
+
+  test("lists jobs with their individual steps", async () => {
+    const fake = startFakeGitHub();
+    try {
+      expect(
+        (await client(fake.url).listRunJobs({ ...repoInput, runId: 7 }))[0]?.steps?.[0]?.name,
+      ).toBe("Deploy");
+    } finally {
+      fake.close();
+    }
+  });
+
+  test("cancels a workflow run", async () => {
+    const fake = startFakeGitHub();
+    try {
+      await client(fake.url).cancelRun({ ...repoInput, runId: 7 });
+      expect(fake.calls[0]?.method).toBe("POST");
+    } finally {
+      fake.close();
+    }
+  });
+
+  test("reruns only failed jobs", async () => {
+    const fake = startFakeGitHub();
+    try {
+      await client(fake.url).rerunFailedJobs({ ...repoInput, runId: 7 });
+      expect(fake.calls[0]?.path.endsWith("/rerun-failed-jobs")).toBe(true);
+    } finally {
+      fake.close();
+    }
+  });
+
+  test("downloads one job's plain-text log", async () => {
+    const logs = Bun.serve({
+      port: 0,
+      fetch() {
+        return new Response("job log text");
+      },
+    });
+    const fake = startFakeGitHub({ logUrl: `http://127.0.0.1:${logs.port}/text` });
+    try {
+      expect(await client(fake.url).getJobLogs({ ...repoInput, jobId: 5 })).toBe("job log text");
+      expect(fake.calls[0]?.path).toBe("/repos/alice/demo/actions/jobs/5/logs");
     } finally {
       fake.close();
       logs.stop();
     }
   });
 
-  test("maps API status and rate limit metadata without retaining token text", async () => {
+  test("global fetch removes Authorization on a cross-origin redirect", async () => {
+    let receivedAuthorization: string | null = "not-requested";
+    const target = Bun.serve({
+      port: 0,
+      fetch(request) {
+        receivedAuthorization = request.headers.get("Authorization");
+        return new Response("job log text");
+      },
+    });
+    const fake = startFakeGitHub({ logUrl: `http://127.0.0.1:${target.port}/signed-log` });
+    try {
+      expect(await client(fake.url).getJobLogs({ ...repoInput, jobId: 5 })).toBe("job log text");
+      expect(receivedAuthorization).toBeNull();
+    } finally {
+      fake.close();
+      target.stop();
+    }
+  });
+
+  test("downloads run logs as ZIP bytes without decoding them", async () => {
     const fake = startFakeGitHub();
     try {
-      const client = createGitHubClient({
-        token: "bad-secret",
-        baseUrl: fake.url,
-        userAgent: "ezzo-test",
+      expect(
+        Array.from(await client(fake.url).downloadRunLogsArchive({ ...repoInput, runId: 7 })),
+      ).toEqual([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00]);
+    } finally {
+      fake.close();
+    }
+  });
+
+  test("finds a dispatched workflow run created after the requested time", async () => {
+    const fake = startFakeGitHub();
+    try {
+      const run = await client(fake.url).findDispatchedRun({
+        ...repoInput,
+        createdAfter: "2000-01-01T00:00:00.000Z",
+        timeoutMs: 0,
+        now: () => 1,
       });
+      expect(run?.event).toBe("workflow_dispatch");
+    } finally {
+      fake.close();
+    }
+  });
+});
+
+describe("GitHub API errors", () => {
+  test("preserves rate-limit and retry-after details while redacting the token", async () => {
+    const fake = startFakeGitHub();
+    try {
+      let captured: unknown;
       try {
-        await client.getRepo({ owner: "alice", repo: "demo" });
+        await client(fake.url, "bad-secret").getRepo(repoInput);
       } catch (error) {
-        expect(error).toBeInstanceOf(GitHubError);
-        const githubError = error as GitHubError;
-        expect(githubError.status).toBe(401);
-        expect(githubError.requestId).toBe("FAKE-1");
-        expect(githubError.rateLimitRemaining).toBe("4999");
-        expect(githubError.rateLimitReset).toBe("1900000000");
-        expect(githubError.retryAfter).toBe("60");
-        expect(githubError.message).not.toContain("bad-secret");
+        captured = error;
       }
+      expect(captured).toBeInstanceOf(GitHubError);
+      const error = captured as GitHubError;
+      expect(error.status).toBe(401);
+      expect(error.requestId).toBe("FAKE-1");
+      expect(error.rateLimitRemaining).toBe("4999");
+      expect(error.rateLimitReset).toBe("1900000000");
+      expect(error.retryAfter).toBe("60");
+      expect(error.message).not.toContain("bad-secret");
     } finally {
       fake.close();
     }

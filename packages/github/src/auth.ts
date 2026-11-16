@@ -1,8 +1,11 @@
+import type { paths } from "@octokit/openapi-types";
+import { z } from "zod";
+
 const encoder = new TextEncoder();
 const TOKEN_REFRESH_WINDOW_SECONDS = 5 * 60;
-const JWT_LIFETIME_SECONDS = 10 * 60;
+const JWT_LIFETIME_SECONDS = 9 * 60; // Leave clock-skew margin below GitHub's ten-minute maximum.
 
-/** Inputs for creating a short lived GitHub App JWT. */
+/** Inputs for a signed GitHub App JWT; malformed or unsupported PEM keys make createAppJwt reject. */
 export type AppJwtOptions = { appId: string | number; privateKeyPem: string; now?: number };
 
 function base64Url(bytes: Uint8Array): string {
@@ -50,7 +53,7 @@ function pkcs1ToPkcs8(pkcs1: Uint8Array): Uint8Array {
   return der(0x30, new Uint8Array([...version, ...algorithm, ...der(0x04, pkcs1)]));
 }
 
-/** Creates a signed RS256 JWT for GitHub App authentication; throws for malformed or unsupported keys. */
+/** Creates and returns a signed RS256 JWT for GitHub App authentication; rejects malformed or unsupported PEM keys. */
 export async function createAppJwt(options: AppJwtOptions): Promise<string> {
   const now = Math.floor((options.now ?? Date.now()) / 1000);
   const keyBytes = decodePem(options.privateKeyPem);
@@ -83,20 +86,42 @@ export async function createAppJwt(options: AppJwtOptions): Promise<string> {
   return `${input}.${base64Url(new Uint8Array(signature))}`;
 }
 
-/** Options for fetching and caching an installation access token. */
+/** Options for the installation token provider; bad HTTP responses or malformed token bodies make getToken reject. */
 export type InstallationTokenOptions = Omit<AppJwtOptions, "now"> & {
   installationId: number;
+  baseUrl?: string;
+  userAgent?: string;
   fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   now?: () => number;
 };
 const installationTokenSchema = z.object({ token: z.string(), expires_at: z.string().datetime() });
+type TokenMethod = Extract<
+  keyof paths["/app/installations/{installation_id}/access_tokens"],
+  "post"
+>;
 
-/** Returns a single-flight token getter that refreshes cached credentials with five minutes remaining. */
+function installationTokenEndpoint(
+  method: TokenMethod,
+  path: "/app/installations/{installation_id}/access_tokens",
+  baseUrl: string,
+  installationId: number,
+): { method: TokenMethod; url: URL } {
+  return {
+    method,
+    url: new URL(
+      path.replace(/^\/+/, "").replace("{installation_id}", String(installationId)),
+      `${baseUrl}/`,
+    ),
+  };
+}
+
+/** Returns a single-flight token getter that refreshes with five minutes remaining; getToken rejects on HTTP or schema errors. */
 export function createInstallationTokenProvider(options: InstallationTokenOptions): {
   getToken(): Promise<string>;
 } {
   const request = options.fetch ?? fetch;
   const clock = options.now ?? Date.now;
+  const baseUrl = (options.baseUrl ?? "https://api.github.com").replace(/\/+$/, "");
   let cached: { token: string; expiresAt: number } | null = null;
   let pending: Promise<string> | null = null;
   return {
@@ -110,17 +135,22 @@ export function createInstallationTokenProvider(options: InstallationTokenOption
           privateKeyPem: options.privateKeyPem,
           now: clock(),
         });
-        const response = await request(
-          `https://api.github.com/app/installations/${options.installationId}/access_tokens`,
-          {
-            method: "POST",
-            headers: {
-              Accept: "application/vnd.github+json",
-              Authorization: `Bearer ${jwt}`,
-              "X-GitHub-Api-Version": "2022-11-28",
-            },
-          },
+        const endpoint = installationTokenEndpoint(
+          "post",
+          "/app/installations/{installation_id}/access_tokens",
+          baseUrl,
+          options.installationId,
         );
+        const response = await request(endpoint.url, {
+          method: endpoint.method,
+          headers: {
+            Accept: "application/vnd.github+json",
+            Authorization: `Bearer ${jwt}`,
+            "User-Agent": options.userAgent ?? "ezzo-low",
+            // Keep this pinned; the coordinator verifies the selected version response header live.
+            "X-GitHub-Api-Version": "2022-11-28",
+          },
+        });
         if (!response.ok)
           throw new Error(`Installation token request failed with status ${response.status}`);
         const parsed = installationTokenSchema.safeParse(await response.json());
@@ -135,5 +165,3 @@ export function createInstallationTokenProvider(options: InstallationTokenOption
     },
   };
 }
-
-import { z } from "zod";
