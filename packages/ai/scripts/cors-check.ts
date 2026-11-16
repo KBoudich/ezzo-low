@@ -1,22 +1,25 @@
+import { resolve } from "node:path";
 import {
+  buildPostProbeHeaders,
   evaluateCors,
   extractPostProbeResult,
   extractPreflightResult,
-  formatMarkdownTable,
+  formatMarkdownDoc,
   ORIGIN,
   PROVIDERS,
   type ProviderAssessment,
   type ProviderSpec,
   USER_AGENT,
-} from "../src/cors";
+} from "./cors";
 
 /**
  * Checks which model providers allow direct browser calls (CORS preflight + readable error response).
- * Run with: `bun packages/ai/scripts/cors-check.ts`
+ * Run with: `bun packages/ai/scripts/cors-check.ts` (or `--write` to regenerate `docs/provider-browser-access.md`).
  *
  * Rules:
  * - Never sends an API key or any secret.
  * - Sends at most one OPTIONS preflight and one unauthenticated POST per provider.
+ * - The POST probe sends every non-secret header the real client sends for that provider.
  */
 async function checkProvider(spec: ProviderSpec): Promise<ProviderAssessment> {
   try {
@@ -33,11 +36,7 @@ async function checkProvider(spec: ProviderSpec): Promise<ProviderAssessment> {
 
     const postRes = await fetch(spec.endpoint, {
       method: "POST",
-      headers: {
-        Origin: ORIGIN,
-        "Content-Type": "application/json",
-        "User-Agent": USER_AGENT,
-      },
+      headers: buildPostProbeHeaders(spec, ORIGIN, USER_AGENT),
       body: "{}",
     });
     const post = extractPostProbeResult(postRes);
@@ -55,9 +54,14 @@ async function main() {
   for (const spec of PROVIDERS) {
     results.push(await checkProvider(spec));
   }
-  console.log(`Date: ${new Date().toISOString().slice(0, 10)}`);
-  console.log(`Origin: ${ORIGIN}\n`);
-  console.log(formatMarkdownTable(results));
+  const doc = formatMarkdownDoc(results);
+  if (process.argv.includes("--write")) {
+    const docPath = resolve(import.meta.dir, "../../../docs/provider-browser-access.md");
+    await Bun.write(docPath, doc);
+    console.error(`Wrote ${docPath}`);
+  } else {
+    console.log(doc);
+  }
 }
 
 if (import.meta.main) {

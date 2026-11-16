@@ -1,28 +1,37 @@
 import { describe, expect, test } from "bun:test";
 import {
   ANTHROPIC_HEADERS,
+  ANTHROPIC_NON_SECRET_HEADERS,
+  buildPostProbeHeaders,
   evaluateCors,
   extractPostProbeResult,
   extractPreflightResult,
+  formatHeaderEvidence,
   formatMarkdownTable,
   headersAllowed,
   methodAllowed,
   ORIGIN,
   originAllowed,
+  PROVIDERS,
   type ProviderSpec,
+  SECRET_HEADER_NAMES,
   STANDARD_HEADERS,
-} from "../src/cors";
+  STANDARD_NON_SECRET_HEADERS,
+  USER_AGENT,
+} from "../scripts/cors";
 
 const openaiSpec: ProviderSpec = {
   name: "OpenAI",
   endpoint: "https://api.openai.com/v1/chat/completions",
   requestHeaders: STANDARD_HEADERS,
+  nonSecretHeaders: STANDARD_NON_SECRET_HEADERS,
 };
 
 const anthropicSpec: ProviderSpec = {
   name: "Anthropic",
   endpoint: "https://api.anthropic.com/v1/messages",
   requestHeaders: ANTHROPIC_HEADERS,
+  nonSecretHeaders: ANTHROPIC_NON_SECRET_HEADERS,
 };
 
 describe("CORS header helpers", () => {
@@ -77,6 +86,32 @@ describe("CORS header helpers", () => {
     });
   });
 
+  test("buildPostProbeHeaders includes every non-secret header from requestHeaders and never sends secrets", () => {
+    for (const spec of PROVIDERS) {
+      const postHeaders = buildPostProbeHeaders(spec, ORIGIN, USER_AGENT);
+      expect(postHeaders.Origin).toBe(ORIGIN);
+      expect(postHeaders["User-Agent"]).toBe(USER_AGENT);
+      for (const reqHdr of spec.requestHeaders) {
+        const lower = reqHdr.toLowerCase();
+        if (SECRET_HEADER_NAMES.has(lower)) {
+          expect(postHeaders[lower]).toBeUndefined();
+        } else {
+          expect(postHeaders[lower]).toBeDefined();
+          expect(postHeaders[lower]).toBe(spec.nonSecretHeaders[lower]);
+        }
+      }
+    }
+
+    const anthropicPost = buildPostProbeHeaders(anthropicSpec);
+    expect(anthropicPost).toEqual({
+      Origin: ORIGIN,
+      "User-Agent": USER_AGENT,
+      "content-type": "application/json",
+      "anthropic-version": "2023-06-01",
+      "anthropic-dangerous-direct-browser-access": "true",
+    });
+  });
+
   test("extractPreflightResult and extractPostProbeResult read Response headers", () => {
     const preflightRes = new Response(null, {
       status: 204,
@@ -98,39 +133,21 @@ describe("CORS header helpers", () => {
 
     const postRes = new Response("{}", {
       status: 401,
-      headers: { "Access-Control-Allow-Origin": "http://localhost:5199" },
+      headers: {
+        "Access-Control-Allow-Origin": "http://localhost:5199",
+        "Access-Control-Allow-Credentials": "true",
+      },
     });
     expect(extractPostProbeResult(postRes)).toEqual({
       status: 401,
       allowOrigin: "http://localhost:5199",
+      allowCredentials: "true",
     });
   });
 });
 
 describe("evaluateCors verdict logic", () => {
-  test("verdict is 'direct' with readable errors when preflight and error response allow origin & headers", () => {
-    const res = evaluateCors(
-      openaiSpec,
-      {
-        status: 200,
-        allowOrigin: ORIGIN,
-        allowMethods: "GET, OPTIONS, POST",
-        allowHeaders: "authorization, content-type",
-        allowCredentials: null,
-        maxAge: "86400",
-      },
-      {
-        status: 401,
-        allowOrigin: "*",
-      },
-    );
-    expect(res.verdict).toBe("direct");
-    expect(res.allowsOrigin).toBe(true);
-    expect(res.allowsAuthHeader).toBe(true);
-    expect(res.readableErrors).toBe(true);
-  });
-
-  test("verdict is 'direct' with readableErrors=false when POST error lacks ACAO (e.g. Anthropic, Cerebras)", () => {
+  test("verdict is 'direct', canCallDirectly='yes', errorsReadable='yes' when preflight and POST error allow origin & headers (e.g. OpenAI, Anthropic with required headers)", () => {
     const res = evaluateCors(
       anthropicSpec,
       {
@@ -144,22 +161,76 @@ describe("evaluateCors verdict logic", () => {
       },
       {
         status: 401,
-        allowOrigin: null,
+        allowOrigin: "*",
+        allowCredentials: "true",
       },
     );
     expect(res.verdict).toBe("direct");
+    expect(res.canCallDirectly).toBe("yes");
+    expect(res.errorsReadable).toBe("yes");
     expect(res.allowsOrigin).toBe(true);
     expect(res.allowsAuthHeader).toBe(true);
-    expect(res.readableErrors).toBe(false);
-    expect(res.note).toContain("error unreadable");
   });
 
-  test("verdict is 'needs relay' when ACAH is '*' without explicit Authorization (e.g. xAI)", () => {
+  test("errorsReadable is 'unknown (needs a real key to test)' when unauthenticated POST lacks ACAO (e.g. Cerebras)", () => {
+    const res = evaluateCors(
+      {
+        name: "Cerebras",
+        endpoint: "https://api.cerebras.ai/v1/chat/completions",
+        requestHeaders: STANDARD_HEADERS,
+        nonSecretHeaders: STANDARD_NON_SECRET_HEADERS,
+      },
+      {
+        status: 200,
+        allowOrigin: "*",
+        allowMethods: "POST, OPTIONS",
+        allowHeaders: "authorization, content-type",
+        allowCredentials: null,
+        maxAge: "600",
+      },
+      {
+        status: 401,
+        allowOrigin: null,
+        allowCredentials: null,
+      },
+    );
+    expect(res.verdict).toBe("direct");
+    expect(res.canCallDirectly).toBe("yes");
+    expect(res.errorsReadable).toBe("unknown (needs a real key to test)");
+    expect(res.allowsOrigin).toBe(true);
+    expect(res.allowsAuthHeader).toBe(true);
+    expect(res.note).toContain("needs a real key to test");
+  });
+
+  test("errorsReadable is 'no' when POST returns a non-matching ACAO origin", () => {
+    const res = evaluateCors(
+      openaiSpec,
+      {
+        status: 200,
+        allowOrigin: ORIGIN,
+        allowMethods: "POST",
+        allowHeaders: "authorization, content-type",
+        allowCredentials: null,
+        maxAge: null,
+      },
+      {
+        status: 401,
+        allowOrigin: "https://console.example.com",
+        allowCredentials: null,
+      },
+    );
+    expect(res.verdict).toBe("direct");
+    expect(res.canCallDirectly).toBe("yes");
+    expect(res.errorsReadable).toBe("no");
+  });
+
+  test("verdict is 'needs relay' and canCallDirectly='no' when ACAH is '*' without explicit Authorization (e.g. xAI)", () => {
     const res = evaluateCors(
       {
         name: "xAI",
         endpoint: "https://api.x.ai/v1/chat/completions",
         requestHeaders: STANDARD_HEADERS,
+        nonSecretHeaders: STANDARD_NON_SECRET_HEADERS,
       },
       {
         status: 200,
@@ -172,13 +243,17 @@ describe("evaluateCors verdict logic", () => {
       {
         status: 400,
         allowOrigin: "*",
+        allowCredentials: null,
       },
     );
     expect(res.verdict).toBe("needs relay");
+    expect(res.canCallDirectly).toBe("no");
+    expect(res.errorsReadable).toBe("yes");
     expect(res.allowsOrigin).toBe(true);
     expect(res.allowsAuthHeader).toBe(false);
-    expect(res.readableErrors).toBe(true);
-    expect(res.note).toContain("Fetch spec requires explicit 'Authorization'");
+    expect(res.note).toContain(
+      "WHATWG Fetch spec § 4.9 / § 3.2.2 requires explicit 'Authorization'",
+    );
   });
 
   test("verdict is 'needs relay' when preflight omits Access-Control-Allow-Origin or fails status", () => {
@@ -192,10 +267,12 @@ describe("evaluateCors verdict logic", () => {
         allowCredentials: null,
         maxAge: null,
       },
-      { status: 401, allowOrigin: null },
+      { status: 401, allowOrigin: null, allowCredentials: null },
     );
     expect(noOrigin.verdict).toBe("needs relay");
+    expect(noOrigin.canCallDirectly).toBe("no");
     expect(noOrigin.allowsOrigin).toBe(false);
+    expect(noOrigin.errorsReadable).toBe("unknown (needs a real key to test)");
 
     const status403 = evaluateCors(
       openaiSpec,
@@ -207,17 +284,20 @@ describe("evaluateCors verdict logic", () => {
         allowCredentials: null,
         maxAge: null,
       },
-      { status: 401, allowOrigin: "*" },
+      { status: 401, allowOrigin: "*", allowCredentials: null },
     );
     expect(status403.verdict).toBe("needs relay");
+    expect(status403.canCallDirectly).toBe("no");
+    expect(status403.errorsReadable).toBe("yes");
   });
 
-  test("verdict is 'unknown' when provider is unreachable (e.g. local server not running)", () => {
+  test("verdict, canCallDirectly, and errorsReadable are 'unknown' when provider is unreachable", () => {
     const res = evaluateCors(
       {
         name: "Ollama (local)",
         endpoint: "http://localhost:11434/v1/chat/completions",
         requestHeaders: STANDARD_HEADERS,
+        nonSecretHeaders: STANDARD_NON_SECRET_HEADERS,
         local: true,
       },
       null,
@@ -225,12 +305,42 @@ describe("evaluateCors verdict logic", () => {
       "Skipped (local server not running)",
     );
     expect(res.verdict).toBe("unknown");
+    expect(res.canCallDirectly).toBe("unknown");
+    expect(res.errorsReadable).toBe("unknown");
     expect(res.preflightStatus).toBeNull();
     expect(res.note).toBe("Skipped (local server not running)");
 
     const table = formatMarkdownTable([res]);
     expect(table).toContain(
-      "| Ollama (local) | `http://localhost:11434/v1/chat/completions` | — | — | — | — | **unknown** |",
+      "| Ollama (local) | `http://localhost:11434/v1/chat/completions` | — | — | — | unknown | unknown | **unknown** |",
     );
+  });
+
+  test("formatHeaderEvidence outputs only ACAO/ACAH/ACAM/ACAC/max-age lines", () => {
+    const res = evaluateCors(
+      anthropicSpec,
+      {
+        status: 200,
+        allowOrigin: "*",
+        allowMethods: "POST, OPTIONS",
+        allowHeaders:
+          "authorization, content-type, x-api-key, anthropic-version, anthropic-dangerous-direct-browser-access",
+        allowCredentials: "true",
+        maxAge: "600",
+      },
+      {
+        status: 401,
+        allowOrigin: "*",
+        allowCredentials: "true",
+      },
+    );
+    const evidence = formatHeaderEvidence([res]);
+    expect(evidence).toContain("access-control-allow-origin: *");
+    expect(evidence).toContain(
+      "access-control-allow-headers: authorization, content-type, x-api-key, anthropic-version, anthropic-dangerous-direct-browser-access",
+    );
+    expect(evidence).toContain("access-control-allow-methods: POST, OPTIONS");
+    expect(evidence).toContain("access-control-allow-credentials: true");
+    expect(evidence).toContain("access-control-max-age: 600");
   });
 });
