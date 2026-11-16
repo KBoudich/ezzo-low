@@ -1,0 +1,25 @@
+[
+  {
+    "id": "fe5e1982eb3ac2ca96fc79ea",
+    "kind": "deploy",
+    "startedAt": "2026-11-16T23:31:59.429+01:00",
+    "endedAt": "2026-11-16T23:32:06.920+01:00",
+    "result": "succeeded"
+  },
+  {
+    "id": "fe5e197ff2aa0fd3a9d9ac6b",
+    "kind": "refresh",
+    "startedAt": "2026-11-16T23:35:14.133+01:00",
+    "endedAt": "2026-11-16T23:35:22.700+01:00",
+    "result": "succeeded",
+    "eventLog": "refresh-pulumi.log"
+  },
+  {
+    "id": "fe5e197f75334da6ea008565",
+    "kind": "deploy",
+    "startedAt": "2026-11-16T23:35:46.253+01:00",
+    "endedAt": "2026-11-16T23:35:51.438+01:00",
+    "result": "succeeded",
+    "eventLog": "changed-deploy-pulumi.log"
+  }
+]

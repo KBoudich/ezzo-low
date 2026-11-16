@@ -1,0 +1,36 @@
+Updating (fixture):
+
+@ updating......
+ ++ random:index:RandomString FixtureSuffix creating replacement (0s) [diff: ~length]
+ ++ random:index:RandomString FixtureSuffix created replacement (0.00s) [diff: ~length]
+ +- random:index:RandomString FixtureSuffix replacing (0s) [diff: ~length]
+ +- random:index:RandomString FixtureSuffix replaced (0.00s) [diff: ~length]
+ ++ command:local:Command FixtureCommand creating replacement (0s) [diff: ]
+ ++ command:local:Command FixtureCommand creating replacement (0s) [diff: ]; fixture-command
+ ++ command:local:Command FixtureCommand created replacement (0.01s) [diff: ]; fixture-command
+ +- command:local:Command FixtureCommand replacing (0s) [diff: ]; fixture-command
+ +- command:local:Command FixtureCommand replaced (0.00s) [diff: ]; fixture-command
+ ~  sst:sst:LinkRef FixtureLinkLinkRef updating (0s) [diff: ~properties]
+ -- command:local:Command FixtureCommand deleting original (0s) [diff: ]; fixture-command
+ -- command:local:Command FixtureCommand deleting original (0s) [diff: ]; fixture-command-removed
+ -- command:local:Command FixtureCommand deleted original (0.01s) [diff: ]; fixture-command-removed
+ -- random:index:RandomString FixtureSuffix deleting original (0s) [diff: ~length]
+ -- random:index:RandomString FixtureSuffix deleted original (0.00s) [diff: ~length]
+    pulumi:pulumi:Stack ezzo-state-fixture-fixture
+Outputs:
+    _protect: false
+    command : "fixture-command"
+  ~ link    : {
+        command: "fixture-command"
+        pet    : "relieved-mako"
+      ~ suffix : "x2drJYi5" => "kUGRC2pQf"
+    }
+    pet     : "relieved-mako"
+  ~ suffix  : "x2drJYi5" => "kUGRC2pQf"
+
+Resources:
+    ~ 1 updated
+    +-2 replaced
+    3 changes. 3 unchanged
+
+Duration: 4s

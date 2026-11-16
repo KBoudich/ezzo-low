@@ -1,0 +1,204 @@
+{
+  "stack": "organization/ezzo-state-fixture/fixture",
+  "latest": {
+    "manifest": {
+      "time": "2026-11-16T23:35:50.978413+01:00",
+      "magic": "887a8edb9fda410e7284d562e21176efd284574cb7f8d94bf88178f5f526fe3c",
+      "version": "v3.215.0"
+    },
+    "secrets_providers": {
+      "type": "passphrase",
+      "state": {
+        "salt": "v1:DrJHpYo7T9s=:v1:xeFNauMr7wKDGH89:ZuG5Aa1oStLTXCFK43eD9LM3lB/Fvw=="
+      }
+    },
+    "resources": [
+      {
+        "urn": "urn:pulumi:fixture::ezzo-state-fixture::pulumi:pulumi:Stack::ezzo-state-fixture-fixture",
+        "custom": false,
+        "type": "pulumi:pulumi:Stack",
+        "outputs": {
+          "_protect": false,
+          "command": "fixture-command",
+          "link": {
+            "command": "fixture-command",
+            "pet": "relieved-mako",
+            "suffix": "JVyG3fUkf5"
+          },
+          "pet": "relieved-mako",
+          "suffix": "JVyG3fUkf5"
+        },
+        "created": "2026-11-16T22:31:09.715693Z",
+        "modified": "2026-11-16T22:31:09.715693Z"
+      },
+      {
+        "urn": "urn:pulumi:fixture::ezzo-state-fixture::sst:sst:Linkable::FixtureLink",
+        "custom": false,
+        "type": "sst:sst:Linkable",
+        "parent": "urn:pulumi:fixture::ezzo-state-fixture::pulumi:pulumi:Stack::ezzo-state-fixture-fixture",
+        "created": "2026-11-16T22:32:06.220547Z",
+        "modified": "2026-11-16T22:32:06.220547Z"
+      },
+      {
+        "urn": "urn:pulumi:fixture::ezzo-state-fixture::pulumi:providers:random::default_4_16_7",
+        "custom": true,
+        "id": "f9a3b618-75c2-4dde-aa58-f6792e49168a",
+        "type": "pulumi:providers:random",
+        "inputs": {
+          "__internal": {},
+          "version": "4.16.7"
+        },
+        "outputs": {
+          "version": "4.16.7"
+        },
+        "created": "2026-11-16T22:31:40.538503Z",
+        "modified": "2026-11-16T22:31:40.538503Z"
+      },
+      {
+        "urn": "urn:pulumi:fixture::ezzo-state-fixture::random:index/randomPet:RandomPet::FixturePet",
+        "custom": true,
+        "id": "relieved-mako",
+        "type": "random:index/randomPet:RandomPet",
+        "inputs": {
+          "length": 2
+        },
+        "outputs": {
+          "id": "relieved-mako",
+          "length": 2,
+          "separator": "-"
+        },
+        "parent": "urn:pulumi:fixture::ezzo-state-fixture::pulumi:pulumi:Stack::ezzo-state-fixture-fixture",
+        "provider": "urn:pulumi:fixture::ezzo-state-fixture::pulumi:providers:random::default_4_16_7::f9a3b618-75c2-4dde-aa58-f6792e49168a",
+        "propertyDependencies": {
+          "length": []
+        },
+        "created": "2026-11-16T22:31:40.549118Z",
+        "modified": "2026-11-16T22:31:40.549118Z"
+      },
+      {
+        "urn": "urn:pulumi:fixture::ezzo-state-fixture::random:index/randomString:RandomString::FixtureSuffix",
+        "custom": true,
+        "id": "JVyG3fUkf5",
+        "type": "random:index/randomString:RandomString",
+        "inputs": {
+          "length": 10,
+          "special": false
+        },
+        "outputs": {
+          "__meta": "{\"schema_version\":\"2\"}",
+          "id": "JVyG3fUkf5",
+          "length": 10,
+          "lower": true,
+          "minLower": 0,
+          "minNumeric": 0,
+          "minSpecial": 0,
+          "minUpper": 0,
+          "number": true,
+          "numeric": true,
+          "result": "JVyG3fUkf5",
+          "special": false,
+          "upper": true
+        },
+        "parent": "urn:pulumi:fixture::ezzo-state-fixture::pulumi:pulumi:Stack::ezzo-state-fixture-fixture",
+        "provider": "urn:pulumi:fixture::ezzo-state-fixture::pulumi:providers:random::default_4_16_7::f9a3b618-75c2-4dde-aa58-f6792e49168a",
+        "propertyDependencies": {
+          "length": [],
+          "special": []
+        },
+        "created": "2026-11-16T22:35:50.88403Z",
+        "modified": "2026-11-16T22:35:50.88403Z"
+      },
+      {
+        "urn": "urn:pulumi:fixture::ezzo-state-fixture::pulumi:providers:command::default_1_0_1",
+        "custom": true,
+        "id": "ae9e39dd-71f7-4a3a-8dfa-3ed968496612",
+        "type": "pulumi:providers:command",
+        "inputs": {
+          "__internal": {},
+          "version": "1.0.1"
+        },
+        "outputs": {
+          "version": "1.0.1"
+        },
+        "created": "2026-11-16T22:32:06.422758Z",
+        "modified": "2026-11-16T22:32:06.422758Z"
+      },
+      {
+        "urn": "urn:pulumi:fixture::ezzo-state-fixture::command:local:Command::FixtureCommand",
+        "custom": true,
+        "id": "FixtureCommand6b876a96",
+        "type": "command:local:Command",
+        "inputs": {
+          "addPreviousOutputInEnv": true,
+          "create": "printf fixture-command",
+          "delete": "printf fixture-command-removed",
+          "triggers": ["JVyG3fUkf5"],
+          "update": "printf fixture-command-updated"
+        },
+        "outputs": {
+          "addPreviousOutputInEnv": true,
+          "create": "printf fixture-command",
+          "delete": "printf fixture-command-removed",
+          "stderr": "",
+          "stdout": "fixture-command",
+          "triggers": ["JVyG3fUkf5"],
+          "update": "printf fixture-command-updated"
+        },
+        "parent": "urn:pulumi:fixture::ezzo-state-fixture::pulumi:pulumi:Stack::ezzo-state-fixture-fixture",
+        "dependencies": [
+          "urn:pulumi:fixture::ezzo-state-fixture::random:index/randomString:RandomString::FixtureSuffix"
+        ],
+        "provider": "urn:pulumi:fixture::ezzo-state-fixture::pulumi:providers:command::default_1_0_1::ae9e39dd-71f7-4a3a-8dfa-3ed968496612",
+        "propertyDependencies": {
+          "addPreviousOutputInEnv": [],
+          "create": [],
+          "delete": [],
+          "triggers": [
+            "urn:pulumi:fixture::ezzo-state-fixture::random:index/randomString:RandomString::FixtureSuffix"
+          ],
+          "update": []
+        },
+        "created": "2026-11-16T22:35:50.938516Z",
+        "modified": "2026-11-16T22:35:50.938516Z",
+        "replaceOnChanges": ["triggers[*]"]
+      },
+      {
+        "urn": "urn:pulumi:fixture::ezzo-state-fixture::sst:sst:LinkRef::FixtureLinkLinkRef",
+        "custom": false,
+        "type": "sst:sst:LinkRef",
+        "inputs": {
+          "properties": {
+            "command": "fixture-command",
+            "pet": "relieved-mako",
+            "suffix": "JVyG3fUkf5"
+          }
+        },
+        "outputs": {
+          "properties": {
+            "command": "fixture-command",
+            "pet": "relieved-mako",
+            "suffix": "JVyG3fUkf5",
+            "type": "sst.sst.Linkable"
+          },
+          "target": "FixtureLink"
+        },
+        "parent": "urn:pulumi:fixture::ezzo-state-fixture::pulumi:pulumi:Stack::ezzo-state-fixture-fixture",
+        "dependencies": [
+          "urn:pulumi:fixture::ezzo-state-fixture::random:index/randomString:RandomString::FixtureSuffix",
+          "urn:pulumi:fixture::ezzo-state-fixture::random:index/randomPet:RandomPet::FixturePet",
+          "urn:pulumi:fixture::ezzo-state-fixture::command:local:Command::FixtureCommand"
+        ],
+        "propertyDependencies": {
+          "properties": [
+            "urn:pulumi:fixture::ezzo-state-fixture::random:index/randomString:RandomString::FixtureSuffix",
+            "urn:pulumi:fixture::ezzo-state-fixture::random:index/randomPet:RandomPet::FixturePet",
+            "urn:pulumi:fixture::ezzo-state-fixture::command:local:Command::FixtureCommand"
+          ]
+        },
+        "created": "2026-11-16T22:32:06.450143Z",
+        "modified": "2026-11-16T22:32:06.450143Z"
+      }
+    ],
+    "metadata": {}
+  }
+}

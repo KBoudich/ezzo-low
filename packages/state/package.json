@@ -1,0 +1,17 @@
+{
+  "name": "@ezzo-low/state",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@ezzo-low/graph": "workspace:*",
+    "zod": "^3.25.76"
+  },
+  "license": "MIT"
+}
