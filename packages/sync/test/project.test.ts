@@ -43,7 +43,7 @@ test("config declares only used providers and old graphs default home to aws", (
       id: "w",
       kind: "cloudflare.Worker",
       name: "Worker",
-      props: { handler: "src/index.fetch" },
+      props: { handler: "src/worker.ts" },
       position: { x: 0, y: 0 },
       managed: true,
     },
@@ -54,7 +54,21 @@ test("config declares only used providers and old graphs default home to aws", (
   expect(cfFiles["sst.config.ts"]).toContain('home: "cloudflare"');
   expect(cfFiles["sst.config.ts"]).toContain("cloudflare: {}");
   expect(cfFiles["sst.config.ts"]).not.toContain("aws:");
-  expect(cfFiles["src/index.ts"]).toContain("async fetch(request: Request)");
+  expect(cfFiles["src/worker.ts"]).toContain("async fetch(request: Request)");
+  expect(cfFiles["src/worker.ts"]).toContain("async fetch(request: Request): Promise<Response>");
+  cfGraph.nodes[0]!.props.handler = "src/jobs/worker.ts";
+  const nestedFiles = projectFiles(cfGraph);
+  expect(nestedFiles["src/jobs/worker.ts"]).toContain("export default {");
+  expect(nestedFiles["src/jobs/worker.ts"]).not.toContain("\\n");
+});
+
+test("home cloudflare with AWS-only nodes keeps only the AWS provider", () => {
+  const graph = structuredClone(sample);
+  graph.app.home = "cloudflare";
+  const config = projectFiles(graph)["sst.config.ts"]!;
+  expect(config).toContain('home: "cloudflare"');
+  expect(config).toContain("aws: { region:");
+  expect(config).not.toContain("cloudflare:");
 });
 
 test("a frontend node brings its starter project, wired to the API it is connected to", () => {

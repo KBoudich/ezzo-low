@@ -78,6 +78,7 @@ type PendingEdge = {
   fromVar: string;
   toVar: string;
   props: Record<string, unknown>;
+  id?: string;
 };
 
 function sourceFile(code: string): SourceFile {
@@ -97,6 +98,48 @@ export function parse(code: string, previous: Pick<Graph, "app" | "nodes">): Par
   const pending: PendingEdge[] = [];
   const segments: Segment[] = [];
   const idByVar = new Map<string, string>();
+  const addInlineWorker = (
+    value: N,
+    ownerVar: string,
+    edgeKind: Edge["kind"],
+  ): string | undefined => {
+    if (!N.isObjectLiteralExpression(value)) return undefined;
+    const metadataText = value.getFullText().match(/@low:inline-worker\s+(\{[^\n]+\})/)?.[1];
+    if (!metadataText) return undefined;
+    const metadata = JSON.parse(metadataText) as { id: string; name: string; edgeId: string };
+    const workerVar = `__inline_${metadata.id.replace(/\W/g, "_")}`;
+    const props: Record<string, unknown> = {};
+    const links: string[] = [];
+    for (const p of value.getProperties()) {
+      if (!N.isPropertyAssignment(p) || !N.isIdentifier(p.getNameNode())) throw new NotLiteral();
+      if (p.getName() === "link") {
+        const v = p.getInitializerOrThrow();
+        if (!N.isArrayLiteralExpression(v) || !v.getElements().every(N.isIdentifier))
+          throw new NotLiteral();
+        links.push(...v.getElements().map((e) => e.getText()));
+      } else props[p.getName()] = literal(p.getInitializerOrThrow());
+    }
+    const worker: Node = {
+      id: metadata.id,
+      kind: "cloudflare.Worker",
+      name: metadata.name,
+      props,
+      position: prevById.get(metadata.id)?.position ?? { x: 0, y: 0 },
+      managed: true,
+    };
+    nodes.push(worker);
+    idByVar.set(workerVar, metadata.id);
+    pending.push({
+      kind: edgeKind,
+      fromVar: ownerVar,
+      toVar: workerVar,
+      props: {},
+      id: metadata.edgeId,
+    });
+    for (const link of links)
+      pending.push({ kind: "link", fromVar: workerVar, toVar: link, props: {} });
+    return workerVar;
+  };
 
   const custom = (stmt: Statement, varName?: string) => {
     const source = stmt.getText();
@@ -157,6 +200,11 @@ export function parse(code: string, previous: Pick<Graph, "app" | "nodes">): Par
             const key = p.getName();
             const value = p.getInitializerOrThrow();
             const syntax = rulesFor(kind).find((s) => s.syntax !== "call" && s.prop === key);
+            if (syntax?.syntax === "inline-handler") {
+              const workerVar = addInlineWorker(value, varName, syntax.kind);
+              if (!workerVar) throw new NotLiteral();
+              continue;
+            }
             if (syntax?.syntax === "inline-array") {
               if (!N.isArrayLiteralExpression(value)) throw new NotLiteral();
               for (const el of value.getElements()) {
@@ -248,6 +296,30 @@ export function parse(code: string, previous: Pick<Graph, "app" | "nodes">): Par
           const leading =
             syntax?.syntax === "call" ? (syntax.named ? 1 : 0) + (syntax.argProp ? 1 : 0) : 0;
           if (syntax?.syntax === "call" && args.length === leading + 1) {
+            if (syntax.inlineWorker) {
+              const inline = args[0]!;
+              let workerVar: string | undefined;
+              try {
+                workerVar = addInlineWorker(inline, fromVar, syntax.kind);
+              } catch (err) {
+                if (!(err instanceof NotLiteral)) throw err;
+              }
+              if (workerVar) {
+                const tag = tagOf(stmt, EDGE_TAG);
+                const edge = pending.findLast(
+                  (e) => e.fromVar === fromVar && e.kind === syntax.kind,
+                )!;
+                if (tag) edge.id = tag.id;
+                segments.push({
+                  type: "edge",
+                  id: JSON.stringify(edge),
+                  fullStart: stmt.getFullStart(),
+                  start: tag?.pos ?? stmt.getStart(),
+                  end: stmt.getEnd(),
+                });
+                continue;
+              }
+            }
             const toVar = arnRef(args[args.length - 1]!);
             const strings = args.slice(0, leading);
             const argOk = strings.every((a) => N.isStringLiteral(a));
@@ -285,7 +357,7 @@ export function parse(code: string, previous: Pick<Graph, "app" | "nodes">): Par
     const to = idByVar.get(e.toVar);
     if (!from || !to) return undefined;
     const edge = { kind: e.kind, from, to, props: e.props };
-    return { id: edgeId(edge), ...edge };
+    return { id: e.id ?? edgeId(edge), ...edge };
   };
   const edges = pending.map(resolve).filter((e): e is Edge => !!e);
   for (const s of segments) {

@@ -56,6 +56,8 @@ export type ConnectionRule =
       method: string;
       argProp?: string;
       named?: boolean;
+      inlineWorker?: boolean;
+      single?: boolean;
       to: string[];
     }
   | { kind: EdgeKind; syntax: "inline-ref"; prop: string; to: string[] }

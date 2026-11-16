@@ -41,7 +41,14 @@ const handWritten: Record<string, ConnectionRule[]> = {
   "aws.Bus": [SUBSCRIBE_NAMED],
   "aws.Cron": [{ kind: "schedule", syntax: "inline-arn", prop: "function", to: ["aws.Function"] }],
   "cloudflare.Queue": [
-    { kind: "subscribe", syntax: "call", method: "subscribe", to: ["cloudflare.Worker"] },
+    {
+      kind: "subscribe",
+      syntax: "call",
+      method: "subscribe",
+      inlineWorker: true,
+      single: true,
+      to: ["cloudflare.Worker"],
+    },
   ],
   "cloudflare.Cron": [
     { kind: "schedule", syntax: "inline-handler", prop: "worker", to: ["cloudflare.Worker"] },
@@ -103,7 +110,8 @@ export const isSingle = (rule: ConnectionRule) =>
   rule.syntax === "inline-arn" ||
   rule.syntax === "inline-env" ||
   rule.syntax === "inline-ref" ||
-  rule.syntax === "inline-handler";
+  rule.syntax === "inline-handler" ||
+  (rule.syntax === "call" && rule.single === true);
 
 /** The props an edge made by this rule carries. */
 export function edgeProps(rule: ConnectionRule, route?: string): Record<string, unknown> {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { edgeId, type Graph, normalize } from "@ezzo-low/graph";
+import { edgeId, type Graph, makeEdge, normalize } from "@ezzo-low/graph";
 import { sample } from "@ezzo-low/graph/sample";
 import { emitFile, parse, patch } from "../src";
 
@@ -19,6 +19,59 @@ describe("canvas -> code -> canvas", () => {
   test("patching unchanged code with its own graph changes nothing", () => {
     const code = emitFile(sample);
     expect(patch(code, sample)).toBe(code);
+  });
+
+  test("Cloudflare Worker links to D1, Kv, R2 Bucket and Queue round-trip", () => {
+    const g: Graph = {
+      version: 1,
+      app: { name: "cloudflare-roundtrip", region: "eu-west-1", home: "cloudflare" },
+      nodes: [
+        {
+          id: "worker",
+          kind: "cloudflare.Worker",
+          name: "Api",
+          props: { handler: "src/api.ts" },
+          position: { x: 0, y: 0 },
+          managed: true,
+        },
+        {
+          id: "d1",
+          kind: "cloudflare.D1",
+          name: "Database",
+          props: {},
+          position: { x: 0, y: 0 },
+          managed: true,
+        },
+        {
+          id: "kv",
+          kind: "cloudflare.Kv",
+          name: "Cache",
+          props: {},
+          position: { x: 0, y: 0 },
+          managed: true,
+        },
+        {
+          id: "bucket",
+          kind: "cloudflare.Bucket",
+          name: "Files",
+          props: {},
+          position: { x: 0, y: 0 },
+          managed: true,
+        },
+        {
+          id: "queue",
+          kind: "cloudflare.Queue",
+          name: "Jobs",
+          props: {},
+          position: { x: 0, y: 0 },
+          managed: true,
+        },
+      ],
+      edges: ["d1", "kv", "bucket", "queue"].map((to) =>
+        makeEdge({ kind: "link", from: "worker", to, props: {} }),
+      ),
+    };
+    expect(normalize(parse(emitFile(g), g).graph)).toEqual(normalize(g));
   });
 });
 
