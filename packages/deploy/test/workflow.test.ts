@@ -71,6 +71,11 @@ const ParsedWorkflow = z.object({
   }),
 });
 
+/** Formats a GitHub Actions `${{ ... }}` expression string for test assertions. */
+function ghExpr(expr: string): string {
+  return `$${`{{ ${expr} }}`}`;
+}
+
 /**
  * Scans every `run:` script in a parsed workflow for forbidden GitHub Actions expression
  * interpolations (`${{ github.event.`, `${{ github.head_ref`, `${{ inputs.`, or any `${{`).
@@ -108,6 +113,10 @@ describe("generated file map and schema validation", () => {
     expect(GITHUB_WORKFLOW_SCHEMA_SOURCE.url).toBe(
       "https://json.schemastore.org/github-workflow.json",
     );
+    // Top-of-file comment explains how to trigger the oidc-probe workflow_dispatch action.
+    const headerLines = (files[WORKFLOW_FILE] ?? "").split("\n").slice(0, 6).join("\n");
+    expect(headerLines).toContain("Actions tab");
+    expect(headerLines).toContain("oidc-probe");
   });
 
   test("validates the generated workflow YAML against the vendored SchemaStore GitHub workflow schema", () => {
@@ -159,6 +168,107 @@ describe("workflow triggers, permissions, jobs, and concurrency", () => {
     });
   });
 
+  test("runs sst install before tsc --noEmit in the check job so SST generates its type definitions first", () => {
+    for (const [packageManager, expectedCmd] of [
+      ["bun", "bunx sst install"],
+      ["npm", "npx sst install"],
+    ] as const) {
+      const files = deployFiles({
+        appName: "orders-app",
+        defaultBranch: "main",
+        packageManager,
+        awsRegion: "eu-west-1",
+      });
+      const wf = ParsedWorkflow.parse(parseYaml(files[WORKFLOW_FILE] ?? ""));
+      const steps = wf.jobs.check.steps;
+
+      const installDepsIndex = steps.findIndex((s) => s.name === "Install dependencies");
+      const sstInstallIndex = steps.findIndex((s) => s.run?.includes("sst install"));
+      const tscIndex = steps.findIndex((s) => s.run?.includes("tsc --noEmit"));
+
+      expect(installDepsIndex).toBeGreaterThanOrEqual(0);
+      expect(sstInstallIndex).toBeGreaterThan(installDepsIndex);
+      expect(tscIndex).toBeGreaterThan(sstInstallIndex);
+
+      const sstInstallStep = steps[sstInstallIndex];
+      expect(sstInstallStep?.name).toContain("SST generates its type definitions on install");
+      expect(sstInstallStep?.run).toBe(expectedCmd);
+    }
+  });
+
+  test("checks out the repository default branch on pull_request closed events and keeps default checkout behaviour on all other events", () => {
+    const files = deployFiles({
+      appName: "orders-app",
+      defaultBranch: "trunk",
+      packageManager: "bun",
+      awsRegion: "eu-west-1",
+    });
+    const yamlText = files[WORKFLOW_FILE] ?? "";
+    const wf = ParsedWorkflow.parse(parseYaml(yamlText));
+
+    const expectedRefExpr = ghExpr(
+      "(github.event_name == 'pull_request' && github.event.action == 'closed' && 'trunk') || ''",
+    );
+
+    const checkCheckout = wf.jobs.check.steps.find((s) => s.name === "Checkout repository");
+    const deployCheckout = wf.jobs.deploy.steps.find((s) => s.name === "Checkout repository");
+
+    expect(checkCheckout?.uses).toBe(PINNED_ACTIONS.checkout);
+    expect(checkCheckout?.with?.ref).toBe(expectedRefExpr);
+    expect(deployCheckout?.uses).toBe(PINNED_ACTIONS.checkout);
+    expect(deployCheckout?.with?.ref).toBe(expectedRefExpr);
+
+    // Comment must explain the assumption (default branch config can remove the stage)
+    // and what breaks if wrong (a stage created by a PR that changed the SST config).
+    expect(yamlText).toContain("Assumption: the SST config on the default branch");
+    expect(yamlText).toContain("changed");
+  });
+
+  test("reuses check job outputs for stage and action in the deploy job without duplicating the shell validation block", () => {
+    const files = deployFiles({
+      appName: "orders-app",
+      defaultBranch: "main",
+      packageManager: "bun",
+      awsRegion: "eu-west-1",
+    });
+    const wf = ParsedWorkflow.parse(parseYaml(files[WORKFLOW_FILE] ?? ""));
+
+    expect(wf.jobs.check.outputs).toEqual({
+      stage: ghExpr("steps.context.outputs.stage"),
+      action: ghExpr("steps.context.outputs.action"),
+    });
+
+    // Only the check job should contain the stage/action resolution step.
+    const checkContextSteps = wf.jobs.check.steps.filter((s) => s.id === "context");
+    const deployContextSteps = wf.jobs.deploy.steps.filter(
+      (s) => s.id === "context" || s.run?.includes("EVENT_NAME"),
+    );
+    expect(checkContextSteps.length).toBe(1);
+    expect(deployContextSteps.length).toBe(0);
+
+    // Deploy job records started_at in a tiny step of its own and reads stage/action from needs.check.outputs.
+    const timingStep = wf.jobs.deploy.steps.find((s) => s.id === "timing");
+    expect(timingStep?.run).toContain("started_at=");
+    expect(timingStep?.run?.split("\n").length).toBe(1);
+
+    const awsStep = wf.jobs.deploy.steps.find((s) => s.name === "Configure AWS credentials");
+    expect(awsStep?.if).toBe("needs.check.outputs.action != 'oidc-probe'");
+
+    const sstStep = wf.jobs.deploy.steps.find((s) => s.id === "sst");
+    expect(sstStep?.env).toEqual({
+      STAGE: ghExpr("needs.check.outputs.stage"),
+      ACTION: ghExpr("needs.check.outputs.action"),
+    });
+
+    const reportStep = wf.jobs.deploy.steps.find((s) => s.name === "Report deploy result");
+    expect(reportStep?.env).toMatchObject({
+      DEPLOY_STAGE: ghExpr("needs.check.outputs.stage"),
+      DEPLOY_ACTION: ghExpr("needs.check.outputs.action"),
+      DEPLOY_RESULT: ghExpr("steps.sst.outcome"),
+      DEPLOY_STARTED_AT: ghExpr("steps.timing.outputs.started_at"),
+    });
+  });
+
   test("separates the AWS-free check job from the OIDC deploy job and emits a notice when AWS is not connected", () => {
     const files = deployFiles({
       appName: "orders-app",
@@ -201,7 +311,7 @@ describe("workflow triggers, permissions, jobs, and concurrency", () => {
     const wf = ParsedWorkflow.parse(parseYaml(files[WORKFLOW_FILE] ?? ""));
 
     expect(wf.jobs.deploy.concurrency?.["cancel-in-progress"]).toBe(false);
-    expect(wf.jobs.deploy.concurrency?.group).toContain("deploy-");
+    expect(wf.jobs.deploy.concurrency?.group).toBe(`deploy-${ghExpr("needs.check.outputs.stage")}`);
 
     // npm projects must not include setup-bun and must use npx.
     const deployUses = wf.jobs.deploy.steps.map((s) => s.uses).filter(Boolean);
@@ -246,7 +356,6 @@ describe("workflow security and runtime compatibility", () => {
       packageManager: "bun",
       awsRegion: "eu-west-1",
     });
-    const ghExpr = (expr: string) => `$${`{{ ${expr} }}`}`;
     const tampered = (files[WORKFLOW_FILE] ?? "").replace(
       "run: bun install",
       `run: echo ${ghExpr("inputs.stage")} && echo ${ghExpr("github.event.pull_request.title")} && echo ${ghExpr("github.head_ref")}`,
