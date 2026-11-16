@@ -23,7 +23,7 @@ The canvas is a second view of the same thing, not a separate abstraction to kee
 | --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | A1  | **Changed by the owner.** Scope is the whole app: system design (infra + handlers) **and web frontends**, with AI chat as a first-class way to create both. Data modelling and CRUD generation still come later. | Roughly doubles the work before a public release. See §8.                                                        |
 | A7  | **Confirmed: BYOK.** Users supply their own model provider keys; the project never pays for inference.                                                                                                           | No AI cost on the public instance; decides where keys live (§6b).                                                |
-| A8  | Frontends are **generated code, not a drag-and-drop page builder**. The AI writes a normal React app; you refine it by chat or by editing code, with a live preview.                                             | A WYSIWYG page builder is a separate product. This is what bolt.diy does, and it keeps the output ordinary code. |
+| A8  | Frontends are **generated code, not a drag-and-drop page builder**, in **any frontend framework SST supports** (owner's decision, 2026-11-16), not only React. The AI writes a normal project for that framework; you refine it by chat or by editing code. | A WYSIWYG page builder is a separate product. This is what bolt.diy does, and it keeps the output ordinary code. |
 | A9  | The AI changes infrastructure through **typed canvas operations** (add component, connect, set property), not by writing `infra/*.ts` freely. It writes files directly only for frontend and handler code.       | Keeps AI output inside what the canvas can show and validate.                                                    |
 | A2  | **Confirmed.** The project is open source, not sold. A user signs up, designs, and only when they want to test or deploy are they asked to connect their own AWS account, as SST Console does.                   | Decides the whole security and runner design. No billing. Must be self-hostable.                                 |
 | A3  | The **project's file tree is the source of truth** (graph JSON + generated code). The platform stores it by default; connecting a GitHub repo is optional and moves the truth there.                             | Lets someone design and deploy without a repo, while "sync code" still works for developers who connect one.     |
@@ -183,11 +183,21 @@ for everything else. Trying to round-trip arbitrary TypeScript is the way this p
 A frontend is a node on the canvas (`aws.StaticSite`, later `aws.Nextjs` and `cloudflare.StaticSite`)
 plus a folder of ordinary code.
 
-- **Stack for generated frontends:** React + Vite + Tailwind in `packages/web`, a typed API client
-  generated from the canvas routes, and SST `link` for the API URL. One starter template first.
-- **Canvas link:** connecting a site node to an API node is what gives the frontend its API URL and
-  tells the AI which endpoints exist. The canvas knows the node and its connections; it does not
-  model pages or components.
+- **Frameworks:** every frontend component SST ships is in the palette and can be placed, connected
+  and emitted as code: Astro, Next.js, Nuxt, Remix, React Router, SvelteKit, SolidStart,
+  TanStack Start, Analog and static sites on AWS; Astro, React Router, TanStack Start and static
+  sites on Cloudflare.
+- **Starter templates** are what make a framework usable end to end (project files, AI rules,
+  preview). Two exist: React + Vite + Tailwind (static site) and Astro (server-rendered, AWS).
+  Adding a framework means adding a template; the rest of the product reads the template.
+- **Canvas connection:** connecting a frontend to an API writes the API's URL into the frontend's
+  environment (`VITE_API_URL`, `PUBLIC_API_URL`, `NEXT_PUBLIC_API_URL`, depending on framework).
+  The canvas knows the node and its connections; it does not model pages or components.
+- **Preview depends on the framework.** A client-side app (React + Vite) previews with the
+  open-source esbuild runtime. Anything with a server (Astro, Next.js, Nuxt, ...) needs a real dev
+  server, which in the browser means WebContainers. So the "esbuild by default" recommendation
+  from spike (f) now only covers client-side templates; supporting server frameworks makes the
+  proprietary runtime a practical requirement for previewing them.
 - **Workbench:** file tree, code editor, diff view and live preview, opened from the site node.
 - **Preview:** the app runs in the browser behind a small runtime interface. Default: bundle with
   esbuild in the browser and load npm packages from a CDN (open source, sub-second). Opt-in:
@@ -264,14 +274,30 @@ Bun workspaces under `packages/`, Biome, TypeScript, a CI workflow, 33 tests.
 | Package | State |
 |---|---|
 | `graph` | Schema, ids, sample project. |
-| `catalog` | 52 components extracted from SST 4.17.2 (v1 duplicates now excluded); hand-written connection rules for Function, ApiGatewayV2, Queue, Cron; `link` for anything with a `link` prop. |
+| `catalog` | 64 components extracted from SST 4.17.2 (v1 duplicates excluded, frontends included); hand-written connection rules for Function, ApiGatewayV2, Queue, Cron; `link` for anything with a `link` prop. |
 | `sync` | Emit, parse, patch, and `projectFiles` (the whole deployable project as a file map). `check:sst` typechecks generated code against SST's types. |
 | `ai` | Canvas operations with validation, prompt built from the catalog, checked file writes for frontends, OpenAI-compatible client with the `tool_choice` fallback. Eval via `bun run ai:eval`. |
 | `preview` | esbuild-in-browser runtime (default) and WebContainer runtime (separate entry point). |
 | `web` | The designer: canvas, palette, property panel, two-way code panel. |
 
-Not in the monorepo yet: chat panel and preview inside the designer, key settings, project
-storage, API, auth, the platform's own `sst.config.ts`, deploy.
+Added since: a `templates` package (React + Vite and Astro starters, each installed and built
+for real by `check:build`); the catalog now has 64 components including all of SST's frontends;
+a `url` connection from a frontend to an API; and the assistant panel in the designer (key and
+model settings kept in the browser, proposal shown on the canvas, accept or discard).
+
+Model eval after adding frontends to the prompt (7 requests x 4 models, 2026-11-16): 27 of 28
+did what was asked and all 28 were valid and typechecked. The miss: Claude Haiku 5.5, asked to
+remove the nightly cleanup, removed the cron but left its function.
+
+Findings worth remembering:
+- Astro 7 does not work with `astro-sst` 3.1.4 (the adapter imports an export Astro 7 removed),
+  and Astro 7 needs Node 22.23.4 or newer. The Astro template is pinned to Astro 5, which builds.
+- Cloudflare Astro needs a different adapter; it has no template yet.
+
+Not in the monorepo yet: the frontend workbench in the designer (file tree, editor, preview,
+AI file edits), project storage, API, auth, the platform's own `sst.config.ts`, deploy.
+Not verified: that the Astro template runs in a WebContainer preview. Each chat request is
+independent: the assistant sees the current canvas, not earlier messages.
 
 Licence: MIT (owner's decision, 2026-11-16).
 

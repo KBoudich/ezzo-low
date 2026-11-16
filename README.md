@@ -29,6 +29,7 @@ bun run dev      # designer at http://localhost:5199
 | `@ezzo-low/catalog` | The component catalog, extracted from SST's own sources, plus connection rules. |
 | `@ezzo-low/sync` | Graph to SST code and back. Rewrites only what it manages; hand-written code is left alone. |
 | `@ezzo-low/ai` | What a model may do: typed canvas operations and checked file writes, with an OpenAI-compatible client. |
+| `@ezzo-low/templates` | Starter projects per frontend framework (React + Vite, Astro) and what the AI may do in each. |
 | `@ezzo-low/preview` | Runs a generated frontend in the browser. |
 | `@ezzo-low/web` | The designer app. |
 
@@ -39,11 +40,16 @@ bun run check            # lint, typecheck, tests
 bun run catalog:extract  # rebuild the catalog from the pinned SST version (downloads SST's platform sources)
 bun run --filter=@ezzo-low/sync check:sst   # typecheck generated code against SST's real types
 bun run ai:eval          # score models on canvas operations; needs a key, see below
+bun run --filter=@ezzo-low/templates check:build   # install and build each starter for real
 ```
 
 ## Model keys
 
-You bring your own. Copy `.env.example` to `.env.local` (gitignored) and set `OPENROUTER_API_KEY`
+You bring your own. In the designer, open the Assistant tab and enter a key; it is stored in your
+browser only. To try the assistant without a key, run `bun packages/ai/scripts/fake-endpoint.ts`
+and point the Endpoint setting at `http://localhost:5197`.
+
+For the command-line evals: Copy `.env.example` to `.env.local` (gitignored) and set `OPENROUTER_API_KEY`
 to run the evals. Any OpenAI-compatible endpoint works with the client in `@ezzo-low/ai`.
 
 ## Upgrading SST
