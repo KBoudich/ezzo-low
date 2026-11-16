@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { verifyGithubOidcToken } from "../src/oidc";
+import { parseGithubId, verifyGithubOidcToken } from "../src/oidc";
 
 /** Actions endpoint settings needed to request an ID token. */
 export type ActionsTokenRequest = {
@@ -32,6 +32,8 @@ if (import.meta.main) {
       OIDC_AUDIENCE: z.string().min(1),
       OIDC_OWNER: z.string().optional(),
       OIDC_REPO: z.string().optional(),
+      OIDC_OWNER_ID: z.string().optional(),
+      OIDC_REPO_ID: z.string().optional(),
       GITHUB_REPOSITORY: z.string().optional(),
     })
     .safeParse(process.env);
@@ -47,7 +49,17 @@ if (import.meta.main) {
     }
     const owner = argumentOwner ?? env.data.OIDC_OWNER ?? runnerRepository?.owner;
     const repo = argumentRepo ?? env.data.OIDC_REPO ?? runnerRepository?.repo;
-    if (!owner || !repo || Boolean(argumentOwner) !== Boolean(argumentRepo)) {
+    const ownerId =
+      env.data.OIDC_OWNER_ID === undefined ? undefined : parseGithubId(env.data.OIDC_OWNER_ID);
+    const repoId =
+      env.data.OIDC_REPO_ID === undefined ? undefined : parseGithubId(env.data.OIDC_REPO_ID);
+    if (
+      !owner ||
+      !repo ||
+      Boolean(argumentOwner) !== Boolean(argumentRepo) ||
+      (env.data.OIDC_OWNER_ID !== undefined && ownerId === undefined) ||
+      (env.data.OIDC_REPO_ID !== undefined && repoId === undefined)
+    ) {
       console.error("Expected owner and repository are required");
       process.exitCode = 1;
     } else {
@@ -59,7 +71,12 @@ if (import.meta.main) {
         });
         const claims = await verifyGithubOidcToken(value, {
           audience: env.data.OIDC_AUDIENCE,
-          expected: { owner, repo },
+          expected: {
+            owner,
+            repo,
+            ...(ownerId === undefined ? {} : { ownerId }),
+            ...(repoId === undefined ? {} : { repoId }),
+          },
         });
         console.log(JSON.stringify(claims));
       } catch {

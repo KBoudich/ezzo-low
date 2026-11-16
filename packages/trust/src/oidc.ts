@@ -16,8 +16,9 @@ const claimsSchema = z
     iat: z.number().optional(),
     repository: z.string().optional(),
     repository_owner: z.string().optional(),
-    repository_id: z.number().optional(),
-    repository_owner_id: z.number().optional(),
+    repository_id: z.union([z.string(), z.number()]).optional(),
+    repository_owner_id: z.union([z.string(), z.number()]).optional(),
+    actor_id: z.union([z.string(), z.number()]).optional(),
     ref: z.string().optional(),
     sha: z.string().optional(),
     environment: z.string().optional(),
@@ -25,6 +26,7 @@ const claimsSchema = z
     job_workflow_ref: z.string().optional(),
     run_id: z.union([z.string(), z.number()]).optional(),
     run_attempt: z.union([z.string(), z.number()]).optional(),
+    run_number: z.union([z.string(), z.number()]).optional(),
     event_name: z.string().optional(),
     actor: z.string().optional(),
   })
@@ -133,6 +135,15 @@ export function createJwksSource(fetcher: JwksFetcher = fetch): JwksSource {
 // The default source shares a bounded cache for normal callers; tests and isolated callers can create their own.
 const defaultJwks = createJwksSource();
 
+/** Parses a positive safe GitHub ID number or canonical decimal string; returns undefined otherwise. */
+export function parseGithubId(value: unknown): number | undefined {
+  if (typeof value === "number")
+    return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+  if (typeof value !== "string" || !/^[1-9][0-9]*$/.test(value)) return undefined;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : undefined;
+}
+
 function decodePart(part: string): unknown {
   try {
     return JSON.parse(
@@ -234,9 +245,12 @@ export async function verifyGithubOidcToken(
     throw new OidcVerificationError("wrong_owner");
   if (claims.repository?.toLowerCase() !== `${expected.owner}/${expected.repo}`.toLowerCase())
     throw new OidcVerificationError("wrong_repository");
-  if (expected.ownerId !== undefined && claims.repository_owner_id !== expected.ownerId)
+  if (
+    expected.ownerId !== undefined &&
+    parseGithubId(claims.repository_owner_id) !== expected.ownerId
+  )
     throw new OidcVerificationError("wrong_owner_id");
-  if (expected.repoId !== undefined && claims.repository_id !== expected.repoId)
+  if (expected.repoId !== undefined && parseGithubId(claims.repository_id) !== expected.repoId)
     throw new OidcVerificationError("wrong_repository_id");
   if (expected.refs && (!claims.ref || !expected.refs.includes(claims.ref)))
     throw new OidcVerificationError("wrong_ref");

@@ -5,29 +5,21 @@ import {
   type OidcFailureReason,
   type OidcOptions,
   OidcVerificationError,
+  parseGithubId,
   parseSubject,
   verifyGithubOidcToken,
 } from "../src/oidc";
 import { oidcRoleTemplate } from "../src/role-template";
 import { parseWebhookEvent, verifyWebhookSignature } from "../src/webhook";
+import { githubOidcExampleHeader, githubOidcExamplePayload } from "./fixtures/github-oidc-example";
 
 const fixedNow = 1_800_000_000;
 const claims = {
-  iss: "https://token.actions.githubusercontent.com",
+  ...githubOidcExamplePayload,
   aud: "api.ezzo.test",
-  sub: "repo:acme/app:ref:refs/heads/main",
   exp: fixedNow + 60,
+  nbf: fixedNow - 60,
   iat: fixedNow,
-  repository: "acme/app",
-  repository_owner: "acme",
-  repository_id: 22,
-  repository_owner_id: 11,
-  ref: "refs/heads/main",
-  sha: "abc",
-  run_id: 4,
-  run_attempt: 1,
-  event_name: "push",
-  actor: "alice",
 };
 let keysPromise:
   | Promise<{ privateKey: CryptoKey; publicKey: JsonWebKey & { kid: string } }>
@@ -51,7 +43,7 @@ async function testKeys(): Promise<{
       privateKey: pair.privateKey,
       publicKey: {
         ...(await crypto.subtle.exportKey("jwk", pair.publicKey)),
-        kid: "key-1",
+        kid: "example-key-id",
         alg: "RS256",
         use: "sig",
       },
@@ -66,7 +58,7 @@ function b64(data: Uint8Array): string {
 }
 async function token(
   payload: Record<string, unknown> = claims,
-  header: Record<string, unknown> = { alg: "RS256", kid: "key-1", typ: "JWT" },
+  header: Record<string, unknown> = githubOidcExampleHeader,
   privateKey?: CryptoKey,
 ): Promise<string> {
   const key = privateKey ?? (await testKeys()).privateKey;
@@ -80,7 +72,7 @@ async function token(
 }
 const options: OidcOptions = {
   audience: "api.ezzo.test",
-  expected: { owner: "acme", repo: "app" },
+  expected: { owner: "octo-org", repo: "octo-repo" },
   now: () => fixedNow * 1000,
   jwks: async () => ({ keys: [(await testKeys()).publicKey] }),
 };
@@ -149,6 +141,52 @@ describe("webhook authentication and event parsing", () => {
 });
 
 describe("OIDC attack resistance", () => {
+  test("parses only positive safe GitHub IDs from numbers or canonical decimal strings", () => {
+    const cases: Array<[unknown, number | undefined]> = [
+      ["74", 74],
+      [74, 74],
+      ["074", undefined],
+      ["74abc", undefined],
+      ["7.4", undefined],
+      ["", undefined],
+      ["-1", undefined],
+      ["0", undefined],
+      [" 74", undefined],
+      ["9007199254740993", undefined],
+      [null, undefined],
+      [{ id: 74 }, undefined],
+    ];
+    for (const [value, expected] of cases) expect(parseGithubId(value)).toBe(expected);
+  });
+  test("verifies a documentation-shaped token with matching string repository IDs", async () => {
+    const result = await verifyGithubOidcToken(await token(), {
+      ...options,
+      expected: { owner: "octo-org", repo: "octo-repo", ownerId: 65, repoId: 74 },
+    });
+    expect(result.repository_id).toBe("74");
+  });
+  test("rejects a documentation-shaped token with a different expected repository ID", async () => {
+    await rejectsReason(await token(), "wrong_repository_id", {
+      ...options,
+      expected: { owner: "octo-org", repo: "octo-repo", repoId: 75 },
+    });
+  });
+  test("accepts documentation-shaped repository names with different casing", async () => {
+    const result = await verifyGithubOidcToken(await token(), {
+      ...options,
+      expected: { owner: "OCTO-ORG", repo: "OCTO-REPO" },
+    });
+    expect(result.repository).toBe("octo-org/octo-repo");
+  });
+  test("preserves the nonnumeric example run ID, empty refs, and extra claims", async () => {
+    const result = await verifyGithubOidcToken(await token(), options);
+    expect(result.run_id).toBe("example-run-id");
+    expect(result.head_ref).toBe("");
+    expect(result.base_ref).toBe("");
+    expect(result.jti).toBe("example-id");
+    expect(result.runner_environment).toBe("github-hosted");
+    expect(result.repository_visibility).toBe("private");
+  });
   test("produces every documented OIDC failure reason", async () => {
     const valid = () => token();
     const cases: Array<[OidcFailureReason, string, () => Promise<[string, OidcOptions]>]> = [
@@ -165,12 +203,18 @@ describe("OIDC attack resistance", () => {
       [
         "unsupported_algorithm",
         "rejects alg none before looking up a key",
-        async () => [await token(claims, { alg: "none", kid: "key-1", typ: "JWT" }), options],
+        async () => [
+          await token(claims, { alg: "none", kid: "example-key-id", typ: "JWT" }),
+          options,
+        ],
       ],
       [
         "invalid_type",
         "rejects a non-JWT typ header",
-        async () => [await token(claims, { alg: "RS256", kid: "key-1", typ: "other" }), options],
+        async () => [
+          await token(claims, { alg: "RS256", kid: "example-key-id", typ: "other" }),
+          options,
+        ],
       ],
       [
         "jwks_unavailable",
@@ -211,7 +255,7 @@ describe("OIDC attack resistance", () => {
           const value = await valid();
           const pieces = value.split(".");
           pieces[1] = b64(
-            new TextEncoder().encode(JSON.stringify({ ...claims, repository: "acme/other" })),
+            new TextEncoder().encode(JSON.stringify({ ...claims, repository: "octo-org/other" })),
           );
           return [pieces.join("."), options];
         },
@@ -248,21 +292,25 @@ describe("OIDC attack resistance", () => {
         "wrong_owner",
         "rejects the right repository name under the wrong owner",
         async () => [
-          await token({ ...claims, repository: "attacker/app", repository_owner: "attacker" }),
+          await token({
+            ...claims,
+            repository: "attacker/octo-repo",
+            repository_owner: "attacker",
+          }),
           options,
         ],
       ],
       [
         "wrong_repository",
         "rejects a token from the wrong repository",
-        async () => [await valid(), { ...options, expected: { owner: "acme", repo: "other" } }],
+        async () => [await valid(), { ...options, expected: { owner: "octo-org", repo: "other" } }],
       ],
       [
         "wrong_owner_id",
         "rejects a different owner id",
         async () => [
           await valid(),
-          { ...options, expected: { owner: "acme", repo: "app", ownerId: 99 } },
+          { ...options, expected: { owner: "octo-org", repo: "octo-repo", ownerId: 99 } },
         ],
       ],
       [
@@ -270,7 +318,7 @@ describe("OIDC attack resistance", () => {
         "rejects a recreated repository with the same name but a different id",
         async () => [
           await valid(),
-          { ...options, expected: { owner: "acme", repo: "app", repoId: 99 } },
+          { ...options, expected: { owner: "octo-org", repo: "octo-repo", repoId: 99 } },
         ],
       ],
       [
@@ -278,7 +326,10 @@ describe("OIDC attack resistance", () => {
         "rejects a token from the wrong ref",
         async () => [
           await valid(),
-          { ...options, expected: { owner: "acme", repo: "app", refs: ["refs/heads/release"] } },
+          {
+            ...options,
+            expected: { owner: "octo-org", repo: "octo-repo", refs: ["refs/heads/release"] },
+          },
         ],
       ],
       [
@@ -286,7 +337,10 @@ describe("OIDC attack resistance", () => {
         "rejects an unapproved environment",
         async () => [
           await valid(),
-          { ...options, expected: { owner: "acme", repo: "app", environments: ["production"] } },
+          {
+            ...options,
+            expected: { owner: "octo-org", repo: "octo-repo", environments: ["production"] },
+          },
         ],
       ],
       [
@@ -303,7 +357,7 @@ describe("OIDC attack resistance", () => {
   });
   test("rejects alg none before looking up a key", async () => {
     await rejectsReason(
-      await token(claims, { alg: "none", kid: "key-1", typ: "JWT" }),
+      await token(claims, { alg: "none", kid: "example-key-id", typ: "JWT" }),
       "unsupported_algorithm",
       {
         ...options,
@@ -323,7 +377,7 @@ describe("OIDC attack resistance", () => {
       ["sign"],
     );
     const h = b64(
-      new TextEncoder().encode(JSON.stringify({ alg: "HS256", kid: "key-1", typ: "JWT" })),
+      new TextEncoder().encode(JSON.stringify({ alg: "HS256", kid: "example-key-id", typ: "JWT" })),
     );
     const p = b64(new TextEncoder().encode(JSON.stringify(claims)));
     const body = `${h}.${p}`;
@@ -346,7 +400,7 @@ describe("OIDC attack resistance", () => {
           options,
         )
       ).repository,
-    ).toBe("acme/app");
+    ).toBe("octo-org/octo-repo");
   });
   test("rejects a wrong issuer", async () => {
     await rejectsReason(await token({ ...claims, iss: "https://evil.test" }), "wrong_issuer");
@@ -365,7 +419,7 @@ describe("OIDC attack resistance", () => {
     const signed = await token();
     const pieces = signed.split(".");
     pieces[1] = b64(
-      new TextEncoder().encode(JSON.stringify({ ...claims, repository: "acme/evil" })),
+      new TextEncoder().encode(JSON.stringify({ ...claims, repository: "octo-org/evil" })),
     );
     await rejectsReason(pieces.join("."), "invalid_signature");
   });
@@ -381,7 +435,7 @@ describe("OIDC attack resistance", () => {
       ["sign", "verify"],
     );
     await rejectsReason(
-      await token(claims, { alg: "RS256", kid: "key-1", typ: "JWT" }, second.privateKey),
+      await token(claims, { alg: "RS256", kid: "example-key-id", typ: "JWT" }, second.privateKey),
       "invalid_signature",
     );
   });
@@ -404,41 +458,44 @@ describe("OIDC attack resistance", () => {
   test("rejects a token from the wrong repository", async () => {
     await rejectsReason(await token(), "wrong_repository", {
       ...options,
-      expected: { owner: "acme", repo: "app2" },
+      expected: { owner: "octo-org", repo: "octo-repo2" },
     });
   });
   test("rejects the right repository name under the wrong owner", async () => {
     await rejectsReason(
-      await token({ ...claims, repository: "attacker/app", repository_owner: "attacker" }),
+      await token({ ...claims, repository: "attacker/octo-repo", repository_owner: "attacker" }),
       "wrong_owner",
     );
   });
   test("rejects a recreated repository with the same name but a different id", async () => {
     await rejectsReason(await token(), "wrong_repository_id", {
       ...options,
-      expected: { owner: "acme", repo: "app", ownerId: 11, repoId: 99 },
+      expected: { owner: "octo-org", repo: "octo-repo", ownerId: 65, repoId: 99 },
     });
   });
   test("matches repository and owner names without regard to case", async () => {
     const result = await verifyGithubOidcToken(
-      await token({ ...claims, repository: "AcMe/ApP", repository_owner: "AcMe" }),
+      await token({ ...claims, repository: "OcTo-OrG/OcTo-RePo", repository_owner: "OcTo-OrG" }),
       options,
     );
-    expect(result.repository).toBe("AcMe/ApP");
+    expect(result.repository).toBe("OcTo-OrG/OcTo-RePo");
   });
-  test("rejects a repository id claim encoded as a string", async () => {
-    await rejectsReason(await token({ ...claims, repository_id: "22" }), "invalid_claims");
+  test("rejects an unparseable repository ID when an ID is expected", async () => {
+    await rejectsReason(await token({ ...claims, repository_id: "074" }), "wrong_repository_id", {
+      ...options,
+      expected: { owner: "octo-org", repo: "octo-repo", repoId: 74 },
+    });
   });
   test("rejects a token from the wrong ref", async () => {
     await rejectsReason(await token(), "wrong_ref", {
       ...options,
-      expected: { owner: "acme", repo: "app", refs: ["refs/heads/release"] },
+      expected: { owner: "octo-org", repo: "octo-repo", refs: ["refs/heads/release"] },
     });
   });
   test("rejects an alg header with duplicate-looking casing", async () => {
     for (const casing of ["rs256", "Rs256"]) {
       await rejectsReason(
-        await token(claims, { alg: casing, Alg: "RS256", kid: "key-1", typ: "JWT" }),
+        await token(claims, { alg: casing, Alg: "RS256", kid: "example-key-id", typ: "JWT" }),
         "unsupported_algorithm",
       );
     }
@@ -494,6 +551,18 @@ describe("OIDC attack resistance", () => {
     expect(parseSubject("repo:team/project:environment:prod")?.context).toEqual({
       kind: "environment",
       environment: "prod",
+    });
+    expect(parseSubject(claims.sub)).toMatchObject({
+      owner: "octo-org",
+      repo: "octo-repo",
+      context: { kind: "environment", environment: "prod" },
+    });
+    expect(parseSubject("repo:octo-org@65/octo-repo@74:environment:prod")).toMatchObject({
+      owner: "octo-org",
+      repo: "octo-repo",
+      ownerId: 65,
+      repoId: 74,
+      context: { kind: "environment", environment: "prod" },
     });
   });
 });
@@ -555,8 +624,11 @@ describe("Actions runner token request", () => {
         requestToken: requestSecret,
         audience: "api.ezzo.test",
       });
-      const verified = await verifyGithubOidcToken(value, options);
-      expect(verified.repository).toBe("acme/app");
+      const verified = await verifyGithubOidcToken(value, {
+        ...options,
+        expected: { owner: "octo-org", repo: "octo-repo", ownerId: 65, repoId: 74 },
+      });
+      expect(verified.repository).toBe("octo-org/octo-repo");
       expect(JSON.stringify(verified)).not.toContain(requestSecret);
     } finally {
       server.stop(true);
