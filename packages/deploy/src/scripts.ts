@@ -1,4 +1,15 @@
-import { MAX_STATE_EXPORT_GZIP_BYTES, STATE_EXPORT_TIMEOUT_MS } from "./payload";
+import {
+  GIT_REF_PATTERN,
+  GIT_SHA_PATTERN,
+  GITHUB_REPOSITORY_PATTERN,
+  MAX_STATE_EXPORT_GZIP_BYTES,
+  POSITIVE_DECIMAL_INT_PATTERN,
+  REPO_PART_PATTERN,
+  REPORT_RESULTS,
+  STATE_EXPORT_TIMEOUT_MS,
+  UTC_ISO_TIMESTAMP_PATTERN,
+} from "./payload";
+import { STAGE_PATTERN, WORKFLOW_ACTIONS } from "./stage";
 
 /**
  * Returns the source of `.github/scripts/report.mjs`.
@@ -13,8 +24,14 @@ import { MAX_STATE_EXPORT_GZIP_BYTES, STATE_EXPORT_TIMEOUT_MS } from "./payload"
  *
  * Security & reliability invariants enforced by the script:
  * - Fails closed when `DEPLOY_STAGE`, `DEPLOY_ACTION`, `GITHUB_REPOSITORY`, `GITHUB_RUN_ID`,
- *   `GITHUB_SHA`, or `GITHUB_REF` is missing or malformed: prints one plain warning naming the
- *   variable and sends nothing rather than inventing fallback values.
+ *   `GITHUB_RUN_ATTEMPT`, `GITHUB_SHA`, or `GITHUB_REF` is missing or malformed: prints one plain
+ *   warning naming only the variable (never echoing the rejected value) and sends nothing rather
+ *   than inventing fallback values.
+ * - Validates `DEPLOY_STARTED_AT` when set against the shared UTC ISO-8601 timestamp format;
+ *   if malformed, omits `startedAt` with a plain warning naming `DEPLOY_STARTED_AT` while still
+ *   sending the report.
+ * - Regex sources are interpolated directly from the exported constants in `src/payload.ts` and
+ *   `src/stage.ts` so `report.mjs` and `ReportPayload` cannot drift apart.
  * - Neither `ACTIONS_ID_TOKEN_REQUEST_TOKEN` nor the issued OIDC JWT (nor any segment of it)
  *   is ever printed, even if a server error response echoes the `Authorization` header back.
  * - Retries transient network errors and HTTP 408/429/5xx responses with exponential backoff
@@ -22,6 +39,8 @@ import { MAX_STATE_EXPORT_GZIP_BYTES, STATE_EXPORT_TIMEOUT_MS } from "./payload"
  *   never turn a successful deploy red.
  */
 export function reportScriptSource(): string {
+  const validResultsJson = JSON.stringify(REPORT_RESULTS);
+  const validActionsJson = JSON.stringify(WORKFLOW_ACTIONS);
   return `#!/usr/bin/env node
 // .github/scripts/report.mjs
 // Plain Node 22 ESM script (zero dependencies) that reports deploy status, SST outputs,
@@ -47,11 +66,30 @@ const STATE_EXPORT_TIMEOUT_MS = ${STATE_EXPORT_TIMEOUT_MS};
 const DEFAULT_MAX_DURATION_MS = 15_000;
 const DEFAULT_INITIAL_BACKOFF_MS = 400;
 const MAX_ATTEMPTS = 4;
-const VALID_RESULTS = new Set(["success", "failure", "cancelled", "skipped"]);
-const VALID_ACTIONS = new Set(["deploy", "remove", "diff", "oidc-probe"]);
-const STAGE_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,18}[a-z0-9])?$/;
-const POSITIVE_INT_PATTERN = /^[1-9][0-9]*$/;
-const NON_WHITESPACE_PATTERN = /^\\S+$/;
+
+// Validation patterns interpolated from src/payload.ts and src/stage.ts so this script and
+// the platform's ReportPayload schema enforce identical rules and cannot drift apart.
+const VALID_RESULTS = new Set(${validResultsJson});
+const VALID_ACTIONS = new Set(${validActionsJson});
+const STAGE_PATTERN = new RegExp(${JSON.stringify(STAGE_PATTERN.source)});
+const POSITIVE_DECIMAL_INT_PATTERN = new RegExp(${JSON.stringify(POSITIVE_DECIMAL_INT_PATTERN.source)});
+const GIT_SHA_PATTERN = new RegExp(${JSON.stringify(GIT_SHA_PATTERN.source)});
+const GITHUB_REPOSITORY_PATTERN = new RegExp(${JSON.stringify(GITHUB_REPOSITORY_PATTERN.source)});
+const REPO_PART_PATTERN = new RegExp(${JSON.stringify(REPO_PART_PATTERN.source)});
+const GIT_REF_PATTERN = new RegExp(${JSON.stringify(GIT_REF_PATTERN.source)});
+const UTC_ISO_TIMESTAMP_PATTERN = new RegExp(${JSON.stringify(UTC_ISO_TIMESTAMP_PATTERN.source)});
+
+function isValidUtcIsoTimestamp(value) {
+  if (!UTC_ISO_TIMESTAMP_PATTERN.test(value)) {
+    return false;
+  }
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) {
+    return false;
+  }
+  const datePart = value.slice(0, 10);
+  return new Date(ms).toISOString().slice(0, 10) === datePart;
+}
 
 /**
  * Replaces every known secret or token fragment in \`text\` with \`[REDACTED]\`
@@ -305,46 +343,64 @@ async function main() {
     }
 
     const repoFull = process.env.GITHUB_REPOSITORY ?? "";
-    const slashIndex = repoFull.indexOf("/");
-    const hasSingleSlash =
-      slashIndex > 0 &&
-      slashIndex < repoFull.length - 1 &&
-      repoFull.indexOf("/", slashIndex + 1) === -1;
-    if (!hasSingleSlash || !NON_WHITESPACE_PATTERN.test(repoFull)) {
+    if (!GITHUB_REPOSITORY_PATTERN.test(repoFull)) {
       warnSafely("GITHUB_REPOSITORY is missing or malformed; skipping deploy report.", secrets);
       return;
     }
+    const slashIndex = repoFull.indexOf("/");
     const owner = repoFull.slice(0, slashIndex);
     const name = repoFull.slice(slashIndex + 1);
+    if (!REPO_PART_PATTERN.test(owner) || !REPO_PART_PATTERN.test(name)) {
+      warnSafely("GITHUB_REPOSITORY is missing or malformed; skipping deploy report.", secrets);
+      return;
+    }
 
     const runIdRaw = process.env.GITHUB_RUN_ID ?? "";
-    const runIdParsed = POSITIVE_INT_PATTERN.test(runIdRaw) ? Number.parseInt(runIdRaw, 10) : NaN;
+    const runIdParsed = POSITIVE_DECIMAL_INT_PATTERN.test(runIdRaw)
+      ? Number.parseInt(runIdRaw, 10)
+      : NaN;
     if (!Number.isSafeInteger(runIdParsed) || runIdParsed <= 0) {
       warnSafely("GITHUB_RUN_ID is missing or malformed; skipping deploy report.", secrets);
       return;
     }
     const runId = runIdParsed;
 
-    const runAttemptRaw = process.env.GITHUB_RUN_ATTEMPT ?? "1";
-    const runAttemptParsed = POSITIVE_INT_PATTERN.test(runAttemptRaw)
+    const runAttemptRaw = process.env.GITHUB_RUN_ATTEMPT ?? "";
+    const runAttemptParsed = POSITIVE_DECIMAL_INT_PATTERN.test(runAttemptRaw)
       ? Number.parseInt(runAttemptRaw, 10)
       : NaN;
     if (!Number.isSafeInteger(runAttemptParsed) || runAttemptParsed <= 0) {
-      warnSafely("GITHUB_RUN_ATTEMPT is malformed; skipping deploy report.", secrets);
+      warnSafely("GITHUB_RUN_ATTEMPT is missing or malformed; skipping deploy report.", secrets);
       return;
     }
     const runAttempt = runAttemptParsed;
 
     const sha = process.env.GITHUB_SHA ?? "";
-    if (!NON_WHITESPACE_PATTERN.test(sha)) {
+    if (!GIT_SHA_PATTERN.test(sha)) {
       warnSafely("GITHUB_SHA is missing or malformed; skipping deploy report.", secrets);
       return;
     }
 
     const ref = process.env.GITHUB_REF ?? "";
-    if (!NON_WHITESPACE_PATTERN.test(ref)) {
+    if (!GIT_REF_PATTERN.test(ref)) {
       warnSafely("GITHUB_REF is missing or malformed; skipping deploy report.", secrets);
       return;
+    }
+
+    // \`DEPLOY_STARTED_AT\` is optional: when set, it must be a valid UTC ISO-8601 timestamp
+    // (such as 2026-11-16T23:05:09Z). If invalid, omit \`startedAt\` and warn without skipping
+    // the report.
+    const startedAtRaw = process.env.DEPLOY_STARTED_AT ?? "";
+    let startedAt;
+    if (startedAtRaw.length > 0) {
+      if (isValidUtcIsoTimestamp(startedAtRaw)) {
+        startedAt = startedAtRaw;
+      } else {
+        warnSafely(
+          "DEPLOY_STARTED_AT is malformed; omitting startedAt from deploy report.",
+          secrets,
+        );
+      }
     }
 
     // \`report.mjs\` runs in an \`if: always()\` step after the SST step. If \`DEPLOY_RESULT\`
@@ -417,7 +473,6 @@ async function main() {
         ? { stateExportSkipped: "not_applicable" }
         : await exportSstState(stage, stateGzipCap, stateTimeoutMs, secrets);
 
-    const startedAt = process.env.DEPLOY_STARTED_AT || undefined;
     const finishedAt = new Date().toISOString();
 
     const payload = {

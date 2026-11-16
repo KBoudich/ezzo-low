@@ -80,6 +80,64 @@ export const StateExportSkipReason = z
 export type StateExportSkipReason = z.infer<typeof StateExportSkipReason>;
 
 /**
+ * Pattern for a Git commit SHA in GitHub Actions (`GITHUB_SHA`):
+ * exactly 40 lowercase hex characters (SHA-1 repositories) or 64 lowercase hex characters
+ * (SHA-256 repositories).
+ */
+export const GIT_SHA_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/**
+ * Pattern for a single GitHub repository identifier segment (`owner` or `name` in
+ * `GITHUB_REPOSITORY`), matching `[A-Za-z0-9_.-]+` and explicitly excluding `.` and `..`.
+ */
+export const REPO_PART_PATTERN = /^(?!\.\.?$)[A-Za-z0-9_.-]+$/;
+
+/**
+ * Pattern for a full `owner/name` repository string (`GITHUB_REPOSITORY`), where both
+ * segments match `[A-Za-z0-9_.-]+` and neither segment is `.` or `..`.
+ */
+export const GITHUB_REPOSITORY_PATTERN = /^(?!\.\.?\/)[A-Za-z0-9_.-]+\/(?!\.\.?$)[A-Za-z0-9_.-]+$/;
+
+/**
+ * Pattern for a full Git ref in GitHub Actions (`GITHUB_REF`):
+ * starts with `refs/` followed by one or more non-whitespace, non-control characters
+ * (`0x00`–`0x1F` and `0x7F` are rejected alongside whitespace).
+ */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: intentionally rejects ASCII control characters in refs
+export const GIT_REF_PATTERN = /^refs\/[^\s\x00-\x1f\x7f]+$/;
+
+/**
+ * Pattern for positive integers written in canonical base-10 decimal (`GITHUB_RUN_ID`,
+ * `GITHUB_RUN_ATTEMPT`), rejecting leading zeros (`"012"`), scientific notation (`"1e3"`),
+ * signs, and whitespace.
+ */
+export const POSITIVE_DECIMAL_INT_PATTERN = /^[1-9][0-9]*$/;
+
+/**
+ * Pattern for a UTC ISO-8601 timestamp (`DEPLOY_STARTED_AT` and `finishedAt`) formatted as
+ * `YYYY-MM-DDTHH:mm:ssZ` (with optional fractional seconds) and validated for calendar/clock ranges;
+ * paired with `Date.parse` to reject non-existent calendar dates such as `2026-02-30`.
+ */
+export const UTC_ISO_TIMESTAMP_PATTERN =
+  /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?Z$/;
+
+/**
+ * Returns `true` when `value` is a valid UTC ISO-8601 timestamp (e.g. `2026-11-16T23:05:09Z`)
+ * whose calendar date actually exists (rejecting rollovers like `2026-02-30T00:00:00Z`).
+ */
+export function isValidUtcIsoTimestamp(value: string): boolean {
+  if (!UTC_ISO_TIMESTAMP_PATTERN.test(value)) {
+    return false;
+  }
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) {
+    return false;
+  }
+  const datePart = value.slice(0, 10);
+  return new Date(ms).toISOString().slice(0, 10) === datePart;
+}
+
+/**
  * Positive integer schema that accepts either a positive integer number or a base-10 numeric
  * string (since GitHub Actions exposes `GITHUB_RUN_ID` and `GITHUB_RUN_ATTEMPT` as strings)
  * and normalizes to `number`.
@@ -90,7 +148,7 @@ const PositiveInt = z
       z.number().int().positive(),
       z
         .string()
-        .regex(/^[1-9][0-9]*$/, "Expected a positive integer string.")
+        .regex(POSITIVE_DECIMAL_INT_PATTERN, "Expected a positive integer string.")
         .transform((val) => Number.parseInt(val, 10)),
     ],
     {
@@ -117,6 +175,50 @@ const NonEmptyString = z
   })
   .min(1, "Expected a non-empty string.");
 
+const RepoPartString = z
+  .string({
+    errorMap: () => ({
+      message:
+        "Invalid repository identifier segment: expected [A-Za-z0-9_.-]+ and neither '.' nor '..'.",
+    }),
+  })
+  .refine((val) => REPO_PART_PATTERN.test(val), {
+    message:
+      "Invalid repository identifier segment: expected [A-Za-z0-9_.-]+ and neither '.' nor '..'.",
+  });
+
+const GitShaString = z
+  .string({
+    errorMap: () => ({
+      message: "Invalid Git SHA: expected 40 or 64 lowercase hexadecimal characters.",
+    }),
+  })
+  .refine((val) => GIT_SHA_PATTERN.test(val), {
+    message: "Invalid Git SHA: expected 40 or 64 lowercase hexadecimal characters.",
+  });
+
+const GitRefString = z
+  .string({
+    errorMap: () => ({
+      message:
+        "Invalid Git ref: must start with 'refs/' and contain no whitespace or control characters.",
+    }),
+  })
+  .refine((val) => GIT_REF_PATTERN.test(val), {
+    message:
+      "Invalid Git ref: must start with 'refs/' and contain no whitespace or control characters.",
+  });
+
+const UtcIsoTimestampString = z
+  .string({
+    errorMap: () => ({
+      message: "Invalid UTC ISO-8601 timestamp: expected format YYYY-MM-DDTHH:mm:ssZ.",
+    }),
+  })
+  .refine((val) => isValidUtcIsoTimestamp(val), {
+    message: "Invalid UTC ISO-8601 timestamp: expected format YYYY-MM-DDTHH:mm:ssZ.",
+  });
+
 /**
  * Schema for the report-back payload POSTed by `.github/scripts/report.mjs` to the platform API
  * at the end of every deploy job.
@@ -137,13 +239,13 @@ export const ReportPayload = z.object({
     errorMap: () => ({ message: "Unsupported report payload version; expected 1." }),
   }),
   repo: z.object({
-    owner: NonEmptyString,
-    name: NonEmptyString,
+    owner: RepoPartString,
+    name: RepoPartString,
   }),
   runId: PositiveInt,
   runAttempt: PositiveInt,
-  sha: NonEmptyString,
-  ref: NonEmptyString,
+  sha: GitShaString,
+  ref: GitRefString,
   stage: StageName,
   action: WorkflowAction,
   result: ReportResult,
@@ -154,8 +256,8 @@ export const ReportPayload = z.object({
   stateExportGzipBase64: NonEmptyString.optional(),
   stateExportBytes: NonNegativeInt.optional(),
   stateExportSkipped: StateExportSkipReason.optional(),
-  startedAt: NonEmptyString.optional(),
-  finishedAt: NonEmptyString.optional(),
+  startedAt: UtcIsoTimestampString.optional(),
+  finishedAt: UtcIsoTimestampString.optional(),
 });
 
 /** Validated report-back payload shared between the workflow script and the platform API. */

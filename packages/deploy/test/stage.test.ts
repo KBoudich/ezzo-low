@@ -309,16 +309,18 @@ describe("secret non-disclosure and self-reported payload documentation", () => 
       () =>
         ReportPayload.parse({
           version: 1,
-          repo: { owner: "acme", name: "orders" },
-          runId: 1,
-          runAttempt: 1,
-          sha: "abc",
-          ref: "refs/heads/main",
+          repo: { owner: `${fakeSecret}/bad`, name: `${fakeSecret}$bad` },
+          runId: fakeSecret,
+          runAttempt: fakeSecret,
+          sha: fakeSecret,
+          ref: fakeSecret,
           stage: fakeSecret,
           action: fakeSecret,
           result: fakeSecret,
           outputs: {},
           stateExportSkipped: fakeSecret,
+          startedAt: fakeSecret,
+          finishedAt: fakeSecret,
         }),
     ];
 
