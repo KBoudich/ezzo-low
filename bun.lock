@@ -46,6 +46,17 @@
         "miniflare": "^4.20260730.0",
       },
     },
+    "packages/github": {
+      "name": "@ezzo-low/github",
+      "version": "0.0.0",
+      "dependencies": {
+        "@ezzo-low/graph": "workspace:*",
+        "zod": "^3.25.76",
+      },
+      "devDependencies": {
+        "@octokit/openapi-types": "^29.0.1",
+      },
+    },
     "packages/graph": {
       "name": "@ezzo-low/graph",
       "version": "0.0.0",
@@ -222,6 +233,8 @@
 
     "@ezzo-low/collab": ["@ezzo-low/collab@workspace:packages/collab"],
 
+    "@ezzo-low/github": ["@ezzo-low/github@workspace:packages/github"],
+
     "@ezzo-low/graph": ["@ezzo-low/graph@workspace:packages/graph"],
 
     "@ezzo-low/preview": ["@ezzo-low/preview@workspace:packages/preview"],
@@ -297,6 +310,8 @@
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.9", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.0.3", "@jridgewell/sourcemap-codec": "^1.4.10" } }, "sha512-3Belt6tdc8bPgAtbcmdtNJlirVoTmEb5e2gC94PnkwEW9jI6CAHUeoG85tjWP5WquqfavoMtMwiG4P926ZKKuQ=="],
 
     "@napi-rs/wasm-runtime": ["@napi-rs/wasm-runtime@1.2.6", "", { "dependencies": { "@tybys/wasm-util": "^0.10.3" }, "peerDependencies": { "@emnapi/core": "^1.7.1 || 2.0.0-beta.2", "@emnapi/runtime": "^1.7.1 || 2.0.0-beta.2" } }, "sha512-mRyDmEw9/fCDXCGfL1sbgIw/GUK0PVxRW4YwgPN61F3LQ+fSyoBFarJVzgGyhF6kRzEQZ0FejDqm4WLXSeqQmw=="],
+
+    "@octokit/openapi-types": ["@octokit/openapi-types@29.0.1", "", {}, "sha512-9qWOMFNxxLokERcms42rU0PTLqQmVs7g5E41TI4mCOxmpFayD1rfC7XxOL55cG9MBZLFlC31BrR37myMKardwg=="],
 
     "@oxc-project/types": ["@oxc-project/types@0.156.0", "", {}, "sha512-1Duyg48TdJNdyhEB8Xn1L36bT9Pv6GUtlKjHxOys8xkaF/rQq3XJE+bAurSK/AgIz5mGFsb77cn9Pb20+WCScw=="],
 
