@@ -59,4 +59,5 @@ export type ConnectionRule =
       to: string[];
     }
   | { kind: EdgeKind; syntax: "inline-ref"; prop: string; to: string[] }
+  | { kind: EdgeKind; syntax: "inline-handler"; prop: string; to: string[] }
   | { kind: EdgeKind; syntax: "inline-env"; prop: string; env: string; to: string[] };

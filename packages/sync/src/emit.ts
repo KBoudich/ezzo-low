@@ -80,6 +80,11 @@ function emitNode(n: Node, g: Graph): string {
       args[syntax.prop] = new Raw(`${varOf(targets[0]!)}.arn`);
     } else if (syntax.syntax === "inline-ref") {
       args[syntax.prop] = new Raw(varOf(targets[0]!));
+    } else if (syntax.syntax === "inline-handler") {
+      const handler = targets[0]!.props.handler;
+      if (typeof handler !== "string")
+        throw new Error(`Cloudflare Worker "${targets[0]!.name}" needs a handler path`);
+      args[syntax.prop] = { handler };
     } else {
       // One variable per frontend: the first connected API wins.
       const literal = (n.props[syntax.prop] ?? {}) as Record<string, unknown>;
@@ -102,7 +107,7 @@ function emitEdge(e: Edge, g: Graph): string | undefined {
   const args = [
     ...(syntax.named ? [JSON.stringify(e.props.name ?? subscriberName(to))] : []),
     ...(syntax.argProp ? [JSON.stringify(e.props[syntax.argProp])] : []),
-    `${varOf(to)}.arn`,
+    from.kind === "cloudflare.Queue" ? JSON.stringify(to.props.handler) : `${varOf(to)}.arn`,
   ];
   return `${EDGE_TAG}${e.id}\n${varOf(from)}.${syntax.method}(${args.join(", ")});`;
 }
@@ -129,15 +134,24 @@ export function emitFile(g: Graph): string {
 }
 
 export function emitConfig(g: Graph): string {
+  const providers = new Set(
+    g.nodes
+      .map((n) => n.kind.split(".")[0])
+      .filter((provider) => provider === "aws" || provider === "cloudflare"),
+  );
+  const providerConfig = [
+    ...(providers.has("aws") ? [`aws: { region: ${JSON.stringify(g.app.region)} }`] : []),
+    ...(providers.has("cloudflare") ? ["cloudflare: {}"] : []),
+  ].join(", ");
   return `/// <reference path="./.sst/platform/config.d.ts" />
 
 export default $config({
   app(input) {
     return {
       name: ${JSON.stringify(g.app.name)},
-      home: "aws",
+      home: ${JSON.stringify(g.app.home ?? "aws")},
       removal: input?.stage === "production" ? "retain" : "remove",
-      providers: { aws: { region: ${JSON.stringify(g.app.region)} } },
+      providers: { ${providerConfig} },
     };
   },
   async run() {

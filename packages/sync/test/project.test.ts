@@ -29,6 +29,34 @@ test("files the user owns are never overwritten", () => {
   expect(files["sst.config.ts"]).toContain("$config");
 });
 
+test("config declares only used providers and old graphs default home to aws", () => {
+  const graph = structuredClone(sample);
+  const awsConfig = projectFiles(graph)["sst.config.ts"]!;
+  expect(awsConfig).toContain('home: "aws"');
+  expect(awsConfig).toContain("aws: { region:");
+  expect(awsConfig).not.toContain("cloudflare:");
+  const oldGraph = { ...graph, app: { name: graph.app.name, region: graph.app.region } };
+  expect(projectFiles(oldGraph as typeof graph)["sst.config.ts"]).toContain('home: "aws"');
+  const cfGraph = structuredClone(graph);
+  cfGraph.nodes = [
+    {
+      id: "w",
+      kind: "cloudflare.Worker",
+      name: "Worker",
+      props: { handler: "src/index.fetch" },
+      position: { x: 0, y: 0 },
+      managed: true,
+    },
+  ];
+  cfGraph.edges = [];
+  cfGraph.app.home = "cloudflare";
+  const cfFiles = projectFiles(cfGraph);
+  expect(cfFiles["sst.config.ts"]).toContain('home: "cloudflare"');
+  expect(cfFiles["sst.config.ts"]).toContain("cloudflare: {}");
+  expect(cfFiles["sst.config.ts"]).not.toContain("aws:");
+  expect(cfFiles["src/index.ts"]).toContain("async fetch(request: Request)");
+});
+
 test("a frontend node brings its starter project, wired to the API it is connected to", () => {
   const g = structuredClone(sample);
   g.nodes.push({

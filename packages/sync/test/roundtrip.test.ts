@@ -211,7 +211,7 @@ describe("more connection types", () => {
     });
   const graph = (): Graph => ({
     version: 1,
-    app: { name: "t", region: "eu-west-1" },
+    app: { name: "t", region: "eu-west-1", home: "aws" },
     nodes: [
       node("n1", "aws.Vpc", "Network"),
       node("n2", "aws.Postgres", "Db", {}),

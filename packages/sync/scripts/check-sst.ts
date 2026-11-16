@@ -20,7 +20,7 @@ rmSync(dir, { recursive: true, force: true });
 // The sample covers the common components; this one covers the less common connection types.
 const wide: Graph = {
   version: 1,
-  app: { name: "wide", region: "eu-west-1" },
+  app: { name: "wide", region: "eu-west-1", home: "aws" },
   nodes: [
     {
       id: "n1",

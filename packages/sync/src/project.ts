@@ -70,10 +70,21 @@ export function projectFiles(g: Graph, existing: Files = {}): Files {
 
   for (const n of g.nodes) {
     const handler = n.props.handler;
-    if (n.kind !== "aws.Function" || typeof handler !== "string" || !handler.includes("."))
+    if (
+      (n.kind !== "aws.Function" && n.kind !== "cloudflare.Worker") ||
+      typeof handler !== "string" ||
+      !handler.includes(".")
+    )
       continue;
     const dot = handler.lastIndexOf(".");
-    once(`${handler.slice(0, dot)}.ts`, handlerStub(n.name, handler.slice(dot + 1)));
+    if (n.kind === "cloudflare.Worker") {
+      once(
+        `${handler.slice(0, dot)}.ts`,
+        `// ${n.name}: created by the designer once. This file is yours; it is never regenerated.\nexport default {\n  async fetch(request: Request): Promise<Response> {\n    return Response.json({ ok: true, worker: ${JSON.stringify(n.name)} });\n  },\n};\n`,
+      );
+    } else {
+      once(`${handler.slice(0, dot)}.ts`, handlerStub(n.name, handler.slice(dot + 1)));
+    }
   }
   // A frontend with a starter gets its project folder, once. After that it belongs to the user.
   for (const n of g.nodes) {
