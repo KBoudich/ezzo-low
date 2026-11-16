@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { requestActionsToken } from "../scripts/verify-oidc";
 import {
+  createJwksSource,
+  type OidcFailureReason,
   type OidcOptions,
   OidcVerificationError,
   parseSubject,
@@ -78,10 +80,15 @@ async function token(
 }
 const options: OidcOptions = {
   audience: "api.ezzo.test",
+  expected: { owner: "acme", repo: "app" },
   now: () => fixedNow * 1000,
   jwks: async () => ({ keys: [(await testKeys()).publicKey] }),
 };
-async function rejectsReason(value: string, reason: string, opts = options): Promise<void> {
+async function rejectsReason(
+  value: string,
+  reason: OidcFailureReason,
+  opts = options,
+): Promise<void> {
   try {
     await verifyGithubOidcToken(value, opts);
     throw new Error("unexpected acceptance");
@@ -142,6 +149,158 @@ describe("webhook authentication and event parsing", () => {
 });
 
 describe("OIDC attack resistance", () => {
+  test("produces every documented OIDC failure reason", async () => {
+    const valid = () => token();
+    const cases: Array<[OidcFailureReason, string, () => Promise<[string, OidcOptions]>]> = [
+      ["token_too_large", "rejects an oversized token", async () => ["x".repeat(16_385), options]],
+      ["malformed_token", "rejects a truncated token", async () => ["one.two", options]],
+      [
+        "invalid_header",
+        "rejects an invalid JWT header",
+        async () => [
+          `${b64(new TextEncoder().encode("{}"))}.${b64(new TextEncoder().encode(JSON.stringify(claims)))}.AA`,
+          options,
+        ],
+      ],
+      [
+        "unsupported_algorithm",
+        "rejects alg none before looking up a key",
+        async () => [await token(claims, { alg: "none", kid: "key-1", typ: "JWT" }), options],
+      ],
+      [
+        "invalid_type",
+        "rejects a non-JWT typ header",
+        async () => [await token(claims, { alg: "RS256", kid: "key-1", typ: "other" }), options],
+      ],
+      [
+        "jwks_unavailable",
+        "rejects an unavailable JWKS endpoint",
+        async () => [
+          await valid(),
+          {
+            ...options,
+            jwks: async () => {
+              throw new Error("offline");
+            },
+          },
+        ],
+      ],
+      [
+        "jwks_invalid",
+        "rejects an invalid JWKS document",
+        async () => [
+          await valid(),
+          {
+            ...options,
+            jwks: createJwksSource(async () => Response.json({ keys: [{}] })),
+          },
+        ],
+      ],
+      [
+        "unknown_key",
+        "rejects an unknown kid after one JWKS refresh",
+        async () => [
+          await token(claims, { alg: "RS256", kid: "unknown", typ: "JWT" }),
+          { ...options, jwks: async () => ({ keys: [(await testKeys()).publicKey] }) },
+        ],
+      ],
+      [
+        "invalid_signature",
+        "rejects a payload tampered after signing",
+        async () => {
+          const value = await valid();
+          const pieces = value.split(".");
+          pieces[1] = b64(
+            new TextEncoder().encode(JSON.stringify({ ...claims, repository: "acme/other" })),
+          );
+          return [pieces.join("."), options];
+        },
+      ],
+      [
+        "invalid_claims",
+        "rejects a token with no exp claim",
+        async () => {
+          const { exp: _exp, ...payload } = claims;
+          return [await token(payload), options];
+        },
+      ],
+      [
+        "wrong_issuer",
+        "rejects a wrong issuer",
+        async () => [await token({ ...claims, iss: "https://evil.test" }), options],
+      ],
+      [
+        "wrong_audience",
+        "rejects a wrong audience",
+        async () => [await token({ ...claims, aud: "other" }), options],
+      ],
+      [
+        "expired",
+        "rejects an expired token",
+        async () => [await token({ ...claims, exp: fixedNow }), options],
+      ],
+      [
+        "not_yet_valid",
+        "rejects a token that is not yet valid",
+        async () => [await token({ ...claims, nbf: fixedNow + 10 }), options],
+      ],
+      [
+        "wrong_owner",
+        "rejects the right repository name under the wrong owner",
+        async () => [
+          await token({ ...claims, repository: "attacker/app", repository_owner: "attacker" }),
+          options,
+        ],
+      ],
+      [
+        "wrong_repository",
+        "rejects a token from the wrong repository",
+        async () => [await valid(), { ...options, expected: { owner: "acme", repo: "other" } }],
+      ],
+      [
+        "wrong_owner_id",
+        "rejects a different owner id",
+        async () => [
+          await valid(),
+          { ...options, expected: { owner: "acme", repo: "app", ownerId: 99 } },
+        ],
+      ],
+      [
+        "wrong_repository_id",
+        "rejects a recreated repository with the same name but a different id",
+        async () => [
+          await valid(),
+          { ...options, expected: { owner: "acme", repo: "app", repoId: 99 } },
+        ],
+      ],
+      [
+        "wrong_ref",
+        "rejects a token from the wrong ref",
+        async () => [
+          await valid(),
+          { ...options, expected: { owner: "acme", repo: "app", refs: ["refs/heads/release"] } },
+        ],
+      ],
+      [
+        "wrong_environment",
+        "rejects an unapproved environment",
+        async () => [
+          await valid(),
+          { ...options, expected: { owner: "acme", repo: "app", environments: ["production"] } },
+        ],
+      ],
+      [
+        "invalid_expected_identity",
+        "rejects a verifier call with an incomplete expected identity",
+        async () => [await valid(), { ...options, expected: undefined } as never],
+      ],
+    ];
+    for (const [reason, _caseName, prepare] of cases) {
+      const [value, testOptions] = await prepare();
+      await rejectsReason(value, reason, testOptions);
+    }
+    expect(new Set(cases.map(([reason]) => reason)).size).toBe(cases.length);
+  });
   test("rejects alg none before looking up a key", async () => {
     await rejectsReason(
       await token(claims, { alg: "none", kid: "key-1", typ: "JWT" }),
@@ -176,6 +335,9 @@ describe("OIDC attack resistance", () => {
   test("rejects a wrong audience", async () => {
     await rejectsReason(await token({ ...claims, aud: "other" }), "wrong_audience");
   });
+  test("rejects a payload whose audience array does not contain ours", async () => {
+    await rejectsReason(await token({ ...claims, aud: ["other", "also-other"] }), "wrong_audience");
+  });
   test("accepts an audience array containing the exact expected audience", async () => {
     expect(
       (
@@ -195,6 +357,10 @@ describe("OIDC attack resistance", () => {
   test("rejects a token that is not yet valid", async () => {
     await rejectsReason(await token({ ...claims, nbf: fixedNow + 10 }), "not_yet_valid");
   });
+  test("rejects a token with no exp claim", async () => {
+    const { exp: _exp, ...withoutExpiry } = claims;
+    await rejectsReason(await token(withoutExpiry), "invalid_claims");
+  });
   test("rejects a payload tampered after signing", async () => {
     const signed = await token();
     const pieces = signed.split(".");
@@ -203,7 +369,7 @@ describe("OIDC attack resistance", () => {
     );
     await rejectsReason(pieces.join("."), "invalid_signature");
   });
-  test("rejects a signature from a different key with the same kid", async () => {
+  test("rejects a token with a valid signature from a different issuer key but the right kid", async () => {
     const second = await crypto.subtle.generateKey(
       {
         name: "RSASSA-PKCS1-v1_5",
@@ -241,11 +407,41 @@ describe("OIDC attack resistance", () => {
       expected: { owner: "acme", repo: "app2" },
     });
   });
+  test("rejects the right repository name under the wrong owner", async () => {
+    await rejectsReason(
+      await token({ ...claims, repository: "attacker/app", repository_owner: "attacker" }),
+      "wrong_owner",
+    );
+  });
+  test("rejects a recreated repository with the same name but a different id", async () => {
+    await rejectsReason(await token(), "wrong_repository_id", {
+      ...options,
+      expected: { owner: "acme", repo: "app", ownerId: 11, repoId: 99 },
+    });
+  });
+  test("matches repository and owner names without regard to case", async () => {
+    const result = await verifyGithubOidcToken(
+      await token({ ...claims, repository: "AcMe/ApP", repository_owner: "AcMe" }),
+      options,
+    );
+    expect(result.repository).toBe("AcMe/ApP");
+  });
+  test("rejects a repository id claim encoded as a string", async () => {
+    await rejectsReason(await token({ ...claims, repository_id: "22" }), "invalid_claims");
+  });
   test("rejects a token from the wrong ref", async () => {
     await rejectsReason(await token(), "wrong_ref", {
       ...options,
-      expected: { refs: ["refs/heads/release"] },
+      expected: { owner: "acme", repo: "app", refs: ["refs/heads/release"] },
     });
+  });
+  test("rejects an alg header with duplicate-looking casing", async () => {
+    for (const casing of ["rs256", "Rs256"]) {
+      await rejectsReason(
+        await token(claims, { alg: casing, Alg: "RS256", kid: "key-1", typ: "JWT" }),
+        "unsupported_algorithm",
+      );
+    }
   });
   test("rejects a truncated token", async () => {
     await rejectsReason("a.b", "malformed_token");
@@ -255,6 +451,42 @@ describe("OIDC attack resistance", () => {
   });
   test("rejects an oversized token", async () => {
     await rejectsReason("x".repeat(16_385), "token_too_large");
+  });
+  test("no expected identity is a type error", async () => {
+    // @ts-expect-error The security API requires an owner and repository identity.
+    const unsafeCall = verifyGithubOidcToken(await token(), {
+      audience: "api.ezzo.test",
+      jwks: options.jwks,
+    });
+    await expect(unsafeCall).rejects.toMatchObject({ reason: "invalid_expected_identity" });
+  });
+  test("rejects a repository name without a required owner", async () => {
+    const unsafeCall = verifyGithubOidcToken(
+      await token({ ...claims, repository: "attacker/ezzo-app", repository_owner: "attacker" }),
+      {
+        audience: "api.ezzo.test",
+        jwks: options.jwks,
+        now: options.now,
+        // @ts-expect-error A repository name without its owner is not a complete identity.
+        expected: { repo: "ezzo-app" },
+      },
+    );
+    await expect(unsafeCall).rejects.toThrow();
+  });
+  test("times out a stalled JWKS fetch after the configured bound", {
+    timeout: 7_000,
+  }, async () => {
+    const source = createJwksSource(
+      (_input, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("Aborted", "AbortError")),
+            { once: true },
+          );
+        }),
+    );
+    await rejectsReason(await token(), "jwks_unavailable", { ...options, jwks: source });
   });
   test("parses legacy and immutable subjects without broadening repository identity", () => {
     expect(parseSubject("repo:team@7/project@9:ref:refs/heads/main")?.repoId).toBe(9);
@@ -284,6 +516,9 @@ describe("AWS role policy generation", () => {
     expect(rendered).toContain("repo:team@7/app@9:ref:refs/heads/main");
     expect(rendered).not.toContain("StringLike");
     expect(rendered).toContain("CreateProviderCondition");
+    expect(template).toHaveProperty(
+      "Rules.ExistingProviderRequiredWhenReusing.Assertions.0.AssertDescription",
+    );
     expect(rendered).not.toContain("repo:team/app2");
   });
   test("rejects malformed or empty trust rules", () => {
