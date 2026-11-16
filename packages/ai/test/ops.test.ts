@@ -3,7 +3,16 @@ import { emptyGraph } from "@ezzo-low/graph";
 import { sample } from "@ezzo-low/graph/sample";
 import { emitFile, parse } from "@ezzo-low/sync";
 import { cases } from "../scripts/cases";
-import { applyOps, askForOps, layout, opsJsonSchema, systemPrompt, userPrompt } from "../src";
+import {
+  applyOps,
+  askForOps,
+  describeChange,
+  layout,
+  opsJsonSchema,
+  placeNew,
+  systemPrompt,
+  userPrompt,
+} from "../src";
 
 const empty = emptyGraph("t");
 
@@ -154,4 +163,59 @@ describe("model client", () => {
     expect(r.operations).toBeUndefined();
     expect(r.raw).toContain("Sure!");
   });
+});
+
+describe("frontends and placement", () => {
+  test("a frontend gets its folder from the template and connects to the API by URL", () => {
+    const r = applyOps(sample, [
+      { op: "addNode", kind: "aws.Astro", name: "Web" },
+      { op: "addNode", kind: "aws.StaticSite", name: "AdminPanel" },
+      { op: "connect", from: "Web", to: "Api" },
+    ]);
+    expect(r.errors).toEqual([]);
+    expect(r.graph.nodes.find((n) => n.name === "Web")?.props).toEqual({ path: "packages/web" });
+    expect(r.graph.nodes.find((n) => n.name === "AdminPanel")?.props).toEqual({
+      path: "packages/admin-panel",
+      build: { command: "npm run build", output: "dist" },
+    });
+    expect(r.graph.edges.some((e) => e.kind === "url" && e.to === "n1")).toBe(true);
+  });
+
+  test("new components are placed beside what they connect to and nothing existing moves", () => {
+    const r = applyOps(sample, [
+      {
+        op: "addNode",
+        kind: "aws.Function",
+        name: "GetOrder",
+        props: { handler: "packages/functions/src/get-order.handler" },
+      },
+      { op: "connect", from: "Api", to: "GetOrder", route: "GET /orders/{id}" },
+      { op: "addNode", kind: "aws.Bucket", name: "Loose" },
+    ]);
+    const placed = placeNew(sample, r.graph);
+    for (const n of sample.nodes) {
+      expect(placed.nodes.find((x) => x.id === n.id)?.position).toEqual(n.position);
+    }
+    const api = sample.nodes.find((n) => n.name === "Api")!.position;
+    expect(placed.nodes.find((n) => n.name === "GetOrder")!.position.x).toBe(api.x + 260);
+    const positions = placed.nodes.map((n) => `${n.position.x},${n.position.y}`);
+    expect(new Set(positions).size).toBe(positions.length);
+  });
+});
+
+test("a proposed change is described in plain words", () => {
+  const r = applyOps(sample, [
+    { op: "addNode", kind: "aws.Astro", name: "Web" },
+    { op: "connect", from: "Web", to: "Api" },
+    { op: "setProp", name: "CreateOrder", prop: "memory", value: "1024 MB" },
+    { op: "disconnect", from: "CreateOrder", to: "Receipts" },
+    { op: "removeNode", name: "Nightly" },
+  ]);
+  expect(describeChange(sample, r.graph)).toEqual([
+    'CreateOrder: set memory to "1024 MB"',
+    'Add Astro "Web"',
+    'Remove "Nightly"',
+    "Connect: Web calls Api",
+    "Disconnect: CreateOrder from Receipts",
+  ]);
 });

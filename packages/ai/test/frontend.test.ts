@@ -1,21 +1,45 @@
 import { expect, test } from "bun:test";
-import { askForFiles, checkWrites } from "../src";
+import { astro, reactVite } from "@ezzo-low/templates";
+import { askForFiles, checkWrites, frontendSystemPrompt } from "../src";
 
-test("writes are limited to unlocked files under src/", () => {
-  const r = checkWrites([
-    { path: "src/App.tsx", contents: "a" },
-    { path: "./src/components/Table.tsx", contents: "b" },
-    { path: "src/api.ts", contents: "x" },
-    { path: "package.json", contents: "x" },
-    { path: "src/../../.env", contents: "x" },
-    { path: "/etc/passwd", contents: "x" },
-    { path: "src/NoContents.tsx" },
-  ]);
+test("writes are limited to unlocked files under the template's writable folders", () => {
+  const r = checkWrites(
+    [
+      { path: "src/App.tsx", contents: "a" },
+      { path: "./src/components/Table.tsx", contents: "b" },
+      { path: "src/api.ts", contents: "x" },
+      { path: "package.json", contents: "x" },
+      { path: "src/../../.env", contents: "x" },
+      { path: "/etc/passwd", contents: "x" },
+      { path: "src/NoContents.tsx" },
+    ],
+    reactVite,
+  );
   expect(Object.keys(r.files)).toEqual(["src/App.tsx", "src/components/Table.tsx"]);
   expect(r.rejected).toHaveLength(5);
 });
 
-test("the client returns checked files from the tool call", async () => {
+test("each framework has its own rules and locked files", () => {
+  expect(frontendSystemPrompt(reactVite)).toContain("src/api.ts");
+  expect(frontendSystemPrompt(astro)).toContain(".astro");
+  const r = checkWrites(
+    [
+      { path: "src/pages/orders.astro", contents: "a" },
+      { path: "public/logo.svg", contents: "b" },
+      { path: "src/lib/api.ts", contents: "x" },
+      { path: "astro.config.mjs", contents: "x" },
+    ],
+    astro,
+  );
+  expect(Object.keys(r.files)).toEqual(["src/pages/orders.astro", "public/logo.svg"]);
+  expect(r.rejected).toEqual([
+    "src/lib/api.ts is locked",
+    "astro.config.mjs is outside src/, public/",
+  ]);
+});
+
+test("the client shows the template's context files and returns checked writes", async () => {
+  let sent = "";
   const body = {
     usage: { total_tokens: 42 },
     choices: [
@@ -37,9 +61,19 @@ test("the client returns checked files from the tool call", async () => {
       },
     ],
   };
-  const fake = (async () => new Response(JSON.stringify(body))) as unknown as typeof fetch;
-  const r = await askForFiles({ apiKey: "k", model: "m", context: {}, request: "x", fetch: fake });
+  const fake = (async (_url: string, init: RequestInit) => {
+    sent = String(init.body);
+    return new Response(JSON.stringify(body));
+  }) as unknown as typeof fetch;
+  const r = await askForFiles({
+    apiKey: "k",
+    model: "m",
+    template: reactVite,
+    request: "x",
+    fetch: fake,
+  });
   expect(r.files).toEqual({ "src/App.tsx": "ok" });
-  expect(r.rejected).toEqual(["vite.config.ts is locked"]);
+  expect(r.rejected).toEqual(["vite.config.ts is outside src/"]);
   expect(r.tokens).toBe(42);
+  expect(sent).toContain("--- src/api.ts");
 });

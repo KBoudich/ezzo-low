@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { sstVersion } from "@ezzo-low/catalog";
+import { makeEdge } from "@ezzo-low/graph";
 import { sample } from "@ezzo-low/graph/sample";
 import { INFRA_FILE, projectFiles } from "../src";
 
@@ -26,4 +27,24 @@ test("files the user owns are never overwritten", () => {
   expect(files["packages/functions/src/fulfil.ts"]).toBe("// my code");
   expect(files[INFRA_FILE]).toBe("// hand-edited");
   expect(files["sst.config.ts"]).toContain("$config");
+});
+
+test("a frontend node brings its starter project, wired to the API it is connected to", () => {
+  const g = structuredClone(sample);
+  g.nodes.push({
+    id: "n9",
+    kind: "aws.Astro",
+    name: "Web",
+    props: { path: "packages/web" },
+    position: { x: 0, y: 0 },
+    managed: true,
+  });
+  g.edges.push(makeEdge({ kind: "url", from: "n9", to: "n1", props: {} }));
+  const files = projectFiles(g);
+  expect(files["packages/web/astro.config.mjs"]).toContain("astro-sst");
+  expect(files["packages/web/src/pages/index.astro"]).toBeDefined();
+  expect(files["infra/app.ts"]).toContain("PUBLIC_API_URL: api.url");
+  // Edited later by the user or the assistant: never replaced.
+  const again = projectFiles(g, { ...files, "packages/web/src/pages/index.astro": "mine" });
+  expect(again["packages/web/src/pages/index.astro"]).toBe("mine");
 });

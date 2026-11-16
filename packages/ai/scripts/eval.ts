@@ -123,14 +123,9 @@ if (canTypecheck) {
     output = String((err as { stdout?: string }).stdout ?? err);
   }
   for (const r of rows) if (r.file) r.typecheck = !output.includes(`ai-eval/${r.file}`);
-  if (output)
-    console.log(
-      `\ntypecheck errors:\n${output
-        .split("\n")
-        .filter((l) => l.includes("ai-eval"))
-        .slice(0, 20)
-        .join("\n")}`,
-    );
+  // SST's own sources may report errors under our TypeScript version; only ours matter.
+  const ours = output.split("\n").filter((l) => l.includes("ai-eval/"));
+  if (ours.length) console.log(`\ntypecheck errors:\n${ours.slice(0, 20).join("\n")}`);
 } else {
   console.log("\n(skipped typecheck: run `bun run catalog:extract` first)");
 }

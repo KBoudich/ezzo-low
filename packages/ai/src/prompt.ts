@@ -9,6 +9,8 @@ export const OFFERED = [
   "aws.Dynamo",
   "aws.Queue",
   "aws.Cron",
+  "aws.Astro",
+  "aws.StaticSite",
 ];
 
 function describeKind(kind: string): string {
@@ -43,6 +45,8 @@ Rules:
 - A connection has a direction. Function -> resource means the function can use that resource (a "link").
   Api -> Function is a route and needs "route", e.g. "GET /orders/{id}". Queue -> Function subscribes the
   function to the queue. Cron -> Function runs the function on the schedule.
+- A web frontend is aws.Astro (server-rendered pages) or aws.StaticSite (a React single-page app). Use aws.Astro unless a single-page app is asked for. Frontends need no props.
+- A frontend that calls the API is Frontend -> Api. Never connect a frontend straight to a function, table, bucket or queue.
 - A function that sends to a queue is Function -> Queue. The function that processes the queue is Queue -> Function.
 - Every aws.Function needs a "handler" like "packages/functions/src/create-order.handler" (kebab-case file).
 - aws.Dynamo needs "fields" (e.g. {"orderId": "string"}) and "primaryIndex" (e.g. {"hashKey": "orderId"}).

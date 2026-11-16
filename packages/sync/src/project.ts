@@ -1,5 +1,6 @@
 import { sstVersion } from "@ezzo-low/catalog";
 import type { Files, Graph } from "@ezzo-low/graph";
+import { filesAt, templateFor } from "@ezzo-low/templates";
 import { emitConfig, emitFile } from "./emit";
 
 export const INFRA_FILE = "infra/app.ts";
@@ -73,6 +74,14 @@ export function projectFiles(g: Graph, existing: Files = {}): Files {
       continue;
     const dot = handler.lastIndexOf(".");
     once(`${handler.slice(0, dot)}.ts`, handlerStub(n.name, handler.slice(dot + 1)));
+  }
+  // A frontend with a starter gets its project folder, once. After that it belongs to the user.
+  for (const n of g.nodes) {
+    const template = templateFor(n.kind);
+    if (!template || typeof n.props.path !== "string") continue;
+    for (const [path, contents] of Object.entries(filesAt(template, n.props.path))) {
+      once(path, contents);
+    }
   }
   return files;
 }

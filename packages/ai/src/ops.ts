@@ -1,5 +1,6 @@
 import { components, connectionRule } from "@ezzo-low/catalog";
 import { type Edge, edgeId, type Graph, nextNodeId, PASCAL_CASE, ROUTE } from "@ezzo-low/graph";
+import { templateFor } from "@ezzo-low/templates";
 import { z } from "zod";
 
 /**
@@ -74,11 +75,15 @@ function applyOne(graph: Graph, op: Op): string | undefined {
     if (bad.length) return `${op.kind} has no prop ${bad.map((b) => `"${b}"`).join(", ")}`;
     if ("link" in op.props || "transform" in op.props)
       return 'use "connect" for links; "transform" is not allowed';
+    // A frontend needs a folder (and, for a static site, a build command); fill those in
+    // from its starter template so the model does not have to know them.
+    const kebab = op.name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
+    const defaults = templateFor(op.kind)?.nodeProps(`packages/${kebab}`) ?? {};
     graph.nodes.push({
       id: nextNodeId(graph),
       kind: op.kind,
       name: op.name,
-      props: op.props,
+      props: { ...defaults, ...op.props },
       position: { x: 0, y: 0 },
       managed: true,
     });
@@ -122,8 +127,10 @@ function applyOne(graph: Graph, op: Op): string | undefined {
     const edge: Omit<Edge, "id"> = { kind: syntax.kind, from: from.id, to: to.id, props };
     const id = edgeId(edge);
     if (graph.edges.some((e) => e.id === id)) return "already connected";
-    if (syntax.kind === "schedule")
-      graph.edges = graph.edges.filter((e) => !(e.kind === "schedule" && e.from === from.id));
+    // These are written as a single value in code, so a new connection replaces the old one.
+    if (syntax.syntax === "inline-arn" || syntax.syntax === "inline-env") {
+      graph.edges = graph.edges.filter((e) => !(e.kind === syntax.kind && e.from === from.id));
+    }
     graph.edges.push({ id, ...edge });
   } else {
     const from = byName(op.from);
@@ -181,6 +188,38 @@ export function layout(g: Graph): Graph {
     const row = rows.get(d) ?? 0;
     rows.set(d, row + 1);
     n.position = { x: d * 260, y: row * 120 };
+  }
+  return out;
+}
+
+/**
+ * Positions for components that an edit added, leaving everything already on the canvas where
+ * the user put it. A new component goes beside something it is connected to, in the first free slot.
+ */
+export function placeNew(before: Graph, after: Graph): Graph {
+  if (before.nodes.length === 0) return layout(after);
+  const out = structuredClone(after);
+  const placed = new Map(before.nodes.map((n) => [n.id, n.position]));
+  const free = (x: number, y: number) =>
+    ![...placed.values()].some((p) => Math.abs(p.x - x) < 200 && Math.abs(p.y - y) < 100);
+  const pending = out.nodes.filter((n) => !placed.has(n.id));
+  // Several passes, so a chain of new components is laid out from the existing ones outwards.
+  // The last pass places whatever is connected to nothing.
+  for (let pass = 0; pass <= pending.length; pass++) {
+    const last = pass === pending.length;
+    for (const n of pending) {
+      if (placed.has(n.id)) continue;
+      const incoming = out.edges.find((e) => e.to === n.id && placed.has(e.from));
+      const outgoing = out.edges.find((e) => e.from === n.id && placed.has(e.to));
+      if (!incoming && !outgoing && !last) continue;
+      const anchor = placed.get(incoming?.from ?? outgoing?.to ?? "");
+      const maxX = Math.max(...[...placed.values()].map((p) => p.x));
+      const x = anchor ? anchor.x + (incoming ? 260 : -260) : maxX + 260;
+      let y = anchor?.y ?? 0;
+      while (!free(x, y)) y += 120;
+      n.position = { x, y };
+      placed.set(n.id, n.position);
+    }
   }
   return out;
 }

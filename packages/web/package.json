@@ -9,9 +9,11 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@ezzo-low/ai": "workspace:*",
     "@ezzo-low/catalog": "workspace:*",
     "@ezzo-low/graph": "workspace:*",
     "@ezzo-low/sync": "workspace:*",
+    "@ezzo-low/templates": "workspace:*",
     "@xyflow/react": "^13.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

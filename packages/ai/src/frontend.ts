@@ -1,14 +1,18 @@
 import type { Files } from "@ezzo-low/graph";
+import type { Template } from "@ezzo-low/templates";
 import { OPENROUTER } from "./model";
 
-export const frontendSystemPrompt = `You build React frontends by writing files. Call the tool write_files exactly once.
+/** What the model is told about the project it is writing for. */
+export function frontendSystemPrompt(t: Template): string {
+  return `You build web frontends by writing files. Call the tool write_files exactly once.
 
-Project: React 18 + Vite + Tailwind CSS 3, TypeScript. Entry is src/main.tsx, which renders <App /> from src/App.tsx.
+Project: ${t.ai.summary}
 Rules:
 - Write complete file contents, never fragments or diffs.
-- Use only react, react-dom and Tailwind utility classes. Do not add npm packages.
-- Call the backend only through the existing client in src/api.ts. Do not change src/api.ts, package.json or config files.
-- You may add files under src/. Keep src/App.tsx exporting a component named App.`;
+${t.ai.rules.map((r) => `- ${r}`).join("\n")}
+- Call the backend only through the existing client in ${t.ai.apiClient}. Do not change it, package.json or config files.
+- You may only write files under: ${t.ai.writable.join(", ")}`;
+}
 
 const writeFilesTool = {
   type: "function",
@@ -32,20 +36,10 @@ const writeFilesTool = {
   },
 } as const;
 
-/** Files the model may read but never write: generated from the canvas or project configuration. */
-export const LOCKED_FRONTEND_FILES = new Set([
-  "src/api.ts",
-  "package.json",
-  "vite.config.ts",
-  "postcss.config.js",
-  "tailwind.config.js",
-  "index.html",
-]);
-
 export type Writes = { files: Files; rejected: string[] };
 
-/** Keeps only writes the model is allowed to make: inside src/, not locked, no path tricks. */
-export function checkWrites(raw: unknown): Writes {
+/** Keeps only writes the model is allowed to make for this template: no locked files, no path tricks. */
+export function checkWrites(raw: unknown, t: Template): Writes {
   const files: Files = {};
   const rejected: string[] = [];
   if (!Array.isArray(raw)) return { files, rejected: ["files must be an array"] };
@@ -55,10 +49,11 @@ export function checkWrites(raw: unknown): Writes {
       continue;
     }
     const path = f.path.replace(/^\.?\//, "");
-    if (LOCKED_FRONTEND_FILES.has(path)) rejected.push(`${path} is locked`);
-    else if (!path.startsWith("src/") || path.split("/").includes(".."))
-      rejected.push(`${path} is outside src/`);
-    else files[path] = f.contents;
+    const inside = t.ai.writable.some((prefix) => path.startsWith(prefix));
+    if (t.ai.locked.includes(path)) rejected.push(`${path} is locked`);
+    else if (!inside || path.split("/").includes("..")) {
+      rejected.push(`${path} is outside ${t.ai.writable.join(", ")}`);
+    } else files[path] = f.contents;
   }
   return { files, rejected };
 }
@@ -67,15 +62,18 @@ export function checkWrites(raw: unknown): Writes {
 export async function askForFiles(opts: {
   apiKey: string;
   model: string;
-  /** Files shown to the model as context. */
-  context: Files;
+  template: Template;
+  /** The site's current files, relative to its folder. Defaults to the template's starter. */
+  files?: Files;
   request: string;
   baseUrl?: string;
   fetch?: typeof fetch;
 }): Promise<Writes & { ms: number; tokens?: number }> {
   const started = Date.now();
-  const shown = Object.entries(opts.context)
-    .map(([path, contents]) => `--- ${path}\n${contents}`)
+  const current = opts.files ?? opts.template.files;
+  const shown = opts.template.ai.context
+    .filter((path) => path in current)
+    .map((path) => `--- ${path}\n${current[path]}`)
     .join("\n");
   const send = (toolChoice: unknown) =>
     (opts.fetch ?? fetch)(`${opts.baseUrl ?? OPENROUTER}/chat/completions`, {
@@ -89,7 +87,7 @@ export async function askForFiles(opts: {
         model: opts.model,
         temperature: 0,
         messages: [
-          { role: "system", content: frontendSystemPrompt },
+          { role: "system", content: frontendSystemPrompt(opts.template) },
           { role: "user", content: `Existing files:\n${shown}\nRequest: ${opts.request}` },
         ],
         tools: [writeFilesTool],
@@ -109,7 +107,7 @@ export async function askForFiles(opts: {
   if (!args) throw new Error("The model did not call write_files.");
   const parsed = typeof args === "string" ? JSON.parse(args) : args;
   return {
-    ...checkWrites(parsed.files),
+    ...checkWrites(parsed.files, opts.template),
     ms: Date.now() - started,
     tokens: body.usage?.total_tokens,
   };

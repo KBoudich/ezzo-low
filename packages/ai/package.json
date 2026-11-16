@@ -13,7 +13,8 @@
   "dependencies": {
     "@ezzo-low/catalog": "workspace:*",
     "@ezzo-low/graph": "workspace:*",
-    "zod": "^3.25.76"
+    "zod": "^3.25.76",
+    "@ezzo-low/templates": "workspace:*"
   },
   "devDependencies": {
     "@ezzo-low/sync": "workspace:*"

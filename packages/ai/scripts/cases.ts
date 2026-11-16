@@ -18,7 +18,43 @@ export type Case = {
 const expect = (...checks: [boolean, string][]) =>
   checks.filter(([ok]) => !ok).map(([, msg]) => msg);
 
+const isSite = (kind: string) => kind === "aws.Astro" || kind === "aws.StaticSite";
+
 export const cases: Case[] = [
+  {
+    id: "fullstack-notes",
+    start: empty,
+    request:
+      "A notes app with a web frontend: people can add a note and see all notes. Store notes in a table.",
+    check: (g) => {
+      const sites = g.nodes.filter((n) => isSite(n.kind)).map((n) => n.id);
+      return expect(
+        [sites.length === 1, "not exactly one frontend"],
+        [edge(g, "url"), "the frontend is not connected to the API"],
+        [edge(g, "route", 2), "fewer than 2 routes"],
+        [has(g, "aws.Dynamo"), "no table"],
+        [edge(g, "link"), "no function is linked to the table"],
+        [
+          !g.edges.some((e) => sites.includes(e.from) && e.kind !== "url"),
+          "the frontend is wired straight to a backend resource",
+        ],
+      );
+    },
+  },
+  {
+    id: "add-frontend",
+    start: sample,
+    request: "Add a single-page React app for the orders API.",
+    check: (g) =>
+      expect(
+        [
+          g.nodes.filter((n) => n.kind === "aws.StaticSite").length === 1,
+          "no React static site added",
+        ],
+        [edge(g, "url"), "the frontend is not connected to the API"],
+        [g.nodes.length === sample.nodes.length + 1, "changed more components than asked"],
+      ),
+  },
   {
     id: "todo-api",
     start: empty,

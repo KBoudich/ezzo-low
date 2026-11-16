@@ -16,6 +16,7 @@ import {
 } from "@ezzo-low/graph";
 import { sample } from "@ezzo-low/graph/sample";
 import { emitFile, parse, patch } from "@ezzo-low/sync";
+import { templateFor } from "@ezzo-low/templates";
 import {
   Background,
   type Connection,
@@ -33,13 +34,14 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Chat, type Proposal } from "./Chat";
 
 const kebab = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
 
 function LowNode({ data, selected }: NodeProps) {
-  const n = (data as { node: GNode }).node;
+  const { node: n, proposed } = data as { node: GNode; proposed?: boolean };
   return (
-    <div className={`node ${ns(n.kind)} ${selected ? "sel" : ""}`}>
+    <div className={`node ${ns(n.kind)} ${selected ? "sel" : ""} ${proposed ? "proposed" : ""}`}>
       <Handle type="target" position={Position.Left} />
       <div className="node-kind">
         {n.managed ? `${ns(n.kind)} · ${label(n.kind)}` : "custom code"}
@@ -75,6 +77,8 @@ function Designer() {
   const [toast, setToast] = useState<string>();
   const [query, setQuery] = useState("");
   const [origin, setOrigin] = useState<"canvas" | "code">("canvas");
+  const [tab, setTab] = useState<"properties" | "assistant">("properties");
+  const [proposal, setProposal] = useState<Proposal>();
   const live = useRef({ graph, code });
   const flow = useReactFlow();
 
@@ -102,6 +106,7 @@ function Designer() {
   /** A code edit: the text is kept as typed and the graph is re-read from it. */
   const timer = useRef<number>(undefined);
   const applyCode = (text: string) => {
+    setProposal(undefined);
     live.current = { ...live.current, code: text };
     setCode(text);
     window.clearTimeout(timer.current);
@@ -125,20 +130,23 @@ function Designer() {
   };
 
   // React Flow keeps its own measured nodes; refresh them from the graph without losing that.
+  // While a proposal is pending the canvas shows it, with what is new marked.
   useEffect(() => {
+    const shown = proposal?.graph ?? graph;
+    const existing = new Set(graph.nodes.map((n) => n.id));
     setRfNodes((prev) => {
       const old = new Map(prev.map((n) => [n.id, n]));
-      return graph.nodes.map((n) => ({
+      return shown.nodes.map((n) => ({
         ...old.get(n.id),
         id: n.id,
         type: "low",
         position: n.position,
-        data: { node: n },
+        data: { node: n, proposed: !!proposal && !existing.has(n.id) },
       }));
     });
     setRfEdges((prev) => {
       const old = new Map(prev.map((e) => [e.id, e]));
-      return graph.edges.map((e) => ({
+      return shown.edges.map((e) => ({
         ...old.get(e.id),
         id: e.id,
         source: e.from,
@@ -147,12 +155,13 @@ function Designer() {
         markerEnd: { type: MarkerType.ArrowClosed },
       }));
     });
-  }, [graph]);
+  }, [graph, proposal]);
 
   // React Flow 13 hands over a changeset object rather than an array.
   const onNodesChange: OnNodesChange = (changeset) => {
     const changes = changeset.toArray();
     setRfNodes((n) => changeset.applyTo(n));
+    if (proposal) return;
     const g = live.current.graph;
     const removed = new Set(changes.filter((c) => c.type === "remove").map((c) => c.id));
     const locked = g.nodes.filter((n) => removed.has(n.id) && !n.managed);
@@ -192,6 +201,7 @@ function Designer() {
   const onEdgesChange: OnEdgesChange = (changeset) => {
     const changes = changeset.toArray();
     setRfEdges((e) => changeset.applyTo(e));
+    if (proposal) return;
     const removed = new Set(changes.filter((c) => c.type === "remove").map((c) => c.id));
     const g = live.current.graph;
     if (removed.size && g.edges.some((e) => removed.has(e.id)))
@@ -204,11 +214,11 @@ function Designer() {
     if (typeof made === "string") return say(made);
     const edge = { id: edgeId(made), ...made };
     if (g.edges.some((e) => e.id === edge.id)) return;
-    // A cron runs exactly one function, so a new one replaces the old.
-    const edges =
-      edge.kind === "schedule"
-        ? g.edges.filter((e) => !(e.kind === "schedule" && e.from === edge.from))
-        : g.edges;
+    // A cron runs one function and a frontend calls one API, so a new one replaces the old.
+    const single = edge.kind === "schedule" || edge.kind === "url";
+    const edges = single
+      ? g.edges.filter((e) => !(e.kind === edge.kind && e.from === edge.from))
+      : g.edges;
     applyCanvas({ ...g, edges: [...edges, edge] });
   };
 
@@ -223,7 +233,7 @@ function Designer() {
         ? { handler: `packages/functions/src/${kebab(name)}.handler` }
         : kind === "aws.Cron"
           ? { schedule: "rate(1 day)" }
-          : {};
+          : (templateFor(kind)?.nodeProps(`packages/${kebab(name)}`) ?? {});
     applyCanvas({ ...g, nodes: [...g.nodes, { id, kind, name, props, position, managed: true }] });
     setSelected({ type: "node", id });
   };
@@ -319,39 +329,92 @@ function Designer() {
                   : undefined,
             )
           }
+          nodesDraggable={!proposal}
+          nodesConnectable={!proposal}
+          elementsSelectable={!proposal}
           fitView
         >
           <Background gap={20} />
           <Controls showInteractive={false} />
         </ReactFlow>
+        {proposal && (
+          <div className="banner">
+            Proposed change, not applied yet
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                applyCanvas(proposal.graph);
+                setProposal(undefined);
+              }}
+            >
+              Accept
+            </button>
+            <button type="button" onClick={() => setProposal(undefined)}>
+              Discard
+            </button>
+          </div>
+        )}
         {toast && <div className="toast">{toast}</div>}
       </main>
 
       <section className="side">
-        <div className="inspector">
-          {selNode ? (
-            <NodeInspector
-              key={selNode.id}
-              node={selNode}
+        <div className="top">
+          <div className="tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "properties"}
+              onClick={() => setTab("properties")}
+            >
+              Properties
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "assistant"}
+              onClick={() => setTab("assistant")}
+            >
+              Assistant
+            </button>
+          </div>
+          {tab === "assistant" ? (
+            <Chat
               graph={graph}
-              update={(fn) => updateNode(selNode.id, fn)}
-            />
-          ) : selEdge ? (
-            <EdgeInspector
-              key={selEdge.id}
-              edge={selEdge}
-              graph={graph}
-              apply={applyCanvas}
-              select={(id) => setSelected({ type: "edge", id })}
+              proposal={proposal}
+              onPropose={setProposal}
+              onAccept={() => {
+                if (proposal) applyCanvas(proposal.graph);
+                setProposal(undefined);
+              }}
             />
           ) : (
-            <>
-              <h3>Nothing selected</h3>
-              <div className="sub">
-                Drag a component from the left onto the canvas. Drag between two components to
-                connect them. Or edit the code below: the canvas follows.
-              </div>
-            </>
+            <div className="inspector">
+              {selNode ? (
+                <NodeInspector
+                  key={selNode.id}
+                  node={selNode}
+                  graph={graph}
+                  update={(fn) => updateNode(selNode.id, fn)}
+                />
+              ) : selEdge ? (
+                <EdgeInspector
+                  key={selEdge.id}
+                  edge={selEdge}
+                  graph={graph}
+                  apply={applyCanvas}
+                  select={(id) => setSelected({ type: "edge", id })}
+                />
+              ) : (
+                <>
+                  <h3>Nothing selected</h3>
+                  <div className="sub">
+                    Drag a component from the left onto the canvas. Drag between two components to
+                    connect them. Or edit the code below: the canvas follows.
+                  </div>
+                </>
+              )}
+            </div>
           )}
         </div>
         <div className="codepane">

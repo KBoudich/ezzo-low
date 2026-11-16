@@ -16,6 +16,7 @@
       "dependencies": {
         "@ezzo-low/catalog": "workspace:*",
         "@ezzo-low/graph": "workspace:*",
+        "@ezzo-low/templates": "workspace:*",
         "zod": "^3.25.76",
       },
       "devDependencies": {
@@ -58,6 +59,7 @@
       "dependencies": {
         "@ezzo-low/catalog": "workspace:*",
         "@ezzo-low/graph": "workspace:*",
+        "@ezzo-low/templates": "workspace:*",
         "ts-morph": "^28.0.0",
       },
     },
@@ -73,9 +75,11 @@
       "name": "@ezzo-low/web",
       "version": "0.0.0",
       "dependencies": {
+        "@ezzo-low/ai": "workspace:*",
         "@ezzo-low/catalog": "workspace:*",
         "@ezzo-low/graph": "workspace:*",
         "@ezzo-low/sync": "workspace:*",
+        "@ezzo-low/templates": "workspace:*",
         "@xyflow/react": "^13.0.0",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
