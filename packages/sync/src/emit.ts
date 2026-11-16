@@ -1,4 +1,4 @@
-import { components, rulesFor } from "@ezzo-low/catalog";
+import { components, ruleMatches, rulesFor } from "@ezzo-low/catalog";
 import { type Edge, type Graph, type Node, varOf } from "@ezzo-low/graph";
 
 export const NODE_TAG = "// @low:node ";
@@ -42,7 +42,7 @@ function sortNodes(g: Graph): Node[] {
   const inlineDeps = new Map<string, string[]>();
   for (const e of g.edges) {
     const from = byId.get(e.from);
-    const syntax = from && rulesFor(from.kind).find((s) => s.kind === e.kind);
+    const syntax = from && rulesFor(from.kind).find((s) => ruleMatches(s, e));
     if (syntax && syntax.syntax !== "call") {
       inlineDeps.set(e.from, [...(inlineDeps.get(e.from) ?? []), e.to]);
     }
@@ -70,7 +70,7 @@ function emitNode(n: Node, g: Graph): string {
   for (const syntax of rulesFor(n.kind)) {
     if (syntax.syntax === "call") continue;
     const targets = g.edges
-      .filter((e) => e.from === n.id && e.kind === syntax.kind)
+      .filter((e) => e.from === n.id && ruleMatches(syntax, e))
       .map((e) => byId.get(e.to))
       .filter((t): t is Node => !!t);
     if (targets.length === 0) continue;
@@ -78,6 +78,8 @@ function emitNode(n: Node, g: Graph): string {
       args[syntax.prop] = targets.map((t) => new Raw(varOf(t)));
     } else if (syntax.syntax === "inline-arn") {
       args[syntax.prop] = new Raw(`${varOf(targets[0]!)}.arn`);
+    } else if (syntax.syntax === "inline-ref") {
+      args[syntax.prop] = new Raw(varOf(targets[0]!));
     } else {
       // One variable per frontend: the first connected API wins.
       const literal = (n.props[syntax.prop] ?? {}) as Record<string, unknown>;
@@ -88,13 +90,17 @@ function emitNode(n: Node, g: Graph): string {
   return `${NODE_TAG}${n.id}\nexport const ${varOf(n)} = new ${entry.ctor}(${JSON.stringify(n.name)}${argText});`;
 }
 
+/** The default name for a named subscription. Stored on the edge only when code uses another. */
+export const subscriberName = (to: Pick<Node, "name">) => `${to.name}Subscriber`;
+
 function emitEdge(e: Edge, g: Graph): string | undefined {
   const from = g.nodes.find((n) => n.id === e.from);
   const to = g.nodes.find((n) => n.id === e.to);
   if (!from || !to) return undefined;
-  const syntax = rulesFor(from.kind).find((s) => s.kind === e.kind);
+  const syntax = rulesFor(from.kind).find((s) => ruleMatches(s, e) && s.syntax === "call");
   if (syntax?.syntax !== "call") return undefined;
   const args = [
+    ...(syntax.named ? [JSON.stringify(e.props.name ?? subscriberName(to))] : []),
     ...(syntax.argProp ? [JSON.stringify(e.props[syntax.argProp])] : []),
     `${varOf(to)}.arn`,
   ];

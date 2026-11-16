@@ -6,6 +6,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { type Graph, makeEdge } from "@ezzo-low/graph";
 import { sample } from "@ezzo-low/graph/sample";
 import { projectFiles } from "../src";
 
@@ -16,7 +17,85 @@ if (!existsSync(join(sstProject, ".sst/platform"))) {
 }
 const dir = join(sstProject, "generated-check");
 rmSync(dir, { recursive: true, force: true });
-const files = projectFiles(sample);
+// The sample covers the common components; this one covers the less common connection types.
+const wide: Graph = {
+  version: 1,
+  app: { name: "wide", region: "eu-west-1" },
+  nodes: [
+    {
+      id: "n1",
+      kind: "aws.Vpc",
+      name: "Network",
+      props: {},
+      position: { x: 0, y: 0 },
+      managed: true,
+    },
+    {
+      id: "n2",
+      kind: "aws.Postgres",
+      name: "Db",
+      props: {},
+      position: { x: 0, y: 0 },
+      managed: true,
+    },
+    {
+      id: "n3",
+      kind: "aws.SnsTopic",
+      name: "Alerts",
+      props: {},
+      position: { x: 0, y: 0 },
+      managed: true,
+    },
+    {
+      id: "n4",
+      kind: "aws.Function",
+      name: "Notify",
+      props: { handler: "packages/functions/src/notify.handler" },
+      position: { x: 0, y: 0 },
+      managed: true,
+    },
+    {
+      id: "n5",
+      kind: "aws.Bucket",
+      name: "Uploads",
+      props: {},
+      position: { x: 0, y: 0 },
+      managed: true,
+    },
+    {
+      id: "n6",
+      kind: "aws.Function",
+      name: "OnUpload",
+      props: { handler: "packages/functions/src/on-upload.handler" },
+      position: { x: 0, y: 0 },
+      managed: true,
+    },
+    {
+      id: "n7",
+      kind: "aws.Bus",
+      name: "Events",
+      props: {},
+      position: { x: 0, y: 0 },
+      managed: true,
+    },
+    {
+      id: "n8",
+      kind: "aws.Function",
+      name: "Audit",
+      props: { handler: "packages/functions/src/audit.handler" },
+      position: { x: 0, y: 0 },
+      managed: true,
+    },
+  ],
+  edges: [
+    makeEdge({ kind: "ref", from: "n2", to: "n1", props: { prop: "vpc" } }),
+    makeEdge({ kind: "subscribe", from: "n3", to: "n4", props: {} }),
+    makeEdge({ kind: "subscribe", from: "n5", to: "n6", props: {} }),
+    makeEdge({ kind: "subscribe", from: "n7", to: "n8", props: {} }),
+  ],
+};
+const files = { ...projectFiles(sample) };
+files["infra/wide.ts"] = projectFiles(wide)["infra/app.ts"]!;
 for (const [path, contents] of Object.entries(files)) {
   if (!path.startsWith("infra/") && !path.startsWith("packages/")) continue;
   mkdirSync(dirname(join(dir, path)), { recursive: true });

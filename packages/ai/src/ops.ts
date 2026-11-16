@@ -1,4 +1,4 @@
-import { components, connectionRule } from "@ezzo-low/catalog";
+import { components, connectionRule, edgeProps, isSingle } from "@ezzo-low/catalog";
 import { type Edge, edgeId, type Graph, nextNodeId, PASCAL_CASE, ROUTE } from "@ezzo-low/graph";
 import { templateFor } from "@ezzo-low/templates";
 import { z } from "zod";
@@ -118,18 +118,18 @@ function applyOne(graph: Graph, op: Op): string | undefined {
       const hint = connectionRule(to, from) ? ` Did you mean ${op.to} -> ${op.from}?` : "";
       return `${from.kind} cannot connect to ${to.kind}.${hint}`;
     }
-    let props: Record<string, unknown> = {};
-    if (syntax.kind === "route") {
-      if (!op.route || !ROUTE.test(op.route))
-        return `an Api -> Function connection needs a route like "GET /orders"`;
-      props = { route: op.route };
+    if (syntax.kind === "route" && (!op.route || !ROUTE.test(op.route))) {
+      return `an Api -> Function connection needs a route like "GET /orders"`;
     }
+    const props = edgeProps(syntax, op.route);
     const edge: Omit<Edge, "id"> = { kind: syntax.kind, from: from.id, to: to.id, props };
     const id = edgeId(edge);
     if (graph.edges.some((e) => e.id === id)) return "already connected";
     // These are written as a single value in code, so a new connection replaces the old one.
-    if (syntax.syntax === "inline-arn" || syntax.syntax === "inline-env") {
-      graph.edges = graph.edges.filter((e) => !(e.kind === syntax.kind && e.from === from.id));
+    if (isSingle(syntax)) {
+      graph.edges = graph.edges.filter(
+        (e) => !(e.from === from.id && e.kind === edge.kind && e.props.prop === props.prop),
+      );
     }
     graph.edges.push({ id, ...edge });
   } else {

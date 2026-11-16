@@ -43,9 +43,20 @@ export type Component = {
  * - "inline-arn":   `<prop>: target.arn` inside the source's args; at most one per source
  * - "call":         a separate statement, `source.<method>(...args, target.arn)`
  * - "inline-env":   `environment: { <env>: target.url }` inside the source's args
+ * - "inline-ref":   `<prop>: target` inside the source's args, e.g. `vpc: vpc`
+ *
+ * A "call" with `named` takes a name first: `topic.subscribe("Name", target.arn)`.
  */
 export type ConnectionRule =
   | { kind: EdgeKind; syntax: "inline-array"; prop: string; to: string[] | "*" }
   | { kind: EdgeKind; syntax: "inline-arn"; prop: string; to: string[] }
-  | { kind: EdgeKind; syntax: "call"; method: string; argProp?: string; to: string[] }
+  | {
+      kind: EdgeKind;
+      syntax: "call";
+      method: string;
+      argProp?: string;
+      named?: boolean;
+      to: string[];
+    }
+  | { kind: EdgeKind; syntax: "inline-ref"; prop: string; to: string[] }
   | { kind: EdgeKind; syntax: "inline-env"; prop: string; env: string; to: string[] };

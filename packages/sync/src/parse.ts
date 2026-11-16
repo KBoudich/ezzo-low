@@ -1,7 +1,7 @@
 import { kindByCtor, rulesFor } from "@ezzo-low/catalog";
 import { CUSTOM_KIND, type Edge, edgeId, type Graph, type Node, varOf } from "@ezzo-low/graph";
 import { Node as N, Project, type SourceFile, type Statement, SyntaxKind } from "ts-morph";
-import { EDGE_TAG, NODE_TAG } from "./emit";
+import { EDGE_TAG, NODE_TAG, subscriberName } from "./emit";
 
 /** A top-level statement, classified. Ranges are offsets into the source text. */
 export type Segment = {
@@ -172,6 +172,15 @@ export function parse(code: string, previous: Pick<Graph, "app" | "nodes">): Par
                 continue;
               }
             }
+            if (syntax?.syntax === "inline-ref" && N.isIdentifier(value)) {
+              edges.push({
+                kind: syntax.kind,
+                fromVar: varName,
+                toVar: value.getText(),
+                props: { prop: key },
+              });
+              continue;
+            }
             if (syntax?.syntax === "inline-env") {
               // `environment: { VITE_API_URL: api.url, OTHER: "literal" }`
               if (!N.isObjectLiteralExpression(value)) throw new NotLiteral();
@@ -236,15 +245,20 @@ export function parse(code: string, previous: Pick<Graph, "app" | "nodes">): Par
               )
             : undefined;
           const args = call.getArguments();
-          if (syntax?.syntax === "call" && args.length === (syntax.argProp ? 2 : 1)) {
+          const leading =
+            syntax?.syntax === "call" ? (syntax.named ? 1 : 0) + (syntax.argProp ? 1 : 0) : 0;
+          if (syntax?.syntax === "call" && args.length === leading + 1) {
             const toVar = arnRef(args[args.length - 1]!);
-            const first = args[0]!;
-            const argOk = !syntax.argProp || N.isStringLiteral(first);
+            const strings = args.slice(0, leading);
+            const argOk = strings.every((a) => N.isStringLiteral(a));
             if (toVar && argOk) {
-              const props =
-                syntax.argProp && N.isStringLiteral(first)
-                  ? { [syntax.argProp]: first.getLiteralValue() }
-                  : {};
+              const text = strings.map((a) => (N.isStringLiteral(a) ? a.getLiteralValue() : ""));
+              const props: Record<string, unknown> = {};
+              // A subscription name is kept only when it is not the one we would generate.
+              const toNode = nodes.find((n) => n.id === idByVar.get(toVar));
+              if (syntax.named && toNode && text[0] !== subscriberName(toNode))
+                props.name = text[0];
+              if (syntax.argProp) props[syntax.argProp] = text.at(-1);
               const edge: PendingEdge = { kind: syntax.kind, fromVar, toVar, props };
               pending.push(edge);
               const tag = tagOf(stmt, EDGE_TAG);

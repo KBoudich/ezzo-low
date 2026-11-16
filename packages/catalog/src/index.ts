@@ -19,31 +19,62 @@ export const kindByCtor: ReadonlyMap<string, string> = new Map(
 
 const LINK: ConnectionRule = { kind: "link", syntax: "inline-array", prop: "link", to: "*" };
 
+const SUBSCRIBE_NAMED: ConnectionRule = {
+  kind: "subscribe",
+  syntax: "call",
+  method: "subscribe",
+  named: true,
+  to: ["aws.Function"],
+};
+
 /**
  * Connections that types alone cannot tell us about: SST's sources say `queue.subscribe`
  * exists, not that it means "this function consumes this queue". Written by hand per component.
- * A component listed here uses exactly these rules.
  */
 const handWritten: Record<string, ConnectionRule[]> = {
-  "aws.Function": [LINK],
   "aws.ApiGatewayV2": [
     { kind: "route", syntax: "call", method: "route", argProp: "route", to: ["aws.Function"] },
   ],
   "aws.Queue": [{ kind: "subscribe", syntax: "call", method: "subscribe", to: ["aws.Function"] }],
+  "aws.Bucket": [{ kind: "subscribe", syntax: "call", method: "subscribe", to: ["aws.Function"] }],
+  "aws.SnsTopic": [SUBSCRIBE_NAMED],
+  "aws.Bus": [SUBSCRIBE_NAMED],
   "aws.Cron": [{ kind: "schedule", syntax: "inline-arn", prop: "function", to: ["aws.Function"] }],
 };
+
+/** An API's `link` applies to every route handler, which the canvas shows on the functions instead. */
+const NO_LINK = new Set(["aws.ApiGatewayV2"]);
 
 /** Things with a public URL a frontend can be pointed at. */
 const HAS_URL = ["aws.ApiGatewayV2"];
 
 /**
- * The connections a component kind can start, most specific first.
- * A frontend connected to an API gets the API's URL; anything with a `link` prop can link.
+ * Props that take another component itself, such as `vpc: Vpc` or `cluster: Cluster`.
+ * Found from the prop's type: its first alternative names a component in the same namespace.
+ */
+function refRules(kind: string): ConnectionRule[] {
+  const ns = kind.split(".")[0];
+  const rules: ConnectionRule[] = [];
+  for (const p of components.get(kind)?.props ?? []) {
+    const first = p.type.split("|")[0]?.trim();
+    const target = `${ns}.${first}`;
+    if (first && components.has(target)) {
+      rules.push({ kind: "ref", syntax: "inline-ref", prop: p.name, to: [target] });
+    }
+  }
+  return rules;
+}
+
+const cache = new Map<string, ConnectionRule[]>();
+
+/**
+ * The connections a component kind can start, most specific first: hand-written ones, a
+ * frontend's API URL, component-valued props, and `link` for anything that has that prop.
  */
 export function rulesFor(kind: string): ConnectionRule[] {
-  const own = handWritten[kind];
-  if (own) return own;
-  const rules: ConnectionRule[] = [];
+  const known = cache.get(kind);
+  if (known) return known;
+  const rules: ConnectionRule[] = [...(handWritten[kind] ?? [])];
   const frontend = frontends[kind];
   if (frontend) {
     rules.push({
@@ -54,8 +85,31 @@ export function rulesFor(kind: string): ConnectionRule[] {
       to: HAS_URL,
     });
   }
-  if (components.get(kind)?.props.some((p) => p.name === "link")) rules.push(LINK);
+  rules.push(...refRules(kind));
+  const hasLink = components.get(kind)?.props.some((p) => p.name === "link");
+  if (hasLink && !NO_LINK.has(kind)) rules.push(LINK);
+  cache.set(kind, rules);
   return rules;
+}
+
+/** Written as a single value in code, so a source can have only one such connection per rule. */
+export const isSingle = (rule: ConnectionRule) =>
+  rule.syntax === "inline-arn" || rule.syntax === "inline-env" || rule.syntax === "inline-ref";
+
+/** The props an edge made by this rule carries. */
+export function edgeProps(rule: ConnectionRule, route?: string): Record<string, unknown> {
+  if (rule.syntax === "inline-ref") return { prop: rule.prop };
+  if (rule.syntax === "call" && rule.argProp) return { [rule.argProp]: route };
+  return {};
+}
+
+/** Does this edge belong to this rule? Several "ref" rules differ only by prop. */
+export function ruleMatches(
+  rule: ConnectionRule,
+  edge: { kind: string; props: Record<string, unknown> },
+): boolean {
+  if (rule.kind !== edge.kind) return false;
+  return rule.syntax !== "inline-ref" || rule.prop === edge.props.prop;
 }
 
 type End = { kind: string; managed: boolean };

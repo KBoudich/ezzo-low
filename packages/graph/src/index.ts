@@ -10,8 +10,10 @@ import { z } from "zod";
  * - subscribe: a function consumes a queue
  * - schedule:  a cron runs a function
  * - url:       a frontend gets the target's URL as an environment variable
+ * - ref:       the source is configured with the target itself, e.g. a database placed in a VPC;
+ *              `props.prop` names the argument
  */
-export const EdgeKind = z.enum(["link", "route", "subscribe", "schedule", "url"]);
+export const EdgeKind = z.enum(["link", "route", "subscribe", "schedule", "url", "ref"]);
 export type EdgeKind = z.infer<typeof EdgeKind>;
 
 /** Kind used for hand-written code the designer shows but never rewrites. */
@@ -60,7 +62,12 @@ export function emptyGraph(name = "my-app", region = "eu-west-1"): Graph {
  * (an entry in `link: [...]`) still maps to a stable edge.
  */
 export function edgeId(e: Pick<Edge, "kind" | "from" | "to" | "props">): string {
-  const suffix = e.kind === "route" ? `:${String(e.props.route)}` : "";
+  const suffix =
+    e.kind === "route"
+      ? `:${String(e.props.route)}`
+      : e.kind === "ref"
+        ? `:${String(e.props.prop)}`
+        : "";
   return `${e.kind}:${e.from}->${e.to}${suffix}`;
 }
 

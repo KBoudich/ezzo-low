@@ -84,7 +84,7 @@ describe("applying model operations", () => {
       { op: "addNode", kind: "aws.Function", name: "bad name" },
       { op: "addNode", kind: "aws.Bucket", name: "Receipts" },
       { op: "addNode", kind: "aws.Bucket", name: "Logs", props: { colour: "blue" } },
-      { op: "connect", from: "Receipts", to: "Cleanup" },
+      { op: "connect", from: "Receipts", to: "Fulfilment" },
       { op: "connect", from: "Api", to: "Fulfil" },
       { op: "connect", from: "Api", to: "Ghost", route: "GET /x" },
       { op: "setProp", name: "CreateOrder", prop: "transform", value: {} },
@@ -97,7 +97,7 @@ describe("applying model operations", () => {
     expect(r.errors[0]).toContain('unknown kind "aws.Lambda"');
     expect(r.errors[2]).toContain("already exists");
     expect(r.errors[3]).toContain('no prop "colour"');
-    expect(r.errors[4]).toContain("Did you mean Cleanup -> Receipts?");
+    expect(r.errors[4]).toContain("cannot connect");
     expect(r.errors[5]).toContain("needs a route");
   });
 

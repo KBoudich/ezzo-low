@@ -1,6 +1,8 @@
 import {
   connectionRule,
+  edgeProps,
   components as entries,
+  isSingle,
   label,
   namespace as ns,
   sstVersion,
@@ -64,7 +66,7 @@ function edgeFor(g: Graph, fromId: string, toId: string): Omit<GEdge, "id"> | st
   if (!from.managed) return "Custom code is locked. Edit it in the code panel.";
   const rule = connectionRule(from, to);
   if (rule) {
-    const props = rule.kind === "route" ? { route: `GET /${kebab(to.name)}` } : {};
+    const props = edgeProps(rule, `GET /${kebab(to.name)}`);
     return { kind: rule.kind, from: from.id, to: to.id, props };
   }
   return `${label(from.kind)} cannot connect to ${to.managed ? label(to.kind) : "this code"}.`;
@@ -178,7 +180,12 @@ function Designer() {
         id: e.id,
         source: e.from,
         target: e.to,
-        label: e.kind === "route" ? String(e.props.route) : e.kind,
+        label:
+          e.kind === "route"
+            ? String(e.props.route)
+            : e.kind === "ref"
+              ? String(e.props.prop)
+              : e.kind,
         markerEnd: { type: MarkerType.ArrowClosed },
       }));
     });
@@ -255,11 +262,19 @@ function Designer() {
     if (typeof made === "string") return say(made);
     const edge = { id: edgeId(made), ...made };
     if (g.edges.some((e) => e.id === edge.id)) return;
-    // A cron runs one function and a frontend calls one API, so a new one replaces the old.
-    const single = edge.kind === "schedule" || edge.kind === "url";
-    const edges = single
-      ? g.edges.filter((e) => !(e.kind === edge.kind && e.from === edge.from))
-      : g.edges;
+    // Some connections are one value in code (a cron's function, a frontend's API, a VPC),
+    // so a new one replaces the old.
+    const rule = connectionRule(
+      g.nodes.find((n) => n.id === edge.from)!,
+      g.nodes.find((n) => n.id === edge.to)!,
+    );
+    const edges =
+      rule && isSingle(rule)
+        ? g.edges.filter(
+            (e) =>
+              !(e.kind === edge.kind && e.from === edge.from && e.props.prop === edge.props.prop),
+          )
+        : g.edges;
     applyCanvas({ ...g, edges: [...edges, edge] });
   };
 

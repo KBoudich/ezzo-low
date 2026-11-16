@@ -195,3 +195,57 @@ const site = new sst.aws.StaticSite("Site", {
     expect(g.edges.map((e) => e.id)).toContain("url:n_Site->n1");
   });
 });
+
+describe("more connection types", () => {
+  const node = (id: string, kind: string, name: string, props: Record<string, unknown> = {}) => ({
+    id,
+    kind,
+    name,
+    props,
+    position: { x: 0, y: 0 },
+    managed: true,
+  });
+  const fn = (id: string, name: string) =>
+    node(id, "aws.Function", name, {
+      handler: `packages/functions/src/${name.toLowerCase()}.handler`,
+    });
+  const graph = (): Graph => ({
+    version: 1,
+    app: { name: "t", region: "eu-west-1" },
+    nodes: [
+      node("n1", "aws.Vpc", "Network"),
+      node("n2", "aws.Postgres", "Db", {}),
+      node("n3", "aws.SnsTopic", "Alerts"),
+      fn("n4", "Notify"),
+      node("n5", "aws.Bucket", "Uploads"),
+      fn("n6", "OnUpload"),
+      node("n7", "aws.Bus", "Events"),
+      fn("n8", "Audit"),
+    ],
+    edges: [
+      { id: "ref:n2->n1:vpc", from: "n2", to: "n1", kind: "ref", props: { prop: "vpc" } },
+      { id: "subscribe:n3->n4", from: "n3", to: "n4", kind: "subscribe", props: {} },
+      { id: "subscribe:n5->n6", from: "n5", to: "n6", kind: "subscribe", props: {} },
+      { id: "subscribe:n7->n8", from: "n7", to: "n8", kind: "subscribe", props: {} },
+    ],
+  });
+
+  test("a database is placed in a VPC, and a topic, bucket and bus trigger functions", () => {
+    const code = emitFile(graph());
+    expect(code).toContain("vpc: network");
+    expect(code).toContain('alerts.subscribe("NotifySubscriber", notify.arn);');
+    expect(code).toContain("uploads.subscribe(onUpload.arn);");
+    expect(code).toContain('events.subscribe("AuditSubscriber", audit.arn);');
+    // The VPC is declared before the database that refers to it.
+    expect(code.indexOf("const network")).toBeLessThan(code.indexOf("const db"));
+  });
+
+  test("they round-trip, and a subscription name written by hand is kept", () => {
+    const g = graph();
+    expect(normalize(parse(emitFile(g), g).graph)).toEqual(normalize(g));
+    const custom = emitFile(g).replace('"NotifySubscriber"', '"PagerDuty"');
+    const back = parse(custom, g).graph.edges.find((e) => e.id === "subscribe:n3->n4");
+    expect(back?.props).toEqual({ name: "PagerDuty" });
+    expect(emitFile(parse(custom, g).graph)).toContain('"PagerDuty"');
+  });
+});

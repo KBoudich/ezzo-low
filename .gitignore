@@ -8,3 +8,4 @@ dist
 !.env.example
 *.tsbuildinfo
 packages/web/public/esbuild.wasm
+.omc/

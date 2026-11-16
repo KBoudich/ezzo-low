@@ -34,6 +34,7 @@ export function describeChange(before: Graph, after: Graph): string[] {
     subscribe: "is consumed by",
     schedule: "runs",
     url: "calls",
+    ref: "is placed in",
   };
   for (const e of after.edges) {
     if (beforeEdges.has(e.id)) continue;
