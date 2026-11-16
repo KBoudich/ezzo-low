@@ -4,6 +4,9 @@ import { type Edge, type Graph, type Node, varOf } from "@ezzo-low/graph";
 export const NODE_TAG = "// @low:node ";
 export const EDGE_TAG = "// @low:edge ";
 
+/** Inline Cloudflare workers carry node name/id and their edge id in a harmless object comment. */
+export const INLINE_WORKER_TAG = "@low:inline-worker ";
+
 /** Marks a value that must be printed as raw code instead of a literal. */
 class Raw {
   constructor(readonly code: string) {}
@@ -43,7 +46,7 @@ function sortNodes(g: Graph): Node[] {
   for (const e of g.edges) {
     const from = byId.get(e.from);
     const syntax = from && rulesFor(from.kind).find((s) => ruleMatches(s, e));
-    if (syntax && syntax.syntax !== "call") {
+    if (syntax && (syntax.syntax !== "call" || syntax.inlineWorker)) {
       inlineDeps.set(e.from, [...(inlineDeps.get(e.from) ?? []), e.to]);
     }
   }
@@ -80,6 +83,8 @@ function emitNode(n: Node, g: Graph): string {
       args[syntax.prop] = new Raw(`${varOf(targets[0]!)}.arn`);
     } else if (syntax.syntax === "inline-ref") {
       args[syntax.prop] = new Raw(varOf(targets[0]!));
+    } else if (syntax.syntax === "inline-handler") {
+      args[syntax.prop] = new Raw(inlineWorker(targets[0]!, n, g, syntax.kind));
     } else {
       // One variable per frontend: the first connected API wins.
       const literal = (n.props[syntax.prop] ?? {}) as Record<string, unknown>;
@@ -88,6 +93,22 @@ function emitNode(n: Node, g: Graph): string {
   }
   const argText = Object.keys(args).length ? `, ${print(args, "")}` : "";
   return `${NODE_TAG}${n.id}\nexport const ${varOf(n)} = new ${entry.ctor}(${JSON.stringify(n.name)}${argText});`;
+}
+
+function inlineWorker(worker: Node, owner: Node, g: Graph, kind: Edge["kind"]): string {
+  const edge = g.edges.find((e) => e.from === owner.id && e.to === worker.id && e.kind === kind)!;
+  const props = { ...worker.props };
+  const links = g.edges.filter((e) => e.from === worker.id && e.kind === "link");
+  if (links.length)
+    props.link = links.map(
+      (e) => new Raw(varOf(g.nodes.find((n) => n.id === e.to)!)),
+    ) as unknown as unknown[];
+  const metadata = JSON.stringify({ id: worker.id, name: worker.name, edgeId: edge.id });
+  const baseIndent = owner.kind === "cloudflare.Cron" ? "  " : "";
+  const printed = print(props, baseIndent);
+  return `{
+${baseIndent}  // ${INLINE_WORKER_TAG}${metadata}
+${printed.slice(2)}`;
 }
 
 /** The default name for a named subscription. Stored on the edge only when code uses another. */
@@ -102,7 +123,7 @@ function emitEdge(e: Edge, g: Graph): string | undefined {
   const args = [
     ...(syntax.named ? [JSON.stringify(e.props.name ?? subscriberName(to))] : []),
     ...(syntax.argProp ? [JSON.stringify(e.props[syntax.argProp])] : []),
-    `${varOf(to)}.arn`,
+    from.kind === "cloudflare.Queue" ? inlineWorker(to, from, g, e.kind) : `${varOf(to)}.arn`,
   ];
   return `${EDGE_TAG}${e.id}\n${varOf(from)}.${syntax.method}(${args.join(", ")});`;
 }
@@ -112,6 +133,17 @@ export function emitStatements(g: Graph): Emitted[] {
   const out: Emitted[] = [];
   for (const n of sortNodes(g)) {
     if (!n.managed) continue;
+    if (
+      g.edges.some((e) => {
+        const owner = g.nodes.find((x) => x.id === e.from);
+        return (
+          e.to === n.id &&
+          ((e.kind === "schedule" && owner?.kind === "cloudflare.Cron") ||
+            (e.kind === "subscribe" && owner?.kind === "cloudflare.Queue"))
+        );
+      })
+    )
+      continue;
     out.push({ id: n.id, type: "node", varName: varOf(n), text: emitNode(n, g) });
   }
   for (const e of g.edges) {
@@ -129,15 +161,24 @@ export function emitFile(g: Graph): string {
 }
 
 export function emitConfig(g: Graph): string {
+  const providers = new Set(
+    g.nodes
+      .map((n) => n.kind.split(".")[0])
+      .filter((provider) => provider === "aws" || provider === "cloudflare"),
+  );
+  const providerConfig = [
+    ...(providers.has("aws") ? [`aws: { region: ${JSON.stringify(g.app.region)} }`] : []),
+    ...(providers.has("cloudflare") ? ["cloudflare: {}"] : []),
+  ].join(", ");
   return `/// <reference path="./.sst/platform/config.d.ts" />
 
 export default $config({
   app(input) {
     return {
       name: ${JSON.stringify(g.app.name)},
-      home: "aws",
+      home: ${JSON.stringify(g.app.home ?? "aws")},
       removal: input?.stage === "production" ? "retain" : "remove",
-      providers: { aws: { region: ${JSON.stringify(g.app.region)} } },
+      providers: { ${providerConfig} },
     };
   },
   async run() {

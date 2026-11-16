@@ -10,7 +10,7 @@ const e = (
 /** An orders service used as the demo project and in tests: six component kinds, all four edge kinds. */
 export const sample: Graph = {
   version: 1,
-  app: { name: "orders", region: "eu-west-1" },
+  app: { name: "orders", region: "eu-west-1", home: "aws" },
   nodes: [
     {
       id: "n1",

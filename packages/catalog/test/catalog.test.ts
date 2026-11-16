@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { components, connectionRule, kindByCtor, rulesFor, sstVersion } from "../src";
+import { components, connectionRule, isSingle, kindByCtor, rulesFor, sstVersion } from "../src";
 
 const end = (kind: string, managed = true) => ({ kind, managed });
 
@@ -27,6 +27,15 @@ test("connection rules", () => {
   // A function may link to hand-written code: we cannot know it is not linkable.
   expect(connectionRule(end("aws.Function"), end("custom", false))?.kind).toBe("link");
   expect(rulesFor("cloudflare.Worker")[0]?.kind).toBe("link");
+  expect(connectionRule(end("cloudflare.Worker"), end("cloudflare.Bucket"))?.kind).toBe("link");
+  expect(connectionRule(end("cloudflare.Worker"), end("cloudflare.D1"))?.kind).toBe("link");
+  expect(connectionRule(end("cloudflare.Worker"), end("cloudflare.Kv"))?.kind).toBe("link");
+  expect(connectionRule(end("cloudflare.Worker"), end("cloudflare.Queue"))?.kind).toBe("link");
+  expect(connectionRule(end("cloudflare.Queue"), end("cloudflare.Worker"))?.kind).toBe("subscribe");
+  expect(connectionRule(end("cloudflare.Cron"), end("cloudflare.Worker"))?.kind).toBe("schedule");
+  expect(isSingle(rulesFor("cloudflare.Queue").find((rule) => rule.kind === "subscribe")!)).toBe(
+    true,
+  );
 });
 
 test("frontends are in the catalog and connect to an API by URL before falling back to link", () => {

@@ -47,14 +47,18 @@ export type Edge = z.infer<typeof Edge>;
 
 export const Graph = z.object({
   version: z.literal(1),
-  app: z.object({ name: z.string(), region: z.string() }),
+  app: z.object({
+    name: z.string(),
+    region: z.string(),
+    home: z.enum(["aws", "cloudflare"]).default("aws"),
+  }),
   nodes: z.array(Node),
   edges: z.array(Edge),
 });
 export type Graph = z.infer<typeof Graph>;
 
 export function emptyGraph(name = "my-app", region = "eu-west-1"): Graph {
-  return { version: 1, app: { name, region }, nodes: [], edges: [] };
+  return { version: 1, app: { name, region, home: "aws" }, nodes: [], edges: [] };
 }
 
 /**

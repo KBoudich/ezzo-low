@@ -70,6 +70,37 @@ export function projectFiles(g: Graph, existing: Files = {}): Files {
 
   for (const n of g.nodes) {
     const handler = n.props.handler;
+    if (n.kind === "cloudflare.Worker") {
+      if (typeof handler !== "string") continue;
+      const incoming = g.edges.filter((e) => e.to === n.id);
+      const hasQueue = incoming.some((e) => e.kind === "subscribe");
+      const hasCron = incoming.some((e) => e.kind === "schedule");
+      const needsFetch =
+        (!hasQueue && !hasCron) || incoming.some((e) => e.kind === "link" || e.kind === "url");
+      const methods = [
+        ...(needsFetch
+          ? [
+              `  async fetch(request: Request, env: unknown, ctx: unknown): Promise<Response> {\n    return Response.json({ ok: true, worker: ${JSON.stringify(n.name)} });\n  }`,
+            ]
+          : []),
+        ...(hasQueue
+          ? [
+              `  async queue(batch: { messages: unknown[] }, env: unknown, ctx: unknown): Promise<void> {\n    console.log(${JSON.stringify(n.name)}, batch.messages.length);\n  }`,
+            ]
+          : []),
+        ...(hasCron
+          ? [
+              `  async scheduled(controller: { cron: string }, env: unknown, ctx: unknown): Promise<void> {\n    console.log(${JSON.stringify(n.name)}, controller.cron);\n  }`,
+            ]
+          : []),
+      ];
+      once(
+        handler,
+        `// ${n.name}: created by the designer once. This file is yours; it is never regenerated.
+export default {\n${methods.join(",\n")}\n};\n`,
+      );
+      continue;
+    }
     if (n.kind !== "aws.Function" || typeof handler !== "string" || !handler.includes("."))
       continue;
     const dot = handler.lastIndexOf(".");
