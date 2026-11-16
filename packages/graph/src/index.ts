@@ -4,7 +4,14 @@
  */
 import { z } from "zod";
 
-export const EdgeKind = z.enum(["link", "route", "subscribe", "schedule"]);
+/**
+ * - link:      the source can use the target (SST resource linking)
+ * - route:     an API sends a route to a function
+ * - subscribe: a function consumes a queue
+ * - schedule:  a cron runs a function
+ * - url:       a frontend gets the target's URL as an environment variable
+ */
+export const EdgeKind = z.enum(["link", "route", "subscribe", "schedule", "url"]);
 export type EdgeKind = z.infer<typeof EdgeKind>;
 
 /** Kind used for hand-written code the designer shows but never rewrites. */

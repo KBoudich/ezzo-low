@@ -6,7 +6,13 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type InterfaceDeclaration, Project, type PropertySignature } from "ts-morph";
+import {
+  type ClassDeclaration,
+  type InterfaceDeclaration,
+  Project,
+  type PropertySignature,
+  type SourceFile,
+} from "ts-morph";
 import type { Component, Control, Prop } from "../src/types";
 
 const here = import.meta.dir;
@@ -14,6 +20,19 @@ const platform = join(here, "../sst-project/.sst/platform");
 const sstVersion = JSON.parse(readFileSync(join(here, "../sst-project/package.json"), "utf8"))
   .dependencies.sst as string;
 const project = new Project({ skipAddingFilesFromTsConfig: true });
+
+// Frontend components (Astro, Nextjs, ...) extend an abstract SsrSite that lives in another file,
+// and their args extend interfaces from other files too. So lookups go across the whole tree,
+// preferring the same file, then the same namespace folder.
+const all = project.addSourceFilesAtPaths(join(platform, "src/components/**/*.ts"));
+function lookup<T>(from: SourceFile, find: (f: SourceFile) => T | undefined): T | undefined {
+  const sameDir = all.filter((f) => f.getDirectoryPath() === from.getDirectoryPath());
+  for (const f of [from, ...sameDir, ...all]) {
+    const hit = find(f);
+    if (hit) return hit;
+  }
+  return undefined;
+}
 
 function unwrap(type: string): string {
   let t = type.trim();
@@ -74,8 +93,37 @@ function firstParagraph(text: string | undefined): string | undefined {
   );
 }
 
+/** A property on an interface or on anything it extends. */
+function findProp(
+  decl: InterfaceDeclaration | undefined,
+  name: string,
+  depth = 0,
+): PropertySignature | undefined {
+  if (!decl || depth > 6) return undefined;
+  const own = decl.getProperty(name);
+  if (own) return own;
+  for (const e of decl.getExtends()) {
+    const base = lookup(decl.getSourceFile(), (f) => f.getInterface(e.getExpression().getText()));
+    const hit = findProp(base, name, depth + 1);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+/** `SsrSiteArgs["path"]` -> the type that prop has on SsrSiteArgs. */
+function resolveIndexed(p: PropertySignature, raw: string, depth = 0): string {
+  const m = raw.trim().match(/^(\w+)\["(\w+)"\]$/);
+  if (!m || depth > 4) return raw;
+  const target = findProp(
+    lookup(p.getSourceFile(), (f) => f.getInterface(m[1]!)),
+    m[2]!,
+  );
+  const next = target?.getTypeNode()?.getText();
+  return target && next ? resolveIndexed(target, next, depth + 1) : raw;
+}
+
 function toProp(p: PropertySignature): Prop {
-  const raw = p.getTypeNode()?.getText() ?? "unknown";
+  const raw = resolveIndexed(p, p.getTypeNode()?.getText() ?? "unknown");
   const doc = p.getJsDocs().at(-1);
   const tag = (n: string) => doc?.getTags().find((t) => t.getTagName() === n);
   const prop: Prop = {
@@ -98,11 +146,28 @@ function toProp(p: PropertySignature): Prop {
 function propsOf(decl: InterfaceDeclaration | undefined, seen = new Set<string>()): Prop[] {
   if (!decl || seen.has(decl.getName())) return [];
   seen.add(decl.getName());
-  const inherited = decl
-    .getExtends()
-    .flatMap((e) => propsOf(decl.getSourceFile().getInterface(e.getExpression().getText()), seen));
+  const inherited = decl.getExtends().flatMap((e) => {
+    const name = e.getExpression().getText();
+    return propsOf(
+      lookup(decl.getSourceFile(), (f) => f.getInterface(name)),
+      seen,
+    );
+  });
   const own = decl.getProperties().map(toProp);
   return [...inherited.filter((i) => !own.some((o) => o.name === i.name)), ...own];
+}
+
+/** A class and its ancestors, nearest first, stopping at SST's `Component` base. */
+function lineage(cls: ClassDeclaration): { chain: ClassDeclaration[]; isComponent: boolean } {
+  const chain = [cls];
+  for (let cur = cls; ; ) {
+    const base = cur.getExtends()?.getExpression().getText();
+    if (base === "Component") return { chain, isComponent: true };
+    const next = base ? lookup(cur.getSourceFile(), (f) => f.getClass(base)) : undefined;
+    if (!next || chain.includes(next)) return { chain, isComponent: false };
+    chain.push(next);
+    cur = next;
+  }
 }
 
 const components: Component[] = [];
@@ -117,26 +182,28 @@ for (const ns of ["aws", "cloudflare"]) {
     const file = project.addSourceFileAtPathIfExists(join(dir, `${spec.replace(/\.js$/, "")}.ts`));
     for (const cls of file?.getClasses() ?? []) {
       if (!cls.isExported() || cls.isAbstract()) continue;
-      if (cls.getExtends()?.getExpression().getText() !== "Component") continue;
-      const [nameParam, argsParam] = cls.getConstructors()[0]?.getParameters() ?? [];
+      const { chain, isComponent } = lineage(cls);
+      if (!isComponent) continue;
+      const ctor = chain.map((c) => c.getConstructors()[0]).find((c) => c !== undefined);
+      const [nameParam, argsParam] = ctor?.getParameters() ?? [];
       if (nameParam?.getTypeNode()?.getText() !== "string") continue;
       const argsType = argsParam?.getTypeNode()?.getText();
-      const decl = argsType ? file!.getInterface(argsType) : undefined;
+      const decl = argsType
+        ? lookup(ctor!.getSourceFile(), (f) => f.getInterface(argsType))
+        : undefined;
+      const methods = new Set<string>();
+      for (const c of chain) {
+        for (const m of c.getMethods()) {
+          const hidden = m.isStatic() || m.hasModifier("private") || m.hasModifier("protected");
+          if (!hidden && m.getName() !== "getSSTLink") methods.add(m.getName());
+        }
+      }
       const component: Component = {
         kind: `${ns}.${cls.getName()}`,
         ctor: `sst.${ns}.${cls.getName()}`,
-        linkable: cls.getImplements().some((i) => /Linkable/.test(i.getText())),
+        linkable: chain.some((c) => c.getImplements().some((i) => /Linkable/.test(i.getText()))),
         props: propsOf(decl).filter((p) => !p.name.startsWith("_")),
-        methods: cls
-          .getMethods()
-          .filter(
-            (m) =>
-              !m.isStatic() &&
-              !m.hasModifier("private") &&
-              !m.hasModifier("protected") &&
-              m.getName() !== "getSSTLink",
-          )
-          .map((m) => m.getName()),
+        methods: [...methods],
       };
       const description = firstParagraph(cls.getJsDocs().at(-1)?.getDescription());
       if (description) component.description = description;

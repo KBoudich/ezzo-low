@@ -1,7 +1,7 @@
 import type { Files } from "@ezzo-low/graph";
+import type { Template } from "./types";
 
-/** The starter every generated frontend begins from: React + Vite + Tailwind, with a typed API client. */
-export const starter: Files = {
+const files: Files = {
   "package.json": `${JSON.stringify(
     {
       name: "web",
@@ -85,6 +85,27 @@ export const api = {
   );
 }
 `,
+};
+
+/** React + Vite + Tailwind, deployed as a static site. Previews without a Node runtime. */
+export const reactVite: Template = {
+  id: "react-vite",
+  label: "React (Vite)",
+  files,
+  nodeProps: (path) => ({ path, build: { command: "npm run build", output: "dist" } }),
+  preview: "bundler",
+  ai: {
+    summary:
+      "React 18 + Vite + Tailwind CSS 3, TypeScript. Entry is src/main.tsx, which renders <App /> from src/App.tsx.",
+    rules: [
+      "Use only react, react-dom and Tailwind utility classes. Do not add npm packages.",
+      "Keep src/App.tsx exporting a component named App.",
+    ],
+    apiClient: "src/api.ts",
+    writable: ["src/"],
+    locked: ["src/api.ts"],
+    context: ["src/api.ts", "src/main.tsx", "src/App.tsx"],
+  },
 };
 
 /** A small hand-written screen, used in tests as a stand-in for model output. */

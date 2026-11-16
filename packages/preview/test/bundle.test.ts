@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { ordersScreen, reactVite } from "@ezzo-low/templates";
 import * as esbuild from "esbuild";
 import { bundle, previewHtml } from "../src/bundle";
-import { ordersScreen, starter } from "../src/starter";
+
+const starter = reactVite.files;
 
 describe("bundling a generated frontend without Node in the browser", () => {
   test("the starter bundles, keeps npm packages external, and collects CSS", async () => {

@@ -145,3 +145,53 @@ const audit = new sst.aws.Function("Audit", { handler: "packages/functions/src/a
     expect(patch(out, parse(out, g).graph)).toBe(out);
   });
 });
+
+describe("frontends", () => {
+  const withSite = (): Graph => {
+    const g = clone(sample);
+    g.nodes.push({
+      id: "n9",
+      kind: "aws.Astro",
+      name: "Web",
+      props: { path: "packages/web", environment: { PUBLIC_APP_NAME: "Orders" } },
+      position: { x: 0, y: 0 },
+      managed: true,
+    });
+    const url = { kind: "url" as const, from: "n9", to: "n1", props: {} };
+    g.edges.push({ id: edgeId(url), ...url });
+    return g;
+  };
+
+  test("a frontend connected to an API gets the API's URL as an environment variable", () => {
+    const code = emitFile(withSite());
+    expect(code).toContain(`export const web = new sst.aws.Astro("Web", {
+  path: "packages/web",
+  environment: {
+    PUBLIC_APP_NAME: "Orders",
+    PUBLIC_API_URL: api.url,
+  },
+});`);
+  });
+
+  test("and it round-trips, keeping literal environment variables as props", () => {
+    const g = withSite();
+    const back = parse(emitFile(g), g).graph;
+    expect(normalize(back)).toEqual(normalize(g));
+  });
+
+  test("a hand-written static site with the URL wired in is read as a url connection", () => {
+    const code = `${emitFile(sample)}
+const site = new sst.aws.StaticSite("Site", {
+  path: "packages/web",
+  build: { command: "npm run build", output: "dist" },
+  environment: { VITE_API_URL: api.url },
+});
+`;
+    const g = parse(code, sample).graph;
+    expect(g.nodes.find((n) => n.name === "Site")?.props).toEqual({
+      path: "packages/web",
+      build: { command: "npm run build", output: "dist" },
+    });
+    expect(g.edges.map((e) => e.id)).toContain("url:n_Site->n1");
+  });
+});

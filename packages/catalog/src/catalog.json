@@ -49,6 +49,163 @@
       "description": "The `Alb` component lets you create a standalone Application Load Balancer that can be shared across multiple services."
     },
     {
+      "kind": "aws.Analog",
+      "ctor": "sst.aws.Analog",
+      "linkable": true,
+      "props": [
+        {
+          "name": "route",
+          "optional": true,
+          "type": "RouterRouteArgsDeprecated",
+          "control": "complex",
+          "deprecated": true
+        },
+        {
+          "name": "protection",
+          "optional": true,
+          "type": "\"none\" | \"oac\" | \"oac-with-edge-signing\" | { mode: \"oac-with-edge-signing\"; edgeFunction?: { arn?: Input<FunctionArn>; memory?: Input<Size>; timeout?: Input<DurationSeconds>; }; }",
+          "control": "complex",
+          "description": "Configure Lambda function protection through CloudFront.",
+          "default": "\"none\"\n\nThe available options are:\n- \"none\": Lambda URLs are publicly accessible.\n- \"oac\": Lambda URLs protected by CloudFront Origin Access Control. Requires manual x-amz-content-sha256 header for POST requests. Use when you control all POST requests.\n- \"oac-with-edge-signing\": Full protection with automatic header signing via Lambda@Edge. Works with external webhooks and callbacks. Higher cost and latency but works out of the box.\n\n:::note\nWhen using \"oac-with-edge-signing\", request bodies are limited to 1MB due to Lambda@Edge payload limits. For file uploads larger than 1MB, consider using presigned S3 URLs or the \"oac\" mode with manual header signing.\n:::\n\n:::note\nWhen removing a stage that uses \"oac-with-edge-signing\", deletion may take 5-10 minutes while AWS removes the Lambda@Edge replicated functions from all edge locations.\n:::"
+        },
+        {
+          "name": "regions",
+          "optional": true,
+          "type": "string[]",
+          "control": "complex",
+          "description": "Regions that the server function will be deployed to.",
+          "default": "The default region of the SST app"
+        },
+        {
+          "name": "warm",
+          "optional": true,
+          "type": "number",
+          "control": "number",
+          "description": "The number of instances of the [server function](#nodes-server) to keep warm. This is useful for cases where you are experiencing long cold starts. The default is to not keep any instances warm.",
+          "default": "0"
+        },
+        {
+          "name": "server",
+          "optional": true,
+          "type": "{ memory?: FunctionArgs[\"memory\"]; runtime?: Input<\"nodejs18.x\" | \"nodejs20.x\" | \"nodejs22.x\" | \"nodejs24.x\">; timeout?: FunctionArgs[\"timeout\"]; architecture?: FunctionArgs[\"architecture\"]; install?: Input<string[]>; loader?: Input<Record<string, Loader>>; layers?: Input<Input<string>[]>; edge?: Input<{ viewerRequest?: Input<{ injection: Input<string>; kvStore?: Input<string>; kvStores?: Input<Input<string>[]>; }>; viewerResponse?: Input<{ injection: Input<string>; kvStore?: Input<string>; kvStores?: Input<Input<string>[]>; }>; }>; }",
+          "control": "complex",
+          "description": "Configure the Lambda function used for server.",
+          "default": "{architecture: \"x86_64\", memory: \"1024 MB\"}"
+        },
+        {
+          "name": "edge",
+          "optional": true,
+          "type": "{ viewerRequest?: Input<{ injection: Input<string>; kvStore?: Input<string>; }>; viewerResponse?: Input<{ injection: Input<string>; kvStore?: Input<string>; }>; }",
+          "control": "complex",
+          "description": "Configure CloudFront Functions to customize the behavior of HTTP requests and responses at the edge."
+        },
+        {
+          "name": "vpc",
+          "optional": true,
+          "type": "Vpc | Input<{ securityGroups: Input<Input<string>[]>; privateSubnets: Input<Input<string>[]>; subnets?: Input<Input<string>[]>; }>",
+          "control": "complex",
+          "description": "Configure the server function to connect to private subnets in a virtual private cloud or VPC. This allows it to access private resources."
+        },
+        {
+          "name": "assets",
+          "optional": true,
+          "type": "{ textEncoding?: Input< \"utf-8\" | \"iso-8859-1\" | \"windows-1252\" | \"ascii\" | \"none\" >; versionedFilesCacheHeader?: Input<string>; nonVersionedFilesCacheHeader?: Input<string>; fileOptions?: Input<Prettify<BaseSiteFileOptions>[]>; purge?: Input<boolean>; }",
+          "control": "complex",
+          "description": "Configure how the assets are uploaded to S3."
+        },
+        {
+          "name": "cdn",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "deprecated": true
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ assets?: Transform<BucketArgs>; server?: Transform<FunctionArgs>; imageOptimizer?: Transform<FunctionArgs>; cdn?: Transform<CdnArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        },
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "false | Prettify<BaseSiteDev>",
+          "control": "complex",
+          "description": "Configure how this component works in `sst dev`."
+        },
+        {
+          "name": "permissions",
+          "optional": true,
+          "type": "Prettify<FunctionPermissionArgs>[]",
+          "control": "complex",
+          "description": "Permissions and the resources that the [server function](#nodes-server) in your Analog app needs to access. These permissions are used to create the function's IAM role."
+        },
+        {
+          "name": "path",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Path to the directory where your Analog app is located. This path is relative to your `sst.config.ts`.",
+          "default": "\".\""
+        },
+        {
+          "name": "link",
+          "optional": true,
+          "type": "any[]",
+          "control": "link",
+          "description": "[Link resources](/docs/linking/) to your Analog app. This will:"
+        },
+        {
+          "name": "invalidation",
+          "optional": true,
+          "type": "false | { wait?: Input<boolean>; paths?: Input<\"all\" | \"versioned\" | string[]>; }",
+          "control": "complex",
+          "description": "Configure how the CloudFront cache invalidations are handled. This is run after your Analog app has been deployed. :::tip You get 1000 free invalidations per month. After that you pay $0.005 per invalidation path. [Read more here](https://aws.amazon.com/cloudfront/pricing/). :::",
+          "default": "{paths: \"all\", wait: false}"
+        },
+        {
+          "name": "environment",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Set [environment variables](https://analogjs.org/docs/guides/migrating#using-environment-variables) in your Analog app. These are made available:"
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "string | Prettify<CdnDomainArgs>",
+          "control": "complex",
+          "description": "Set a custom domain for your Analog app."
+        },
+        {
+          "name": "router",
+          "optional": true,
+          "type": "RouterRouteArgs",
+          "control": "complex",
+          "description": "Serve your Analog app through a `Router` instead of a standalone CloudFront distribution."
+        },
+        {
+          "name": "buildCommand",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The command used internally to build your Analog app.",
+          "default": "\"npm run build\""
+        },
+        {
+          "name": "cachePolicy",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Configure the Analog app to use an existing CloudFront cache policy.",
+          "default": "A new cache policy is created"
+        }
+      ],
+      "methods": [],
+      "description": "The `Analog` component lets you deploy a [Analog](https://analogjs.org) app to AWS."
+    },
+    {
       "kind": "aws.ApiGatewayV1",
       "ctor": "sst.aws.ApiGatewayV1",
       "linkable": true,
@@ -109,7 +266,7 @@
         {
           "name": "link",
           "optional": true,
-          "type": "FunctionArgs[\"link\"]",
+          "type": "any[]",
           "control": "link",
           "description": "[Link resources](/docs/linking/) to all your API Gateway routes."
         },
@@ -226,6 +383,163 @@
         "addResolver"
       ],
       "description": "The `AppSync` component lets you add an [Amazon AppSync GraphQL API](https://docs.aws.amazon.com/appsync/latest/devguide/what-is-appsync.html) to your app."
+    },
+    {
+      "kind": "aws.Astro",
+      "ctor": "sst.aws.Astro",
+      "linkable": true,
+      "props": [
+        {
+          "name": "route",
+          "optional": true,
+          "type": "RouterRouteArgsDeprecated",
+          "control": "complex",
+          "deprecated": true
+        },
+        {
+          "name": "protection",
+          "optional": true,
+          "type": "\"none\" | \"oac\" | \"oac-with-edge-signing\" | { mode: \"oac-with-edge-signing\"; edgeFunction?: { arn?: Input<FunctionArn>; memory?: Input<Size>; timeout?: Input<DurationSeconds>; }; }",
+          "control": "complex",
+          "description": "Configure Lambda function protection through CloudFront.",
+          "default": "\"none\"\n\nThe available options are:\n- \"none\": Lambda URLs are publicly accessible.\n- \"oac\": Lambda URLs protected by CloudFront Origin Access Control. Requires manual x-amz-content-sha256 header for POST requests. Use when you control all POST requests.\n- \"oac-with-edge-signing\": Full protection with automatic header signing via Lambda@Edge. Works with external webhooks and callbacks. Higher cost and latency but works out of the box.\n\n:::note\nWhen using \"oac-with-edge-signing\", request bodies are limited to 1MB due to Lambda@Edge payload limits. For file uploads larger than 1MB, consider using presigned S3 URLs or the \"oac\" mode with manual header signing.\n:::\n\n:::note\nWhen removing a stage that uses \"oac-with-edge-signing\", deletion may take 5-10 minutes while AWS removes the Lambda@Edge replicated functions from all edge locations.\n:::"
+        },
+        {
+          "name": "regions",
+          "optional": true,
+          "type": "string[]",
+          "control": "complex",
+          "description": "Regions that the server function will be deployed to.",
+          "default": "The default region of the SST app"
+        },
+        {
+          "name": "warm",
+          "optional": true,
+          "type": "number",
+          "control": "number",
+          "description": "The number of instances of the [server function](#nodes-server) to keep warm. This is useful for cases where you are experiencing long cold starts. The default is to not keep any instances warm.",
+          "default": "0"
+        },
+        {
+          "name": "server",
+          "optional": true,
+          "type": "{ memory?: FunctionArgs[\"memory\"]; runtime?: Input<\"nodejs18.x\" | \"nodejs20.x\" | \"nodejs22.x\" | \"nodejs24.x\">; timeout?: FunctionArgs[\"timeout\"]; architecture?: FunctionArgs[\"architecture\"]; install?: Input<string[]>; loader?: Input<Record<string, Loader>>; layers?: Input<Input<string>[]>; edge?: Input<{ viewerRequest?: Input<{ injection: Input<string>; kvStore?: Input<string>; kvStores?: Input<Input<string>[]>; }>; viewerResponse?: Input<{ injection: Input<string>; kvStore?: Input<string>; kvStores?: Input<Input<string>[]>; }>; }>; }",
+          "control": "complex",
+          "description": "Configure the Lambda function used for server.",
+          "default": "{architecture: \"x86_64\", memory: \"1024 MB\"}"
+        },
+        {
+          "name": "edge",
+          "optional": true,
+          "type": "{ viewerRequest?: Input<{ injection: Input<string>; kvStore?: Input<string>; }>; viewerResponse?: Input<{ injection: Input<string>; kvStore?: Input<string>; }>; }",
+          "control": "complex",
+          "description": "Configure CloudFront Functions to customize the behavior of HTTP requests and responses at the edge."
+        },
+        {
+          "name": "vpc",
+          "optional": true,
+          "type": "Vpc | Input<{ securityGroups: Input<Input<string>[]>; privateSubnets: Input<Input<string>[]>; subnets?: Input<Input<string>[]>; }>",
+          "control": "complex",
+          "description": "Configure the server function to connect to private subnets in a virtual private cloud or VPC. This allows it to access private resources."
+        },
+        {
+          "name": "assets",
+          "optional": true,
+          "type": "{ textEncoding?: Input< \"utf-8\" | \"iso-8859-1\" | \"windows-1252\" | \"ascii\" | \"none\" >; versionedFilesCacheHeader?: Input<string>; nonVersionedFilesCacheHeader?: Input<string>; fileOptions?: Input<Prettify<BaseSiteFileOptions>[]>; purge?: Input<boolean>; }",
+          "control": "complex",
+          "description": "Configure how the assets are uploaded to S3."
+        },
+        {
+          "name": "cdn",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "deprecated": true
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ assets?: Transform<BucketArgs>; server?: Transform<FunctionArgs>; imageOptimizer?: Transform<FunctionArgs>; cdn?: Transform<CdnArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        },
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "false | Prettify<BaseSiteDev>",
+          "control": "complex",
+          "description": "Configure how this component works in `sst dev`."
+        },
+        {
+          "name": "permissions",
+          "optional": true,
+          "type": "Prettify<FunctionPermissionArgs>[]",
+          "control": "complex",
+          "description": "Permissions and the resources that the [server function](#nodes-server) in your Astro site needs to access. These permissions are used to create the function's IAM role."
+        },
+        {
+          "name": "path",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Path to the directory where your Astro site is located. This path is relative to your `sst.config.ts`.",
+          "default": "\".\""
+        },
+        {
+          "name": "link",
+          "optional": true,
+          "type": "any[]",
+          "control": "link",
+          "description": "[Link resources](/docs/linking/) to your Astro site. This will:"
+        },
+        {
+          "name": "invalidation",
+          "optional": true,
+          "type": "false | { wait?: Input<boolean>; paths?: Input<\"all\" | \"versioned\" | string[]>; }",
+          "control": "complex",
+          "description": "Configure how the CloudFront cache invalidations are handled. This is run after your Astro site has been deployed. :::tip You get 1000 free invalidations per month. After that you pay $0.005 per invalidation path. [Read more here](https://aws.amazon.com/cloudfront/pricing/). :::",
+          "default": "{paths: \"all\", wait: false}"
+        },
+        {
+          "name": "environment",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Set [environment variables](https://docs.astro.build/en/guides/environment-variables/) in your Astro site."
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "string | Prettify<CdnDomainArgs>",
+          "control": "complex",
+          "description": "Set a custom domain for your Astro site."
+        },
+        {
+          "name": "router",
+          "optional": true,
+          "type": "RouterRouteArgs",
+          "control": "complex",
+          "description": "Serve your Astro site through a `Router` instead of a standalone CloudFront distribution."
+        },
+        {
+          "name": "buildCommand",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The command used internally to build your Astro site.",
+          "default": "\"npm run build\""
+        },
+        {
+          "name": "cachePolicy",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Configure the Astro site to use an existing CloudFront cache policy.",
+          "default": "A new cache policy is created"
+        }
+      ],
+      "methods": [],
+      "description": "The `Astro` component lets you deploy an [Astro](https://astro.build) site to AWS."
     },
     {
       "kind": "aws.Aurora",
@@ -355,7 +669,7 @@
         {
           "name": "domain",
           "optional": true,
-          "type": "CdnArgs[\"domain\"]",
+          "type": "string | Prettify<CdnDomainArgs>",
           "control": "complex",
           "description": "Set a custom domain for your Auth server."
         },
@@ -1539,6 +1853,336 @@
       "description": "The `Mysql` component lets you add a MySQL database to your app using [Amazon RDS MySQL](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_MySQL.html)."
     },
     {
+      "kind": "aws.Nextjs",
+      "ctor": "sst.aws.Nextjs",
+      "linkable": true,
+      "props": [
+        {
+          "name": "route",
+          "optional": true,
+          "type": "RouterRouteArgsDeprecated",
+          "control": "complex",
+          "deprecated": true
+        },
+        {
+          "name": "protection",
+          "optional": true,
+          "type": "\"none\" | \"oac\" | \"oac-with-edge-signing\" | { mode: \"oac-with-edge-signing\"; edgeFunction?: { arn?: Input<FunctionArn>; memory?: Input<Size>; timeout?: Input<DurationSeconds>; }; }",
+          "control": "complex",
+          "description": "Configure Lambda function protection through CloudFront.",
+          "default": "\"none\"\n\nThe available options are:\n- \"none\": Lambda URLs are publicly accessible.\n- \"oac\": Lambda URLs protected by CloudFront Origin Access Control. Requires manual x-amz-content-sha256 header for POST requests. Use when you control all POST requests.\n- \"oac-with-edge-signing\": Full protection with automatic header signing via Lambda@Edge. Works with external webhooks and callbacks. Higher cost and latency but works out of the box.\n\n:::note\nWhen using \"oac-with-edge-signing\", request bodies are limited to 1MB due to Lambda@Edge payload limits. For file uploads larger than 1MB, consider using presigned S3 URLs or the \"oac\" mode with manual header signing.\n:::\n\n:::note\nWhen removing a stage that uses \"oac-with-edge-signing\", deletion may take 5-10 minutes while AWS removes the Lambda@Edge replicated functions from all edge locations.\n:::"
+        },
+        {
+          "name": "regions",
+          "optional": true,
+          "type": "string[]",
+          "control": "complex",
+          "description": "Regions that the server function will be deployed to.",
+          "default": "The default region of the SST app"
+        },
+        {
+          "name": "warm",
+          "optional": true,
+          "type": "number",
+          "control": "number",
+          "description": "The number of instances of the [server function](#nodes-server) to keep warm. This is useful for cases where you are experiencing long cold starts. The default is to not keep any instances warm.",
+          "default": "0"
+        },
+        {
+          "name": "server",
+          "optional": true,
+          "type": "{ memory?: FunctionArgs[\"memory\"]; runtime?: Input<\"nodejs18.x\" | \"nodejs20.x\" | \"nodejs22.x\" | \"nodejs24.x\">; timeout?: FunctionArgs[\"timeout\"]; architecture?: FunctionArgs[\"architecture\"]; install?: Input<string[]>; loader?: Input<Record<string, Loader>>; layers?: Input<Input<string>[]>; edge?: Input<{ viewerRequest?: Input<{ injection: Input<string>; kvStore?: Input<string>; kvStores?: Input<Input<string>[]>; }>; viewerResponse?: Input<{ injection: Input<string>; kvStore?: Input<string>; kvStores?: Input<Input<string>[]>; }>; }>; }",
+          "control": "complex",
+          "description": "Configure the Lambda function used for server.",
+          "default": "{architecture: \"x86_64\", memory: \"1024 MB\"}"
+        },
+        {
+          "name": "edge",
+          "optional": true,
+          "type": "{ viewerRequest?: Input<{ injection: Input<string>; kvStore?: Input<string>; }>; viewerResponse?: Input<{ injection: Input<string>; kvStore?: Input<string>; }>; }",
+          "control": "complex",
+          "description": "Configure CloudFront Functions to customize the behavior of HTTP requests and responses at the edge."
+        },
+        {
+          "name": "vpc",
+          "optional": true,
+          "type": "Vpc | Input<{ securityGroups: Input<Input<string>[]>; privateSubnets: Input<Input<string>[]>; subnets?: Input<Input<string>[]>; }>",
+          "control": "complex",
+          "description": "Configure the server function to connect to private subnets in a virtual private cloud or VPC. This allows it to access private resources."
+        },
+        {
+          "name": "assets",
+          "optional": true,
+          "type": "{ textEncoding?: Input< \"utf-8\" | \"iso-8859-1\" | \"windows-1252\" | \"ascii\" | \"none\" >; versionedFilesCacheHeader?: Input<string>; nonVersionedFilesCacheHeader?: Input<string>; fileOptions?: Input<Prettify<BaseSiteFileOptions>[]>; purge?: Input<boolean>; }",
+          "control": "complex",
+          "description": "Configure how the assets are uploaded to S3."
+        },
+        {
+          "name": "cdn",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "deprecated": true
+        },
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "false | Prettify<BaseSiteDev>",
+          "control": "complex",
+          "description": "Configure how this component works in `sst dev`."
+        },
+        {
+          "name": "permissions",
+          "optional": true,
+          "type": "Prettify<FunctionPermissionArgs>[]",
+          "control": "complex",
+          "description": "Permissions and the resources that the [server function](#nodes-server) in your Next.js app needs to access. These permissions are used to create the function's IAM role."
+        },
+        {
+          "name": "path",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Path to the directory where your Next.js app is located. This path is relative to your `sst.config.ts`.",
+          "default": "\".\""
+        },
+        {
+          "name": "link",
+          "optional": true,
+          "type": "any[]",
+          "control": "link",
+          "description": "[Link resources](/docs/linking/) to your Next.js app. This will:"
+        },
+        {
+          "name": "invalidation",
+          "optional": true,
+          "type": "false | { wait?: Input<boolean>; paths?: Input<\"all\" | \"versioned\" | string[]>; }",
+          "control": "complex",
+          "description": "Configure how the CloudFront cache invalidations are handled. This is run after your Next.js app has been deployed. :::tip You get 1000 free invalidations per month. After that you pay $0.005 per invalidation path. [Read more here](https://aws.amazon.com/cloudfront/pricing/). :::",
+          "default": "{paths: \"all\", wait: false}"
+        },
+        {
+          "name": "buildCommand",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The command used internally to build your Next.js app. It uses OpenNext with the `openNextVersion`.",
+          "default": "\"npx --yes open-next@OPEN_NEXT_VERSION build\""
+        },
+        {
+          "name": "environment",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Set [environment variables](https://nextjs.org/docs/pages/building-your-application/configuring/environment-variables) in your Next.js app. These are made available:"
+        },
+        {
+          "name": "router",
+          "optional": true,
+          "type": "RouterRouteArgs",
+          "control": "complex",
+          "description": "Serve your Next.js app through a `Router` instead of a standalone CloudFront distribution."
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "string | Prettify<CdnDomainArgs>",
+          "control": "complex",
+          "description": "Set a custom domain for your Next.js app."
+        },
+        {
+          "name": "openNextVersion",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Configure the [OpenNext](https://opennext.js.org) version used to build the Next.js app.",
+          "default": "Auto-detected based on your Next.js version."
+        },
+        {
+          "name": "imageOptimization",
+          "optional": true,
+          "type": "{ memory?: Size; staticEtag?: boolean; }",
+          "control": "complex",
+          "description": "Configure the Lambda function used for image optimization.",
+          "default": "{memory: \"1024 MB\"}"
+        },
+        {
+          "name": "cachePolicy",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Configure the Next.js app to use an existing CloudFront cache policy.",
+          "default": "A new cache policy is created"
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ assets?: Transform<BucketArgs>; server?: Transform<FunctionArgs>; imageOptimizer?: Transform<FunctionArgs>; cdn?: Transform<CdnArgs>; revalidationSeeder?: Transform<FunctionArgs>; revalidationEventsSubscriber?: Transform<FunctionArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        }
+      ],
+      "methods": [],
+      "description": "The `Nextjs` component lets you deploy [Next.js](https://nextjs.org) apps on AWS. It uses [OpenNext](https://open-next.js.org) to build your Next.js app, and transforms the build output to a format that can be deployed to AWS."
+    },
+    {
+      "kind": "aws.Nuxt",
+      "ctor": "sst.aws.Nuxt",
+      "linkable": true,
+      "props": [
+        {
+          "name": "route",
+          "optional": true,
+          "type": "RouterRouteArgsDeprecated",
+          "control": "complex",
+          "deprecated": true
+        },
+        {
+          "name": "protection",
+          "optional": true,
+          "type": "\"none\" | \"oac\" | \"oac-with-edge-signing\" | { mode: \"oac-with-edge-signing\"; edgeFunction?: { arn?: Input<FunctionArn>; memory?: Input<Size>; timeout?: Input<DurationSeconds>; }; }",
+          "control": "complex",
+          "description": "Configure Lambda function protection through CloudFront.",
+          "default": "\"none\"\n\nThe available options are:\n- \"none\": Lambda URLs are publicly accessible.\n- \"oac\": Lambda URLs protected by CloudFront Origin Access Control. Requires manual x-amz-content-sha256 header for POST requests. Use when you control all POST requests.\n- \"oac-with-edge-signing\": Full protection with automatic header signing via Lambda@Edge. Works with external webhooks and callbacks. Higher cost and latency but works out of the box.\n\n:::note\nWhen using \"oac-with-edge-signing\", request bodies are limited to 1MB due to Lambda@Edge payload limits. For file uploads larger than 1MB, consider using presigned S3 URLs or the \"oac\" mode with manual header signing.\n:::\n\n:::note\nWhen removing a stage that uses \"oac-with-edge-signing\", deletion may take 5-10 minutes while AWS removes the Lambda@Edge replicated functions from all edge locations.\n:::"
+        },
+        {
+          "name": "regions",
+          "optional": true,
+          "type": "string[]",
+          "control": "complex",
+          "description": "Regions that the server function will be deployed to.",
+          "default": "The default region of the SST app"
+        },
+        {
+          "name": "warm",
+          "optional": true,
+          "type": "number",
+          "control": "number",
+          "description": "The number of instances of the [server function](#nodes-server) to keep warm. This is useful for cases where you are experiencing long cold starts. The default is to not keep any instances warm.",
+          "default": "0"
+        },
+        {
+          "name": "server",
+          "optional": true,
+          "type": "{ memory?: FunctionArgs[\"memory\"]; runtime?: Input<\"nodejs18.x\" | \"nodejs20.x\" | \"nodejs22.x\" | \"nodejs24.x\">; timeout?: FunctionArgs[\"timeout\"]; architecture?: FunctionArgs[\"architecture\"]; install?: Input<string[]>; loader?: Input<Record<string, Loader>>; layers?: Input<Input<string>[]>; edge?: Input<{ viewerRequest?: Input<{ injection: Input<string>; kvStore?: Input<string>; kvStores?: Input<Input<string>[]>; }>; viewerResponse?: Input<{ injection: Input<string>; kvStore?: Input<string>; kvStores?: Input<Input<string>[]>; }>; }>; }",
+          "control": "complex",
+          "description": "Configure the Lambda function used for server.",
+          "default": "{architecture: \"x86_64\", memory: \"1024 MB\"}"
+        },
+        {
+          "name": "edge",
+          "optional": true,
+          "type": "{ viewerRequest?: Input<{ injection: Input<string>; kvStore?: Input<string>; }>; viewerResponse?: Input<{ injection: Input<string>; kvStore?: Input<string>; }>; }",
+          "control": "complex",
+          "description": "Configure CloudFront Functions to customize the behavior of HTTP requests and responses at the edge."
+        },
+        {
+          "name": "vpc",
+          "optional": true,
+          "type": "Vpc | Input<{ securityGroups: Input<Input<string>[]>; privateSubnets: Input<Input<string>[]>; subnets?: Input<Input<string>[]>; }>",
+          "control": "complex",
+          "description": "Configure the server function to connect to private subnets in a virtual private cloud or VPC. This allows it to access private resources."
+        },
+        {
+          "name": "assets",
+          "optional": true,
+          "type": "{ textEncoding?: Input< \"utf-8\" | \"iso-8859-1\" | \"windows-1252\" | \"ascii\" | \"none\" >; versionedFilesCacheHeader?: Input<string>; nonVersionedFilesCacheHeader?: Input<string>; fileOptions?: Input<Prettify<BaseSiteFileOptions>[]>; purge?: Input<boolean>; }",
+          "control": "complex",
+          "description": "Configure how the assets are uploaded to S3."
+        },
+        {
+          "name": "cdn",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "deprecated": true
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ assets?: Transform<BucketArgs>; server?: Transform<FunctionArgs>; imageOptimizer?: Transform<FunctionArgs>; cdn?: Transform<CdnArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        },
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "false | Prettify<BaseSiteDev>",
+          "control": "complex",
+          "description": "Configure how this component works in `sst dev`."
+        },
+        {
+          "name": "permissions",
+          "optional": true,
+          "type": "Prettify<FunctionPermissionArgs>[]",
+          "control": "complex",
+          "description": "Permissions and the resources that the [server function](#nodes-server) in your Nuxt app needs to access. These permissions are used to create the function's IAM role."
+        },
+        {
+          "name": "path",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Path to the directory where your Nuxt app is located. This path is relative to your `sst.config.ts`.",
+          "default": "\".\""
+        },
+        {
+          "name": "link",
+          "optional": true,
+          "type": "any[]",
+          "control": "link",
+          "description": "[Link resources](/docs/linking/) to your Nuxt app. This will:"
+        },
+        {
+          "name": "invalidation",
+          "optional": true,
+          "type": "false | { wait?: Input<boolean>; paths?: Input<\"all\" | \"versioned\" | string[]>; }",
+          "control": "complex",
+          "description": "Configure how the CloudFront cache invalidations are handled. This is run after your Nuxt app has been deployed. :::tip You get 1000 free invalidations per month. After that you pay $0.005 per invalidation path. [Read more here](https://aws.amazon.com/cloudfront/pricing/). :::",
+          "default": "{paths: \"all\", wait: false}"
+        },
+        {
+          "name": "environment",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Set [environment variables](https://cli.vuejs.org/guide/mode-and-env.html) in your Nuxt app. These are made available:"
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "string | Prettify<CdnDomainArgs>",
+          "control": "complex",
+          "description": "Set a custom domain for your Nuxt app."
+        },
+        {
+          "name": "router",
+          "optional": true,
+          "type": "RouterRouteArgs",
+          "control": "complex",
+          "description": "Serve your Nuxt app through a `Router` instead of a standalone CloudFront distribution."
+        },
+        {
+          "name": "buildCommand",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The command used internally to build your Nuxt app.",
+          "default": "\"npm run build\""
+        },
+        {
+          "name": "cachePolicy",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Configure the Nuxt app to use an existing CloudFront cache policy.",
+          "default": "A new cache policy is created"
+        }
+      ],
+      "methods": [],
+      "description": "The `Nuxt` component lets you deploy a [Nuxt](https://nuxt.com) app to AWS."
+    },
+    {
       "kind": "aws.OpenControl",
       "ctor": "sst.aws.OpenControl",
       "linkable": false,
@@ -1775,6 +2419,163 @@
       "description": "The `Queue` component lets you add a serverless queue to your app. It uses [Amazon SQS](https://aws.amazon.com/sqs/)."
     },
     {
+      "kind": "aws.React",
+      "ctor": "sst.aws.React",
+      "linkable": true,
+      "props": [
+        {
+          "name": "route",
+          "optional": true,
+          "type": "RouterRouteArgsDeprecated",
+          "control": "complex",
+          "deprecated": true
+        },
+        {
+          "name": "protection",
+          "optional": true,
+          "type": "\"none\" | \"oac\" | \"oac-with-edge-signing\" | { mode: \"oac-with-edge-signing\"; edgeFunction?: { arn?: Input<FunctionArn>; memory?: Input<Size>; timeout?: Input<DurationSeconds>; }; }",
+          "control": "complex",
+          "description": "Configure Lambda function protection through CloudFront.",
+          "default": "\"none\"\n\nThe available options are:\n- \"none\": Lambda URLs are publicly accessible.\n- \"oac\": Lambda URLs protected by CloudFront Origin Access Control. Requires manual x-amz-content-sha256 header for POST requests. Use when you control all POST requests.\n- \"oac-with-edge-signing\": Full protection with automatic header signing via Lambda@Edge. Works with external webhooks and callbacks. Higher cost and latency but works out of the box.\n\n:::note\nWhen using \"oac-with-edge-signing\", request bodies are limited to 1MB due to Lambda@Edge payload limits. For file uploads larger than 1MB, consider using presigned S3 URLs or the \"oac\" mode with manual header signing.\n:::\n\n:::note\nWhen removing a stage that uses \"oac-with-edge-signing\", deletion may take 5-10 minutes while AWS removes the Lambda@Edge replicated functions from all edge locations.\n:::"
+        },
+        {
+          "name": "regions",
+          "optional": true,
+          "type": "string[]",
+          "control": "complex",
+          "description": "Regions that the server function will be deployed to.",
+          "default": "The default region of the SST app"
+        },
+        {
+          "name": "warm",
+          "optional": true,
+          "type": "number",
+          "control": "number",
+          "description": "The number of instances of the [server function](#nodes-server) to keep warm. This is useful for cases where you are experiencing long cold starts. The default is to not keep any instances warm.",
+          "default": "0"
+        },
+        {
+          "name": "server",
+          "optional": true,
+          "type": "{ memory?: FunctionArgs[\"memory\"]; runtime?: Input<\"nodejs18.x\" | \"nodejs20.x\" | \"nodejs22.x\" | \"nodejs24.x\">; timeout?: FunctionArgs[\"timeout\"]; architecture?: FunctionArgs[\"architecture\"]; install?: Input<string[]>; loader?: Input<Record<string, Loader>>; layers?: Input<Input<string>[]>; edge?: Input<{ viewerRequest?: Input<{ injection: Input<string>; kvStore?: Input<string>; kvStores?: Input<Input<string>[]>; }>; viewerResponse?: Input<{ injection: Input<string>; kvStore?: Input<string>; kvStores?: Input<Input<string>[]>; }>; }>; }",
+          "control": "complex",
+          "description": "Configure the Lambda function used for server.",
+          "default": "{architecture: \"x86_64\", memory: \"1024 MB\"}"
+        },
+        {
+          "name": "edge",
+          "optional": true,
+          "type": "{ viewerRequest?: Input<{ injection: Input<string>; kvStore?: Input<string>; }>; viewerResponse?: Input<{ injection: Input<string>; kvStore?: Input<string>; }>; }",
+          "control": "complex",
+          "description": "Configure CloudFront Functions to customize the behavior of HTTP requests and responses at the edge."
+        },
+        {
+          "name": "vpc",
+          "optional": true,
+          "type": "Vpc | Input<{ securityGroups: Input<Input<string>[]>; privateSubnets: Input<Input<string>[]>; subnets?: Input<Input<string>[]>; }>",
+          "control": "complex",
+          "description": "Configure the server function to connect to private subnets in a virtual private cloud or VPC. This allows it to access private resources."
+        },
+        {
+          "name": "assets",
+          "optional": true,
+          "type": "{ textEncoding?: Input< \"utf-8\" | \"iso-8859-1\" | \"windows-1252\" | \"ascii\" | \"none\" >; versionedFilesCacheHeader?: Input<string>; nonVersionedFilesCacheHeader?: Input<string>; fileOptions?: Input<Prettify<BaseSiteFileOptions>[]>; purge?: Input<boolean>; }",
+          "control": "complex",
+          "description": "Configure how the assets are uploaded to S3."
+        },
+        {
+          "name": "cdn",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "deprecated": true
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ assets?: Transform<BucketArgs>; server?: Transform<FunctionArgs>; imageOptimizer?: Transform<FunctionArgs>; cdn?: Transform<CdnArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        },
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "false | Prettify<BaseSiteDev>",
+          "control": "complex",
+          "description": "Configure how this component works in `sst dev`."
+        },
+        {
+          "name": "permissions",
+          "optional": true,
+          "type": "Prettify<FunctionPermissionArgs>[]",
+          "control": "complex",
+          "description": "Permissions and the resources that the [server function](#nodes-server) in your React app needs to access. These permissions are used to create the function's IAM role."
+        },
+        {
+          "name": "path",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Path to the directory where your React app is located. This path is relative to your `sst.config.ts`.",
+          "default": "\".\""
+        },
+        {
+          "name": "link",
+          "optional": true,
+          "type": "any[]",
+          "control": "link",
+          "description": "[Link resources](/docs/linking/) to your React app. This will:"
+        },
+        {
+          "name": "invalidation",
+          "optional": true,
+          "type": "false | { wait?: Input<boolean>; paths?: Input<\"all\" | \"versioned\" | string[]>; }",
+          "control": "complex",
+          "description": "Configure how the CloudFront cache invalidations are handled. This is run after your React app has been deployed. :::tip You get 1000 free invalidations per month. After that you pay $0.005 per invalidation path. [Read more here](https://aws.amazon.com/cloudfront/pricing/). :::",
+          "default": "{paths: \"all\", wait: false}"
+        },
+        {
+          "name": "environment",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Set [environment variables](https://vitejs.dev/guide/env-and-mode) in your React app. These are made available:"
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "string | Prettify<CdnDomainArgs>",
+          "control": "complex",
+          "description": "Set a custom domain for your React app."
+        },
+        {
+          "name": "router",
+          "optional": true,
+          "type": "RouterRouteArgs",
+          "control": "complex",
+          "description": "Serve your React app through a `Router` instead of a standalone CloudFront distribution."
+        },
+        {
+          "name": "buildCommand",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The command used internally to build your React app.",
+          "default": "\"npm run build\""
+        },
+        {
+          "name": "cachePolicy",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Configure the React app to use an existing CloudFront cache policy. By default, a new cache policy is created. Note that CloudFront has a limit of 20 cache policies per account. This allows you to reuse an existing policy instead of creating a new one.",
+          "default": "A new cache policy is created"
+        }
+      ],
+      "methods": [],
+      "description": "The `React` component lets you deploy a React app built with [React Router](https://reactrouter.com/) app to AWS."
+    },
+    {
       "kind": "aws.Realtime",
       "ctor": "sst.aws.Realtime",
       "linkable": true,
@@ -1880,6 +2681,171 @@
       "description": "The `Redis` component lets you add a Redis cluster to your app using [Amazon ElastiCache](https://docs.aws.amazon.com/AmazonElastiCache/latest/red-ug/WhatIs.html)."
     },
     {
+      "kind": "aws.Remix",
+      "ctor": "sst.aws.Remix",
+      "linkable": true,
+      "props": [
+        {
+          "name": "route",
+          "optional": true,
+          "type": "RouterRouteArgsDeprecated",
+          "control": "complex",
+          "deprecated": true
+        },
+        {
+          "name": "protection",
+          "optional": true,
+          "type": "\"none\" | \"oac\" | \"oac-with-edge-signing\" | { mode: \"oac-with-edge-signing\"; edgeFunction?: { arn?: Input<FunctionArn>; memory?: Input<Size>; timeout?: Input<DurationSeconds>; }; }",
+          "control": "complex",
+          "description": "Configure Lambda function protection through CloudFront.",
+          "default": "\"none\"\n\nThe available options are:\n- \"none\": Lambda URLs are publicly accessible.\n- \"oac\": Lambda URLs protected by CloudFront Origin Access Control. Requires manual x-amz-content-sha256 header for POST requests. Use when you control all POST requests.\n- \"oac-with-edge-signing\": Full protection with automatic header signing via Lambda@Edge. Works with external webhooks and callbacks. Higher cost and latency but works out of the box.\n\n:::note\nWhen using \"oac-with-edge-signing\", request bodies are limited to 1MB due to Lambda@Edge payload limits. For file uploads larger than 1MB, consider using presigned S3 URLs or the \"oac\" mode with manual header signing.\n:::\n\n:::note\nWhen removing a stage that uses \"oac-with-edge-signing\", deletion may take 5-10 minutes while AWS removes the Lambda@Edge replicated functions from all edge locations.\n:::"
+        },
+        {
+          "name": "regions",
+          "optional": true,
+          "type": "string[]",
+          "control": "complex",
+          "description": "Regions that the server function will be deployed to.",
+          "default": "The default region of the SST app"
+        },
+        {
+          "name": "warm",
+          "optional": true,
+          "type": "number",
+          "control": "number",
+          "description": "The number of instances of the [server function](#nodes-server) to keep warm. This is useful for cases where you are experiencing long cold starts. The default is to not keep any instances warm.",
+          "default": "0"
+        },
+        {
+          "name": "server",
+          "optional": true,
+          "type": "{ memory?: FunctionArgs[\"memory\"]; runtime?: Input<\"nodejs18.x\" | \"nodejs20.x\" | \"nodejs22.x\" | \"nodejs24.x\">; timeout?: FunctionArgs[\"timeout\"]; architecture?: FunctionArgs[\"architecture\"]; install?: Input<string[]>; loader?: Input<Record<string, Loader>>; layers?: Input<Input<string>[]>; edge?: Input<{ viewerRequest?: Input<{ injection: Input<string>; kvStore?: Input<string>; kvStores?: Input<Input<string>[]>; }>; viewerResponse?: Input<{ injection: Input<string>; kvStore?: Input<string>; kvStores?: Input<Input<string>[]>; }>; }>; }",
+          "control": "complex",
+          "description": "Configure the Lambda function used for server.",
+          "default": "{architecture: \"x86_64\", memory: \"1024 MB\"}"
+        },
+        {
+          "name": "edge",
+          "optional": true,
+          "type": "{ viewerRequest?: Input<{ injection: Input<string>; kvStore?: Input<string>; }>; viewerResponse?: Input<{ injection: Input<string>; kvStore?: Input<string>; }>; }",
+          "control": "complex",
+          "description": "Configure CloudFront Functions to customize the behavior of HTTP requests and responses at the edge."
+        },
+        {
+          "name": "vpc",
+          "optional": true,
+          "type": "Vpc | Input<{ securityGroups: Input<Input<string>[]>; privateSubnets: Input<Input<string>[]>; subnets?: Input<Input<string>[]>; }>",
+          "control": "complex",
+          "description": "Configure the server function to connect to private subnets in a virtual private cloud or VPC. This allows it to access private resources."
+        },
+        {
+          "name": "assets",
+          "optional": true,
+          "type": "{ textEncoding?: Input< \"utf-8\" | \"iso-8859-1\" | \"windows-1252\" | \"ascii\" | \"none\" >; versionedFilesCacheHeader?: Input<string>; nonVersionedFilesCacheHeader?: Input<string>; fileOptions?: Input<Prettify<BaseSiteFileOptions>[]>; purge?: Input<boolean>; }",
+          "control": "complex",
+          "description": "Configure how the assets are uploaded to S3."
+        },
+        {
+          "name": "cdn",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "deprecated": true
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ assets?: Transform<BucketArgs>; server?: Transform<FunctionArgs>; imageOptimizer?: Transform<FunctionArgs>; cdn?: Transform<CdnArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        },
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "false | Prettify<BaseSiteDev>",
+          "control": "complex",
+          "description": "Configure how this component works in `sst dev`."
+        },
+        {
+          "name": "permissions",
+          "optional": true,
+          "type": "Prettify<FunctionPermissionArgs>[]",
+          "control": "complex",
+          "description": "Permissions and the resources that the [server function](#nodes-server) in your Remix app needs to access. These permissions are used to create the function's IAM role."
+        },
+        {
+          "name": "path",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Path to the directory where your Remix app is located. This path is relative to your `sst.config.ts`.",
+          "default": "\".\""
+        },
+        {
+          "name": "link",
+          "optional": true,
+          "type": "any[]",
+          "control": "link",
+          "description": "[Link resources](/docs/linking/) to your Remix app. This will:"
+        },
+        {
+          "name": "invalidation",
+          "optional": true,
+          "type": "false | { wait?: Input<boolean>; paths?: Input<\"all\" | \"versioned\" | string[]>; }",
+          "control": "complex",
+          "description": "Configure how the CloudFront cache invalidations are handled. This is run after your Remix app has been deployed. :::tip You get 1000 free invalidations per month. After that you pay $0.005 per invalidation path. [Read more here](https://aws.amazon.com/cloudfront/pricing/). :::",
+          "default": "{paths: \"all\", wait: false}"
+        },
+        {
+          "name": "environment",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Set [environment variables](https://remix.run/docs/en/main/guides/envvars) in your Remix app. These are made available:"
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "string | Prettify<CdnDomainArgs>",
+          "control": "complex",
+          "description": "Set a custom domain for your Remix app."
+        },
+        {
+          "name": "router",
+          "optional": true,
+          "type": "RouterRouteArgs",
+          "control": "complex",
+          "description": "Serve your Remix app through a `Router` instead of a standalone CloudFront distribution."
+        },
+        {
+          "name": "buildCommand",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The command used internally to build your Remix app.",
+          "default": "\"npm run build\""
+        },
+        {
+          "name": "buildDirectory",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The directory where the build output is located. This should match the value of `buildDirectory` in the Remix plugin section of your Vite config.",
+          "default": "\"build\""
+        },
+        {
+          "name": "cachePolicy",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Configure the Remix app to use an existing CloudFront cache policy.",
+          "default": "A new cache policy is created"
+        }
+      ],
+      "methods": [],
+      "description": "The `Remix` component lets you deploy a [Remix](https://remix.run) app to AWS."
+    },
+    {
       "kind": "aws.Router",
       "ctor": "sst.aws.Router",
       "linkable": true,
@@ -1887,7 +2853,7 @@
         {
           "name": "domain",
           "optional": true,
-          "type": "CdnArgs[\"domain\"]",
+          "type": "string | Prettify<CdnDomainArgs>",
           "control": "complex",
           "description": "Set a custom domain for your Router."
         },
@@ -1950,6 +2916,137 @@
       "ctor": "sst.aws.Service",
       "linkable": true,
       "props": [
+        {
+          "name": "cluster",
+          "optional": false,
+          "type": "Cluster",
+          "control": "complex",
+          "description": "The ECS Cluster to use. Create a new `Cluster` in your app, if you haven't already."
+        },
+        {
+          "name": "architecture",
+          "optional": true,
+          "type": "\"x86_64\" | \"arm64\"",
+          "control": "select",
+          "options": [
+            "x86_64",
+            "arm64"
+          ],
+          "description": "The CPU architecture of the container.",
+          "default": "\"x86_64\""
+        },
+        {
+          "name": "cpu",
+          "optional": true,
+          "type": "keyof typeof supportedCpus",
+          "control": "complex",
+          "description": "The amount of CPU allocated to the container. If there are multiple containers, this is the total amount of CPU shared across all the containers.",
+          "default": "\"0.25 vCPU\""
+        },
+        {
+          "name": "memory",
+          "optional": true,
+          "type": "`${number} GB`",
+          "control": "complex",
+          "description": "The amount of memory allocated to the container. If there are multiple containers, this is the total amount of memory shared across all the containers.",
+          "default": "\"0.5 GB\""
+        },
+        {
+          "name": "storage",
+          "optional": true,
+          "type": "`${number} GB`",
+          "control": "complex",
+          "description": "The amount of ephemeral storage (in GB) allocated to the container.",
+          "default": "\"20 GB\""
+        },
+        {
+          "name": "link",
+          "optional": true,
+          "type": "any[]",
+          "control": "link",
+          "description": "[Link resources](/docs/linking/) to your containers. This will:"
+        },
+        {
+          "name": "permissions",
+          "optional": true,
+          "type": "Prettify<FunctionPermissionArgs>[]",
+          "control": "complex",
+          "description": "Permissions and the resources that you need to access. These permissions are used to create the [task role](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles.html)."
+        },
+        {
+          "name": "image",
+          "optional": true,
+          "type": "string | { context?: Input<string>; dockerfile?: Input<string>; args?: Input<Record<string, Input<string>>>; secrets?: Input<Record<string, Input<string>>>; tags?: Input<Input<string>[]>; target?: Input<string>; cache?: Input<boolean>; }",
+          "control": "complex",
+          "description": "Configure the Docker build command for building the image or specify a pre-built image.",
+          "default": "Build a Docker image from the Dockerfile in the root directory."
+        },
+        {
+          "name": "command",
+          "optional": true,
+          "type": "Input<string>[]",
+          "control": "complex",
+          "description": "The command to override the default command in the container."
+        },
+        {
+          "name": "entrypoint",
+          "optional": true,
+          "type": "string[]",
+          "control": "complex",
+          "description": "The entrypoint that overrides the default entrypoint in the container."
+        },
+        {
+          "name": "environment",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Key-value pairs of values that are set as [container environment variables](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/taskdef-envfiles.html). The keys need to:"
+        },
+        {
+          "name": "environmentFiles",
+          "optional": true,
+          "type": "Input<string>[]",
+          "control": "complex",
+          "description": "A list of Amazon S3 object ARNs pointing to [environment files](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/use-environment-file.html) used to load environment variables into the container."
+        },
+        {
+          "name": "ssm",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Key-value pairs of AWS Systems Manager Parameter Store parameter ARNs or AWS Secrets Manager secret ARNs. The values will be loaded into the container as environment variables."
+        },
+        {
+          "name": "logging",
+          "optional": true,
+          "type": "{ retention?: Input<keyof typeof RETENTION>; name?: Input<string>; }",
+          "control": "complex",
+          "description": "Configure the logs in CloudWatch.",
+          "default": "{ retention: \"1 month\" }"
+        },
+        {
+          "name": "volumes",
+          "optional": true,
+          "type": "Input<{ efs: Input< | Efs | { fileSystem: Input<string>; accessPoint: Input<string>; } >; path: Input<string>; }>[]",
+          "control": "complex",
+          "description": "Mount Amazon EFS file systems into the container."
+        },
+        {
+          "name": "taskRole",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Assigns the given IAM role name to the containers. This allows you to pass in a previously created role.",
+          "default": "Creates a new role"
+        },
+        {
+          "name": "executionRole",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Assigns the given IAM role name to AWS ECS to launch and manage the containers. This allows you to pass in a previously created role.",
+          "default": "Creates a new role"
+        },
         {
           "name": "dev",
           "optional": true,
@@ -2058,10 +3155,197 @@
       "description": "The `SnsTopic` component lets you add an [Amazon SNS Topic](https://docs.aws.amazon.com/sns/latest/dg/sns-create-topic.html) to your app."
     },
     {
+      "kind": "aws.SolidStart",
+      "ctor": "sst.aws.SolidStart",
+      "linkable": true,
+      "props": [
+        {
+          "name": "route",
+          "optional": true,
+          "type": "RouterRouteArgsDeprecated",
+          "control": "complex",
+          "deprecated": true
+        },
+        {
+          "name": "protection",
+          "optional": true,
+          "type": "\"none\" | \"oac\" | \"oac-with-edge-signing\" | { mode: \"oac-with-edge-signing\"; edgeFunction?: { arn?: Input<FunctionArn>; memory?: Input<Size>; timeout?: Input<DurationSeconds>; }; }",
+          "control": "complex",
+          "description": "Configure Lambda function protection through CloudFront.",
+          "default": "\"none\"\n\nThe available options are:\n- \"none\": Lambda URLs are publicly accessible.\n- \"oac\": Lambda URLs protected by CloudFront Origin Access Control. Requires manual x-amz-content-sha256 header for POST requests. Use when you control all POST requests.\n- \"oac-with-edge-signing\": Full protection with automatic header signing via Lambda@Edge. Works with external webhooks and callbacks. Higher cost and latency but works out of the box.\n\n:::note\nWhen using \"oac-with-edge-signing\", request bodies are limited to 1MB due to Lambda@Edge payload limits. For file uploads larger than 1MB, consider using presigned S3 URLs or the \"oac\" mode with manual header signing.\n:::\n\n:::note\nWhen removing a stage that uses \"oac-with-edge-signing\", deletion may take 5-10 minutes while AWS removes the Lambda@Edge replicated functions from all edge locations.\n:::"
+        },
+        {
+          "name": "regions",
+          "optional": true,
+          "type": "string[]",
+          "control": "complex",
+          "description": "Regions that the server function will be deployed to.",
+          "default": "The default region of the SST app"
+        },
+        {
+          "name": "warm",
+          "optional": true,
+          "type": "number",
+          "control": "number",
+          "description": "The number of instances of the [server function](#nodes-server) to keep warm. This is useful for cases where you are experiencing long cold starts. The default is to not keep any instances warm.",
+          "default": "0"
+        },
+        {
+          "name": "server",
+          "optional": true,
+          "type": "{ memory?: FunctionArgs[\"memory\"]; runtime?: Input<\"nodejs18.x\" | \"nodejs20.x\" | \"nodejs22.x\" | \"nodejs24.x\">; timeout?: FunctionArgs[\"timeout\"]; architecture?: FunctionArgs[\"architecture\"]; install?: Input<string[]>; loader?: Input<Record<string, Loader>>; layers?: Input<Input<string>[]>; edge?: Input<{ viewerRequest?: Input<{ injection: Input<string>; kvStore?: Input<string>; kvStores?: Input<Input<string>[]>; }>; viewerResponse?: Input<{ injection: Input<string>; kvStore?: Input<string>; kvStores?: Input<Input<string>[]>; }>; }>; }",
+          "control": "complex",
+          "description": "Configure the Lambda function used for server.",
+          "default": "{architecture: \"x86_64\", memory: \"1024 MB\"}"
+        },
+        {
+          "name": "edge",
+          "optional": true,
+          "type": "{ viewerRequest?: Input<{ injection: Input<string>; kvStore?: Input<string>; }>; viewerResponse?: Input<{ injection: Input<string>; kvStore?: Input<string>; }>; }",
+          "control": "complex",
+          "description": "Configure CloudFront Functions to customize the behavior of HTTP requests and responses at the edge."
+        },
+        {
+          "name": "vpc",
+          "optional": true,
+          "type": "Vpc | Input<{ securityGroups: Input<Input<string>[]>; privateSubnets: Input<Input<string>[]>; subnets?: Input<Input<string>[]>; }>",
+          "control": "complex",
+          "description": "Configure the server function to connect to private subnets in a virtual private cloud or VPC. This allows it to access private resources."
+        },
+        {
+          "name": "assets",
+          "optional": true,
+          "type": "{ textEncoding?: Input< \"utf-8\" | \"iso-8859-1\" | \"windows-1252\" | \"ascii\" | \"none\" >; versionedFilesCacheHeader?: Input<string>; nonVersionedFilesCacheHeader?: Input<string>; fileOptions?: Input<Prettify<BaseSiteFileOptions>[]>; purge?: Input<boolean>; }",
+          "control": "complex",
+          "description": "Configure how the assets are uploaded to S3."
+        },
+        {
+          "name": "cdn",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "deprecated": true
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ assets?: Transform<BucketArgs>; server?: Transform<FunctionArgs>; imageOptimizer?: Transform<FunctionArgs>; cdn?: Transform<CdnArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        },
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "false | Prettify<BaseSiteDev>",
+          "control": "complex",
+          "description": "Configure how this component works in `sst dev`."
+        },
+        {
+          "name": "permissions",
+          "optional": true,
+          "type": "Prettify<FunctionPermissionArgs>[]",
+          "control": "complex",
+          "description": "Permissions and the resources that the [server function](#nodes-server) in your SolidStart app needs to access. These permissions are used to create the function's IAM role."
+        },
+        {
+          "name": "path",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Path to the directory where your SolidStart app is located. This path is relative to your `sst.config.ts`.",
+          "default": "\".\""
+        },
+        {
+          "name": "link",
+          "optional": true,
+          "type": "any[]",
+          "control": "link",
+          "description": "[Link resources](/docs/linking/) to your SolidStart app. This will:"
+        },
+        {
+          "name": "invalidation",
+          "optional": true,
+          "type": "false | { wait?: Input<boolean>; paths?: Input<\"all\" | \"versioned\" | string[]>; }",
+          "control": "complex",
+          "description": "Configure how the CloudFront cache invalidations are handled. This is run after your SolidStart app has been deployed. :::tip You get 1000 free invalidations per month. After that you pay $0.005 per invalidation path. [Read more here](https://aws.amazon.com/cloudfront/pricing/). :::",
+          "default": "{paths: \"all\", wait: false}"
+        },
+        {
+          "name": "environment",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Set in your SolidStart app. These are made available:"
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "string | Prettify<CdnDomainArgs>",
+          "control": "complex",
+          "description": "Set a custom domain for your SolidStart app."
+        },
+        {
+          "name": "router",
+          "optional": true,
+          "type": "RouterRouteArgs",
+          "control": "complex",
+          "description": "Serve your SolidStart app through a `Router` instead of a standalone CloudFront distribution."
+        },
+        {
+          "name": "buildCommand",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The command used internally to build your SolidStart app.",
+          "default": "\"npm run build\""
+        },
+        {
+          "name": "cachePolicy",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Configure the SolidStart app to use an existing CloudFront cache policy.",
+          "default": "A new cache policy is created"
+        }
+      ],
+      "methods": [],
+      "description": "The `SolidStart` component lets you deploy a [SolidStart](https://start.solidjs.com) app to AWS."
+    },
+    {
       "kind": "aws.StaticSite",
       "ctor": "sst.aws.StaticSite",
       "linkable": true,
       "props": [
+        {
+          "name": "indexPage",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The name of the index page of the site. This is a path relative to the root of your site, or the `path`.",
+          "default": "\"index.html\""
+        },
+        {
+          "name": "errorPage",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The error page to display on a 403 or 404 error. This is a path relative to the root of your site, or the `path`.",
+          "default": "The indexPage of your site."
+        },
+        {
+          "name": "environment",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Set environment variables for your static site. These are made available:"
+        },
+        {
+          "name": "vite",
+          "optional": true,
+          "type": "{ types?: string; }",
+          "control": "complex",
+          "description": "Configure [Vite](https://vitejs.dev) related options."
+        },
         {
           "name": "dev",
           "optional": true,
@@ -2072,8 +3356,8 @@
         {
           "name": "path",
           "optional": true,
-          "type": "BaseStaticSiteArgs[\"path\"]",
-          "control": "complex",
+          "type": "string",
+          "control": "text",
           "description": "Path to the directory where your static site is located. By default this assumes your static site is in the root of your SST app.",
           "default": "\".\""
         },
@@ -2087,7 +3371,7 @@
         {
           "name": "build",
           "optional": true,
-          "type": "BaseStaticSiteArgs[\"build\"]",
+          "type": "{ command: Input<string>; output: Input<string>; }",
           "control": "complex",
           "description": "Configure if your static site needs to be built. This is useful if you are using a static site generator."
         },
@@ -2102,7 +3386,7 @@
         {
           "name": "domain",
           "optional": true,
-          "type": "CdnArgs[\"domain\"]",
+          "type": "string | Prettify<CdnDomainArgs>",
           "control": "complex",
           "description": "Set a custom domain for your static site. Supports domains hosted either on [Route 53](https://aws.amazon.com/route53/) or outside AWS."
         },
@@ -2197,10 +3481,462 @@
       "description": "The `StepFunctions` component lets you add state machines to your app using [AWS Step Functions](https://docs.aws.amazon.com/step-functions/latest/dg/welcome.html)."
     },
     {
+      "kind": "aws.SvelteKit",
+      "ctor": "sst.aws.SvelteKit",
+      "linkable": true,
+      "props": [
+        {
+          "name": "route",
+          "optional": true,
+          "type": "RouterRouteArgsDeprecated",
+          "control": "complex",
+          "deprecated": true
+        },
+        {
+          "name": "protection",
+          "optional": true,
+          "type": "\"none\" | \"oac\" | \"oac-with-edge-signing\" | { mode: \"oac-with-edge-signing\"; edgeFunction?: { arn?: Input<FunctionArn>; memory?: Input<Size>; timeout?: Input<DurationSeconds>; }; }",
+          "control": "complex",
+          "description": "Configure Lambda function protection through CloudFront.",
+          "default": "\"none\"\n\nThe available options are:\n- \"none\": Lambda URLs are publicly accessible.\n- \"oac\": Lambda URLs protected by CloudFront Origin Access Control. Requires manual x-amz-content-sha256 header for POST requests. Use when you control all POST requests.\n- \"oac-with-edge-signing\": Full protection with automatic header signing via Lambda@Edge. Works with external webhooks and callbacks. Higher cost and latency but works out of the box.\n\n:::note\nWhen using \"oac-with-edge-signing\", request bodies are limited to 1MB due to Lambda@Edge payload limits. For file uploads larger than 1MB, consider using presigned S3 URLs or the \"oac\" mode with manual header signing.\n:::\n\n:::note\nWhen removing a stage that uses \"oac-with-edge-signing\", deletion may take 5-10 minutes while AWS removes the Lambda@Edge replicated functions from all edge locations.\n:::"
+        },
+        {
+          "name": "regions",
+          "optional": true,
+          "type": "string[]",
+          "control": "complex",
+          "description": "Regions that the server function will be deployed to.",
+          "default": "The default region of the SST app"
+        },
+        {
+          "name": "warm",
+          "optional": true,
+          "type": "number",
+          "control": "number",
+          "description": "The number of instances of the [server function](#nodes-server) to keep warm. This is useful for cases where you are experiencing long cold starts. The default is to not keep any instances warm.",
+          "default": "0"
+        },
+        {
+          "name": "server",
+          "optional": true,
+          "type": "{ memory?: FunctionArgs[\"memory\"]; runtime?: Input<\"nodejs18.x\" | \"nodejs20.x\" | \"nodejs22.x\" | \"nodejs24.x\">; timeout?: FunctionArgs[\"timeout\"]; architecture?: FunctionArgs[\"architecture\"]; install?: Input<string[]>; loader?: Input<Record<string, Loader>>; layers?: Input<Input<string>[]>; edge?: Input<{ viewerRequest?: Input<{ injection: Input<string>; kvStore?: Input<string>; kvStores?: Input<Input<string>[]>; }>; viewerResponse?: Input<{ injection: Input<string>; kvStore?: Input<string>; kvStores?: Input<Input<string>[]>; }>; }>; }",
+          "control": "complex",
+          "description": "Configure the Lambda function used for server.",
+          "default": "{architecture: \"x86_64\", memory: \"1024 MB\"}"
+        },
+        {
+          "name": "edge",
+          "optional": true,
+          "type": "{ viewerRequest?: Input<{ injection: Input<string>; kvStore?: Input<string>; }>; viewerResponse?: Input<{ injection: Input<string>; kvStore?: Input<string>; }>; }",
+          "control": "complex",
+          "description": "Configure CloudFront Functions to customize the behavior of HTTP requests and responses at the edge."
+        },
+        {
+          "name": "vpc",
+          "optional": true,
+          "type": "Vpc | Input<{ securityGroups: Input<Input<string>[]>; privateSubnets: Input<Input<string>[]>; subnets?: Input<Input<string>[]>; }>",
+          "control": "complex",
+          "description": "Configure the server function to connect to private subnets in a virtual private cloud or VPC. This allows it to access private resources."
+        },
+        {
+          "name": "assets",
+          "optional": true,
+          "type": "{ textEncoding?: Input< \"utf-8\" | \"iso-8859-1\" | \"windows-1252\" | \"ascii\" | \"none\" >; versionedFilesCacheHeader?: Input<string>; nonVersionedFilesCacheHeader?: Input<string>; fileOptions?: Input<Prettify<BaseSiteFileOptions>[]>; purge?: Input<boolean>; }",
+          "control": "complex",
+          "description": "Configure how the assets are uploaded to S3."
+        },
+        {
+          "name": "cdn",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "deprecated": true
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ assets?: Transform<BucketArgs>; server?: Transform<FunctionArgs>; imageOptimizer?: Transform<FunctionArgs>; cdn?: Transform<CdnArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        },
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "false | Prettify<BaseSiteDev>",
+          "control": "complex",
+          "description": "Configure how this component works in `sst dev`."
+        },
+        {
+          "name": "permissions",
+          "optional": true,
+          "type": "Prettify<FunctionPermissionArgs>[]",
+          "control": "complex",
+          "description": "Permissions and the resources that the [server function](#nodes-server) in your SvelteKit app needs to access. These permissions are used to create the function's IAM role."
+        },
+        {
+          "name": "path",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Path to the directory where your SvelteKit app is located. This path is relative to your `sst.config.ts`.",
+          "default": "\".\""
+        },
+        {
+          "name": "link",
+          "optional": true,
+          "type": "any[]",
+          "control": "link",
+          "description": "[Link resources](/docs/linking/) to your SvelteKit app. This will:"
+        },
+        {
+          "name": "invalidation",
+          "optional": true,
+          "type": "false | { wait?: Input<boolean>; paths?: Input<\"all\" | \"versioned\" | string[]>; }",
+          "control": "complex",
+          "description": "Configure how the CloudFront cache invalidations are handled. This is run after your SvelteKit app has been deployed. :::tip You get 1000 free invalidations per month. After that you pay $0.005 per invalidation path. [Read more here](https://aws.amazon.com/cloudfront/pricing/). :::",
+          "default": "{paths: \"all\", wait: false}"
+        },
+        {
+          "name": "environment",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Set [environment variables](https://vitejs.dev/guide/env-and-mode.html#env-files) in your SvelteKit app. These are made available:"
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "string | Prettify<CdnDomainArgs>",
+          "control": "complex",
+          "description": "Set a custom domain for your SvelteKit app."
+        },
+        {
+          "name": "router",
+          "optional": true,
+          "type": "RouterRouteArgs",
+          "control": "complex",
+          "description": "Serve your SvelteKit app through a `Router` instead of a standalone CloudFront distribution."
+        },
+        {
+          "name": "buildCommand",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The command used internally to build your SvelteKit app.",
+          "default": "\"npm run build\""
+        },
+        {
+          "name": "cachePolicy",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Configure the SvelteKit app to use an existing CloudFront cache policy.",
+          "default": "A new cache policy is created"
+        }
+      ],
+      "methods": [],
+      "description": "The `SvelteKit` component lets you deploy a [SvelteKit](https://kit.svelte.dev/) app to AWS."
+    },
+    {
+      "kind": "aws.TanStackStart",
+      "ctor": "sst.aws.TanStackStart",
+      "linkable": true,
+      "props": [
+        {
+          "name": "route",
+          "optional": true,
+          "type": "RouterRouteArgsDeprecated",
+          "control": "complex",
+          "deprecated": true
+        },
+        {
+          "name": "protection",
+          "optional": true,
+          "type": "\"none\" | \"oac\" | \"oac-with-edge-signing\" | { mode: \"oac-with-edge-signing\"; edgeFunction?: { arn?: Input<FunctionArn>; memory?: Input<Size>; timeout?: Input<DurationSeconds>; }; }",
+          "control": "complex",
+          "description": "Configure Lambda function protection through CloudFront.",
+          "default": "\"none\"\n\nThe available options are:\n- \"none\": Lambda URLs are publicly accessible.\n- \"oac\": Lambda URLs protected by CloudFront Origin Access Control. Requires manual x-amz-content-sha256 header for POST requests. Use when you control all POST requests.\n- \"oac-with-edge-signing\": Full protection with automatic header signing via Lambda@Edge. Works with external webhooks and callbacks. Higher cost and latency but works out of the box.\n\n:::note\nWhen using \"oac-with-edge-signing\", request bodies are limited to 1MB due to Lambda@Edge payload limits. For file uploads larger than 1MB, consider using presigned S3 URLs or the \"oac\" mode with manual header signing.\n:::\n\n:::note\nWhen removing a stage that uses \"oac-with-edge-signing\", deletion may take 5-10 minutes while AWS removes the Lambda@Edge replicated functions from all edge locations.\n:::"
+        },
+        {
+          "name": "regions",
+          "optional": true,
+          "type": "string[]",
+          "control": "complex",
+          "description": "Regions that the server function will be deployed to.",
+          "default": "The default region of the SST app"
+        },
+        {
+          "name": "warm",
+          "optional": true,
+          "type": "number",
+          "control": "number",
+          "description": "The number of instances of the [server function](#nodes-server) to keep warm. This is useful for cases where you are experiencing long cold starts. The default is to not keep any instances warm.",
+          "default": "0"
+        },
+        {
+          "name": "server",
+          "optional": true,
+          "type": "{ memory?: FunctionArgs[\"memory\"]; runtime?: Input<\"nodejs18.x\" | \"nodejs20.x\" | \"nodejs22.x\" | \"nodejs24.x\">; timeout?: FunctionArgs[\"timeout\"]; architecture?: FunctionArgs[\"architecture\"]; install?: Input<string[]>; loader?: Input<Record<string, Loader>>; layers?: Input<Input<string>[]>; edge?: Input<{ viewerRequest?: Input<{ injection: Input<string>; kvStore?: Input<string>; kvStores?: Input<Input<string>[]>; }>; viewerResponse?: Input<{ injection: Input<string>; kvStore?: Input<string>; kvStores?: Input<Input<string>[]>; }>; }>; }",
+          "control": "complex",
+          "description": "Configure the Lambda function used for server.",
+          "default": "{architecture: \"x86_64\", memory: \"1024 MB\"}"
+        },
+        {
+          "name": "edge",
+          "optional": true,
+          "type": "{ viewerRequest?: Input<{ injection: Input<string>; kvStore?: Input<string>; }>; viewerResponse?: Input<{ injection: Input<string>; kvStore?: Input<string>; }>; }",
+          "control": "complex",
+          "description": "Configure CloudFront Functions to customize the behavior of HTTP requests and responses at the edge."
+        },
+        {
+          "name": "vpc",
+          "optional": true,
+          "type": "Vpc | Input<{ securityGroups: Input<Input<string>[]>; privateSubnets: Input<Input<string>[]>; subnets?: Input<Input<string>[]>; }>",
+          "control": "complex",
+          "description": "Configure the server function to connect to private subnets in a virtual private cloud or VPC. This allows it to access private resources."
+        },
+        {
+          "name": "assets",
+          "optional": true,
+          "type": "{ textEncoding?: Input< \"utf-8\" | \"iso-8859-1\" | \"windows-1252\" | \"ascii\" | \"none\" >; versionedFilesCacheHeader?: Input<string>; nonVersionedFilesCacheHeader?: Input<string>; fileOptions?: Input<Prettify<BaseSiteFileOptions>[]>; purge?: Input<boolean>; }",
+          "control": "complex",
+          "description": "Configure how the assets are uploaded to S3."
+        },
+        {
+          "name": "cdn",
+          "optional": true,
+          "type": "boolean",
+          "control": "switch",
+          "deprecated": true
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ assets?: Transform<BucketArgs>; server?: Transform<FunctionArgs>; imageOptimizer?: Transform<FunctionArgs>; cdn?: Transform<CdnArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        },
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "false | Prettify<BaseSiteDev>",
+          "control": "complex",
+          "description": "Configure how this component works in `sst dev`."
+        },
+        {
+          "name": "permissions",
+          "optional": true,
+          "type": "Prettify<FunctionPermissionArgs>[]",
+          "control": "complex",
+          "description": "Permissions and the resources that the [server function](#nodes-server) in your TanStack Start app needs to access. These permissions are used to create the function's IAM role."
+        },
+        {
+          "name": "path",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Path to the directory where your TanStack Start app is located. This path is relative to your `sst.config.ts`.",
+          "default": "\".\""
+        },
+        {
+          "name": "link",
+          "optional": true,
+          "type": "any[]",
+          "control": "link",
+          "description": "[Link resources](/docs/linking/) to your TanStack Start app. This will:"
+        },
+        {
+          "name": "invalidation",
+          "optional": true,
+          "type": "false | { wait?: Input<boolean>; paths?: Input<\"all\" | \"versioned\" | string[]>; }",
+          "control": "complex",
+          "description": "Configure how the CloudFront cache invalidations are handled. This is run after your TanStack Start app has been deployed. :::tip You get 1000 free invalidations per month. After that you pay $0.005 per invalidation path. [Read more here](https://aws.amazon.com/cloudfront/pricing/). :::",
+          "default": "{paths: \"all\", wait: false}"
+        },
+        {
+          "name": "environment",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Set in your TanStack Start app. These are made available:"
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "string | Prettify<CdnDomainArgs>",
+          "control": "complex",
+          "description": "Set a custom domain for your TanStack Start app."
+        },
+        {
+          "name": "router",
+          "optional": true,
+          "type": "RouterRouteArgs",
+          "control": "complex",
+          "description": "Serve your TanStack Start app through a `Router` instead of a standalone CloudFront distribution."
+        },
+        {
+          "name": "buildCommand",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The command used internally to build your TanStack Start app.",
+          "default": "\"npm run build\""
+        },
+        {
+          "name": "cachePolicy",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Configure the TanStack Start app to use an existing CloudFront cache policy.",
+          "default": "A new cache policy is created"
+        }
+      ],
+      "methods": [],
+      "description": "The `TanStackStart` component lets you deploy a [TanStack Start](https://tanstack.com/start/latest) app to AWS."
+    },
+    {
       "kind": "aws.Task",
       "ctor": "sst.aws.Task",
       "linkable": true,
       "props": [
+        {
+          "name": "cluster",
+          "optional": false,
+          "type": "Cluster",
+          "control": "complex",
+          "description": "The ECS Cluster to use. Create a new `Cluster` in your app, if you haven't already."
+        },
+        {
+          "name": "architecture",
+          "optional": true,
+          "type": "\"x86_64\" | \"arm64\"",
+          "control": "select",
+          "options": [
+            "x86_64",
+            "arm64"
+          ],
+          "description": "The CPU architecture of the container.",
+          "default": "\"x86_64\""
+        },
+        {
+          "name": "cpu",
+          "optional": true,
+          "type": "keyof typeof supportedCpus",
+          "control": "complex",
+          "description": "The amount of CPU allocated to the container. If there are multiple containers, this is the total amount of CPU shared across all the containers.",
+          "default": "\"0.25 vCPU\""
+        },
+        {
+          "name": "memory",
+          "optional": true,
+          "type": "`${number} GB`",
+          "control": "complex",
+          "description": "The amount of memory allocated to the container. If there are multiple containers, this is the total amount of memory shared across all the containers.",
+          "default": "\"0.5 GB\""
+        },
+        {
+          "name": "storage",
+          "optional": true,
+          "type": "`${number} GB`",
+          "control": "complex",
+          "description": "The amount of ephemeral storage (in GB) allocated to the container.",
+          "default": "\"20 GB\""
+        },
+        {
+          "name": "link",
+          "optional": true,
+          "type": "any[]",
+          "control": "link",
+          "description": "[Link resources](/docs/linking/) to your containers. This will:"
+        },
+        {
+          "name": "permissions",
+          "optional": true,
+          "type": "Prettify<FunctionPermissionArgs>[]",
+          "control": "complex",
+          "description": "Permissions and the resources that you need to access. These permissions are used to create the [task role](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles.html)."
+        },
+        {
+          "name": "image",
+          "optional": true,
+          "type": "string | { context?: Input<string>; dockerfile?: Input<string>; args?: Input<Record<string, Input<string>>>; secrets?: Input<Record<string, Input<string>>>; tags?: Input<Input<string>[]>; target?: Input<string>; cache?: Input<boolean>; }",
+          "control": "complex",
+          "description": "Configure the Docker build command for building the image or specify a pre-built image.",
+          "default": "Build a Docker image from the Dockerfile in the root directory."
+        },
+        {
+          "name": "command",
+          "optional": true,
+          "type": "Input<string>[]",
+          "control": "complex",
+          "description": "The command to override the default command in the container."
+        },
+        {
+          "name": "entrypoint",
+          "optional": true,
+          "type": "string[]",
+          "control": "complex",
+          "description": "The entrypoint that overrides the default entrypoint in the container."
+        },
+        {
+          "name": "environment",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Key-value pairs of values that are set as [container environment variables](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/taskdef-envfiles.html). The keys need to:"
+        },
+        {
+          "name": "environmentFiles",
+          "optional": true,
+          "type": "Input<string>[]",
+          "control": "complex",
+          "description": "A list of Amazon S3 object ARNs pointing to [environment files](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/use-environment-file.html) used to load environment variables into the container."
+        },
+        {
+          "name": "ssm",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Key-value pairs of AWS Systems Manager Parameter Store parameter ARNs or AWS Secrets Manager secret ARNs. The values will be loaded into the container as environment variables."
+        },
+        {
+          "name": "logging",
+          "optional": true,
+          "type": "{ retention?: Input<keyof typeof RETENTION>; name?: Input<string>; }",
+          "control": "complex",
+          "description": "Configure the logs in CloudWatch.",
+          "default": "{ retention: \"1 month\" }"
+        },
+        {
+          "name": "volumes",
+          "optional": true,
+          "type": "Input<{ efs: Input< | Efs | { fileSystem: Input<string>; accessPoint: Input<string>; } >; path: Input<string>; }>[]",
+          "control": "complex",
+          "description": "Mount Amazon EFS file systems into the container."
+        },
+        {
+          "name": "taskRole",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Assigns the given IAM role name to the containers. This allows you to pass in a previously created role.",
+          "default": "Creates a new role"
+        },
+        {
+          "name": "executionRole",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Assigns the given IAM role name to AWS ECS to launch and manage the containers. This allows you to pass in a previously created role.",
+          "default": "Creates a new role"
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ image?: Transform<ImageArgs>; executionRole?: Transform<iam.RoleArgs>; taskRole?: Transform<iam.RoleArgs>; taskDefinition?: Transform<ecs.TaskDefinitionArgs>; logGroup?: Transform<cloudwatch.LogGroupArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        },
         {
           "name": "containers",
           "optional": true,
@@ -2358,6 +4094,73 @@
       "props": [],
       "methods": [],
       "description": "The `Ai` component lets you add a [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/) binding to your app."
+    },
+    {
+      "kind": "cloudflare.Astro",
+      "ctor": "sst.cloudflare.Astro",
+      "linkable": true,
+      "props": [
+        {
+          "name": "accountId",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The Cloudflare account ID to use for this SsrSite. Overrides the default account ID set via `CLOUDFLARE_DEFAULT_ACCOUNT_ID`."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ server?: Transform<WorkerArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        },
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "false | Prettify<BaseSiteDev>",
+          "control": "complex",
+          "description": "Configure how this component works in `sst dev`."
+        },
+        {
+          "name": "path",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Path to the directory where your Astro site is located. This path is relative to your `sst.config.ts`.",
+          "default": "\".\""
+        },
+        {
+          "name": "link",
+          "optional": true,
+          "type": "any[]",
+          "control": "link",
+          "description": "[Link resources](/docs/linking/) to your Astro site. This will:"
+        },
+        {
+          "name": "environment",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Set [environment variables](https://docs.astro.build/en/guides/environment-variables/) in your Astro site."
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "string> | Prettify<WorkerDomainArgs",
+          "control": "complex",
+          "description": "Set a custom domain for your Astro site."
+        },
+        {
+          "name": "buildCommand",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The command used internally to build your Astro site.",
+          "default": "\"npm run build\""
+        }
+      ],
+      "methods": [],
+      "description": "The `Astro` component lets you deploy an [Astro](https://astro.build) site to Cloudflare."
     },
     {
       "kind": "cloudflare.Auth",
@@ -2635,22 +4438,119 @@
       "description": "The `RateLimit` component lets you add a [Cloudflare Rate Limit](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) binding to your app."
     },
     {
+      "kind": "cloudflare.ReactRouter",
+      "ctor": "sst.cloudflare.ReactRouter",
+      "linkable": true,
+      "props": [
+        {
+          "name": "accountId",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The Cloudflare account ID to use for this SsrSite. Overrides the default account ID set via `CLOUDFLARE_DEFAULT_ACCOUNT_ID`."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ server?: Transform<WorkerArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        },
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "false | Prettify<BaseSiteDev>",
+          "control": "complex",
+          "description": "Configure how this component works in `sst dev`."
+        },
+        {
+          "name": "path",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Path to the directory where your React Router app is located. This path is relative to your `sst.config.ts`.",
+          "default": "\".\""
+        },
+        {
+          "name": "link",
+          "optional": true,
+          "type": "any[]",
+          "control": "link",
+          "description": "[Link resources](/docs/linking/) to your React Router app. This will:"
+        },
+        {
+          "name": "environment",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Set environment variables in your React Router app. These are made available:"
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "string> | Prettify<WorkerDomainArgs",
+          "control": "complex",
+          "description": "Set a custom domain for your React Router app."
+        },
+        {
+          "name": "buildCommand",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The command used internally to build your React Router app.",
+          "default": "\"npm run build\""
+        }
+      ],
+      "methods": [],
+      "description": "The `ReactRouter` component lets you deploy a [React Router v7](https://reactrouter.com) app to Cloudflare."
+    },
+    {
       "kind": "cloudflare.StaticSite",
       "ctor": "sst.cloudflare.StaticSite",
       "linkable": true,
       "props": [
         {
+          "name": "indexPage",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The name of the index page of the site. This is a path relative to the root of your site, or the `path`.",
+          "default": "\"index.html\""
+        },
+        {
+          "name": "errorPage",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The error page to display on a 403 or 404 error. This is a path relative to the root of your site, or the `path`.",
+          "default": "The indexPage of your site."
+        },
+        {
+          "name": "environment",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Set environment variables for your static site. These are made available:"
+        },
+        {
+          "name": "vite",
+          "optional": true,
+          "type": "{ types?: string; }",
+          "control": "complex",
+          "description": "Configure [Vite](https://vitejs.dev) related options."
+        },
+        {
           "name": "path",
           "optional": true,
-          "type": "BaseStaticSiteArgs[\"path\"]",
-          "control": "complex",
+          "type": "string",
+          "control": "text",
           "description": "Path to the directory where your static site is located. By default this assumes your static site is in the root of your SST app.",
           "default": "\".\""
         },
         {
           "name": "build",
           "optional": true,
-          "type": "BaseStaticSiteArgs[\"build\"]",
+          "type": "{ command: Input<string>; output: Input<string>; }",
           "control": "complex",
           "description": "Configure if your static site needs to be built. This is useful if you are using a static site generator."
         },
@@ -2665,7 +4565,7 @@
         {
           "name": "domain",
           "optional": true,
-          "type": "WorkerArgs[\"domain\"]",
+          "type": "string> | Prettify<WorkerDomainArgs",
           "control": "complex",
           "description": "Set a custom domain for your static site. Supports domains hosted on Cloudflare."
         },
@@ -2702,22 +4602,22 @@
         {
           "name": "path",
           "optional": true,
-          "type": "BaseStaticSiteArgs[\"path\"]",
-          "control": "complex",
+          "type": "string",
+          "control": "text",
           "description": "Path to the directory where your static site is located. By default this assumes your static site is in the root of your SST app.",
           "default": "\".\""
         },
         {
           "name": "build",
           "optional": true,
-          "type": "BaseStaticSiteArgs[\"build\"]",
+          "type": "{ command: Input<string>; output: Input<string>; }",
           "control": "complex",
           "description": "Configure if your static site needs to be built. This is useful if you are using a static site generator."
         },
         {
           "name": "domain",
           "optional": true,
-          "type": "WorkerArgs[\"domain\"]",
+          "type": "string> | Prettify<WorkerDomainArgs",
           "control": "complex",
           "description": "Set a custom domain for your static site. Supports domains hosted on Cloudflare."
         },
@@ -2777,6 +4677,73 @@
       ],
       "methods": [],
       "description": "The `StaticSiteV2` component lets you deploy a static website to Cloudflare. It uses [Cloudflare Workers](https://developers.cloudflare.com/workers/) with [static assets](https://developers.cloudflare.com/workers/static-assets/) to serve your files."
+    },
+    {
+      "kind": "cloudflare.TanStackStart",
+      "ctor": "sst.cloudflare.TanStackStart",
+      "linkable": true,
+      "props": [
+        {
+          "name": "accountId",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The Cloudflare account ID to use for this SsrSite. Overrides the default account ID set via `CLOUDFLARE_DEFAULT_ACCOUNT_ID`."
+        },
+        {
+          "name": "transform",
+          "optional": true,
+          "type": "{ server?: Transform<WorkerArgs>; }",
+          "control": "code-only",
+          "description": "[Transform](/docs/components#transform) how this component creates its underlying resources."
+        },
+        {
+          "name": "dev",
+          "optional": true,
+          "type": "false | Prettify<BaseSiteDev>",
+          "control": "complex",
+          "description": "Configure how this component works in `sst dev`."
+        },
+        {
+          "name": "path",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "Path to the directory where your TanStack Start app is located. This path is relative to your `sst.config.ts`.",
+          "default": "\".\""
+        },
+        {
+          "name": "link",
+          "optional": true,
+          "type": "any[]",
+          "control": "link",
+          "description": "[Link resources](/docs/linking/) to your TanStack Start app. This will:"
+        },
+        {
+          "name": "environment",
+          "optional": true,
+          "type": "Record<string, Input<string>>",
+          "control": "complex",
+          "description": "Set environment variables in your TanStack Start app. These are made available:"
+        },
+        {
+          "name": "domain",
+          "optional": true,
+          "type": "string> | Prettify<WorkerDomainArgs",
+          "control": "complex",
+          "description": "Set a custom domain for your TanStack Start app."
+        },
+        {
+          "name": "buildCommand",
+          "optional": true,
+          "type": "string",
+          "control": "text",
+          "description": "The command used internally to build your TanStack Start app.",
+          "default": "\"npm run build\""
+        }
+      ],
+      "methods": [],
+      "description": "The `TanStackStart` component lets you deploy a [TanStack Start](https://tanstack.com/start/latest) app to Cloudflare."
     },
     {
       "kind": "cloudflare.Worker",

@@ -1,0 +1,18 @@
+{
+  "name": "@ezzo-low/templates",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "check:build": "bun scripts/check-build.ts"
+  },
+  "dependencies": {
+    "@ezzo-low/catalog": "workspace:*",
+    "@ezzo-low/graph": "workspace:*"
+  }
+}

@@ -42,8 +42,10 @@ export type Component = {
  * - "inline-array": an identifier inside an array prop of the source (`link: [bucket]`)
  * - "inline-arn":   `<prop>: target.arn` inside the source's args; at most one per source
  * - "call":         a separate statement, `source.<method>(...args, target.arn)`
+ * - "inline-env":   `environment: { <env>: target.url }` inside the source's args
  */
 export type ConnectionRule =
   | { kind: EdgeKind; syntax: "inline-array"; prop: string; to: string[] | "*" }
   | { kind: EdgeKind; syntax: "inline-arn"; prop: string; to: string[] }
-  | { kind: EdgeKind; syntax: "call"; method: string; argProp?: string; to: string[] };
+  | { kind: EdgeKind; syntax: "call"; method: string; argProp?: string; to: string[] }
+  | { kind: EdgeKind; syntax: "inline-env"; prop: string; env: string; to: string[] };

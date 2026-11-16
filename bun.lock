@@ -48,6 +48,7 @@
         "esbuild-wasm": "^0.28.2",
       },
       "devDependencies": {
+        "@ezzo-low/templates": "workspace:*",
         "esbuild": "^0.28.2",
       },
     },
@@ -58,6 +59,14 @@
         "@ezzo-low/catalog": "workspace:*",
         "@ezzo-low/graph": "workspace:*",
         "ts-morph": "^28.0.0",
+      },
+    },
+    "packages/templates": {
+      "name": "@ezzo-low/templates",
+      "version": "0.0.0",
+      "dependencies": {
+        "@ezzo-low/catalog": "workspace:*",
+        "@ezzo-low/graph": "workspace:*",
       },
     },
     "packages/web": {
@@ -169,6 +178,8 @@
     "@ezzo-low/preview": ["@ezzo-low/preview@workspace:packages/preview"],
 
     "@ezzo-low/sync": ["@ezzo-low/sync@workspace:packages/sync"],
+
+    "@ezzo-low/templates": ["@ezzo-low/templates@workspace:packages/templates"],
 
     "@ezzo-low/web": ["@ezzo-low/web@workspace:packages/web"],
 

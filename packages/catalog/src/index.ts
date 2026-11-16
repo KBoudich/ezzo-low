@@ -1,7 +1,9 @@
 import { CUSTOM_KIND } from "@ezzo-low/graph";
 import data from "./catalog.json";
+import { frontends } from "./frontends";
 import type { Component, ConnectionRule } from "./types";
 
+export { type Frontend, frontends, isFrontend } from "./frontends";
 export type { Component, ConnectionRule, Control, Prop } from "./types";
 
 /** The SST version this catalog was extracted from. */
@@ -31,11 +33,29 @@ const handWritten: Record<string, ConnectionRule[]> = {
   "aws.Cron": [{ kind: "schedule", syntax: "inline-arn", prop: "function", to: ["aws.Function"] }],
 };
 
-/** The connections a component kind can start. Anything with a `link` prop can link. */
+/** Things with a public URL a frontend can be pointed at. */
+const HAS_URL = ["aws.ApiGatewayV2"];
+
+/**
+ * The connections a component kind can start, most specific first.
+ * A frontend connected to an API gets the API's URL; anything with a `link` prop can link.
+ */
 export function rulesFor(kind: string): ConnectionRule[] {
   const own = handWritten[kind];
   if (own) return own;
-  return components.get(kind)?.props.some((p) => p.name === "link") ? [LINK] : [];
+  const rules: ConnectionRule[] = [];
+  const frontend = frontends[kind];
+  if (frontend) {
+    rules.push({
+      kind: "url",
+      syntax: "inline-env",
+      prop: "environment",
+      env: frontend.env,
+      to: HAS_URL,
+    });
+  }
+  if (components.get(kind)?.props.some((p) => p.name === "link")) rules.push(LINK);
+  return rules;
 }
 
 type End = { kind: string; managed: boolean };

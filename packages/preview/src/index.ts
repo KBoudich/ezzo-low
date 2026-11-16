@@ -3,4 +3,3 @@
 export { type Bundle, bundle, previewHtml } from "./bundle";
 export { BundlerRuntime } from "./bundler-runtime";
 export type { PreviewRuntime } from "./runtime";
-export { ordersScreen, starter } from "./starter";

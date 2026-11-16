@@ -51,17 +51,19 @@ function literal(expr: N): unknown {
   throw new NotLiteral();
 }
 
-/** `x.arn` -> "x" */
-function arnRef(expr: N): string | undefined {
+/** `x.<member>` -> "x" */
+function memberRef(expr: N, member: string): string | undefined {
   if (
     N.isPropertyAccessExpression(expr) &&
-    expr.getName() === "arn" &&
+    expr.getName() === member &&
     N.isIdentifier(expr.getExpression())
   ) {
     return expr.getExpression().getText();
   }
   return undefined;
 }
+
+const arnRef = (expr: N) => memberRef(expr, "arn");
 
 function tagOf(stmt: Statement, tag: string): { id: string; pos: number } | undefined {
   for (const c of stmt.getLeadingCommentRanges()) {
@@ -169,6 +171,23 @@ export function parse(code: string, previous: Pick<Graph, "app" | "nodes">): Par
                 edges.push({ kind: syntax.kind, fromVar: varName, toVar: ref, props: {} });
                 continue;
               }
+            }
+            if (syntax?.syntax === "inline-env") {
+              // `environment: { VITE_API_URL: api.url, OTHER: "literal" }`
+              if (!N.isObjectLiteralExpression(value)) throw new NotLiteral();
+              const rest: Record<string, unknown> = {};
+              for (const entry of value.getProperties()) {
+                if (!N.isPropertyAssignment(entry)) throw new NotLiteral();
+                const name = entry.getNameNode();
+                if (!N.isIdentifier(name) && !N.isStringLiteral(name)) throw new NotLiteral();
+                const envName = N.isIdentifier(name) ? name.getText() : name.getLiteralValue();
+                const ref = memberRef(entry.getInitializerOrThrow(), "url");
+                if (ref && envName === syntax.env) {
+                  edges.push({ kind: syntax.kind, fromVar: varName, toVar: ref, props: {} });
+                } else rest[envName] = literal(entry.getInitializerOrThrow());
+              }
+              if (Object.keys(rest).length) props[key] = rest;
+              continue;
             }
             props[key] = literal(value);
           }

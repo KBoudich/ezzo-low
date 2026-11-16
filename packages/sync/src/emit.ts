@@ -74,8 +74,15 @@ function emitNode(n: Node, g: Graph): string {
       .map((e) => byId.get(e.to))
       .filter((t): t is Node => !!t);
     if (targets.length === 0) continue;
-    if (syntax.syntax === "inline-array") args[syntax.prop] = targets.map((t) => new Raw(varOf(t)));
-    else args[syntax.prop] = new Raw(`${varOf(targets[0]!)}.arn`);
+    if (syntax.syntax === "inline-array") {
+      args[syntax.prop] = targets.map((t) => new Raw(varOf(t)));
+    } else if (syntax.syntax === "inline-arn") {
+      args[syntax.prop] = new Raw(`${varOf(targets[0]!)}.arn`);
+    } else {
+      // One variable per frontend: the first connected API wins.
+      const literal = (n.props[syntax.prop] ?? {}) as Record<string, unknown>;
+      args[syntax.prop] = { ...literal, [syntax.env]: new Raw(`${varOf(targets[0]!)}.url`) };
+    }
   }
   const argText = Object.keys(args).length ? `, ${print(args, "")}` : "";
   return `${NODE_TAG}${n.id}\nexport const ${varOf(n)} = new ${entry.ctor}(${JSON.stringify(n.name)}${argText});`;

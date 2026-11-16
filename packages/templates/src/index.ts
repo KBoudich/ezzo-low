@@ -1,0 +1,28 @@
+import { frontends } from "@ezzo-low/catalog";
+import type { Files } from "@ezzo-low/graph";
+import { astro } from "./astro";
+import { reactVite } from "./react-vite";
+import type { Template } from "./types";
+
+export { astro } from "./astro";
+export { ordersScreen, reactVite } from "./react-vite";
+export type { Template } from "./types";
+
+export const templates: Readonly<Record<string, Template>> = {
+  [reactVite.id]: reactVite,
+  [astro.id]: astro,
+};
+
+/** The starter for a frontend component kind, if we have one for its framework. */
+export function templateFor(kind: string): Template | undefined {
+  const id = frontends[kind]?.template;
+  return id ? templates[id] : undefined;
+}
+
+/** A template's files placed under the site's folder in the project. */
+export function filesAt(template: Template, path: string): Files {
+  const root = path.replace(/^\.?\/+|\/+$/g, "");
+  return Object.fromEntries(
+    Object.entries(template.files).map(([p, contents]) => [root ? `${root}/${p}` : p, contents]),
+  );
+}

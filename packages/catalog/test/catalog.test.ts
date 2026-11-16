@@ -28,3 +28,18 @@ test("connection rules", () => {
   expect(connectionRule(end("aws.Function"), end("custom", false))?.kind).toBe("link");
   expect(rulesFor("cloudflare.Worker")[0]?.kind).toBe("link");
 });
+
+test("frontends are in the catalog and connect to an API by URL before falling back to link", () => {
+  for (const kind of ["aws.Astro", "aws.Nextjs", "aws.StaticSite", "cloudflare.Astro"]) {
+    expect(components.has(kind)).toBe(true);
+  }
+  const toApi = connectionRule(end("aws.Astro"), end("aws.ApiGatewayV2"));
+  expect(toApi).toMatchObject({ kind: "url", env: "PUBLIC_API_URL" });
+  expect(connectionRule(end("aws.StaticSite"), end("aws.ApiGatewayV2"))).toMatchObject({
+    kind: "url",
+    env: "VITE_API_URL",
+  });
+  // An SSR frontend can also link to resources directly; a static site cannot.
+  expect(connectionRule(end("aws.Astro"), end("aws.Bucket"))?.kind).toBe("link");
+  expect(connectionRule(end("aws.StaticSite"), end("aws.Bucket"))).toBeUndefined();
+});
