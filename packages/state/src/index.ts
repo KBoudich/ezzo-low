@@ -1,39 +1,22 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { Graph } from "@ezzo-low/graph";
 import { z } from "zod";
+import pulumiTypes from "./pulumi-types.json" with { type: "json" };
 
-const PulumiResourceSchema = z.object({
+const ResourceSchema = z.object({
   urn: z.string(),
   type: z.string(),
   parent: z.string().optional(),
   dependencies: z.array(z.string()).optional(),
   outputs: z.record(z.unknown()).optional(),
 });
-
-const PulumiSnapshotSchema = z.object({
+const SnapshotSchema = z.object({
+  stack: z.string().min(1),
   latest: z.object({
-    resources: z.array(PulumiResourceSchema),
+    resources: z.array(ResourceSchema).optional(),
+    metadata: z.unknown().optional(),
   }),
 });
-
-const UpdateRecordSchema = z.object({
-  id: z.string(),
-  kind: z.enum(["deploy", "refresh", "remove", "import"]),
-  startedAt: z.string(),
-  endedAt: z.string(),
-  result: z.enum(["succeeded", "failed"]),
-  eventLog: z.string().optional(),
-});
-
-const UpdateRecordsSchema = z.array(UpdateRecordSchema);
-
-const ChangeSchema = z.object({
-  resource: z.string(),
-  action: z.string(),
-});
-
+const ChangeSchema = z.object({ resource: z.string(), action: z.string() });
 export const StateSchema = z.object({
   resources: z.array(
     z.object({
@@ -46,115 +29,153 @@ export const StateSchema = z.object({
     }),
   ),
   outputs: z.record(z.unknown()),
-  updates: z.array(
-    z.object({
-      id: z.string(),
-      kind: UpdateRecordSchema.shape.kind,
-      startedAt: z.string(),
-      endedAt: z.string(),
-      result: UpdateRecordSchema.shape.result,
-      changes: z.array(ChangeSchema),
-    }),
-  ),
+  updates: z
+    .array(
+      z.object({
+        id: z.string(),
+        kind: z.enum(["deploy", "refresh", "remove", "import"]),
+        startedAt: z.string(),
+        endedAt: z.string(),
+        result: z.enum(["succeeded", "failed"]),
+        changes: z.array(ChangeSchema),
+      }),
+    )
+    .optional()
+    .default([]),
 });
-
 export type State = z.infer<typeof StateSchema>;
 export type StateResource = State["resources"][number];
 export type StateChange = z.infer<typeof ChangeSchema>;
 
-const defaultFixtures = fileURLToPath(new URL("../test/fixtures/", import.meta.url));
-
-function resourceName(urn: string): string {
-  return urn.slice(urn.lastIndexOf("::") + 2);
-}
-
-function parseChanges(eventLog: string): StateChange[] {
-  const changes = new Map<string, StateChange>();
-  const eventPattern =
-    /^\s*(?:\+\+|\+-|--|\+|-|~)\s+([^\s]+)\s+(.+?)\s+(creating|created|updating|updated|deleting|deleted|replacing|replaced|refreshing|refreshed)(?:\s|$)/;
-
-  for (const line of eventLog.split(/\r?\n/)) {
-    const match = eventPattern.exec(line);
-    if (!match) continue;
-    const action = match[3];
-    if (!action) continue;
-    const resource = `${match[1]} ${match[2]}`;
-    changes.set(`${resource}:${action}`, { resource, action });
+export function parseSnapshot(text: string): State {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    throw new Error(
+      `Invalid SST state JSON: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
-
-  return [...changes.values()];
-}
-
-/** Reads an SST Pulumi state export plus the captured Pulumi event logs. */
-export async function readState(fixturesDirectory = defaultFixtures): Promise<State> {
-  const [snapshotText, updatesText] = await Promise.all([
-    readFile(path.join(fixturesDirectory, "state-snapshot.json"), "utf8"),
-    readFile(path.join(fixturesDirectory, "updates.json"), "utf8"),
-  ]);
-  const snapshot = PulumiSnapshotSchema.parse(JSON.parse(snapshotText));
-  const records = UpdateRecordsSchema.parse(JSON.parse(updatesText));
-  const updates = await Promise.all(
-    records.map(async (record) => {
-      const log = record.eventLog
-        ? await readFile(path.join(fixturesDirectory, record.eventLog), "utf8")
-        : "";
-      return {
-        id: record.id,
-        kind: record.kind,
-        startedAt: record.startedAt,
-        endedAt: record.endedAt,
-        result: record.result,
-        changes: parseChanges(log),
-      };
-    }),
-  );
-  const resources = snapshot.latest.resources.map((resource) => ({
+  const parsed = SnapshotSchema.safeParse(raw);
+  if (!parsed.success) throw new Error(`Unexpected SST state shape: ${parsed.error.message}`);
+  const snapshotResources = parsed.data.latest.resources ?? [];
+  if (snapshotResources.length === 0) throw new Error("SST stack is empty or has been removed");
+  const resources = snapshotResources.map((resource) => ({
     urn: resource.urn,
     type: resource.type,
-    name: resourceName(resource.urn),
+    name: resource.urn.slice(resource.urn.lastIndexOf("::") + 2),
     ...(resource.parent ? { parent: resource.parent } : {}),
     dependsOn: resource.dependencies ?? [],
     outputs: resource.outputs ?? {},
   }));
   const stack = resources.find((resource) => resource.type === "pulumi:pulumi:Stack");
+  return StateSchema.parse({ resources, outputs: stack?.outputs ?? {}, updates: [] });
+}
 
-  return StateSchema.parse({
-    resources,
-    outputs: stack?.outputs ?? {},
-    updates,
-  });
+export function parseOutputs(text: string): Record<string, unknown> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    throw new Error(
+      `Invalid SST outputs JSON: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  const parsed = z.record(z.unknown()).safeParse(raw);
+  if (!parsed.success) throw new Error(`Unexpected SST outputs shape: ${parsed.error.message}`);
+  return parsed.data;
+}
+
+const EventSchema = z
+  .object({
+    timestamp: z.number(),
+    resourcePreEvent: z
+      .object({ metadata: z.object({ op: z.string(), urn: z.string() }).passthrough() })
+      .optional(),
+    resOutputsEvent: z
+      .object({ metadata: z.object({ op: z.string(), urn: z.string() }).passthrough() })
+      .optional(),
+    resOpFailedEvent: z
+      .object({ metadata: z.object({ op: z.string(), urn: z.string() }).passthrough() })
+      .optional(),
+    diagnosticEvent: z
+      .object({ prefix: z.string(), severity: z.string(), message: z.string() })
+      .optional(),
+    summaryEvent: z
+      .object({ durationSeconds: z.number(), maybeCorrupt: z.boolean() })
+      .passthrough()
+      .optional(),
+  })
+  .passthrough();
+
+/** Parses one real Pulumi NDJSON event stream; malformed or unknown formats return undefined. */
+export function parseEventLog(
+  text: string,
+  id: string,
+  kind: "deploy" | "refresh" | "remove" | "import",
+) {
+  const events = text
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .flatMap((line) => {
+      try {
+        const event = EventSchema.safeParse(JSON.parse(line));
+        return event.success ? [event.data] : [];
+      } catch {
+        return [];
+      }
+    });
+  if (!events.length) return undefined;
+  const changes = new Map<string, { resource: string; action: string }>();
+  for (const event of events) {
+    const resourceEvent = event.resourcePreEvent ?? event.resOutputsEvent ?? event.resOpFailedEvent;
+    const action = resourceEvent?.metadata.op;
+    const urn = resourceEvent?.metadata.urn;
+    if (!action || !urn || action === "same" || action === "read") continue;
+    changes.set(`${urn}:${action}`, { resource: urn.slice(urn.lastIndexOf("::") + 2), action });
+  }
+  const timestamps = events.map((event) => event.timestamp).filter(Number.isFinite);
+  if (!timestamps.length) return undefined;
+  const failed = events.some(
+    (event) => event.resOpFailedEvent || event.diagnosticEvent?.severity === "error",
+  );
+  if (!failed && !events.some((event) => event.summaryEvent)) return undefined;
+  return {
+    id,
+    kind,
+    startedAt: new Date(Math.min(...timestamps) * 1000).toISOString(),
+    endedAt: new Date(Math.max(...timestamps) * 1000).toISOString(),
+    result: failed ? ("failed" as const) : ("succeeded" as const),
+    changes: [...changes.values()],
+  };
 }
 
 export const DriftSchema = z.object({
   missingFromState: z.array(z.object({ name: z.string(), type: z.string() })),
   unexpectedInState: z.array(z.object({ name: z.string(), type: z.string() })),
 });
-
 export type Drift = z.infer<typeof DriftSchema>;
 
-function pulumiComponentType(kind: string): string {
-  if (kind.startsWith("sst:")) return kind;
-  return `sst:${kind.replace(".", ":")}`;
+/** Looks up only types extracted from SST component declarations. */
+export function pulumiTypeForKind(kind: string): string | undefined {
+  return pulumiTypes[kind as keyof typeof pulumiTypes] ?? undefined;
 }
 
-/** Compares canvas components with SST component resources in a Pulumi snapshot. */
+/** Compares catalog component identity. Props are deliberately outside this identity check. */
 export function driftAgainst(graph: Graph, state: State): Drift {
-  const expected = new Map(
-    graph.nodes.map((node) => [`${pulumiComponentType(node.kind)}::${node.name}`, node]),
+  const expected = new Map<string, { name: string; type: string }>(
+    graph.nodes.flatMap((node) => {
+      const type = pulumiTypeForKind(node.kind);
+      return type ? [[`${type}::${node.name}`, { name: node.name, type }]] : [];
+    }),
   );
-  const components = state.resources.filter(
-    (resource) => resource.type.startsWith("sst:") && !resource.type.endsWith(":LinkRef"),
+  const actual = new Map<string, { name: string; type: string }>(
+    state.resources
+      .filter((r) => r.type.startsWith("sst:") && !r.type.endsWith(":LinkRef"))
+      .map((r) => [`${r.type}::${r.name}`, { name: r.name, type: r.type }]),
   );
-  const actual = new Map(
-    components.map((resource) => [`${resource.type}::${resource.name}`, resource]),
-  );
-
   return DriftSchema.parse({
-    missingFromState: [...expected.entries()]
-      .filter(([key]) => !actual.has(key))
-      .map(([, node]) => ({ name: node.name, type: pulumiComponentType(node.kind) })),
-    unexpectedInState: [...actual.entries()]
-      .filter(([key]) => !expected.has(key))
-      .map(([, resource]) => ({ name: resource.name, type: resource.type })),
+    missingFromState: [...expected].filter(([key]) => !actual.has(key)).map(([, value]) => value),
+    unexpectedInState: [...actual].filter(([key]) => !expected.has(key)).map(([, value]) => value),
   });
 }

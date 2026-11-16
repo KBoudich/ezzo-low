@@ -31,6 +31,9 @@ export default $config({
         command: localCommand.stdout,
       },
     });
+    if (process.env.FIXTURE_FAIL === "1") {
+      new command.local.Command("FixtureFailingCommand", { create: "exit 23" });
+    }
     return {
       suffix: suffix.result,
       pet: pet.id,

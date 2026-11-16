@@ -1,38 +1,20 @@
-Previewing refresh (fixture):
+SST 4.17.2 ready!
 
-@ previewing refresh......
- ~  random:index:RandomPet FixturePet refreshing
- ~  random:index:RandomString FixtureSuffix refreshing
-    random:index:RandomPet FixturePet
-    random:index:RandomString FixtureSuffix
- ~  command:local:Command FixtureCommand refreshing
-    command:local:Command FixtureCommand
-    pulumi:pulumi:Stack ezzo-state-fixture-fixture
-Resources:
-    6 unchanged
+➜  App:        ezzo-state-fixture
+   Stage:      fixture
 
-Refreshing (fixture):
+~  Refresh
 
-@ refreshing......
- ~  random:index:RandomPet FixturePet refreshing (0s)
- ~  random:index:RandomString FixtureSuffix refreshing (0s)
-    random:index:RandomPet FixturePet
-    random:index:RandomString FixtureSuffix
- ~  command:local:Command FixtureCommand refreshing (0s)
-    command:local:Command FixtureCommand
-    pulumi:pulumi:Stack ezzo-state-fixture-fixture
-Outputs:
-    _protect: false
-    command : "fixture-command"
-    link    : {
-        command: "fixture-command"
-        pet    : "relieved-mako"
-        suffix : "kUGRC2pQf"
-    }
-    pet     : "relieved-mako"
-    suffix  : "kUGRC2pQf"
+|  Refreshed   FixtureLink sst:sst:Linkable
+|  Refreshed   FixtureLink sst:sst:Linkable
+|  Refreshed   default_4_16_7 pulumi:providers:random
+|  Refreshed   FixturePet random:index:RandomPet
+|  Refreshed   FixtureSuffix random:index:RandomString
+|  Refreshed   default_1_0_1 pulumi:providers:command
+|  Refreshed   FixtureCommand command:local:Command
 
-Resources:
-    6 unchanged
-
-Duration: 3s
+✓  Refreshed
+   command: fixture-command
+   link: map[command:fixture-command pet:in-flounder suffix:gSXXtPDyak]
+   pet: in-flounder
+   suffix: gSXXtPDyak

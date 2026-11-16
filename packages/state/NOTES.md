@@ -1,66 +1,61 @@
-# SST v4 state spike
+# SST v4.17.2 state capture
 
-## What the local run wrote
+## `home: "local"` evidence and update history
 
-The throwaway app is `packages/state/fixtures-app/`; it uses SST 4.17.2, `home: "local"`, Pulumi Random 4.16.7, and Pulumi Command 1.0.1. It creates two random resources, a local command, and an `sst.Linkable`. Its final deployed state was exported before `sst remove`.
+The fixture app is `fixtures-app/` (`name: "ezzo-state-fixture"`, stage `fixture`). A fresh `sst.log` recorded SST 4.17.2 loading the local home, fetching data for that app and stage, and pulling the current Pulumi state into this transient worktree path:
 
-Observed app-local files:
-
-- `fixtures-app/.sst/outputs.json` is a JSON object of stack output names and resolved values.
-- `fixtures-app/.sst/log/pulumi.log` is the human-readable Pulumi update/event output. The captured deploy and refresh logs are in `test/fixtures/*-pulumi.log`.
-- `fixtures-app/.sst/log/sst.log` is structured SST CLI diagnostics. During an operation it logged reads and writes for the local home, including a transient Pulumi snapshot path shaped like `.sst/pulumi/<operation-id>/.pulumi/stacks/<app>/<stage>.json`. The transient directory was empty after each command completed.
-- `bunx --package sst@4.17.2 sst state export --stage fixture` printed a Pulumi snapshot envelope: `stack`, `latest.manifest`, `latest.secrets_providers`, `latest.resources`, and `latest.metadata`. Each resource has a URN and type, with optional parent, dependencies, inputs, outputs, provider, and property dependency metadata. SST component resources appeared as `sst:sst:Linkable`; the local resources appeared as `random:index/...` and `command:local:Command`.
-
-`test/fixtures/state-snapshot.json` is that real export with `sourcePosition` and `stackTrace` removed because they contained worktree paths. `outputs.json`, `refresh-pulumi.log`, `changed-deploy-pulumi.log`, and `second-deploy-pulumi.log` are captured local outputs. `updates.json` records operations for which the SST diagnostic log supplied an exact ID and start/end times. The second deploy's event output was captured, but its matching SST diagnostic log was overwritten before its operation ID was saved; the reader deliberately leaves unassociated event logs out of `updates` rather than inventing an ID.
-
-The persistent local-home backend path was not inspected because the task forbids looking outside this worktree. The transient project path and CLI interfaces above are observed; they do not establish the location or on-disk schema of SST's persistent local store. In particular, this spike does not prove that the captured text logs are the same serialization as the event-log object consumed by SST Console tooling.
-
-## Secrets and AWS home
-
-This fixture uses `Linkable`, not `Secret`, and contains no secret values. Its export does include a passphrase secrets-provider descriptor and salt. SST documents state secrets as encrypted using the app passphrase; `sst state export --decrypt` is the documented way to print decrypted state. No ciphertext sample was generated here.
-
-For `home: "aws"`, SST documents the state as locally generated and backed up to an S3 bucket typically named `sst-state-<hash>`, with the passphrase stored in SSM at `/sst/passphrase/<app>/<stage>`. SST documents snapshots, update records and event logs as retained state history. AWS behavior, bucket contents, object layout, encryption material, and Console compatibility were not verified: no AWS command or deployment was used.
-
-References: [SST state](https://sst.dev/docs/state/), [SST config](https://sst.dev/docs/reference/config/), [SST CLI state export](https://sst.dev/docs/reference/cli/#state-export), [SST Console updates](https://sst.dev/docs/console/).
-
-## Reader behavior and measurement
-
-On this fixture, 20 sequential `readState()` calls took a median 0.79 ms each (range 0.29–5.97 ms) on this machine with a warm filesystem cache. It returns resources with URN, type, name, parent, dependencies, and outputs; the Pulumi stack's outputs; and update records with parsed resource/action summaries.
-
-The parser deliberately ignores resource inputs, provider IDs, provider references, timestamps attached to individual resources, property dependency details, stack traces, source positions, raw events without a matching update record, and Pulumi internal resources when comparing canvas drift. Drift compares graph nodes with SST component resources by Pulumi component type plus component name; it excludes `sst:sst:LinkRef`, which SST generates internally.
-
-## Commands run
-
-From the worktree root:
-
-```sh
-bun install
-bun run catalog:extract
+```
+packages/state/fixtures-app/.sst/pulumi/<update-id>/.pulumi/stacks/ezzo-state-fixture/fixture.json
 ```
 
-From `packages/state/fixtures-app/`:
+During deploy, the same diagnostic log recorded `putting update`, `pushing partial state`, `pushing eventlog`, and `pushing snapshot`. It gave the transient local operation directory but no filesystem path for the durable local-home data store or update records. I did not inspect other paths outside the worktree: the brief permitted opening only paths that this app's `sst.log` explicitly named, and it named no durable local-home files. Therefore the exact persistent local-home file layout and serialization remain unverified.
+
+The Pulumi command's event log is machine-readable newline-delimited JSON: `sst.log` showed Pulumi launched with `--event-log` at `.sst/pulumi/<update-id>/eventlog.json`. The update directory was transient, so `scripts/capture.ts` reads the exact logged event path while the command is running and preserves it as `test/fixtures/<operation>--<update-id>.ndjson`. The records have sequence numbers, epoch timestamps (one-second precision), and event objects such as `resourcePreEvent`, `resOutputsEvent`, `resOpFailedEvent`, and `summaryEvent`. These files provide real update identity (from the logged SST update ID), timing, explicit failure evidence, and resource operations. A summary event without a failure event is treated as succeeded. No separate durable update record path was exposed by `sst.log`.
+
+`sst state export --stage fixture` is a separate, machine-readable JSON snapshot. The captured exports have `stack`, `latest.manifest`, `latest.secrets_providers`, `latest.resources`, and `latest.metadata`; `latest.metadata` was `{}` and contained no update records. After removal SST still printed the stack envelope, but `latest.resources` was absent. The Node fixture reader combines the real event-log files with the export. The browser API can parse an event log with `parseEventLog(text, id, kind)` when the runner sends that file separately; a snapshot by itself has no update history.
+
+SST also prints a human-readable Pulumi operation log. It is useful fallback evidence but is not used to invent update IDs or timestamps. `parsePulumiLog` makes a best-effort extraction of resource/action lines and safely returns an empty list for an unrecognised format. The product runner must stream or retain Pulumi's machine-readable event log if it needs the same update detail as these fixtures.
+
+## Fixtures, secrets, and AWS home
+
+- `test/fixtures/state-snapshot.json`: successful real `sst state export`, with `sourcePosition` and `stackTrace` removed because they contained local source paths.
+- `test/fixtures/outputs.json`: the stack resource's resolved outputs from that export.
+- `test/fixtures/deploy-pulumi.log`, `refresh-pulumi.log`, and `changed-deploy-pulumi.log`: human-readable SST output from the successful deploy, refresh, and changed deploy.
+- `test/fixtures/*--<update-id>.ndjson`: actual machine-readable Pulumi event streams copied while SST was running, with the update ID preserved from the `.sst/log/sst.log` event-log path.
+- `test/fixtures/failed-deploy-pulumi.log`, `failed-deploy--<update-id>.ndjson`, and `failed-state-snapshot.json`: evidence from a real failed update. `FixtureFailingCommand` exited 23; the event stream contains `resOpFailedEvent` for its create, and the export preserves the previous successful resources without adding the failed resource.
+- `test/fixtures/removed-state-export.txt`: actual output of `sst state export` after removal; it has an empty/omitted resource list and no resources.
+
+The successful state contains no secrets. Its `latest.secrets_providers` identifies a passphrase provider and includes a salt. SST's state docs describe encrypted values and `sst state export --decrypt`; no encrypted secret value was created in this fixture. For `home: "aws"`, SST documents state backup in an S3 bucket named `sst-state-*` and passphrase storage in SSM. AWS bucket objects, event/update history layout, encryption behavior, and Console compatibility were not verified.
+
+## Product API and mapping limits
+
+The package root exports browser-safe `parseSnapshot(text)`, `parseOutputs(text)`, and `parseEventLog(text, id, kind)`. The parsers validate with Zod and give distinct errors for invalid JSON, unexpected shape, and (for snapshots) empty or removed stacks. It imports no `node:` modules. Node fixture access is isolated at `@ezzo-low/state/node` (`readState` and best-effort `parsePulumiLog`).
+
+`scripts/generate-pulumi-types.ts` reads each catalog kind's SST source declaration under `packages/catalog/sst-project/.sst/platform/src/components/**` and writes `src/pulumi-types.json`. All 64 catalog kinds mapped; the internal fixture kind `sst.Linkable` is additionally extracted from the `super("sst:sst:Linkable", ...)` declaration. No catalog kind was unresolved. Drift compares only a catalog node's resolved Pulumi type and component name. The state snapshot's `inputs` are not a reliable one-to-one representation of canvas `props`, so property drift is not implemented or claimed.
+
+## Commands and reproducibility
+
+The disposable app uses SST 4.17.2, Pulumi Random 4.16.7, and Pulumi Command 1.0.1. The full lifecycle and fixture capture are reproducible from the monorepo root with:
 
 ```sh
-bunx --package sst@4.17.2 sst add random
-bunx --package sst@4.17.2 sst add command
-bunx --package sst@4.17.2 sst install
-bunx --package sst@4.17.2 sst deploy --stage fixture
-bunx --package sst@4.17.2 sst refresh --stage fixture
-bunx --package sst@4.17.2 sst deploy --stage fixture
-bunx --package sst@4.17.2 sst state export --stage fixture
-bunx --package sst@4.17.2 sst refresh --stage fixture
-bunx --package sst@4.17.2 sst deploy --stage fixture
-bunx --package sst@4.17.2 sst state export --stage fixture
-bunx --package sst@4.17.2 sst remove --stage fixture
+bun packages/state/scripts/capture.ts --yes
 ```
 
-The first deploy attempt failed because a local variable shadowed the `command` provider namespace; after renaming the variable, the deploy, refresh, later deploys, state exports, and final remove completed successfully. The fixture app's changed deploys set the random string length to 9 and then 10.
+The script refuses to run without `--yes`, asserts the fixture app name and `home: "local"`, runs deploy, refresh, changed deploy, a deliberate failed deploy, state exports, remove, and export-after-remove, and sanitizes local source paths from captured files. It restores the config afterward. It does not accept a stage or app override.
 
-From the worktree root, final validation:
+The initial state and update-history inspection also used:
 
 ```sh
-bunx biome check --write .
-bun run check
+cd packages/state/fixtures-app
+bunx --package sst@4.17.2 sst deploy --stage fixture
+cat .sst/log/sst.log
+bunx --package sst@4.17.2 sst state export --stage fixture
+```
+
+Type mappings are refreshed with `bun packages/state/scripts/generate-pulumi-types.ts`. Validation commands run for this change:
+
+```sh
+bunx biome check --write packages/state
 bun test packages/state
-bun -e 'import { readState } from "./packages/state/src/index.ts"; const samples = []; for (let i = 0; i < 20; i++) { const start = performance.now(); await readState(); samples.push(performance.now() - start); } samples.sort((a, b) => a - b); console.log(JSON.stringify({ medianMs: samples[10], minMs: samples[0], maxMs: samples[19] }));'
+bun run check
 ```
