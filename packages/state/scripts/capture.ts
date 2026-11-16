@@ -1,4 +1,5 @@
 import { readFile, unlink, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 
 if (!Bun.argv.includes("--yes"))
@@ -6,6 +7,9 @@ if (!Bun.argv.includes("--yes"))
 const root = path.resolve(import.meta.dir, "..");
 const app = path.join(root, "fixtures-app");
 const fixtures = path.join(root, "test/fixtures");
+// Where SST keeps its own downloaded files; it appears in logs and must not leak into fixtures.
+// Built from the home directory so no username is written into this repository.
+const sstInstallDir = path.join(homedir(), "Library", "Application Support", "sst");
 const configPath = path.join(app, "sst.config.ts");
 let config = await readFile(configPath, "utf8");
 if (!/name:\s*"ezzo-state-fixture"/.test(config) || !/home:\s*"local"/.test(config))
@@ -58,7 +62,7 @@ async function run(
   const output = stdout + stderr;
   const sanitized = output
     .replaceAll(app, "[fixture-app]")
-    .replaceAll("/Users/kboudich/Library/Application Support/sst", "[sst-install]")
+    .replaceAll(sstInstallDir, "[sst-install]")
     .replace(/[ \t]+\n/g, "\n")
     .trimEnd();
   await writeFile(path.join(fixtures, name), `${sanitized}\n`);
@@ -69,7 +73,7 @@ async function run(
     const eventFile = `${prefix}--${eventLogId}.ndjson`;
     const eventSanitized = eventLogText
       .replaceAll(app, "[fixture-app]")
-      .replaceAll("/Users/kboudich/Library/Application Support/sst", "[sst-install]");
+      .replaceAll(sstInstallDir, "[sst-install]");
     await writeFile(path.join(fixtures, eventFile), eventSanitized);
   }
   if (code !== 0 && !allowFailure)

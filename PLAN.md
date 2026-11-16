@@ -411,6 +411,23 @@ incremental updates with compaction; no authentication on rooms; true hibernatio
 be forced locally; the package's main entry mixes client and server code; the Cloudflare types
 are hand-written.
 
+*Reading deployed state* (merged, `packages/state`): a real SST 4.17.2 deploy with `home: "local"`
+and non-cloud providers (no AWS), through deploy, refresh, a changed deploy, a deliberate failed
+deploy and removal. Findings:
+- `sst state export` prints the full Pulumi snapshot (resources, types, parents, dependencies,
+  outputs) as JSON; this is the supported way to read state for any `home`, so the deploy runner
+  should call it and send the JSON back. The export carries **no update history**.
+- Update history exists only in Pulumi's event log (newline-delimited JSON), which SST writes to a
+  transient file per update (`.sst/pulumi/<update-id>/eventlog.json`) while the command runs. A
+  runner that wants history has to copy it before the job ends. The human-readable log is
+  best-effort only.
+- A failed update leaves the previous resources in the export and records the failure in the
+  event stream; after removal the export has no resources.
+- Every one of the 64 catalog kinds maps to its Pulumi type, generated from SST's sources.
+- Review caught: hand-assembled history in the first delivery, a disk-only API, and (at merge) a
+  hardcoded local path in a tracked file and a type break from the earlier Cloudflare change.
+- Not verified: the layout of state and history for `home: "aws"` (an S3 bucket), which needs AWS.
+
 Not in the monorepo yet: project storage on a server, API, auth, the platform's own
 `sst.config.ts`, deploy. Each assistant request is independent: it sees the current canvas or
 files, not earlier messages. The editor is a plain text area (no syntax highlighting, no diff view).

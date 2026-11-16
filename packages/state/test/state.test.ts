@@ -5,7 +5,7 @@ import { parsePulumiLog, readState } from "../src/node";
 
 const fixtureGraph = {
   version: 1 as const,
-  app: { name: "ezzo-state-fixture", region: "local" },
+  app: { name: "ezzo-state-fixture", region: "local", home: "aws" as const },
   nodes: [
     {
       id: "n1",
