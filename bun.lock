@@ -84,6 +84,14 @@
         "@ezzo-low/graph": "workspace:*",
       },
     },
+    "packages/trust": {
+      "name": "@ezzo-low/trust",
+      "version": "0.0.0",
+      "dependencies": {
+        "@ezzo-low/graph": "workspace:*",
+        "zod": "^3.25.76",
+      },
+    },
     "packages/web": {
       "name": "@ezzo-low/web",
       "version": "0.0.0",
@@ -213,6 +221,8 @@
     "@ezzo-low/sync": ["@ezzo-low/sync@workspace:packages/sync"],
 
     "@ezzo-low/templates": ["@ezzo-low/templates@workspace:packages/templates"],
+
+    "@ezzo-low/trust": ["@ezzo-low/trust@workspace:packages/trust"],
 
     "@ezzo-low/web": ["@ezzo-low/web@workspace:packages/web"],
 

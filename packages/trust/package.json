@@ -1,0 +1,19 @@
+{
+  "name": "@ezzo-low/trust",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./webhook": "./src/webhook.ts",
+    "./oidc": "./src/oidc.ts",
+    "./role-template": "./src/role-template.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@ezzo-low/graph": "workspace:*",
+    "zod": "^3.25.76"
+  }
+}
