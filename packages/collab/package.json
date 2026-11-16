@@ -1,0 +1,25 @@
+{
+  "name": "@ezzo-low/collab",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./doc": "./src/doc.ts",
+    "./client": "./src/client.ts",
+    "./worker": "./src/worker.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@ezzo-low/graph": "workspace:*",
+    "yjs": "^13.6.33"
+  },
+  "devDependencies": {
+    "@ezzo-low/sync": "workspace:*",
+    "esbuild": "^0.28.2",
+    "miniflare": "^4.20260730.0"
+  },
+  "license": "MIT"
+}
