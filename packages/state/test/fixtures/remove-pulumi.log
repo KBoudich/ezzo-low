@@ -1,0 +1,16 @@
+SST 4.17.2 ready!
+
+➜  App:        ezzo-state-fixture
+   Stage:      fixture
+
+~  Remove
+
+fixture-command-removed
+|  Deleted     FixtureCommand command:local:Command
+|  Deleted     FixturePet random:index:RandomPet
+|  Deleted     FixtureLink sst:sst:Linkable
+|  Deleted     FixtureSuffix random:index:RandomString
+|  Deleted     default_4_16_7 pulumi:providers:random
+|  Deleted     default_1_0_1 pulumi:providers:command
+
+✓  Removed

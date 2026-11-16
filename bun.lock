@@ -66,6 +66,14 @@
         "esbuild": "^0.28.2",
       },
     },
+    "packages/state": {
+      "name": "@ezzo-low/state",
+      "version": "0.0.0",
+      "dependencies": {
+        "@ezzo-low/graph": "workspace:*",
+        "zod": "^3.25.76",
+      },
+    },
     "packages/sync": {
       "name": "@ezzo-low/sync",
       "version": "0.0.0",
@@ -209,6 +217,8 @@
     "@ezzo-low/graph": ["@ezzo-low/graph@workspace:packages/graph"],
 
     "@ezzo-low/preview": ["@ezzo-low/preview@workspace:packages/preview"],
+
+    "@ezzo-low/state": ["@ezzo-low/state@workspace:packages/state"],
 
     "@ezzo-low/sync": ["@ezzo-low/sync@workspace:packages/sync"],
 

@@ -1,0 +1,19 @@
+SST 4.17.2 ready!
+
+➜  App:        ezzo-state-fixture
+   Stage:      fixture
+
+~  Deploy
+
+|  Created     FixtureSuffix random:index:RandomString
+fixture-command
+|  Created     FixtureCommand command:local:Command
+fixture-command-removed
+|  Deleted     FixtureCommand command:local:Command
+|  Deleted     FixtureSuffix random:index:RandomString
+
+✓  Complete
+   suffix: Be7DXEr5c
+   command: fixture-command
+   link: map[command:fixture-command pet:in-flounder suffix:Be7DXEr5c]
+   pet: in-flounder

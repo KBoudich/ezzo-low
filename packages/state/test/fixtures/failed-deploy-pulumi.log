@@ -1,0 +1,14 @@
+SST 4.17.2 ready!
+
+➜  App:        ezzo-state-fixture
+   Stage:      fixture
+
+~  Deploy
+
+|  Error       FixtureFailingCommand command:local:Command
+exit status 23: running "exit 23":
+
+✕  Failed
+
+FixtureFailingCommand command:local:Command
+exit status 23: running "exit 23":

@@ -1,0 +1,17 @@
+{
+  "stack": "organization/ezzo-state-fixture/fixture",
+  "latest": {
+    "manifest": {
+      "time": "2026-11-16T23:59:25.431418+01:00",
+      "magic": "887a8edb9fda410e7284d562e21176efd284574cb7f8d94bf88178f5f526fe3c",
+      "version": "v3.215.0"
+    },
+    "secrets_providers": {
+      "type": "passphrase",
+      "state": {
+        "salt": "v1:o3jnXxs7DEo=:v1:Qv3uJ7m84WMSOkfO:2RG2nWmmUd2JHePEdEv7HtTfnFJYCA=="
+      }
+    },
+    "metadata": {}
+  }
+}

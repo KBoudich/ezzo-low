@@ -1,0 +1,20 @@
+SST 4.17.2 ready!
+
+➜  App:        ezzo-state-fixture
+   Stage:      fixture
+
+~  Refresh
+
+|  Refreshed   FixtureLink sst:sst:Linkable
+|  Refreshed   FixtureLink sst:sst:Linkable
+|  Refreshed   default_4_16_7 pulumi:providers:random
+|  Refreshed   FixturePet random:index:RandomPet
+|  Refreshed   FixtureSuffix random:index:RandomString
+|  Refreshed   default_1_0_1 pulumi:providers:command
+|  Refreshed   FixtureCommand command:local:Command
+
+✓  Refreshed
+   command: fixture-command
+   link: map[command:fixture-command pet:in-flounder suffix:gSXXtPDyak]
+   pet: in-flounder
+   suffix: gSXXtPDyak
