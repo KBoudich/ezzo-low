@@ -1,10 +1,26 @@
-import { applyOps, askForOps, describeChange, placeNew, userPrompt } from "@ezzo-low/ai";
+import {
+  applyOps,
+  askForOps,
+  describeChange,
+  placeNew,
+  type Turn,
+  userPrompt,
+  WIDE,
+} from "@ezzo-low/ai";
 import type { Graph } from "@ezzo-low/graph";
 import { useEffect, useRef, useState } from "react";
 import { SettingsForm, useSettings } from "./settings";
 
 /** A change the assistant suggests. Nothing on the canvas changes until it is accepted. */
-export type Proposal = { graph: Graph; summary: string[]; skipped: string[] };
+export type Proposal = {
+  graph: Graph;
+  summary: string[];
+  /** Operations that were refused. */
+  skipped: string[];
+  /** Things the change leaves unfinished, such as a database with no VPC. */
+  incomplete: string[];
+  request: string;
+};
 
 type Message = { role: "user" | "assistant" | "error"; text: string; list?: string[] };
 
@@ -25,6 +41,10 @@ export function Chat({
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLDivElement>(null);
+  // What earlier requests did, so a follow-up like "make it run at 2am" can be understood.
+  const history = useRef<Turn[]>([]);
+  // The last proposal, kept as history only if it was accepted (the canvas then matches it).
+  const pending = useRef<{ turn: Turn; graph: Graph }>(undefined);
 
   // Keep the newest message in view.
   // biome-ignore lint/correctness/useExhaustiveDependencies: scrolling follows these on purpose
@@ -39,22 +59,39 @@ export function Chat({
       setShowSettings(true);
       return;
     }
+    const shape = (g: Graph) =>
+      JSON.stringify([g.nodes.map((n) => n.id), g.edges.map((e) => e.id)]);
+    if (pending.current && shape(pending.current.graph) === shape(graph)) {
+      history.current.push(pending.current.turn);
+    }
+    pending.current = undefined;
     onPropose(undefined);
     setDraft("");
     setMessages((m) => [...m, { role: "user", text: request }]);
     setBusy(true);
     try {
       let feedback: string | undefined;
-      let result = { graph, errors: ["no answer"], applied: 0 };
+      let result = { graph, errors: ["no answer"], applied: 0, incomplete: [] as string[] };
       // One retry with the validation errors fed back to the model.
       for (let attempt = 0; attempt < 2; attempt++) {
-        const answer = await askForOps({ ...settings, user: userPrompt(graph, request), feedback });
+        const answer = await askForOps({
+          ...settings,
+          offered: WIDE,
+          user: userPrompt(graph, request, history.current),
+          feedback,
+        });
         result =
           answer.operations === undefined
-            ? { graph, errors: ["The model answered without using the canvas tool."], applied: 0 }
+            ? {
+                graph,
+                errors: ["The model answered without using the canvas tool."],
+                applied: 0,
+                incomplete: [],
+              }
             : applyOps(graph, answer.operations);
-        if (result.errors.length === 0) break;
-        feedback = result.errors.join("\n");
+        const bad = [...result.errors, ...result.incomplete];
+        if (bad.length === 0) break;
+        feedback = bad.join("\n");
       }
       const next = placeNew(graph, result.graph);
       const summary = describeChange(graph, next);
@@ -68,7 +105,14 @@ export function Chat({
           },
         ]);
       } else {
-        onPropose({ graph: next, summary, skipped: result.errors });
+        pending.current = { turn: { request, summary }, graph: next };
+        onPropose({
+          graph: next,
+          summary,
+          skipped: result.errors,
+          incomplete: result.incomplete,
+          request,
+        });
         setMessages((m) => [...m, { role: "assistant", text: "Proposed change:", list: summary }]);
       }
     } catch (err) {
@@ -104,6 +148,9 @@ export function Chat({
         {busy && <div className="msg assistant">Thinking…</div>}
         {proposal && (
           <div className="proposal">
+            {proposal.incomplete.length > 0 && (
+              <div className="sub">Still needed: {proposal.incomplete.join("; ")}</div>
+            )}
             {proposal.skipped.length > 0 && (
               <div className="sub">
                 Left out, because it was not valid: {proposal.skipped.join("; ")}

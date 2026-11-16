@@ -219,3 +219,42 @@ test("a proposed change is described in plain words", () => {
     "Disconnect: CreateOrder from Receipts",
   ]);
 });
+
+describe("required props and conversation", () => {
+  test("a database with no VPC is reported as unfinished, and is complete once connected", () => {
+    const first = applyOps(empty, [{ op: "addNode", kind: "aws.Postgres", name: "Db" }]);
+    expect(first.errors).toEqual([]);
+    expect(first.incomplete).toEqual(["Db (aws.Postgres) needs vpc: connect it to a aws.Vpc"]);
+    const done = applyOps(empty, [
+      { op: "addNode", kind: "aws.Postgres", name: "Db" },
+      { op: "addNode", kind: "aws.Vpc", name: "Network" },
+      { op: "connect", from: "Db", to: "Network" },
+    ]);
+    expect(done.incomplete).toEqual([]);
+    expect(done.graph.edges[0]).toMatchObject({ kind: "ref", props: { prop: "vpc" } });
+  });
+
+  test("a reference prop cannot be set as a value", () => {
+    const r = applyOps(empty, [
+      { op: "addNode", kind: "aws.Postgres", name: "Db", props: { vpc: {} } },
+    ]);
+    expect(r.errors[0]).toContain('vpc must be set with "connect"');
+  });
+
+  test("things that were already unfinished are not blamed on the new change", () => {
+    const start = applyOps(empty, [{ op: "addNode", kind: "aws.Postgres", name: "Db" }]).graph;
+    expect(
+      applyOps(start, [{ op: "addNode", kind: "aws.Bucket", name: "Files" }]).incomplete,
+    ).toEqual([]);
+  });
+
+  test("earlier requests are shown to the model, most recent last", () => {
+    const text = userPrompt(sample, "make it run at 2am", [
+      { request: "add a nightly cleanup", summary: ['Add Cron "Nightly"'] },
+    ]);
+    expect(text).toContain('You asked: add a nightly cleanup\n  Done: Add Cron "Nightly"');
+    expect(text.indexOf("Earlier in this conversation")).toBeLessThan(
+      text.indexOf("Current canvas"),
+    );
+  });
+});

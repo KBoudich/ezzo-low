@@ -13,11 +13,31 @@ export const OFFERED = [
   "aws.StaticSite",
 ];
 
+/** A wider palette: the common building blocks of a serverless backend plus databases and events. */
+export const WIDE = [
+  ...OFFERED,
+  "aws.SnsTopic",
+  "aws.Bus",
+  "aws.Vpc",
+  "aws.Postgres",
+  "aws.Nextjs",
+  "aws.Email",
+  "aws.Realtime",
+  "aws.Router",
+  "aws.Redis",
+  "aws.Auth",
+];
+
 function describeKind(kind: string): string {
   const e = components.get(kind)!;
+  const refs = rulesFor(kind).flatMap((r) => (r.syntax === "inline-ref" ? [r.prop] : []));
   const props = e.props
     .filter(
-      (p) => !p.deprecated && !p.name.startsWith("_") && !["code-only", "link"].includes(p.control),
+      (p) =>
+        !p.deprecated &&
+        !p.name.startsWith("_") &&
+        !["code-only", "link"].includes(p.control) &&
+        !refs.includes(p.name),
     )
     .filter(
       (p) => p.control !== "complex" || !p.optional || ["fields", "primaryIndex"].includes(p.name),
@@ -28,7 +48,12 @@ function describeKind(kind: string): string {
     )
     .join(", ");
   const edges = rulesFor(kind)
-    .map((s) => `${s.kind} -> ${s.to === "*" ? "any linkable component" : s.to.join(" or ")}`)
+    .map((s) => {
+      const target = s.to === "*" ? "any linkable component" : s.to.join(" or ");
+      return s.syntax === "inline-ref"
+        ? `${s.prop} (required: ${!e.props.find((p) => p.name === s.prop)?.optional}) -> ${target}`
+        : `${s.kind} -> ${target}`;
+    })
     .join("; ");
   return `- ${kind}: ${e.description?.split(". ")[0] ?? ""}\n  props: ${props || "none"}\n  can connect to: ${edges || "nothing (it is only a target)"}`;
 }
@@ -56,7 +81,10 @@ Rules:
 - Add components before connecting them. Change only what the request needs; leave the rest of the canvas alone.`;
 }
 
-export function userPrompt(graph: Graph, request: string): string {
+/** An earlier request in this conversation and what it did, so "it" and "that" can be resolved. */
+export type Turn = { request: string; summary: string[] };
+
+export function userPrompt(graph: Graph, request: string, history: Turn[] = []): string {
   const name = (id: string) => graph.nodes.find((n) => n.id === id)?.name ?? id;
   const nodes = graph.nodes
     .map(
@@ -65,10 +93,15 @@ export function userPrompt(graph: Graph, request: string): string {
     )
     .join("\n");
   const edges = graph.edges
-    .map(
-      (e) =>
-        `- ${name(e.from)} -> ${name(e.to)} (${e.kind}${e.kind === "route" ? ` ${e.props.route}` : ""})`,
-    )
+    .map((e) => {
+      const detail =
+        e.kind === "route" ? ` ${e.props.route}` : e.kind === "ref" ? ` ${e.props.prop}` : "";
+      return `- ${name(e.from)} -> ${name(e.to)} (${e.kind}${detail})`;
+    })
     .join("\n");
-  return `Current canvas:\n${nodes || "(empty)"}\n\nConnections:\n${edges || "(none)"}\n\nRequest: ${request}`;
+  const earlier = history
+    .slice(-4)
+    .map((t) => `- You asked: ${t.request}\n  Done: ${t.summary.join("; ") || "nothing"}`)
+    .join("\n");
+  return `${earlier ? `Earlier in this conversation:\n${earlier}\n\n` : ""}Current canvas:\n${nodes || "(empty)"}\n\nConnections:\n${edges || "(none)"}\n\nRequest: ${request}`;
 }

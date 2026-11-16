@@ -1,4 +1,4 @@
-import { components, connectionRule, edgeProps, isSingle } from "@ezzo-low/catalog";
+import { components, connectionRule, edgeProps, isSingle, rulesFor } from "@ezzo-low/catalog";
 import { type Edge, edgeId, type Graph, nextNodeId, PASCAL_CASE, ROUTE } from "@ezzo-low/graph";
 import { templateFor } from "@ezzo-low/templates";
 import { z } from "zod";
@@ -62,7 +62,43 @@ export const opsJsonSchema = {
   },
 } as const;
 
-export type Applied = { graph: Graph; errors: string[]; applied: number };
+export type Applied = {
+  graph: Graph;
+  /** Operations that were refused, each with the reason. */
+  errors: string[];
+  applied: number;
+  /** Components this change left unfinished: a required prop or connection is missing. */
+  incomplete: string[];
+};
+
+/** Props that are set by connecting to another component, not by value. */
+const refProps = (kind: string) =>
+  rulesFor(kind).flatMap((r) => (r.syntax === "inline-ref" ? [r.prop] : []));
+
+/** What a component still needs: required props with no value and no connection. */
+export function missingFor(graph: Graph): string[] {
+  const out: string[] = [];
+  for (const n of graph.nodes) {
+    if (!n.managed) continue;
+    const entry = components.get(n.kind);
+    for (const p of entry?.props ?? []) {
+      if (p.optional || p.deprecated || p.control === "link" || p.control === "code-only") continue;
+      if (p.name in n.props) continue;
+      const fromEdge = graph.edges.some(
+        (e) => e.from === n.id && e.kind === "ref" && e.props.prop === p.name,
+      );
+      if (fromEdge) continue;
+      const rule = rulesFor(n.kind).find((r) => r.syntax === "inline-ref" && r.prop === p.name);
+      const target = rule && rule.syntax === "inline-ref" ? rule.to[0] : undefined;
+      out.push(
+        target
+          ? `${n.name} (${n.kind}) needs ${p.name}: connect it to a ${target}`
+          : `${n.name} (${n.kind}) needs the prop "${p.name}"`,
+      );
+    }
+  }
+  return out;
+}
 
 /** Applies one operation in place. Returns what was wrong with it, or undefined if it applied. */
 function applyOne(graph: Graph, op: Op): string | undefined {
@@ -75,6 +111,8 @@ function applyOne(graph: Graph, op: Op): string | undefined {
     if (bad.length) return `${op.kind} has no prop ${bad.map((b) => `"${b}"`).join(", ")}`;
     if ("link" in op.props || "transform" in op.props)
       return 'use "connect" for links; "transform" is not allowed';
+    const refs = Object.keys(op.props).filter((k) => refProps(op.kind).includes(k));
+    if (refs.length) return `${refs.join(", ")} must be set with "connect", not as a prop`;
     // A frontend needs a folder (and, for a static site, a build command); fill those in
     // from its starter template so the model does not have to know them.
     const kebab = op.name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
@@ -98,6 +136,9 @@ function applyOne(graph: Graph, op: Op): string | undefined {
       op.prop === "transform"
     ) {
       return `${node.kind} has no settable prop "${op.prop}"`;
+    }
+    if (refProps(node.kind).includes(op.prop)) {
+      return `${op.prop} must be set with "connect", not as a prop`;
     }
     if (op.value === null || op.value === undefined) delete node.props[op.prop];
     else node.props[op.prop] = op.value;
@@ -150,7 +191,9 @@ export function applyOps(start: Graph, ops: unknown): Applied {
   const errors: string[] = [];
   const graph: Graph = structuredClone(start);
   let applied = 0;
-  if (!Array.isArray(ops)) return { graph, errors: ["operations must be an array"], applied };
+  if (!Array.isArray(ops)) {
+    return { graph, errors: ["operations must be an array"], applied, incomplete: [] };
+  }
 
   for (const [i, raw] of ops.entries()) {
     const at = `#${i + 1}`;
@@ -165,7 +208,10 @@ export function applyOps(start: Graph, ops: unknown): Applied {
     else applied++;
   }
 
-  return { graph, errors, applied };
+  // Only what this change left unfinished: components that were already incomplete are not its fault.
+  const before = new Set(missingFor(start));
+  const incomplete = missingFor(graph).filter((m) => !before.has(m));
+  return { graph, errors, applied, incomplete };
 }
 
 /** Simple left-to-right layout by dependency depth, so AI-made graphs are readable at once. */

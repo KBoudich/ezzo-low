@@ -20,13 +20,15 @@ export async function askForOps(opts: {
   model: string;
   user: string;
   feedback?: string;
+  /** Which components the model may use. Defaults to the small palette. */
+  offered?: string[];
   /** Override for tests and for other OpenAI-compatible endpoints (Ollama, LM Studio). */
   baseUrl?: string;
   fetch?: typeof fetch;
 }): Promise<ModelResult> {
   const started = Date.now();
   const messages = [
-    { role: "system", content: systemPrompt() },
+    { role: "system", content: systemPrompt(opts.offered) },
     { role: "user", content: opts.user },
     ...(opts.feedback
       ? [

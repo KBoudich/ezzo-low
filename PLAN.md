@@ -313,6 +313,37 @@ the React + Vite starter in 13 seconds, so it is specific to the Astro project's
 and builds outside the browser. Until this is solved, Astro projects can be edited and generated
 in the workbench but not previewed.
 
+**Assistant at larger scale (2026-11-16).** The same four models, real calls through OpenRouter,
+temperature 0, one retry. "Small" is the original 8 components, "wide" is 18 (adds topics, event
+buses, VPC, Postgres, Next.js, email, realtime, router, Redis, auth), "all" is the whole 64.
+
+| Palette | Cases per model | Prompt | Sonnet 5.5 | Haiku 5.5 | GPT-6 Luna | DeepSeek v4.1 Flash |
+|---|---|---|---|---|---|---|
+| small (8) | 8 | ~3.8k chars | 8/8 | 7/8 | 8/8 | 8/8 |
+| wide (18) | 12 | ~7k chars | 12/12 | 12/12 | 12/12 | 12/12 |
+| all (64) | 12 | ~18k chars | 12/12 | 10/12 | 12/12 | 12/12 |
+
+Cells are cases that did what was asked, were valid and typechecked against SST. The new cases:
+a Postgres database in a VPC, an SNS fan-out, a bucket trigger, a Next.js storefront, and a
+three-request conversation ("add a nightly job", then "make it run at 2am").
+
+- The whole palette works. Cost is tokens, not accuracy: about 10k tokens per request on the full
+  palette against 3.7k on the small one (Sonnet), so a curated default with the rest available is
+  still cheaper. The designer's assistant now offers the 18-component palette.
+- Only Haiku slipped on the full palette: one image-pipeline run it could not repair, and one
+  nightly job where it did not use `aws.Cron` (which cron component it chose was not checked).
+- A Haiku failure on the small palette also appeared once in the full-palette run and once earlier
+  in the small run, though temperature is 0: answers are not fully repeatable.
+- Required props now matter: a database needs its VPC. The assistant is told which props are
+  required and which connection supplies them, and a change that leaves one missing is reported
+  to the model as unfinished, so the retry can fix it, and to the person as "Still needed".
+- Conversation memory works: the three-request case passed on all four models when earlier
+  requests and their effects are shown to the model. The designer keeps a request as history only
+  once its proposal is accepted.
+- Limits: 12 cases is still small; cases are structural checks, not design review; the model
+  never saw a canvas larger than about 12 components; frontend generation was not re-run with a
+  real model against the new generated API client.
+
 Not in the monorepo yet: project storage on a server, API, auth, the platform's own
 `sst.config.ts`, deploy. Each assistant request is independent: it sees the current canvas or
 files, not earlier messages. The editor is a plain text area (no syntax highlighting, no diff view).

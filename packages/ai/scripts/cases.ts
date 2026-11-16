@@ -9,6 +9,10 @@ const edge = (g: Graph, kind: string, min = 1) =>
 const node = (g: Graph, name: string) => g.nodes.find((n) => n.name === name);
 
 export type Case = {
+  /** Needs components outside the small palette. */
+  wide?: boolean;
+  /** Further requests made one after another on the result, with the conversation so far. */
+  followUps?: string[];
   id: string;
   start: Graph;
   request: string /** Does the result do what was asked? Returns problems found. */;
@@ -134,6 +138,104 @@ export const cases: Case[] = [
         [!node(g, "Nightly"), "cron still there"],
         [!node(g, "Cleanup"), "cleanup function still there"],
         [g.nodes.length === sample.nodes.length - 2, "removed the wrong number of components"],
+      ),
+  },
+  {
+    id: "postgres-vpc",
+    wide: true,
+    start: empty,
+    request:
+      "A Postgres database inside a VPC, and a function that reads from it, exposed at GET /items through an API.",
+    check: (g) =>
+      expect(
+        [has(g, "aws.Postgres"), "no database"],
+        [has(g, "aws.Vpc"), "no VPC"],
+        [
+          g.edges.some((e) => e.kind === "ref" && e.props.prop === "vpc"),
+          "the database is not placed in the VPC",
+        ],
+        [edge(g, "route"), "no route"],
+        [
+          g.edges.some(
+            (e) => e.kind === "link" && g.nodes.find((n) => n.id === e.to)?.kind === "aws.Postgres",
+          ),
+          "no function is linked to the database",
+        ],
+      ),
+  },
+  {
+    id: "sns-fanout",
+    wide: true,
+    start: empty,
+    request:
+      "When an order is placed, publish to an SNS topic that triggers two functions: one sends an email and one updates stats. A function called PlaceOrder publishes to the topic.",
+    check: (g) =>
+      expect(
+        [has(g, "aws.SnsTopic"), "no topic"],
+        [
+          g.edges.filter((e) => e.kind === "subscribe").length === 2,
+          "the topic does not trigger exactly two functions",
+        ],
+        [
+          g.edges.some(
+            (e) => e.kind === "link" && g.nodes.find((n) => n.id === e.to)?.kind === "aws.SnsTopic",
+          ),
+          "nothing publishes to the topic",
+        ],
+        [!!node(g, "PlaceOrder"), "no PlaceOrder function"],
+      ),
+  },
+  {
+    id: "bucket-trigger",
+    wide: true,
+    start: empty,
+    request:
+      "When a file is uploaded to a bucket, a function processes it and records the result in a table.",
+    check: (g) =>
+      expect(
+        [has(g, "aws.Bucket"), "no bucket"],
+        [
+          g.edges.some(
+            (e) =>
+              e.kind === "subscribe" && g.nodes.find((n) => n.id === e.from)?.kind === "aws.Bucket",
+          ),
+          "the bucket does not trigger a function",
+        ],
+        [has(g, "aws.Dynamo"), "no table"],
+        [edge(g, "link"), "the function is not linked to the table"],
+      ),
+  },
+  {
+    id: "nextjs-store",
+    wide: true,
+    start: empty,
+    request: "A Next.js storefront that lists products from an API backed by a table.",
+    check: (g) =>
+      expect(
+        [has(g, "aws.Nextjs"), "no Next.js site"],
+        [edge(g, "url"), "the site is not connected to the API"],
+        [has(g, "aws.Dynamo"), "no table"],
+        [edge(g, "route"), "no route"],
+      ),
+  },
+  {
+    id: "conversation",
+    start: empty,
+    request: "A todo API with a table: create, list and delete todos.",
+    followUps: [
+      "Now add a nightly job that deletes the completed todos.",
+      "Make it run at 2am instead.",
+    ],
+    check: (g) =>
+      expect(
+        [has(g, "aws.Cron"), "no cron"],
+        [g.nodes.filter((n) => n.kind === "aws.Cron").length === 1, "more than one cron"],
+        [
+          g.nodes.some((n) => n.kind === "aws.Cron" && /cron\(0 2 /.test(String(n.props.schedule))),
+          "the schedule is not 02:00",
+        ],
+        [edge(g, "schedule"), "the cron runs nothing"],
+        [edge(g, "route", 3), "the first request's routes were lost"],
       ),
   },
 ];

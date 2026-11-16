@@ -5,8 +5,19 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { components } from "@ezzo-low/catalog";
 import { emitFile } from "@ezzo-low/sync";
-import { applyOps, askForOps, layout, userPrompt } from "../src";
+import {
+  applyOps,
+  askForOps,
+  describeChange,
+  layout,
+  OFFERED,
+  placeNew,
+  type Turn,
+  userPrompt,
+  WIDE,
+} from "../src";
 import { cases } from "./cases";
 
 const apiKey = process.env.OPENROUTER_API_KEY;
@@ -16,6 +27,9 @@ if (!apiKey) {
   );
   process.exit(1);
 }
+// Palette: "small" (default), "wide" or "all". The cases that need more than the small one only run on the others.
+const palette = process.env.PALETTE ?? "small";
+const offered = palette === "all" ? [...components.keys()] : palette === "wide" ? WIDE : OFFERED;
 const models = (
   process.env.SPIKE_MODELS ||
   "anthropic/claude-sonnet-5.5,anthropic/claude-haiku-5.5,openai/gpt-6-luna,deepseek/deepseek-v4.1-flash"
@@ -50,6 +64,7 @@ const rows: Row[] = [];
 
 for (const model of models) {
   for (const c of cases) {
+    if (c.wide && palette === "small") continue;
     const row: Row = {
       model,
       case: c.id,
@@ -63,34 +78,54 @@ for (const model of models) {
     };
     rows.push(row);
     try {
-      let feedback: string | undefined;
-      let result = { graph: c.start, errors: ["no response"], applied: 0 };
-      // One retry with the validation errors fed back, which is what the product would do.
-      for (let attempt = 1; attempt <= 2; attempt++) {
-        const r = await askForOps({
-          apiKey,
-          model,
-          user: userPrompt(c.start, c.request),
-          feedback,
-        });
-        row.attempts = attempt;
-        row.ms += r.ms;
-        row.tokens += (r.usage?.prompt_tokens ?? 0) + (r.usage?.completion_tokens ?? 0);
-        result =
-          r.operations === undefined
-            ? { graph: c.start, errors: [`no tool call: ${r.raw}`], applied: 0 }
-            : applyOps(c.start, r.operations);
-        if (attempt === 1) row.firstTryClean = result.errors.length === 0;
-        if (result.errors.length === 0) break;
-        feedback = result.errors.join("\n");
+      // A case is one request, or a conversation of several on the result of the last.
+      const requests = [c.request, ...(c.followUps ?? [])];
+      let graph = c.start;
+      const history: Turn[] = [];
+      let allClean = true;
+      let firstTry = true;
+      const problems: string[] = [];
+      for (const request of requests) {
+        let feedback: string | undefined;
+        let result = { graph, errors: ["no response"], applied: 0, incomplete: [] as string[] };
+        // One retry with the problems fed back, which is what the product does.
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          const r = await askForOps({
+            apiKey,
+            model,
+            offered,
+            user: userPrompt(graph, request, history),
+            feedback,
+          });
+          row.attempts = Math.max(row.attempts, attempt);
+          row.ms += r.ms;
+          row.tokens += (r.usage?.prompt_tokens ?? 0) + (r.usage?.completion_tokens ?? 0);
+          result =
+            r.operations === undefined
+              ? { graph, errors: [`no tool call: ${r.raw}`], applied: 0, incomplete: [] }
+              : applyOps(graph, r.operations);
+          const bad = [...result.errors, ...result.incomplete];
+          if (attempt === 1 && bad.length) firstTry = false;
+          if (bad.length === 0) break;
+          feedback = bad.join("\n");
+        }
+        const bad = [...result.errors, ...result.incomplete];
+        if (bad.length) {
+          allClean = false;
+          problems.push(...bad);
+        }
+        const next = placeNew(graph, result.graph);
+        history.push({ request, summary: describeChange(graph, next) });
+        graph = next;
       }
-      row.clean = result.errors.length === 0;
-      const intent = c.check(result.graph);
-      row.intentOk = row.clean && intent.length === 0;
-      row.problems = [...result.errors, ...intent];
-      if (row.clean) {
+      row.firstTryClean = firstTry;
+      row.clean = allClean;
+      const intent = c.check(graph);
+      row.intentOk = allClean && intent.length === 0;
+      row.problems = [...problems, ...intent];
+      if (allClean) {
         row.file = `${model.replace(/[^a-z0-9]+/gi, "-")}--${c.id}.ts`;
-        writeFileSync(join(evalDir, row.file), emitFile(layout(result.graph)));
+        writeFileSync(join(evalDir, row.file), emitFile(layout(graph)));
       }
     } catch (err) {
       row.problems = [String(err)];
@@ -153,5 +188,5 @@ for (const model of models) {
     Math.round(mine.reduce((a, r) => a + r.tokens, 0) / n),
   );
 }
-writeFileSync(join(outDir, "eval-results.json"), `${JSON.stringify(rows, null, 2)}\n`);
+writeFileSync(join(outDir, `eval-results-${palette}.json`), `${JSON.stringify(rows, null, 2)}\n`);
 rmSync(evalDir, { recursive: true, force: true });
