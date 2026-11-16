@@ -25,10 +25,11 @@ The canvas is a second view of the same thing, not a separate abstraction to kee
 | A7  | **Confirmed: BYOK.** Users supply their own model provider keys; the project never pays for inference.                                                                                                           | No AI cost on the public instance; decides where keys live (§6b).                                                |
 | A8  | Frontends are **generated code, not a drag-and-drop page builder**, in **any frontend framework SST supports** (owner's decision, 2026-11-16), not only React. The AI writes a normal project for that framework; you refine it by chat or by editing code. | A WYSIWYG page builder is a separate product. This is what bolt.diy does, and it keeps the output ordinary code. |
 | A9  | The AI changes infrastructure through **typed canvas operations** (add component, connect, set property), not by writing `infra/*.ts` freely. It writes files directly only for frontend and handler code.       | Keeps AI output inside what the canvas can show and validate.                                                    |
-| A2  | **Confirmed.** The project is open source, not sold. A user signs up, designs, and only when they want to test or deploy are they asked to connect their own AWS account, as SST Console does.                   | Decides the whole security and runner design. No billing. Must be self-hostable.                                 |
-| A3  | The **project's file tree is the source of truth** (graph JSON + generated code). The platform stores it by default; connecting a GitHub repo is optional and moves the truth there.                             | Lets someone design and deploy without a repo, while "sync code" still works for developers who connect one.     |
-| A5  | "Run/test" means deploying a personal test stage into the user's account, not a local `sst dev` session.                                                                                                         | A hosted designer cannot run `sst dev` on the user's machine.                                                    |
+| A2  | **Confirmed.** The project is open source, not sold. A user signs up and designs freely; to test or deploy they connect GitHub and their own AWS account (see A10). | Decides the whole security and runner design. No billing. Must be self-hostable. |
+| A3  | The **project's file tree is the source of truth** (graph JSON + generated code). The platform stores it by default. **Changed 2026-11-17: deploying requires a GitHub repo** (the platform creates it); designing and previewing do not. Once a repo exists, it holds the truth. | Lets someone design without any account elsewhere, while deploy, history, PR stages and sync all live in git. |
+| A5  | "Run/test" means deploying a personal test stage into the user's account through their repo's workflow, not a local `sst dev` session. | A hosted designer cannot run `sst dev` on the user's machine. |
 | A6  | **SST v4, latest** (4.17.2 on npm as of 2026-11-16), for both the platform and generated projects. v4 moves to Pulumi AWS provider v7; SST's own docs say components need no code changes from v3.               | `ezzo` is still on v3, so do not copy its provider version pins.                                                 |
+| A10 | **Owner's decision, 2026-11-17: deploys run in the user's own GitHub Actions, authenticated to AWS by OIDC.** The platform creates the repo, commits the generated project and a workflow, and monitors runs. It holds **no role into the user's AWS account**: the user creates one IAM role that trusts GitHub's identity tokens for their repo only. The SST Console model (we assume a role and run CodeBuild in their account) is kept only as a possible later fallback. | Removes the standing cross-account trust (the biggest security liability for an open source project), gives monitoring and history for free, and matches the planned code sync. Costs: GitHub is required to deploy; see section 7 and the risks. |
 | A4  | Stack follows `ezzo` conventions: Bun workspaces, Hono + tRPC, Drizzle + Postgres, OpenAuth, React + Vite + Tailwind, Biome.                                                                                     | Reuse what you already operate.                                                                                  |
 
 ## 3. What the research found
@@ -98,18 +99,27 @@ The canvas is a second view of the same thing, not a separate abstraction to kee
  │ DNS                          │        │ OpenAuth, EventBridge bus                │
  └──────────────────────────────┘        │ GitHub App webhooks                      │
                                          └───────────────┬──────────────────────────┘
-                                                         │ sts:AssumeRole + ExternalId
-                                          ┌──────────────▼──────────────────────────┐
-                                          │ Customer AWS account                    │
-                                          │ CodeBuild runner: `sst deploy --stage`  │
-                                          │ State bucket ──events──▶ our bus        │
-                                          │ Deployed app (+ customer Cloudflare)    │
+                                                         │ GitHub App: create repo, commit, read runs
+                                                         ▼
+                                          ┌─────────────────────────────────────────┐
+                                          │ User's GitHub repo                      │
+                                          │  .github/workflows/deploy.yml           │
+                                          │  Actions runner: `sst deploy --stage`   │
+                                          │  posts outputs + state back to our API, │
+                                          │  proving who it is with its OIDC token  │
+                                          └───────┬─────────────────────────────────┘
+                                                  │ OIDC: short-lived credentials,
+                                                  │ role trusts this repo only
+                                          ┌───────▼─────────────────────────────────┐
+                                          │ User's AWS account                      │
+                                          │ IAM role (created once by the user)     │
+                                          │ Deployed app (+ user's Cloudflare)      │
                                           └─────────────────────────────────────────┘
 ```
 
 Where each cloud is used:
 
-- **AWS**: control-plane API, database, auth, event bus, and the runner in the customer account.
+- **AWS**: control-plane API, database, auth and event bus. Nothing of ours runs in a user's account.
 - **Cloudflare**: app hosting, the model relay, real-time collaboration (one Durable Object per
   project), DNS. Also a deploy **target**: Worker, R2, D1, KV, Queue nodes in the palette.
 - **Browser**: sync engine, AI orchestration, and the frontend preview. This keeps the public
@@ -230,16 +240,41 @@ One chat, two kinds of output:
 - **Guardrails:** AI never deploys by itself; deploy stays a user action. Infra changes are
   always a reviewable proposal. Generated code runs only in the browser sandbox until deployed.
 
-## 7. Deploy pipeline
+## 7. Deploy pipeline (GitHub Actions + OIDC)
 
-1. Connect AWS: launch a CloudFormation stack that creates a role trusting our account, with
-   `ExternalId = workspaceID`. Offer a scoped policy by default, admin as an explicit opt-in.
-2. Connect Cloudflare: API token scoped to the account, stored in the customer's SSM, not ours.
-3. Connect GitHub: GitHub App with access to the chosen repo.
-4. Deploy: assume role, ensure a CodeBuild project exists in the customer account, start a build
-   that checks out the commit and runs `sst deploy --stage <stage>`.
-5. Observe: state-bucket events land on our bus; we store runs, resources, outputs and URLs.
-6. Stages: `production` from the main branch, `pr-<n>` per pull request, personal stages on demand.
+Decided 2026-11-17 (A10). Researched, not yet built.
+
+1. **Connect GitHub.** The user installs the platform's GitHub App. The platform creates a repo
+   for the project and commits the generated project plus `.github/workflows/deploy.yml` in one
+   commit (Git Data API, no git binary). Needs the app's "Contents" and "Workflows" permissions.
+2. **Connect AWS, once.** The user launches a CloudFormation stack we link to. It creates an IAM
+   role whose trust policy accepts GitHub's OIDC provider, requires audience `sts.amazonaws.com`,
+   and pins the token's `sub` claim to this repo and branch or environment. The role ARN is stored
+   as an Actions variable on the repo. `sst deploy` creates IAM roles, so the role needs broad
+   permissions; offer a permissions boundary and recommend a dedicated AWS account.
+3. **Deploy.** The workflow runs on push to the main branch (stage `production`), on pull requests
+   (stage `pr-<n>`), and by manual dispatch (a personal test stage). It uses the role through OIDC;
+   no long-lived keys exist anywhere.
+4. **Report back.** A final workflow step posts the deploy outputs and `sst state export` JSON to
+   our API, authenticated with a GitHub-issued OIDC token whose audience is our API. We verify the
+   token's signature against GitHub's published keys and check the repo claim, so no shared secret
+   is stored. (Proposal, not yet tested.)
+5. **Monitor.** The platform reads run status, jobs and logs through the GitHub API and receives
+   `workflow_run` and `workflow_job` webhooks (HMAC-verified).
+6. **Remove.** A manual-dispatch workflow runs `sst remove --stage`.
+
+Known facts that shape the design (from GitHub's documentation and community reports, 2026-11-17):
+
+- GitHub Apps historically could not create repositories in a personal account, only in
+  organizations. A new fine-grained `repository_creation:write` permission now allows it for
+  apps, but a community report says a repo created that way on a personal installation is not
+  added to the app's repository list, so the app cannot push to it afterwards. **Unverified; the
+  first thing the GitHub spike must test.** Fallbacks: create the repo with the user's own token
+  through the app's user authorization flow, or have the user create it from a template.
+- For repositories created after 2026-07-15, the OIDC `sub` claim contains immutable owner and
+  repo IDs (`repo:owner@ownerId/repo@repoId:ref:...`). The role template must match that format,
+  so the platform needs the IDs at repo creation.
+- A workflow needs `permissions: id-token: write` to request an OIDC token.
 
 ## 8. Phases
 
@@ -253,9 +288,9 @@ Durations are my estimates for one developer working with coding agents.
 | 3. Codegen and in-browser sync | Emitter and parser as packages, sync in a web worker, handler stubs, code view, download as zip.                                                             | 2 wk               |
 | 4. AI system design (BYOK)     | Provider settings, key storage, relay Worker, chat panel, canvas operations with accept/discard.                                                             | 2 wk               |
 | 5. Frontend workbench          | Site node, starter template, file tree, editor, diff view, in-browser preview, AI file operations, typed API client, mock API.                               | 4 wk               |
-| 6. Connect and deploy          | "Connect AWS" prompt on first test/deploy, role stack, CodeBuild runner, run logs, test and production stages, remove stage. Frontend deploys with the rest. | 3 wk               |
+| 6. Connect and deploy          | GitHub App, repo creation and commit, deploy workflow, one-time AWS role stack (OIDC), run monitoring from the GitHub API and webhooks, report-back endpoint, stages (production, pr-N, test), remove. Frontend deploys with the rest. | 3 wk               |
 | 7. State and drift             | State ingestion, resource view, outputs and URLs, drift badges, function logs. Preview can call the deployed test stage.                                     | 2 wk               |
-| 8. Two-way sync with GitHub    | GitHub App, push webhooks, branch and PR flow.                                                                                                               | 2 wk               |
+| 8. Two-way sync with GitHub    | Push webhooks to canvas, branch and PR flow, conflict handling. Reuses the GitHub App from phase 6.                                                           | 2 wk               |
 | 9. Cloudflare                  | Cloudflare target nodes, Durable Object collaboration, token handling.                                                                                       | 2 wk               |
 | 10. Data layer                 | Entity nodes to Drizzle schema + CRUD API, which the AI can then build screens against.                                                                      | open               |
 
@@ -399,8 +434,7 @@ is in `packages/`. Paths below are historical.
   a managed statement reference something declared later in the file, the patcher does not reorder;
   a managed node may only link to variables declared in the same file.
 
-**(b) Deploy into a connected account: parked.** Waiting until the owner can watch a deploy and
-choose the AWS account. Nothing has been deployed.
+**(b) Deploy into a connected account: redesigned 2026-11-17 (A10).** Now two halves. First half, no AWS: GitHub client and app authentication, repo creation and commit, the deploy workflow, webhook and OIDC token verification, run monitoring, and a live check of the OIDC token format in a throwaway repo. Second half, needs the owner present: the AWS role stack and a real `sst deploy` from Actions. Nothing has been deployed to AWS.
 
 **(c) Catalog from SST's own types: passed with a caveat, 2026-11-16.** Code in `spikes/catalog`.
 
@@ -503,7 +537,10 @@ Same starter (React 18, Vite, Tailwind 3, typed API client with mock data) and t
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | SST is community-maintained            | Keep the graph model SST-agnostic; the emitter is the only SST-specific part and could target plain Pulumi. Pin SST and provider versions per project.                                                              |
 | Round trip drifts on real code         | Rule 3 (locked nodes) and rule 4 (state reconciliation).                                                                                                                                                            |
-| Admin role in customer accounts        | Scoped default policy, ExternalId, runner runs in their account, no long-lived keys on our side.                                                                                                                    |
+| Broad IAM permissions needed by `sst deploy` | Role trusts only the user's repo (and branch or environment) through OIDC, short-lived credentials, no standing access on our side, permissions boundary offered, dedicated AWS account recommended. |
+| GitHub dependency and GitHub App limits | Personal-account repo creation is new and reported flaky (section 7): test first, fall back to a user token flow or a template. Designing and previewing stay GitHub-free. |
+| Actions availability and limits | Private repos have a minutes allowance (check current limits); public repos are free. The workflow is plain YAML the user can move to another CI. |
+| Report-back token verification is security critical | Verify signature against GitHub's published keys, issuer, audience, expiry and the repo claim; test against real tokens from a throwaway repo before trusting it. |
 | Dynamic Workers still beta             | Previews are phase 6+, optional; Workers for Platforms is the fallback.                                                                                                                                             |
 | Scope is now much larger               | Phase 5 is the first shippable point; data layer stays last. No page builder (A8).                                                                                                                                  |
 | AI produces invalid or sprawling infra | A9: typed operations validated against the catalog, always a proposal.                                                                                                                                              |
@@ -513,6 +550,9 @@ Same starter (React 18, Vite, Tailwind 3, typed API client with mock data) and t
 
 ## 10. Not verified
 
+- Whether a GitHub App can push to a repository it created in a personal account (section 7).
+- That an Actions OIDC token posted to our API can be verified as designed, and the exact `sub` format on real tokens.
+- That SST v4 deploys cleanly from a GitHub Actions runner into AWS with OIDC credentials.
 - Whether the SST Console's runner and state format work unchanged with v4 state (the local Console checkout pins `sst` 3.12.5).
 - The Console repository's licence.
 - Whether Brainboard or Plasmic do true code-to-canvas round trips.
@@ -534,5 +574,6 @@ Same starter (React 18, Vite, Tailwind 3, typed API client with mock data) and t
 - [Workers for Platforms](https://developers.cloudflare.com/cloudflare-for-platforms/workers-for-platforms), [Dynamic Workflows](https://developers.cloudflare.com/dynamic-workers/usage/dynamic-workflows), [InfoQ on Dynamic Workflows](https://www.infoq.com/news/2026/05/cloudflare-dynamic-workflows)
 - [bolt.diy](https://github.com/stackblitz-labs/bolt.diy), [alternatives to WebContainers (bolt.diy issue 2008)](https://github.com/stackblitz-labs/bolt.diy/issues/2008)
 - [WebContainers commercial usage](https://webcontainers.io/enterprise), [WebContainer API announcement](https://blog.stackblitz.com/posts/webcontainer-api-is-here)
+- [GitHub: OIDC in AWS](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws), [choosing GitHub App permissions](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app), [repository_creation:write announcement](https://github.com/orgs/community/discussions/210226), [creating repos on a personal account with an app](https://github.com/orgs/community/discussions/171040)
 - [Pulumi multi-account guidance](https://www.pulumi.com/blog/organizing-aws-accounts-with-pulumi/)
 - Local: `~/repos/console` (`infra/connect.ts`, `infra/autodeploy.ts`, `packages/core/src/run/codebuild-runner.ts`, `packages/core/src/state/index.ts`), `~/repos/ezzo` (`sst.config.ts`, `infra/`)
