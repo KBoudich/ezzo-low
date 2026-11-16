@@ -104,8 +104,11 @@ function inlineWorker(worker: Node, owner: Node, g: Graph, kind: Edge["kind"]): 
       (e) => new Raw(varOf(g.nodes.find((n) => n.id === e.to)!)),
     ) as unknown as unknown[];
   const metadata = JSON.stringify({ id: worker.id, name: worker.name, edgeId: edge.id });
-  const printed = print(props, "");
-  return `{ /* ${INLINE_WORKER_TAG}${metadata} */${printed.slice(1, -1)} }`;
+  const baseIndent = owner.kind === "cloudflare.Cron" ? "  " : "";
+  const printed = print(props, baseIndent);
+  return `{
+${baseIndent}  // ${INLINE_WORKER_TAG}${metadata}
+${printed.slice(2)}`;
 }
 
 /** The default name for a named subscription. Stored on the edge only when code uses another. */

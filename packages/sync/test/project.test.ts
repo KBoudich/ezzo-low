@@ -54,8 +54,8 @@ test("config declares only used providers and old graphs default home to aws", (
   expect(cfFiles["sst.config.ts"]).toContain('home: "cloudflare"');
   expect(cfFiles["sst.config.ts"]).toContain("cloudflare: {}");
   expect(cfFiles["sst.config.ts"]).not.toContain("aws:");
-  expect(cfFiles["src/worker.ts"]).toContain("async fetch(request: Request)");
-  expect(cfFiles["src/worker.ts"]).toContain("async fetch(request: Request): Promise<Response>");
+  expect(cfFiles["src/worker.ts"]).toContain("async fetch(request: Request, env:");
+  expect(cfFiles["src/worker.ts"]).toContain("Promise<Response>");
   cfGraph.nodes[0]!.props.handler = "src/jobs/worker.ts";
   const nestedFiles = projectFiles(cfGraph);
   expect(nestedFiles["src/jobs/worker.ts"]).toContain("export default {");
@@ -69,6 +69,65 @@ test("home cloudflare with AWS-only nodes keeps only the AWS provider", () => {
   expect(config).toContain('home: "cloudflare"');
   expect(config).toContain("aws: { region:");
   expect(config).not.toContain("cloudflare:");
+});
+
+test("Cloudflare stubs expose role handlers and never overwrite existing files", () => {
+  const graph = structuredClone(sample);
+  graph.nodes = [
+    {
+      id: "queue",
+      kind: "cloudflare.Queue",
+      name: "Jobs",
+      props: {},
+      position: { x: 0, y: 0 },
+      managed: true,
+    },
+    {
+      id: "consumer",
+      kind: "cloudflare.Worker",
+      name: "Consumer",
+      props: { handler: "src/consumer.ts" },
+      position: { x: 0, y: 0 },
+      managed: true,
+    },
+    {
+      id: "cron",
+      kind: "cloudflare.Cron",
+      name: "Tick",
+      props: {},
+      position: { x: 0, y: 0 },
+      managed: true,
+    },
+    {
+      id: "scheduled",
+      kind: "cloudflare.Worker",
+      name: "Scheduled",
+      props: { handler: "src/jobs/scheduled.ts" },
+      position: { x: 0, y: 0 },
+      managed: true,
+    },
+    {
+      id: "fetch",
+      kind: "cloudflare.Worker",
+      name: "Fetch",
+      props: { handler: "src/fetch.ts" },
+      position: { x: 0, y: 0 },
+      managed: true,
+    },
+  ];
+  graph.edges = [
+    makeEdge({ kind: "subscribe", from: "queue", to: "consumer", props: {} }),
+    makeEdge({ kind: "schedule", from: "cron", to: "scheduled", props: {} }),
+  ];
+  const files = projectFiles(graph);
+  expect(files["src/consumer.ts"]).toContain("export async function queue(batch: QueueBatch");
+  expect(files["src/consumer.ts"]).not.toContain("async fetch(");
+  expect(files["src/jobs/scheduled.ts"]).toContain("export async function scheduled(");
+  expect(files["src/jobs/scheduled.ts"]).not.toContain("async fetch(");
+  expect(files["src/fetch.ts"]).toContain("async fetch(request: Request");
+  expect(projectFiles(graph, { "src/consumer.ts": "// user version" })["src/consumer.ts"]).toBe(
+    "// user version",
+  );
 });
 
 test("a frontend node brings its starter project, wired to the API it is connected to", () => {

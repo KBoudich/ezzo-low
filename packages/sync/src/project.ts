@@ -72,15 +72,21 @@ export function projectFiles(g: Graph, existing: Files = {}): Files {
     const handler = n.props.handler;
     if (n.kind === "cloudflare.Worker") {
       if (typeof handler !== "string") continue;
+      const incoming = g.edges.filter((e) => e.to === n.id);
+      const hasQueue = incoming.some((e) => e.kind === "subscribe");
+      const hasCron = incoming.some((e) => e.kind === "schedule");
+      const needsFetch =
+        (!hasQueue && !hasCron) ||
+        g.edges.some((e) => e.from === n.id && e.kind === "link") ||
+        incoming.some((e) => e.kind === "url");
       once(
         handler,
         `// ${n.name}: created by the designer once. This file is yours; it is never regenerated.
-export default {
-  async fetch(request: Request): Promise<Response> {
-    return Response.json({ ok: true, worker: ${JSON.stringify(n.name)} });
-  },
-};
-`,
+type WorkerEnv = Record<string, unknown>;
+type QueueBatch = { messages: unknown[]; queue: string };
+type ScheduledController = { scheduledTime: number; cron: string };
+type ExecutionContext = { waitUntil(promise: Promise<unknown>): void };
+${needsFetch ? `export default {\n  async fetch(request: Request, env: WorkerEnv, ctx: ExecutionContext): Promise<Response> {\n    return Response.json({ ok: true, worker: ${JSON.stringify(n.name)} });\n  },\n};\n` : ""}${hasQueue ? `export async function queue(batch: QueueBatch, env: WorkerEnv, ctx: ExecutionContext): Promise<void> {\n  console.log(${JSON.stringify(n.name)}, batch.messages.length);\n}\n` : ""}${hasCron ? `export async function scheduled(controller: ScheduledController, env: WorkerEnv, ctx: ExecutionContext): Promise<void> {\n  console.log(${JSON.stringify(n.name)}, controller.cron);\n}\n` : ""}`,
       );
       continue;
     }

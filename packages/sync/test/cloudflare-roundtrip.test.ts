@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { type Graph, makeEdge, normalize } from "@ezzo-low/graph";
 import { emitFile, parse, patch } from "@ezzo-low/sync";
 
@@ -41,6 +42,17 @@ test("Cloudflare workers, storage, queue and cron round trip", () => {
   expect(code).toContain("worker: {");
   expect(code).not.toContain('new sst.cloudflare.Worker("Consumer"');
   expect(normalize(parse(code, graph).graph)).toEqual(normalize(graph));
+});
+
+test("emitted Cloudflare infra is Biome stable and keeps the graph round trip", () => {
+  const emitted = emitFile(graph);
+  const formatted = execFileSync("bunx", ["biome", "format", "--stdin-file-path=infra/app.ts"], {
+    input: emitted,
+    encoding: "utf8",
+  });
+  expect(formatted).toBe(emitted);
+  expect(normalize(parse(formatted, graph).graph)).toEqual(normalize(graph));
+  expect(emitted).toMatch(/\n\s+\/\/ @low:inline-worker \{"id":"ticker"/);
 });
 
 test("patching a queue consumer preserves hand-written code byte-for-byte", () => {
