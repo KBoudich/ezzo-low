@@ -1,0 +1,345 @@
+import type { Files } from "@ezzo-low/graph";
+import { z } from "zod";
+import { oidcClaimsScriptSource, reportScriptSource } from "./scripts";
+import { actionShellScript, stageShellScript, WORKFLOW_ACTIONS } from "./stage";
+
+/** Repository variable holding the IAM role ARN assumed by GitHub Actions via OIDC. */
+export const AWS_ROLE_ARN = "AWS_ROLE_ARN";
+
+/** Default repository variable holding the platform endpoint URL that receives deploy reports. */
+export const PLATFORM_REPORT_URL = "PLATFORM_REPORT_URL";
+
+/** Path of the generated GitHub Actions workflow inside the user's repository. */
+export const WORKFLOW_FILE = ".github/workflows/deploy.yml";
+
+/** Path of the generated report-back script inside the user's repository. */
+export const REPORT_SCRIPT_FILE = ".github/scripts/report.mjs";
+
+/** Path of the generated OIDC claim inspection script inside the user's repository. */
+export const OIDC_CLAIMS_SCRIPT_FILE = ".github/scripts/oidc-claims.mjs";
+
+/**
+ * Third-party GitHub Actions pinned by version tag in `.github/workflows/deploy.yml`.
+ * Exported so tests and callers can inspect the exact tags emitted.
+ */
+export const PINNED_ACTIONS = {
+  checkout: "actions/checkout@v4",
+  setupNode: "actions/setup-node@v4",
+  setupBun: "oven-sh/setup-bun@v2",
+  configureAwsCredentials: "aws-actions/configure-aws-credentials@v4",
+} as const;
+
+const SAFE_APP_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const SAFE_BRANCH_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/;
+const SAFE_NODE_VERSION = /^[0-9A-Za-z][0-9A-Za-z._*-]{0,31}$/;
+const SAFE_AWS_REGION = /^[a-z]{2}(-[a-z]+)+-\d+$/;
+const SAFE_ENV_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+
+/**
+ * Zod schema for {@link deployFiles} configuration options.
+ * Error messages describe the violated constraint without echoing rejected values.
+ */
+export const DeployOptions = z.object({
+  appName: z
+    .string({ errorMap: () => ({ message: "Invalid appName: expected a string." }) })
+    .refine((v) => SAFE_APP_NAME.test(v), {
+      message:
+        "Invalid appName: must be 1-64 characters of letters, digits, dots, underscores, or hyphens.",
+    }),
+  defaultBranch: z
+    .string({ errorMap: () => ({ message: "Invalid defaultBranch: expected a string." }) })
+    .refine((v) => SAFE_BRANCH_NAME.test(v) && !v.includes(".."), {
+      message: "Invalid defaultBranch: must be a safe git branch name without '..' or whitespace.",
+    }),
+  nodeVersion: z
+    .string({ errorMap: () => ({ message: "Invalid nodeVersion: expected a string." }) })
+    .refine((v) => SAFE_NODE_VERSION.test(v), {
+      message: "Invalid nodeVersion: must be a valid Node.js version string.",
+    })
+    .default("22"),
+  packageManager: z.enum(["bun", "npm"], {
+    errorMap: () => ({ message: "Invalid packageManager: expected 'bun' or 'npm'." }),
+  }),
+  awsRegion: z
+    .string({ errorMap: () => ({ message: "Invalid awsRegion: expected a string." }) })
+    .refine((v) => SAFE_AWS_REGION.test(v), {
+      message: "Invalid awsRegion: must be a valid AWS region identifier (e.g. eu-west-1).",
+    }),
+  reportUrlVariable: z
+    .string({ errorMap: () => ({ message: "Invalid reportUrlVariable: expected a string." }) })
+    .refine((v) => SAFE_ENV_IDENTIFIER.test(v), {
+      message:
+        "Invalid reportUrlVariable: must be a valid GitHub Actions variable identifier ([A-Za-z_][A-Za-z0-9_]*).",
+    })
+    .default(PLATFORM_REPORT_URL),
+});
+
+/** Input options accepted by {@link deployFiles} and {@link deployWorkflowYaml}. */
+export type DeployOptions = z.input<typeof DeployOptions>;
+
+function indentBlock(text: string, spaces: number): string {
+  const prefix = " ".repeat(spaces);
+  return text
+    .split("\n")
+    .map((line) => (line.length > 0 ? `${prefix}${line}` : ""))
+    .join("\n");
+}
+
+/** Formats a GitHub Actions `${{ ... }}` expression outside of `run:` blocks. */
+function ghExpr(expr: string): string {
+  return `$${`{{ ${expr} }}`}`;
+}
+
+function buildContextStepRun(): string {
+  return [
+    "set -eu",
+    stageShellScript(),
+    "",
+    actionShellScript(),
+    "",
+    'printf \'stage=%s\\n\' "$STAGE" >> "$GITHUB_OUTPUT"',
+    'printf \'action=%s\\n\' "$ACTION" >> "$GITHUB_OUTPUT"',
+  ].join("\n");
+}
+
+function buildSstStepRun(execPrefix: "bunx" | "npx"): string {
+  return [
+    "set -eu",
+    'case "$ACTION" in',
+    "  deploy)",
+    `    ${execPrefix} sst deploy --stage "$STAGE"`,
+    "    ;;",
+    "  remove)",
+    `    ${execPrefix} sst remove --stage "$STAGE"`,
+    "    ;;",
+    "  diff)",
+    `    ${execPrefix} sst diff --stage "$STAGE"`,
+    "    ;;",
+    "  oidc-probe)",
+    `    node ${OIDC_CLAIMS_SCRIPT_FILE}`,
+    "    ;;",
+    "  *)",
+    "    printf 'Unsupported workflow action.\\n' >&2",
+    "    exit 1",
+    "    ;;",
+    "esac",
+  ].join("\n");
+}
+
+/**
+ * Generates the YAML source for `.github/workflows/deploy.yml`.
+ *
+ * Security design:
+ * - No `${{ ... }}` expression is ever interpolated inside a `run:` block. All dynamic
+ *   GitHub context values (`github.event_name`, `github.ref`, `github.event.pull_request.number`,
+ *   `inputs.stage`, `inputs.action`, etc.) are passed via step `env:` mappings and read from
+ *   environment variables in POSIX shell, preventing script injection from untrusted branch names,
+ *   PR titles, or manual inputs (https://docs.github.com/en/actions/security-for-github-actions/security-hardening-your-deployments/about-security-hardening-with-github-actions#understanding-the-risk-of-script-injections).
+ * - Pull requests from forked repositories run the `check` job (install + typecheck) but skip the
+ *   `deploy` job because GitHub Actions withholds secrets and `id-token: write` OIDC tokens on
+ *   `pull_request` workflows triggered from forks.
+ */
+export function deployWorkflowYaml(options: DeployOptions): string {
+  const parsed = DeployOptions.parse(options);
+  const { appName, defaultBranch, nodeVersion, packageManager, awsRegion, reportUrlVariable } =
+    parsed;
+
+  const execPrefix = packageManager === "bun" ? "bunx" : "npx";
+  const installCmd = packageManager === "bun" ? "bun install" : "npm install";
+  const setupBunStep =
+    packageManager === "bun"
+      ? ["      - name: Set up Bun", `        uses: ${PINNED_ACTIONS.setupBun}`].join("\n")
+      : "";
+
+  const actionOptionsYaml = WORKFLOW_ACTIONS.map((a) => `          - ${a}`).join("\n");
+  const checkContextRun = indentBlock(buildContextStepRun(), 10);
+  const sstStepRun = indentBlock(buildSstStepRun(execPrefix), 10);
+  const roleSessionName = `ezzo-low-${appName}`.slice(0, 64);
+  const checkoutRefExpr = ghExpr(
+    `(github.event_name == 'pull_request' && github.event.action == 'closed' && '${defaultBranch}') || ''`,
+  );
+
+  const lines = [
+    `# Generated by @ezzo-low/deploy for ${appName}.`,
+    "# Deploys run in this repository's GitHub Actions using short-lived AWS OIDC credentials.",
+    '# To run the OIDC claim probe: open the Actions tab, select this workflow, click "Run workflow", and choose action "oidc-probe".',
+    `name: Deploy ${appName}`,
+    "",
+    "on:",
+    "  push:",
+    "    branches:",
+    `      - ${defaultBranch}`,
+    "  pull_request:",
+    "    types:",
+    "      - opened",
+    "      - synchronize",
+    "      - reopened",
+    "      - closed",
+    "  workflow_dispatch:",
+    "    inputs:",
+    "      action:",
+    "        description: SST operation to run against the target stage",
+    "        required: true",
+    "        default: deploy",
+    "        type: choice",
+    "        options:",
+    actionOptionsYaml,
+    "      stage:",
+    "        description: Target stage name (lowercase a-z0-9-, max 20 chars, no leading or trailing hyphen)",
+    "        required: true",
+    "        default: dev",
+    "        type: string",
+    "",
+    "# Minimal explicit permissions:",
+    "# - contents: read to check out the repository",
+    "# - id-token: write to request short-lived OIDC tokens for AWS STS and platform reporting",
+    "permissions:",
+    "  contents: read",
+    "  id-token: write",
+    "",
+    "jobs:",
+    "  check:",
+    "    name: Check",
+    "    runs-on: ubuntu-latest",
+    "    outputs:",
+    `      stage: ${ghExpr("steps.context.outputs.stage")}`,
+    `      action: ${ghExpr("steps.context.outputs.action")}`,
+    "    steps:",
+    "      # On pull_request closed, refs/pull/<n>/merge can be missing or stale, which would",
+    "      # fail checkout and leave the PR stage deployed. Check out the default branch instead",
+    "      # (passing '' on all other events keeps actions/checkout's default ref behaviour).",
+    "      # Assumption: the SST config on the default branch can remove the stage; what breaks",
+    "      # if that assumption is wrong is removing a stage created by a PR that itself changed",
+    "      # the SST config without merging.",
+    "      - name: Checkout repository",
+    `        uses: ${PINNED_ACTIONS.checkout}`,
+    "        with:",
+    `          ref: ${checkoutRefExpr}`,
+    "",
+    "      - name: Resolve and validate stage and action",
+    "        id: context",
+    "        env:",
+    `          EVENT_NAME: ${ghExpr("github.event_name")}`,
+    `          GIT_REF: ${ghExpr("github.ref")}`,
+    `          DEFAULT_BRANCH: ${defaultBranch}`,
+    `          PR_NUMBER: ${ghExpr("github.event.pull_request.number")}`,
+    `          PR_ACTION: ${ghExpr("github.event.action")}`,
+    `          DISPATCH_STAGE: ${ghExpr("inputs.stage")}`,
+    `          DISPATCH_ACTION: ${ghExpr("inputs.action")}`,
+    "        run: |",
+    checkContextRun,
+    "",
+    "      - name: Set up Node.js",
+    `        uses: ${PINNED_ACTIONS.setupNode}`,
+    "        with:",
+    `          node-version: "${nodeVersion}"`,
+    ...(setupBunStep ? ["", setupBunStep] : []),
+    "",
+    "      - name: Install dependencies",
+    `        run: ${installCmd}`,
+    "",
+    "      # SST writes .sst/platform/config.d.ts referenced by sst.config.ts only when",
+    "      # `sst install` runs (no AWS credentials needed).",
+    "      - name: SST generates its type definitions on install",
+    `        run: ${execPrefix} sst install`,
+    "",
+    "      - name: Typecheck",
+    `        run: if [ -f tsconfig.json ]; then ${execPrefix} tsc --noEmit; else printf 'No tsconfig.json found; skipping typecheck.\\n'; fi`,
+    "",
+    "      - name: Inspect OIDC claims when AWS is not connected",
+    `        if: github.event_name == 'workflow_dispatch' && steps.context.outputs.action == 'oidc-probe' && vars.${AWS_ROLE_ARN} == ''`,
+    `        run: node ${OIDC_CLAIMS_SCRIPT_FILE}`,
+    "",
+    "      - name: Notice when AWS is not connected",
+    `        if: vars.${AWS_ROLE_ARN} == ''`,
+    `        run: printf '::notice title=AWS not connected::Repository variable ${AWS_ROLE_ARN} is not set; skipping the deploy job so this check run stays green.\\n'`,
+    "",
+    "      # Pull requests from forks do not receive secrets or OIDC id-token write access",
+    "      # in GitHub Actions, so fork PRs run Check only and skip the Deploy job.",
+    "      - name: Notice when pull request is from a fork",
+    "        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == true",
+    "        run: printf '::notice title=Fork pull request::Deploy is skipped for pull requests from forks because secrets and OIDC tokens are not available to fork workflows.\\n'",
+    "",
+    "  deploy:",
+    "    name: Deploy",
+    "    needs: check",
+    "    runs-on: ubuntu-latest",
+    "    # Skip when AWS_ROLE_ARN is not configured yet (keeps newly created repos green)",
+    "    # and skip on pull requests from forks (where OIDC tokens and secrets are unavailable).",
+    `    if: vars.${AWS_ROLE_ARN} != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false)`,
+    "    # Serialize runs per stage so two deploys of the same stage never race.",
+    "    # cancel-in-progress is false because cancelling an in-flight SST/Pulumi update mid-way",
+    "    # can leave cloud resources partially updated or leave the Pulumi state lock held;",
+    "    # GitHub Actions queues at most one pending run per group when rapid PR commits arrive.",
+    "    concurrency:",
+    `      group: deploy-${ghExpr("needs.check.outputs.stage")}`,
+    "      cancel-in-progress: false",
+    "    steps:",
+    "      # Same closed-PR checkout rule as in Check: use the default branch when removing",
+    "      # a closed PR stage because refs/pull/<n>/merge may no longer exist.",
+    "      - name: Checkout repository",
+    `        uses: ${PINNED_ACTIONS.checkout}`,
+    "        with:",
+    `          ref: ${checkoutRefExpr}`,
+    "",
+    "      - name: Record deploy start time",
+    "        id: timing",
+    '        run: printf \'started_at=%s\\n\' "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" >> "$GITHUB_OUTPUT"',
+    "",
+    "      - name: Set up Node.js",
+    `        uses: ${PINNED_ACTIONS.setupNode}`,
+    "        with:",
+    `          node-version: "${nodeVersion}"`,
+    ...(setupBunStep ? ["", setupBunStep] : []),
+    "",
+    "      - name: Install dependencies",
+    `        run: ${installCmd}`,
+    "",
+    "      - name: Configure AWS credentials",
+    "        if: needs.check.outputs.action != 'oidc-probe'",
+    `        uses: ${PINNED_ACTIONS.configureAwsCredentials}`,
+    "        with:",
+    `          role-to-assume: ${ghExpr(`vars.${AWS_ROLE_ARN}`)}`,
+    `          aws-region: ${awsRegion}`,
+    `          role-session-name: ${roleSessionName}`,
+    "",
+    "      - name: Run SST action",
+    "        id: sst",
+    "        env:",
+    `          STAGE: ${ghExpr("needs.check.outputs.stage")}`,
+    `          ACTION: ${ghExpr("needs.check.outputs.action")}`,
+    "        run: |",
+    sstStepRun,
+    "",
+    "      - name: Report deploy result",
+    `        if: always() && vars.${reportUrlVariable} != ''`,
+    "        env:",
+    `          PLATFORM_REPORT_URL: ${ghExpr(`vars.${reportUrlVariable}`)}`,
+    `          DEPLOY_STAGE: ${ghExpr("needs.check.outputs.stage")}`,
+    `          DEPLOY_ACTION: ${ghExpr("needs.check.outputs.action")}`,
+    `          DEPLOY_RESULT: ${ghExpr("steps.sst.outcome")}`,
+    `          DEPLOY_STARTED_AT: ${ghExpr("steps.timing.outputs.started_at")}`,
+    `        run: node ${REPORT_SCRIPT_FILE}`,
+    "",
+  ];
+
+  return lines.join("\n");
+}
+
+/**
+ * Generates the three GitHub Actions files committed by the platform into a user's repository:
+ * - `.github/workflows/deploy.yml`
+ * - `.github/scripts/report.mjs`
+ * - `.github/scripts/oidc-claims.mjs`
+ *
+ * Pure function with no filesystem or network access; safe in browser and Cloudflare Worker runtimes.
+ * Throws a descriptive `Error` if `options` fails validation.
+ */
+export function deployFiles(options: DeployOptions): Files {
+  const workflowYaml = deployWorkflowYaml(options);
+  return {
+    [WORKFLOW_FILE]: workflowYaml,
+    [REPORT_SCRIPT_FILE]: reportScriptSource(),
+    [OIDC_CLAIMS_SCRIPT_FILE]: oidcClaimsScriptSource(),
+  };
+}
