@@ -206,3 +206,28 @@ test("the generated package.json includes the type packages a fresh typecheck ne
     expect.arrayContaining(["typescript", "@types/node", "@types/aws-lambda"]),
   );
 });
+
+test("the generated config returns the URL of every API and website so a deploy can show them", () => {
+  const g = structuredClone(sample);
+  g.nodes.push({
+    id: "n9",
+    kind: "aws.Astro",
+    name: "Web",
+    props: { path: "packages/web" },
+    position: { x: 0, y: 0 },
+    managed: true,
+  });
+  const config = projectFiles(g)["sst.config.ts"]!;
+  expect(config).toContain('const app = await import("./infra/app");');
+  expect(config).toContain("Api: app.api.url,");
+  expect(config).toContain("Web: app.web.url,");
+});
+
+test("the generated config returns nothing when the stack has no API or website", () => {
+  const g = structuredClone(sample);
+  g.nodes = g.nodes.filter((n) => n.kind !== "aws.ApiGatewayV2");
+  g.edges = g.edges.filter((e) => e.kind !== "route");
+  const config = projectFiles(g)["sst.config.ts"]!;
+  expect(config).toContain('await import("./infra/app");');
+  expect(config).not.toContain("const app = await import");
+});

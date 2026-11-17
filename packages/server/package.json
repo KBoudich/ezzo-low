@@ -1,0 +1,22 @@
+{
+  "name": "@ezzo-low/server",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "dev": "bun --watch src/main.ts",
+    "start": "bun src/main.ts",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@ezzo-low/graph": "workspace:*",
+    "@ezzo-low/state": "workspace:*",
+    "@ezzo-low/sync": "workspace:*",
+    "hono": "^4.13.19",
+    "zod": "^3.25.76"
+  }
+}

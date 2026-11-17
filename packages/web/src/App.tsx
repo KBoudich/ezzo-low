@@ -17,8 +17,7 @@ import {
   PASCAL_CASE,
   ROUTE,
 } from "@ezzo-low/graph";
-import { sample } from "@ezzo-low/graph/sample";
-import { emitFile, INFRA_FILE, parse, patch, projectFiles } from "@ezzo-low/sync";
+import { INFRA_FILE, parse, patch, projectFiles } from "@ezzo-low/sync";
 import { type Template, templateFor } from "@ezzo-low/templates";
 import {
   Background,
@@ -37,7 +36,10 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ApiError, api, type Saved, type StackContents } from "./api";
 import { Chat, type Proposal } from "./Chat";
+import { DevStage } from "./DevStage";
+import { ServerDown, StackList } from "./Stacks";
 import { Workbench } from "./Workbench";
 
 const kebab = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
@@ -72,24 +74,7 @@ function edgeFor(g: Graph, fromId: string, toId: string): Omit<GEdge, "id"> | st
   return `${label(from.kind)} cannot connect to ${to.managed ? label(to.kind) : "this code"}.`;
 }
 
-/** The project is kept in this browser until there is a server to save it to. */
-const PROJECT_KEY = "ezzo-low.project";
-type Saved = { graph: Graph; code: string; userFiles: Files };
-
-function loadProject(): Saved {
-  try {
-    const saved = JSON.parse(localStorage.getItem(PROJECT_KEY) ?? "null") as Saved | null;
-    if (saved?.graph?.version === 1 && typeof saved.code === "string") {
-      return { graph: saved.graph, code: saved.code, userFiles: saved.userFiles ?? {} };
-    }
-  } catch {
-    // Unreadable or blocked storage: start from the sample.
-  }
-  return { graph: sample, code: emitFile(sample), userFiles: {} };
-}
-
-function Designer() {
-  const [initial] = useState(loadProject);
+function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: () => void }) {
   const [graph, setGraph] = useState<Graph>(initial.graph);
   const [code, setCode] = useState(initial.code);
   // Files the user or the assistant has written: frontend sources, handlers.
@@ -306,25 +291,64 @@ function Designer() {
     [graph, code, userFiles],
   );
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      try {
-        localStorage.setItem(PROJECT_KEY, JSON.stringify({ graph, code, userFiles }));
-      } catch {
-        // Storage full or blocked: the project then lasts for this page only.
-      }
-    }, 400);
-    return () => window.clearTimeout(timer);
-  }, [graph, code, userFiles]);
+  // ---- saving to the local server
+  const stackId = initial.meta.id;
+  const latest = useRef<Saved>({ graph, code, userFiles });
+  latest.current = { graph, code, userFiles };
+  const dirty = useRef(false);
+  const saves = useRef<Promise<void>>(Promise.resolve());
+  const [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved");
+  const [devOpen, setDevOpen] = useState(false);
 
-  const reset = () => {
-    live.current = { graph: sample, code: emitFile(sample) };
-    setGraph(sample);
-    setCode(live.current.code);
-    setUserFiles({});
-    setProposal(undefined);
-    setWorkbench(undefined);
-  };
+  /**
+   * Writes the latest edits to disk. Saves never overlap, and a save that starts late still sends
+   * the newest state, because it reads `latest` when it runs rather than when it was requested.
+   */
+  const flush = useCallback((): Promise<void> => {
+    const next = saves.current.then(async () => {
+      if (!dirty.current) return;
+      dirty.current = false;
+      setSaveState("saving");
+      try {
+        await api.saveStack(stackId, latest.current);
+        setSaveState(dirty.current ? "saving" : "saved");
+      } catch (err) {
+        dirty.current = true;
+        setSaveState("error");
+        throw err;
+      }
+    });
+    saves.current = next.catch(() => {});
+    return next;
+  }, [stackId]);
+
+  const firstRender = useRef(true);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: any edit to these three means "needs saving"
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    dirty.current = true;
+    setSaveState("saving");
+    const timer = window.setTimeout(() => void flush().catch(() => {}), 600);
+    return () => window.clearTimeout(timer);
+  }, [graph, code, userFiles, flush]);
+
+  // Closing the tab mid-edit: send what is pending. Best effort; browsers cap the size of such a request.
+  useEffect(() => {
+    const onHide = () => {
+      if (!dirty.current) return;
+      void fetch(`/api/stacks/${stackId}`, {
+        method: "PUT",
+        keepalive: true,
+        headers: { "content-type": "application/json", "x-ezzo-low": "1" },
+        body: JSON.stringify(latest.current),
+      }).catch(() => {});
+    };
+    window.addEventListener("pagehide", onHide);
+    return () => window.removeEventListener("pagehide", onHide);
+  }, [stackId]);
 
   const site = workbench ? graph.nodes.find((n) => n.id === workbench) : undefined;
   const siteTemplate = site ? templateFor(site.kind) : undefined;
@@ -356,14 +380,33 @@ function Designer() {
   return (
     <div className="app">
       <header>
-        <b>ezzo-low</b>
-        <span className="pill">SST {sstVersion}</span>
         <button
           type="button"
-          onClick={reset}
-          title="Discard this project and start from the sample"
+          onClick={() =>
+            void flush()
+              .catch(() => {})
+              .finally(onBack)
+          }
+          title="Back to your stacks"
         >
-          Reset
+          ← Stacks
+        </button>
+        <b>{initial.meta.name}</b>
+        <span className="pill">SST {sstVersion}</span>
+        <span className={`pill save ${saveState}`} role="status">
+          {saveState === "saved"
+            ? "Saved"
+            : saveState === "saving"
+              ? "Saving…"
+              : "Not saved, will retry on the next edit"}
+        </span>
+        <button
+          type="button"
+          className="primary"
+          onClick={() => setDevOpen(true)}
+          title="Deploy this stack to a dev stage in your AWS account"
+        >
+          Dev stage
         </button>
         <span className="status">
           {graph.nodes.length} components · {graph.edges.length} connections · {lockedCount} locked
@@ -524,6 +567,16 @@ function Designer() {
           <textarea spellCheck={false} value={code} onChange={(e) => applyCode(e.target.value)} />
         </div>
       </section>
+
+      {devOpen && (
+        <DevStage
+          stackId={stackId}
+          stackName={initial.meta.name}
+          region={graph.app.region}
+          ensureSaved={flush}
+          onClose={() => setDevOpen(false)}
+        />
+      )}
 
       {site && siteTemplate && siteRoot && (
         <Workbench
@@ -769,10 +822,72 @@ function EdgeInspector({
   );
 }
 
+/** `#/stack/<id>` opens a stack; no hash shows the list. The hash survives a reload. */
+const idFromHash = (): string | undefined => /^#\/stack\/([a-z0-9-]+)$/.exec(location.hash)?.[1];
+const openStack = (id?: string) => {
+  location.hash = id ? `#/stack/${id}` : "";
+};
+
 export function App() {
+  const [id, setId] = useState(idFromHash);
+  const [stack, setStack] = useState<StackContents>();
+  const [down, setDown] = useState(false);
+  const [error, setError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const onChange = () => setId(idFromHash());
+    window.addEventListener("hashchange", onChange);
+    return () => window.removeEventListener("hashchange", onChange);
+  }, []);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` re-runs the load after "Try again"
+  useEffect(() => {
+    setStack(undefined);
+    setError(undefined);
+    if (!id) return;
+    let cancelled = false;
+    api
+      .readStack(id)
+      .then((loaded) => !cancelled && setStack(loaded))
+      .catch((err: Error) => {
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 0) setDown(true);
+        else setError(err.message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id, attempt]);
+
+  if (down) {
+    return (
+      <ServerDown
+        onRetry={() => {
+          setDown(false);
+          setAttempt((n) => n + 1);
+        }}
+      />
+    );
+  }
+  if (!id) return <StackList onOpen={openStack} onServerDown={() => setDown(true)} />;
+  if (error) {
+    return (
+      <div className="center">
+        <div className="card">
+          <h2>Could not open this stack</h2>
+          <div className="error">{error}</div>
+          <button type="button" onClick={() => openStack()}>
+            ← Stacks
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (!stack) return <div className="center">Loading…</div>;
   return (
     <ReactFlowProvider>
-      <Designer />
+      <Designer key={stack.meta.id} stack={stack} onBack={() => openStack()} />
     </ReactFlowProvider>
   );
 }

@@ -1,0 +1,119 @@
+import type { Files, Graph } from "@ezzo-low/graph";
+
+/** Mirrors the local server's answers. Kept here, not imported, so the browser bundle never touches server code. */
+export type StackMeta = { id: string; name: string; createdAt: string; updatedAt: string };
+export type StackContents = { meta: StackMeta; graph: Graph; code: string; userFiles: Files };
+export type Saved = { graph: Graph; code: string; userFiles: Files };
+
+export type RunKind = "prepare" | "diff" | "deploy" | "remove" | "state";
+export type RunStatus = "running" | "succeeded" | "failed" | "cancelled";
+export type RunSummary = {
+  id: string;
+  stackId: string;
+  kind: RunKind;
+  status: RunStatus;
+  startedAt: string;
+  endedAt?: string;
+  exitCode?: number;
+  profile?: string;
+};
+export type Identity = { account: string; arn: string; userId: string };
+export type DevView = {
+  fetchedAt?: string;
+  deployed: boolean;
+  note?: string;
+  resources: { type: string; name: string }[];
+  urls: { label: string; url: string }[];
+  drift?: {
+    missingFromState: { name: string; type: string }[];
+    unexpectedInState: { name: string; type: string }[];
+  };
+};
+
+/** An answer from the server that was not a success. `status` 0 means the server could not be reached. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+// The custom header is what the server requires for anything that changes state; see its guard.
+const HEADERS = { "content-type": "application/json", "x-ezzo-low": "1" };
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, { ...init, headers: { ...HEADERS, ...init.headers } });
+  } catch {
+    throw new ApiError("Could not reach the local server", 0);
+  }
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as { error?: string };
+    // Our server always explains itself with a JSON `error`. A bare 5xx comes from the dev proxy when
+    // the server is not there, which is the same situation as a refused connection.
+    if (response.status >= 500 && !body.error)
+      throw new ApiError("Could not reach the local server", 0);
+    throw new ApiError(body.error ?? response.statusText, response.status);
+  }
+  return response.json() as Promise<T>;
+}
+
+const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) });
+
+export const api = {
+  health: () => request<{ ok: boolean; stage: string; homeDir: string }>("/api/health"),
+  listStacks: () => request<{ stacks: StackMeta[] }>("/api/stacks").then((r) => r.stacks),
+  createStack: (name: string, template: "empty" | "sample") =>
+    request<{ stack: StackMeta }>("/api/stacks", post({ name, template })).then((r) => r.stack),
+  readStack: (id: string) => request<StackContents>(`/api/stacks/${id}`),
+  saveStack: (id: string, saved: Saved) =>
+    request<{ meta: StackMeta }>(`/api/stacks/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(saved),
+    }),
+  deleteStack: (id: string) => request<{ ok: boolean }>(`/api/stacks/${id}`, { method: "DELETE" }),
+
+  profiles: () => request<{ cliAvailable: boolean; profiles: string[] }>("/api/aws/profiles"),
+  identity: (profile: string) =>
+    request<Identity>(`/api/aws/identity?profile=${encodeURIComponent(profile)}`),
+
+  startRun: (id: string, body: { kind: RunKind; profile?: string; confirmAccountId?: string }) =>
+    request<{ run: RunSummary }>(`/api/stacks/${id}/runs`, post(body)).then((r) => r.run),
+  listRuns: (id: string) =>
+    request<{ runs: RunSummary[] }>(`/api/stacks/${id}/runs`).then((r) => r.runs),
+  cancelRun: (runId: string) =>
+    request<{ cancelled: boolean }>(`/api/runs/${runId}/cancel`, post({})),
+  devView: (id: string) => request<DevView>(`/api/stacks/${id}/dev`),
+};
+
+/** Events from a run's log stream. */
+export type RunEvent =
+  | { type: "backlog"; summary: RunSummary; lines: string[] }
+  | { type: "line"; line: string }
+  | { type: "done"; summary: RunSummary }
+  | { type: "error"; message: string };
+
+/** Follows a run's log until it ends. Returns a function that stops listening. */
+export function watchRun(runId: string, onEvent: (event: RunEvent) => void): () => void {
+  const source = new EventSource(`/api/runs/${runId}/events`);
+  const parse = (event: Event): unknown => JSON.parse((event as MessageEvent<string>).data);
+  source.addEventListener("backlog", (e) => {
+    const { summary, lines } = parse(e) as { summary: RunSummary; lines: string[] };
+    onEvent({ type: "backlog", summary, lines });
+  });
+  source.addEventListener("line", (e) => onEvent({ type: "line", line: parse(e) as string }));
+  source.addEventListener("done", (e) => {
+    source.close();
+    onEvent({ type: "done", summary: parse(e) as RunSummary });
+  });
+  source.onerror = () => {
+    // EventSource would retry forever; a dropped stream is reported once and the caller decides.
+    source.close();
+    onEvent({ type: "error", message: "Lost the connection to the log stream" });
+  };
+  return () => source.close();
+}

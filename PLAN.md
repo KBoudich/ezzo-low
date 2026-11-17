@@ -453,6 +453,29 @@ Still unverified until the live check: the API version header, slash branch name
 GitHub App can push to a repo it created in a personal account, the real token claims, and that
 the generated workflow runs green on GitHub.
 
+**Local mode and the dev stage (2026-11-17).** Added before the GitHub integration, at the owner's
+request, so the product can be run and reviewed on one machine. `bun run dev` starts a local
+server (`packages/server`) and the designer. Stacks are real SST project folders on disk. The Dev
+stage panel runs `sst install`, `diff`, `deploy`, `remove` and `state export` for a stack in a
+stage fixed to `dev`, using an AWS profile on the developer's machine (no GitHub and no OIDC;
+those remain the production path), streams the log, and shows the deployed resources, URLs (the
+generated config now returns each API and website URL) and drift from the real state export.
+- Safety lives in the server: stage is a constant; every AWS-touching run asks AWS who the
+  profile is and requires the confirmed account id to match; loopback only; Host and Origin
+  checks against DNS rebinding and cross-site requests; a custom header for anything that changes
+  state; stack ids and file paths are validated against traversal; one run per stack.
+- Verified in Chrome against the real server with AWS and deploy-type `sst` commands simulated
+  (the real `bun install` and `sst install` ran): create, autosave to disk, reload, the account
+  gate, install, deploy log streaming, state read-back, cancel, two-step remove, delete, and the
+  server-down screen. The three safety gates were mutation-tested (disabling each makes a test fail).
+- **Not verified: a real deploy to AWS from this panel.** That needs the owner at the keyboard
+  choosing the account. Also unverified: that real `sst state export` output yields URLs in the
+  panel (the config returns them as stack outputs, which the reader handles, but no real deploy
+  has produced one), and how long a first deploy takes.
+- Bugs found by running it rather than reading it: a dev script that left both servers running
+  after Ctrl-C (a `bun run` wrapper does not forward the signal), and a proxy 500 that was shown as an
+  ordinary error instead of "server not running".
+
 Not in the monorepo yet: project storage on a server, API, auth, the platform's own
 `sst.config.ts`, deploy. Each assistant request is independent: it sees the current canvas or
 files, not earlier messages. The editor is a plain text area (no syntax highlighting, no diff view).

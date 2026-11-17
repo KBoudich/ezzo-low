@@ -12,14 +12,34 @@ Status: early. The designer and the engines behind it work locally. There is no 
 service, no sign-in and no deploy yet. See [PLAN.md](./PLAN.md) for the roadmap and what has been
 tested.
 
-## Run it
+## Run it locally
 
-Needs [Bun](https://bun.sh) 1.4 or newer.
+Needs [Bun](https://bun.sh) 1.4 or newer. To deploy a stack to AWS you also need the
+[AWS CLI](https://aws.amazon.com/cli/) with a profile you can sign in with (`aws sso login` or
+access keys); designing and previewing work without it.
 
 ```bash
 bun install
-bun run dev      # designer at http://localhost:5199
+bun run dev      # starts the local server and the designer; open http://localhost:5199
 ```
+
+Press Ctrl-C to stop both. What you get:
+
+- **Stacks.** The home screen lists your stacks and creates new ones. A stack is a real SST project
+  folder under `~/.ezzo-low/stacks/<id>/project` (set `EZZO_LOW_HOME` to move it). You can open it in
+  an editor, commit it, or run `sst` in it yourself; every edit in the designer is saved there.
+- **Dev stage.** The **Dev stage** button runs the stack in your own AWS account, in a stage called `dev`:
+  choose an AWS profile, check which account it is, type the account id to confirm, then **Install**,
+  **Diff** (preview, changes nothing), **Deploy**, **Read state** or **Remove**. Logs stream live, and the
+  panel shows the resources and URLs that are actually deployed and how they differ from the canvas.
+
+Safety, enforced by the server and not only by the screen: the stage is always `dev`; anything that
+touches AWS needs a profile and an account id that matches what AWS says that profile is; the server
+listens on 127.0.0.1 only and rejects requests whose Host or Origin is not the designer's. Deploy
+creates real resources (and, the first time, SST's own state bucket) in that account; Remove deletes
+what Deploy created. Deleting a stack in the app removes its local folder only.
+
+Run the pieces separately with `bun run dev:server` and `bun run dev:web`.
 
 ## Packages
 
@@ -35,6 +55,7 @@ bun run dev      # designer at http://localhost:5199
 | `@ezzo-low/collab` | Real-time collaboration on a Cloudflare Durable Object (Yjs). Spike; runs locally on `workerd`. |
 | `@ezzo-low/github` | GitHub REST client for the deploy flow: App auth, repo creation, one-commit project writes, workflow runs and logs. |
 | `@ezzo-low/trust` | Security checks: webhook signatures, GitHub OIDC token verification, the AWS OIDC role template. |
+| `@ezzo-low/server` | The local API server: stacks on disk, AWS profile checks, `sst` runs with live logs, deployed-state view. Loopback only. |
 | `@ezzo-low/web` | The designer app: canvas, assistant, and a workbench for frontend code with live preview. |
 
 ## Checks

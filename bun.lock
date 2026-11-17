@@ -89,6 +89,17 @@
         "esbuild": "^0.28.2",
       },
     },
+    "packages/server": {
+      "name": "@ezzo-low/server",
+      "version": "0.0.0",
+      "dependencies": {
+        "@ezzo-low/graph": "workspace:*",
+        "@ezzo-low/state": "workspace:*",
+        "@ezzo-low/sync": "workspace:*",
+        "hono": "^4.13.19",
+        "zod": "^3.25.76",
+      },
+    },
     "packages/state": {
       "name": "@ezzo-low/state",
       "version": "0.0.0",
@@ -252,6 +263,8 @@
     "@ezzo-low/graph": ["@ezzo-low/graph@workspace:packages/graph"],
 
     "@ezzo-low/preview": ["@ezzo-low/preview@workspace:packages/preview"],
+
+    "@ezzo-low/server": ["@ezzo-low/server@workspace:packages/server"],
 
     "@ezzo-low/state": ["@ezzo-low/state@workspace:packages/state"],
 
@@ -496,6 +509,8 @@
     "fdir": ["fdir@6.5.0", "", { "peerDependencies": { "picomatch": "^3 || ^4" }, "optionalPeers": ["picomatch"] }, "sha512-tIbYtZbucOs0BRGqPJkshJUYdL+SDH7dVM8gjy+ERp3WAUjLEFJE+02kanyHtwjWOnwrKYBiwAmM0p4kLJAnXg=="],
 
     "fsevents": ["fsevents@2.3.3", "", { "os": "darwin", "hasInstallScript": true }, "sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw=="],
+
+    "hono": ["hono@4.13.19", "", {}, "sha512-KmXvQAXwcAHV+muzbIwoJ23niEB5nMoDVr9WcRkU8mvjUECm/1+7v4Jgp7P7a+H6MLFrh+vXrGonGrGS+RQfkA=="],
 
     "isomorphic.js": ["isomorphic.js@0.2.5", "", {}, "sha512-PIeMbHqMt4DnUP3MA/Flc0HElYjMXArsw1qwJZcm9sqR8mq3l8NYizFMty0pWwE/tzIGH3EKK5+jes5mAr85yw=="],
 

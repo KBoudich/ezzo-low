@@ -1,0 +1,470 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createServer } from "../src/app";
+import type { Runner, Stream } from "../src/runner";
+
+type Call = { cmd: string[]; env: Record<string, string | undefined>; cwd?: string };
+type Reply = { lines?: [string, Stream][]; code?: number; holdMs?: number };
+
+const ACCOUNT = "123456789012";
+const snapshot = await readFile(
+  join(import.meta.dir, "../../state/test/fixtures/state-snapshot.json"),
+  "utf8",
+);
+
+/** A runner that records every command and answers from a script instead of running anything. */
+function fakeRunner(
+  reply: (cmd: string[]) => Reply = () => ({}),
+): Runner & { calls: Call[]; killed: string[] } {
+  const calls: Call[] = [];
+  const killed: string[] = [];
+  return {
+    calls,
+    killed,
+    start(cmd, options, onLine) {
+      calls.push({ cmd, env: options.env ?? {}, cwd: options.cwd });
+      const answer = reply(cmd);
+      let release: () => void = () => {};
+      const exited = new Promise<number>((resolve) => {
+        const finish = () => resolve(answer.code ?? 0);
+        release = finish;
+        for (const [line, stream] of answer.lines ?? []) onLine(line, stream);
+        if (answer.holdMs) setTimeout(finish, answer.holdMs);
+        else finish();
+      });
+      return {
+        exited,
+        kill(signal) {
+          killed.push(signal ?? "SIGINT");
+          release();
+        },
+      };
+    },
+  };
+}
+
+const awsReply = (cmd: string[]): Reply => {
+  if (cmd[0] === "aws" && cmd[1] === "configure")
+    return {
+      lines: [
+        ["default", "stdout"],
+        ["work", "stdout"],
+      ],
+    };
+  if (cmd[0] === "aws" && cmd[1] === "sts") {
+    return {
+      lines: [
+        [
+          JSON.stringify({
+            Account: ACCOUNT,
+            Arn: `arn:aws:iam::${ACCOUNT}:user/dev`,
+            UserId: "AIDAEXAMPLE",
+          }),
+          "stdout",
+        ],
+      ],
+    };
+  }
+  if (cmd.includes("export"))
+    return { lines: snapshot.split("\n").map((l) => [l, "stdout"] as [string, Stream]) };
+  return { lines: [["working…", "stdout"]] };
+};
+
+let home: string;
+beforeEach(async () => {
+  home = await mkdtemp(join(tmpdir(), "ezzo-server-"));
+});
+afterEach(async () => {
+  await rm(home, { recursive: true, force: true });
+});
+
+function setup(reply: (cmd: string[]) => Reply = awsReply) {
+  const runner = fakeRunner(reply);
+  const { app, runs } = createServer({ homeDir: home, port: 5190, webPort: 5199 }, runner);
+  const call = (path: string, init: RequestInit & { headers?: Record<string, string> } = {}) =>
+    app.request(`http://127.0.0.1:5190${path}`, {
+      ...init,
+      headers: {
+        host: "127.0.0.1:5190",
+        ...(init.method && init.method !== "GET"
+          ? { "x-ezzo-low": "1", "content-type": "application/json" }
+          : {}),
+        ...init.headers,
+      },
+    });
+  const json = (path: string, method: string, body?: unknown) =>
+    call(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { runner, runs, call, json };
+}
+
+async function newStack(s: ReturnType<typeof setup>, template: "empty" | "sample" = "sample") {
+  const res = await s.json("/api/stacks", "POST", { name: "Orders", template });
+  return ((await res.json()) as { stack: { id: string } }).stack.id;
+}
+const confirmed = { profile: "work", confirmAccountId: ACCOUNT };
+async function waitFor(check: () => Promise<boolean> | boolean, ms = 3000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await check()) return;
+    await Bun.sleep(10);
+  }
+  throw new Error("timed out waiting");
+}
+
+describe("who may talk to the server", () => {
+  test("refuses a request whose Host header is not ours (DNS rebinding)", async () => {
+    const { call } = setup();
+    expect((await call("/api/health", { headers: { host: "evil.example:5190" } })).status).toBe(
+      403,
+    );
+    expect((await call("/api/health", { headers: { host: "127.0.0.1:9999" } })).status).toBe(403);
+  });
+
+  test("refuses a request from a web page on another origin", async () => {
+    const { call } = setup();
+    expect(
+      (await call("/api/stacks", { headers: { origin: "https://evil.example" } })).status,
+    ).toBe(403);
+    expect(
+      (await call("/api/stacks", { headers: { origin: "http://localhost:3000" } })).status,
+    ).toBe(403);
+  });
+
+  test("accepts the designer's own origins and our own", async () => {
+    const { call } = setup();
+    for (const origin of [
+      "http://localhost:5199",
+      "http://127.0.0.1:5199",
+      "http://127.0.0.1:5190",
+    ]) {
+      expect((await call("/api/health", { headers: { origin } })).status).toBe(200);
+    }
+  });
+
+  test("refuses anything that changes state without the X-Ezzo-Low header", async () => {
+    const { call } = setup();
+    const res = await call("/api/stacks", {
+      method: "POST",
+      headers: { "x-ezzo-low": "" },
+      body: JSON.stringify({ name: "x" }),
+    });
+    expect(res.status).toBe(403);
+  });
+
+  test("answers a preflight without granting any cross-origin access", async () => {
+    const { call } = setup();
+    const res = await call("/api/stacks", {
+      method: "OPTIONS",
+      headers: { origin: "http://localhost:5199" },
+    });
+    expect(res.status).toBe(204);
+    expect(res.headers.get("access-control-allow-origin")).toBeNull();
+  });
+});
+
+describe("stacks over HTTP", () => {
+  test("creates, lists, reads, saves and deletes a stack", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    expect(
+      ((await (await s.call("/api/stacks")).json()) as { stacks: unknown[] }).stacks,
+    ).toHaveLength(1);
+    const read = (await (await s.call(`/api/stacks/${id}`)).json()) as {
+      graph: unknown;
+      code: string;
+      userFiles: Record<string, string>;
+    };
+    const save = await s.json(`/api/stacks/${id}`, "PUT", {
+      graph: read.graph,
+      code: read.code,
+      userFiles: read.userFiles,
+    });
+    expect(save.status).toBe(200);
+    expect((await s.json(`/api/stacks/${id}`, "DELETE")).status).toBe(200);
+    expect((await s.call(`/api/stacks/${id}`)).status).toBe(404);
+  });
+
+  test("answers 400 for an unsafe path and 404 for an unknown stack, without leaking internals", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    const read = (await (await s.call(`/api/stacks/${id}`)).json()) as {
+      graph: unknown;
+      code: string;
+    };
+    const bad = await s.json(`/api/stacks/${id}`, "PUT", {
+      graph: read.graph,
+      code: read.code,
+      userFiles: { "../x": "y" },
+    });
+    expect(bad.status).toBe(400);
+    expect(((await bad.json()) as { error: string }).error).toContain("Unsafe file path");
+    expect((await s.call("/api/stacks/does-not-exist-0000")).status).toBe(404);
+    expect((await s.call("/api/stacks/..%2F..%2Fetc")).status).toBeGreaterThanOrEqual(400);
+  });
+});
+
+describe("AWS profiles and identity", () => {
+  test("lists profile names and reports the account behind one", async () => {
+    const { call } = setup();
+    expect(await (await call("/api/aws/profiles")).json()).toEqual({
+      cliAvailable: true,
+      profiles: ["default", "work"],
+    });
+    expect(await (await call("/api/aws/identity?profile=work")).json()).toEqual({
+      account: ACCOUNT,
+      arn: `arn:aws:iam::${ACCOUNT}:user/dev`,
+      userId: "AIDAEXAMPLE",
+    });
+  });
+
+  test("rejects a profile name that could be read as a command-line flag", async () => {
+    const { call, runner } = setup();
+    for (const name of ["--endpoint-url=http://evil", "-x", "a b", "", "a;rm -rf /"]) {
+      expect((await call(`/api/aws/identity?profile=${encodeURIComponent(name)}`)).status).toBe(
+        400,
+      );
+    }
+    expect(runner.calls.filter((c) => c.cmd[1] === "sts")).toHaveLength(0);
+  });
+
+  test("passes on the CLI's own reason when the profile cannot be used", async () => {
+    const { call } = setup((cmd) =>
+      cmd[1] === "sts" ? { code: 255, lines: [["The SSO session has expired", "stderr"]] } : {},
+    );
+    const res = await call("/api/aws/identity?profile=work");
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe("The SSO session has expired");
+  });
+
+  test("says the AWS CLI is missing when it cannot be started", async () => {
+    const { call } = setup(() => ({ code: -1 }));
+    expect(await (await call("/api/aws/profiles")).json()).toEqual({
+      cliAvailable: false,
+      profiles: [],
+    });
+  });
+});
+
+describe("running a stack on dev", () => {
+  test("refuses to deploy without a profile or without a confirmed account, and starts nothing", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    expect((await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "deploy" })).status).toBe(400);
+    expect(
+      (await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "deploy", profile: "work" })).status,
+    ).toBe(400);
+    expect(s.runner.calls.filter((c) => c.cmd.includes("deploy"))).toHaveLength(0);
+  });
+
+  test("refuses when the confirmed account is not the one AWS reports for the profile, and starts nothing", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    const res = await s.json(`/api/stacks/${id}/runs`, "POST", {
+      kind: "deploy",
+      profile: "work",
+      confirmAccountId: "999999999999",
+    });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toContain(ACCOUNT);
+    expect(
+      s.runner.calls.filter((c) => c.cmd.includes("deploy") || c.cmd.includes("install")),
+    ).toHaveLength(0);
+  });
+
+  test("deploys to the dev stage only, with the chosen profile and the stack's region", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    const res = await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "deploy", ...confirmed });
+    expect(res.status).toBe(202);
+    await waitFor(() => s.runner.calls.some((c) => c.cmd.includes("deploy")));
+    const deploy = s.runner.calls.find((c) => c.cmd.includes("deploy"));
+    expect(deploy?.cmd.slice(-2)).toEqual(["--stage", "dev"]);
+    expect(deploy?.cmd.join(" ")).not.toContain("prod");
+    expect(deploy?.env.AWS_PROFILE).toBe("work");
+    expect(deploy?.env.AWS_REGION).toBe("eu-west-1");
+    expect(deploy?.cwd).toContain(join("stacks", id, "project"));
+  });
+
+  test("a client cannot choose the stage: an extra stage field is ignored", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    await s.json(`/api/stacks/${id}/runs`, "POST", {
+      kind: "deploy",
+      ...confirmed,
+      stage: "production",
+    });
+    await waitFor(() => s.runner.calls.some((c) => c.cmd.includes("deploy")));
+    expect(s.runner.calls.some((c) => c.cmd.includes("production"))).toBe(false);
+  });
+
+  test("installs dependencies and SST first when the stack has never been prepared", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "deploy", ...confirmed });
+    await waitFor(() => s.runner.calls.some((c) => c.cmd.includes("deploy")));
+    const order = s.runner.calls.map((c) =>
+      c.cmd[0] === "bun"
+        ? "bun install"
+        : c.cmd.includes("install")
+          ? "sst install"
+          : c.cmd.includes("deploy")
+            ? "deploy"
+            : "",
+    );
+    expect(order.filter(Boolean).slice(0, 3)).toEqual(["bun install", "sst install", "deploy"]);
+  });
+
+  test("preparing needs no AWS profile and never asks AWS anything", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    const res = await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "prepare" });
+    expect(res.status).toBe(202);
+    await waitFor(async () => (await s.runs.list(id))[0]?.status === "succeeded");
+    expect(s.runner.calls.some((c) => c.cmd[0] === "aws")).toBe(false);
+  });
+
+  test("allows only one run per stack at a time", async () => {
+    const s = setup((cmd) =>
+      cmd.includes("deploy") ? { holdMs: 300, lines: [["deploying", "stdout"]] } : awsReply(cmd),
+    );
+    const id = await newStack(s);
+    expect(
+      (await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "deploy", ...confirmed })).status,
+    ).toBe(202);
+    await waitFor(() => s.runner.calls.some((c) => c.cmd.includes("deploy")));
+    expect(
+      (await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "diff", ...confirmed })).status,
+    ).toBe(409);
+    expect((await s.json(`/api/stacks/${id}`, "DELETE")).status).toBe(409);
+  });
+
+  test("a failing step stops the run, marks it failed and keeps the log", async () => {
+    const s = setup((cmd) =>
+      cmd.includes("deploy")
+        ? { code: 1, lines: [["Error: bucket exists", "stderr"]] }
+        : awsReply(cmd),
+    );
+    const id = await newStack(s);
+    const { run } = (await (
+      await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "deploy", ...confirmed })
+    ).json()) as { run: { id: string } };
+    await waitFor(
+      async () => ((await s.runs.get(run.id))?.summary.status ?? "running") !== "running",
+    );
+    const got = (await (await s.call(`/api/runs/${run.id}`)).json()) as {
+      summary: { status: string; exitCode: number };
+      lines: string[];
+    };
+    expect(got.summary.status).toBe("failed");
+    expect(got.summary.exitCode).toBe(1);
+    expect(got.lines.join("\n")).toContain("Error: bucket exists");
+    // No state refresh after a failed deploy.
+    expect(s.runner.calls.some((c) => c.cmd.includes("export"))).toBe(false);
+  });
+
+  test("cancelling interrupts the process and marks the run cancelled", async () => {
+    const s = setup((cmd) => (cmd.includes("deploy") ? { holdMs: 5000 } : awsReply(cmd)));
+    const id = await newStack(s);
+    const { run } = (await (
+      await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "deploy", ...confirmed })
+    ).json()) as { run: { id: string } };
+    await waitFor(() => s.runner.calls.some((c) => c.cmd.includes("deploy")));
+    expect(
+      (
+        (await (await s.json(`/api/runs/${run.id}/cancel`, "POST")).json()) as {
+          cancelled: boolean;
+        }
+      ).cancelled,
+    ).toBe(true);
+    await waitFor(async () => (await s.runs.get(run.id))?.summary.status === "cancelled");
+    expect(s.runner.killed).toContain("SIGINT");
+  });
+
+  test("looks up runs only by well-formed ids", async () => {
+    const { call } = setup();
+    expect((await call("/api/runs/..%2F..%2Fetc")).status).toBe(404);
+    expect((await call("/api/runs/nope")).status).toBe(404);
+  });
+});
+
+describe("what is deployed on dev", () => {
+  test("reads the real state back after a successful deploy and shows resources and drift", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    expect(
+      ((await (await s.call(`/api/stacks/${id}/dev`)).json()) as { deployed: boolean }).deployed,
+    ).toBe(false);
+    await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "deploy", ...confirmed });
+    await waitFor(
+      async () =>
+        ((await (await s.call(`/api/stacks/${id}/dev`)).json()) as { deployed: boolean }).deployed,
+    );
+    const view = (await (await s.call(`/api/stacks/${id}/dev`)).json()) as {
+      resources: { type: string }[];
+      drift: { missingFromState: unknown[] };
+    };
+    expect(view.resources.map((r) => r.type)).toContain("sst:sst:Linkable");
+    // The sample graph has components the fixture state does not, so drift reports them as missing.
+    expect(view.drift.missingFromState.length).toBeGreaterThan(0);
+  });
+
+  test("says nothing is deployed when the stack was removed", async () => {
+    const empty = JSON.stringify({ stack: "x", latest: { manifest: {}, resources: [] } });
+    const s = setup((cmd) =>
+      cmd.includes("export") ? { lines: [[empty, "stdout"]] } : awsReply(cmd),
+    );
+    const id = await newStack(s);
+    await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "remove", ...confirmed });
+    await waitFor(
+      async () =>
+        ((await (await s.call(`/api/stacks/${id}/dev`)).json()) as { note?: string }).note ===
+        "Nothing is deployed to dev",
+    );
+    expect(
+      ((await (await s.call(`/api/stacks/${id}/dev`)).json()) as { deployed: boolean }).deployed,
+    ).toBe(false);
+  });
+});
+
+describe("watching a run", () => {
+  test("streams the backlog, new lines and the end of the run over server-sent events", async () => {
+    const s = setup((cmd) =>
+      cmd.includes("deploy")
+        ? {
+            holdMs: 150,
+            lines: [
+              ["first line", "stdout"],
+              ["second line", "stdout"],
+            ],
+          }
+        : awsReply(cmd),
+    );
+    const id = await newStack(s);
+    const { run } = (await (
+      await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "deploy", ...confirmed })
+    ).json()) as { run: { id: string } };
+    await waitFor(() => s.runner.calls.some((c) => c.cmd.includes("deploy")));
+    const res = await s.call(`/api/runs/${run.id}/events`);
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    const text = await res.text();
+    expect(text).toContain("event: backlog");
+    expect(text).toContain("first line");
+    expect(text).toContain("event: done");
+    expect(text.indexOf("event: backlog")).toBeLessThan(text.indexOf("event: done"));
+  });
+
+  test("replays a finished run's saved log", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    const { run } = (await (
+      await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "prepare" })
+    ).json()) as { run: { id: string } };
+    await waitFor(async () => (await s.runs.get(run.id))?.summary.status === "succeeded");
+    await Bun.sleep(50);
+    const text = await (await s.call(`/api/runs/${run.id}/events`)).text();
+    expect(text).toContain("event: done");
+    expect(text).toContain("working");
+  });
+});

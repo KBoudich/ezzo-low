@@ -1,4 +1,4 @@
-import { components, ruleMatches, rulesFor } from "@ezzo-low/catalog";
+import { components, frontends, ruleMatches, rulesFor } from "@ezzo-low/catalog";
 import { type Edge, type Graph, type Node, varOf } from "@ezzo-low/graph";
 
 export const NODE_TAG = "// @low:node ";
@@ -182,8 +182,30 @@ export default $config({
     };
   },
   async run() {
-    await import("./infra/app");
+${runBody(g)}
   },
 });
 `;
+}
+
+/** Components whose `.url` is worth returning: an API's address or a website's. */
+const URL_KINDS = new Set([
+  "aws.ApiGatewayV2",
+  "aws.ApiGatewayV1",
+  "aws.ApiGatewayWebSocket",
+  "aws.Router",
+  "aws.Service",
+  ...Object.keys(frontends).filter((kind) => kind.startsWith("aws.")),
+]);
+
+/**
+ * The body of `run()`. Returning the URLs makes SST print them after a deploy and record them as the
+ * stack's outputs, which is how the designer shows "where is my API?" without parsing logs.
+ * Hand-written nodes are skipped: we do not know what they export.
+ */
+function runBody(g: Graph): string {
+  const urls = g.nodes.filter((n) => n.managed && URL_KINDS.has(n.kind));
+  if (urls.length === 0) return '    await import("./infra/app");';
+  const entries = urls.map((n) => `      ${n.name}: app.${varOf(n)}.url,`).join("\n");
+  return `    const app = await import("./infra/app");\n    return {\n${entries}\n    };`;
 }
