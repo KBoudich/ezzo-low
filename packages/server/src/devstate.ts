@@ -15,6 +15,8 @@ export type DevView = {
   drift?: Drift;
 };
 
+export const NOT_DEPLOYED_NOTE = "Nothing is deployed to dev";
+
 const URL_PATTERN = /^https?:\/\/\S+$/;
 
 /** Turns the raw output of `sst state export` into what we keep. An empty or removed stack means "not deployed". */
@@ -25,7 +27,7 @@ export function stateFromExport(stdout: string): SavedDevState {
   } catch (error) {
     const message = (error as Error).message;
     if (message.includes("empty or has been removed"))
-      return { fetchedAt, state: null, note: "Nothing is deployed to dev" };
+      return { fetchedAt, state: null, note: NOT_DEPLOYED_NOTE };
     return {
       fetchedAt,
       state: null,

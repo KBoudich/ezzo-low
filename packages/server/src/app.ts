@@ -4,7 +4,7 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { AwsError, identityFor, listProfiles } from "./aws";
 import { type Config, DEV_STAGE } from "./config";
-import { loadDevState, saveDevState, stateFromExport, viewOf } from "./devstate";
+import { loadDevState, NOT_DEPLOYED_NOTE, saveDevState, stateFromExport, viewOf } from "./devstate";
 import { guard } from "./guard";
 import { bunRunner, type Runner } from "./runner";
 import { createRunManager, RUN_ID, type RunKind } from "./runs";
@@ -55,6 +55,22 @@ export function createServer(config: Config, runner: Runner = bunRunner) {
     },
   });
 
+  /** Whether dev resources may exist: judged from the saved state and the run history, newest first. */
+  async function mayBeDeployed(id: string): Promise<boolean> {
+    await store.read(id); // 404 for an unknown stack
+    for (const run of await runs.list(id, 50)) {
+      if (run.kind === "deploy") return true; // even a failed deploy can leave resources behind
+      if (run.kind === "remove" && run.status === "succeeded") return false;
+      if (run.kind === "state" && run.status === "succeeded") {
+        const saved = await loadDevState(config.homeDir, id);
+        // Only a state that was read and is empty, or confirmed removed, proves nothing is there.
+        if (saved?.state) return saved.state.resources.length > 0;
+        return saved?.note !== NOT_DEPLOYED_NOTE;
+      }
+    }
+    return false;
+  }
+
   app.use("*", guard(config));
   app.use(
     "/api/*",
@@ -91,6 +107,18 @@ export function createServer(config: Config, runner: Runner = bunRunner) {
     const id = c.req.param("id");
     if (runs.hasActiveRun(id))
       throw new StackError("A run is still in progress for this stack", 409);
+    // Deleting the folder strands whatever is deployed: SST's record stays in AWS but nothing here can
+    // remove it any more. Refuse unless the caller says they know (e.g. they removed it with the CLI).
+    if (c.req.query("orphan") !== "1" && (await mayBeDeployed(id))) {
+      return c.json(
+        {
+          error:
+            "This stack may still be deployed to dev. Remove it from the Dev stage panel first, or delete anyway and the AWS resources stay.",
+          code: "deployed",
+        },
+        409,
+      );
+    }
     await store.remove(id);
     return c.json({ ok: true });
   });

@@ -428,6 +428,55 @@ describe("what is deployed on dev", () => {
   });
 });
 
+describe("deleting a stack that may be deployed", () => {
+  const deployedThenSettled = async (s: ReturnType<typeof setup>, id: string) => {
+    await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "deploy", ...confirmed });
+    await waitFor(
+      async () =>
+        ((await (await s.call(`/api/stacks/${id}/dev`)).json()) as { deployed: boolean }).deployed,
+    );
+    await waitFor(async () => !s.runs.hasActiveRun(id));
+  };
+
+  test("refuses while resources are deployed, and only deletes when told to orphan them", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    await deployedThenSettled(s, id);
+    const refused = await s.json(`/api/stacks/${id}`, "DELETE");
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as { code: string }).code).toBe("deployed");
+    expect((await s.call(`/api/stacks/${id}`)).status).toBe(200);
+    expect((await s.json(`/api/stacks/${id}?orphan=1`, "DELETE")).status).toBe(200);
+    expect((await s.call(`/api/stacks/${id}`)).status).toBe(404);
+  });
+
+  test("refuses after a deploy whose state could not be read back", async () => {
+    const s = setup((cmd) =>
+      cmd.includes("export") ? { exitCode: 1, lines: [["boom", "stderr"]] } : awsReply(cmd),
+    );
+    const id = await newStack(s);
+    await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "deploy", ...confirmed });
+    await waitFor(async () => (await s.runs.list(id)).length >= 2);
+    await waitFor(async () => !s.runs.hasActiveRun(id));
+    expect((await s.json(`/api/stacks/${id}`, "DELETE")).status).toBe(409);
+  });
+
+  test("allows deleting after the stack was removed from dev, and one that never deployed", async () => {
+    const empty = JSON.stringify({ stack: "x", latest: { manifest: {}, resources: [] } });
+    const s = setup((cmd) =>
+      cmd.includes("export") ? { lines: [[empty, "stdout"]] } : awsReply(cmd),
+    );
+    const never = await newStack(s);
+    expect((await s.json(`/api/stacks/${never}`, "DELETE")).status).toBe(200);
+    const id = await newStack(s);
+    await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "deploy", ...confirmed });
+    await waitFor(async () => !s.runs.hasActiveRun(id) && (await s.runs.list(id)).length >= 2);
+    await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "remove", ...confirmed });
+    await waitFor(async () => !s.runs.hasActiveRun(id) && (await s.runs.list(id)).length >= 4);
+    expect((await s.json(`/api/stacks/${id}`, "DELETE")).status).toBe(200);
+  });
+});
+
 describe("watching a run", () => {
   test("streams the backlog, new lines and the end of the run over server-sent events", async () => {
     const s = setup((cmd) =>

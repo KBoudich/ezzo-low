@@ -42,6 +42,8 @@ export function StackList({
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<string>();
+  /** A stack the server refused to delete because it may still be deployed. */
+  const [deployedStack, setDeployedStack] = useState<string>();
 
   const fail = useCallback(
     (err: unknown) => {
@@ -120,7 +122,32 @@ export function StackList({
                     {stack.id} · changed {ago(stack.updatedAt)}
                   </span>
                 </button>
-                {confirmDelete === stack.id ? (
+                {deployedStack === stack.id ? (
+                  <span className="confirm">
+                    May still be deployed to dev. Deleting now leaves its AWS resources running.{" "}
+                    <button type="button" onClick={() => onOpen(stack.id)}>
+                      Open to remove
+                    </button>
+                    <button
+                      type="button"
+                      className="danger"
+                      onClick={() =>
+                        void api
+                          .deleteStack(stack.id, true)
+                          .then(() => {
+                            setDeployedStack(undefined);
+                            return load();
+                          })
+                          .catch(fail)
+                      }
+                    >
+                      Delete anyway
+                    </button>
+                    <button type="button" onClick={() => setDeployedStack(undefined)}>
+                      Keep
+                    </button>
+                  </span>
+                ) : confirmDelete === stack.id ? (
                   <span className="confirm">
                     Delete the folder on disk?{" "}
                     <button
@@ -135,7 +162,9 @@ export function StackList({
                           })
                           .catch((err) => {
                             setConfirmDelete(undefined);
-                            fail(err);
+                            if (err instanceof ApiError && err.status === 409)
+                              setDeployedStack(stack.id);
+                            else fail(err);
                           })
                       }
                     >
@@ -159,8 +188,8 @@ export function StackList({
           </ul>
         )}
         <p className="sub fine">
-          Deleting a stack removes its local folder only. If it was deployed to dev, remove the dev
-          stage first from its Dev stage panel, or the AWS resources stay.
+          Deleting a stack removes its local folder only. A stack that may be deployed to dev is
+          refused until you remove the dev stage from its Dev stage panel.
         </p>
       </div>
     </div>

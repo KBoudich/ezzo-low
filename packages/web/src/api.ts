@@ -75,7 +75,10 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(saved),
     }),
-  deleteStack: (id: string) => request<{ ok: boolean }>(`/api/stacks/${id}`, { method: "DELETE" }),
+  deleteStack: (id: string, orphan = false) =>
+    request<{ ok: boolean }>(`/api/stacks/${id}${orphan ? "?orphan=1" : ""}`, {
+      method: "DELETE",
+    }),
 
   profiles: () => request<{ cliAvailable: boolean; profiles: string[] }>("/api/aws/profiles"),
   identity: (profile: string) =>
