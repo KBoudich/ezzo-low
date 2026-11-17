@@ -81,18 +81,48 @@ function useModelList(baseUrl: string, apiKey: string): string[] {
   return models;
 }
 
-export function SettingsForm() {
+/** `anthropic/claude-sonnet-5.5` -> provider `anthropic`; ids without a slash go under "other". */
+const providerOf = (id: string) => (id.includes("/") ? id.slice(0, id.indexOf("/")) : "other");
+
+/** The model choice, grouped by provider so a long list stays scannable. Lives next to the message box. */
+export function ModelPicker() {
   const settings = useSettings();
   const fetched = useModelList(settings.baseUrl, settings.apiKey);
-  const [filter, setFilter] = useState("");
   const all = fetched.length > 0 ? fetched : MODELS;
-  const needle = filter.trim().toLowerCase();
-  const shown = all.filter((m) => !needle || m.toLowerCase().includes(needle));
-  // The current choice stays selectable even when the filter or the list does not contain it.
-  const options = shown.includes(settings.model) ? shown : [settings.model, ...shown];
+  const ids = all.includes(settings.model) ? all : [settings.model, ...all];
+  const groups = new Map<string, string[]>();
+  for (const id of ids) groups.set(providerOf(id), [...(groups.get(providerOf(id)) ?? []), id]);
+  return (
+    <select
+      className="model-picker"
+      aria-label="Model"
+      title={
+        fetched.length > 0
+          ? `${fetched.length} models available from this endpoint`
+          : "Suggestions only: the endpoint's model list could not be loaded"
+      }
+      value={settings.model}
+      onChange={(e) => saveSettings({ ...settings, model: e.target.value })}
+    >
+      {[...groups].map(([provider, list]) => (
+        <optgroup key={provider} label={provider}>
+          {list.map((id) => (
+            <option key={id} value={id}>
+              {id.includes("/") ? id.slice(id.indexOf("/") + 1) : id}
+            </option>
+          ))}
+        </optgroup>
+      ))}
+    </select>
+  );
+}
+
+/** Connection details. The model itself is chosen with `ModelPicker`. */
+export function SettingsForm() {
+  const settings = useSettings();
   return (
     <div className="chat-settings">
-      <label className="field">
+      <label className="field stacked">
         <span>API key</span>
         <input
           type="password"
@@ -102,37 +132,7 @@ export function SettingsForm() {
           onChange={(e) => saveSettings({ ...settings, apiKey: e.target.value })}
         />
       </label>
-      <label className="field">
-        <span>
-          Model{" "}
-          {fetched.length > 0 ? `(${fetched.length} available)` : "(suggestions; list not loaded)"}
-        </span>
-        <input
-          type="search"
-          placeholder="Filter models, e.g. sonnet or gpt"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        />
-        <select
-          value={settings.model}
-          onChange={(e) => saveSettings({ ...settings, model: e.target.value })}
-        >
-          {options.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="field">
-        <span>Or type a model id</span>
-        <input
-          type="text"
-          value={settings.model}
-          onChange={(e) => saveSettings({ ...settings, model: e.target.value })}
-        />
-      </label>
-      <label className="field">
+      <label className="field stacked">
         <span>Endpoint</span>
         <input
           type="text"
@@ -140,9 +140,17 @@ export function SettingsForm() {
           onChange={(e) => saveSettings({ ...settings, baseUrl: e.target.value })}
         />
       </label>
+      <label className="field stacked">
+        <span>Model id, if it is not in the list</span>
+        <input
+          type="text"
+          value={settings.model}
+          onChange={(e) => saveSettings({ ...settings, model: e.target.value })}
+        />
+      </label>
       <div className="sub">
-        Your key is stored in this browser only and sent only to the endpoint above. Any
-        OpenAI-compatible endpoint works, including a local one.
+        The key stays in this browser and goes only to the endpoint above. Any OpenAI-compatible
+        endpoint works, including a local one.
       </div>
     </div>
   );

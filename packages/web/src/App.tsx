@@ -495,7 +495,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         {toast && <div className="toast">{toast}</div>}
       </main>
 
-      <section className="side">
+      <section className={`side${tab === "assistant" ? " side-chat" : ""}`}>
         <div className="top">
           <div className="tabs" role="tablist">
             <button
@@ -517,6 +517,8 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           </div>
           {tab === "assistant" ? (
             <Chat
+              key={initial.meta.id}
+              stackId={initial.meta.id}
               graph={graph}
               proposal={proposal}
               onPropose={setProposal}

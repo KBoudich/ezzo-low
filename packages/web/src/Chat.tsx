@@ -9,7 +9,7 @@ import {
 } from "@ezzo-low/ai";
 import type { Graph } from "@ezzo-low/graph";
 import { useEffect, useRef, useState } from "react";
-import { SettingsForm, useSettings } from "./settings";
+import { ModelPicker, SettingsForm, useSettings } from "./settings";
 
 /** A change the assistant suggests. Nothing on the canvas changes until it is accepted. */
 export type Proposal = {
@@ -24,12 +24,44 @@ export type Proposal = {
 
 type Message = { role: "user" | "assistant" | "error"; text: string; list?: string[] };
 
+/** What survives a reload: the visible log and the turns the model remembers. Kept per stack in this browser. */
+type Saved = { messages: Message[]; history: Turn[] };
+const MAX_SAVED_MESSAGES = 200;
+const keyFor = (stackId: string) => `ezzo-low.chat.${stackId}`;
+
+function loadChat(stackId: string): Saved {
+  try {
+    const raw = JSON.parse(
+      localStorage.getItem(keyFor(stackId)) ?? "null",
+    ) as Partial<Saved> | null;
+    return {
+      messages: Array.isArray(raw?.messages) ? raw.messages : [],
+      history: Array.isArray(raw?.history) ? raw.history : [],
+    };
+  } catch {
+    return { messages: [], history: [] };
+  }
+}
+
+function saveChat(stackId: string, saved: Saved) {
+  try {
+    localStorage.setItem(
+      keyFor(stackId),
+      JSON.stringify({ ...saved, messages: saved.messages.slice(-MAX_SAVED_MESSAGES) }),
+    );
+  } catch {
+    // Storage may be full or blocked; the conversation then lasts for this page only.
+  }
+}
+
 export function Chat({
+  stackId,
   graph,
   proposal,
   onPropose,
   onAccept,
 }: {
+  stackId: string;
   graph: Graph;
   proposal: Proposal | undefined;
   onPropose: (p: Proposal | undefined) => void;
@@ -37,14 +69,26 @@ export function Chat({
 }) {
   const settings = useSettings();
   const [showSettings, setShowSettings] = useState(() => !settings.apiKey);
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [messages, setMessages] = useState<Message[]>(() => loadChat(stackId).messages);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLDivElement>(null);
   // What earlier requests did, so a follow-up like "make it run at 2am" can be understood.
-  const history = useRef<Turn[]>([]);
+  const history = useRef<Turn[]>(loadChat(stackId).history);
   // The last proposal, kept as history only if it was accepted (the canvas then matches it).
   const pending = useRef<{ turn: Turn; graph: Graph }>(undefined);
+
+  // Save after every change, so the conversation is back after a reload or a tab switch.
+  useEffect(() => {
+    saveChat(stackId, { messages, history: history.current });
+  }, [stackId, messages]);
+
+  const clear = () => {
+    history.current = [];
+    pending.current = undefined;
+    onPropose(undefined);
+    setMessages([]);
+  };
 
   // Keep the newest message in view.
   // biome-ignore lint/correctness/useExhaustiveDependencies: scrolling follows these on purpose
@@ -124,6 +168,24 @@ export function Chat({
 
   return (
     <div className="chat">
+      <div className="chat-head">
+        <ModelPicker />
+        <button
+          type="button"
+          aria-expanded={showSettings}
+          aria-label="Connection settings"
+          title="API key and endpoint"
+          onClick={() => setShowSettings((v) => !v)}
+        >
+          {settings.apiKey ? "Key & endpoint" : "Add key"}
+        </button>
+        {messages.length > 0 && (
+          <button type="button" onClick={clear} title="Forget this conversation">
+            Clear
+          </button>
+        )}
+      </div>
+      {showSettings && <SettingsForm />}
       <div className="chat-log">
         {messages.length === 0 && (
           <div className="sub">
@@ -167,8 +229,6 @@ export function Chat({
         <div ref={end} />
       </div>
 
-      {showSettings && <SettingsForm />}
-
       <form
         className="chat-input"
         onSubmit={(e) => {
@@ -192,9 +252,7 @@ export function Chat({
           }}
         />
         <div className="chat-actions">
-          <button type="button" onClick={() => setShowSettings((s) => !s)}>
-            {showSettings ? "Hide settings" : settings.model}
-          </button>
+          <span className="sub">Enter to send · Shift+Enter for a new line</span>
           <button type="submit" className="primary" disabled={busy || !draft.trim()}>
             Send
           </button>

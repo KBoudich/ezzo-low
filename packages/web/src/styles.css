@@ -80,7 +80,14 @@ button:disabled { opacity: 0.5; cursor: default; }
 .msg ul { margin: 4px 0 0; padding-left: 18px; }
 .proposal { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .proposal .sub { flex-basis: 100%; }
-.chat-settings { padding: 10px 14px; border-top: 1px solid var(--line); }
+.side-chat { grid-template-rows: minmax(260px, 72%) 1fr; }
+.chat-head { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.chat-head .model-picker { flex: 1; min-width: 0; width: auto; }
+.chat-head button { white-space: nowrap; }
+.chat-settings { display: grid; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.chat-settings .field { margin: 0; }
+.chat-settings .field.stacked { grid-template-columns: 1fr; gap: 3px; }
+.chat-actions { align-items: center; }
 .chat-input { padding: 8px 10px 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
 .chat-input textarea { resize: none; }
 .chat-actions { display: flex; justify-content: space-between; gap: 8px; }
