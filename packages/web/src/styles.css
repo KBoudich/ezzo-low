@@ -163,8 +163,16 @@ header .pill.save.error { color: var(--err); border-color: var(--err); }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .urls, .resources { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .urls li { display: grid; }
-.urls a { color: var(--accent); overflow-wrap: anywhere; }
+.urls a, .identity a { color: var(--accent); overflow-wrap: anywhere; }
 .drift { padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); font-size: 12px; display: grid; gap: 4px; }
 .ds-log { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--code-bg); }
 .ds-log pre { flex: 1; margin: 0; padding: 12px; overflow: auto; color: var(--code-ink); font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 900px) { .devstage { grid-template-columns: 1fr; grid-template-rows: 40px auto 1fr; } .ds-side { border-right: 0; border-bottom: 1px solid var(--line); max-height: 55vh; } }
+
+/* ---- cloud preview: the right-hand explanation */
+.ds-note { overflow: auto; padding: 18px 24px; max-width: 62ch; color: var(--ink); }
+.ds-note h3 { margin: 0 0 6px; font-size: 13px; }
+.ds-note p, .ds-note li { color: var(--muted); font-size: 13px; line-height: 1.55; }
+.ds-note p { margin: 0 0 18px; }
+.ds-note ul { margin: 0; padding-left: 18px; display: grid; gap: 8px; }
+.ds-note li b { color: var(--ink); }

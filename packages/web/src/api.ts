@@ -30,6 +30,32 @@ export type DevView = {
   };
 };
 
+export type PreviewPhase =
+  | "ready"
+  | "starting"
+  | "deploying"
+  | "deployed"
+  | "removing"
+  | "removed"
+  | "failed"
+  | "unconfirmed";
+export type PreviewInfo = {
+  repo: { owner: string; name: string; defaultBranch: string };
+  stage: string;
+  phase: PreviewPhase;
+  runUrl?: string;
+  runStatus?: string;
+  conclusion?: string | null;
+  deployedAt?: string;
+  expiresAt?: string;
+};
+export type PreviewState = {
+  connected: boolean;
+  preview: PreviewInfo | null;
+  view: DevView | null;
+  warnings: { name: string; kind: string; reason: string }[];
+};
+
 /** An answer from the server that was not a success. `status` 0 means the server could not be reached. */
 export class ApiError extends Error {
   constructor(
@@ -90,6 +116,14 @@ export const api = {
     request<{ runs: RunSummary[] }>(`/api/stacks/${id}/runs`).then((r) => r.runs),
   cancelRun: (runId: string) =>
     request<{ cancelled: boolean }>(`/api/runs/${runId}/cancel`, post({})),
+  preview: (id: string) => request<PreviewState>(`/api/stacks/${id}/preview`),
+  linkPreview: (id: string, owner: string, name: string) =>
+    request<{ preview: PreviewInfo }>(`/api/stacks/${id}/preview/repo`, {
+      method: "PUT",
+      body: JSON.stringify({ owner, name }),
+    }),
+  runPreview: (id: string, action: "deploy" | "remove") =>
+    request<{ preview: PreviewInfo }>(`/api/stacks/${id}/preview`, post({ action })),
   devView: (id: string) => request<DevView>(`/api/stacks/${id}/dev`),
 };
 

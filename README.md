@@ -33,6 +33,13 @@ Press Ctrl-C to stop both. What you get:
   **Diff** (preview, changes nothing), **Deploy**, **Read state** or **Remove**. Logs stream live, and the
   panel shows the resources and URLs that are actually deployed and how they differ from the canvas.
 
+- **Test in cloud.** Deploys a short-lived `preview-<you>` stage to your own AWS account through your
+  own repository's GitHub Actions, so you can try a stack before production, with no domain needed
+  (AWS and Cloudflare give every app a default URL). It removes itself after 24 hours. Needs
+  `EZZO_LOW_GITHUB_TOKEN` (a token that can run workflows in the repository); results arrive when
+  `EZZO_LOW_PUBLIC_URL` is an https address GitHub can reach. Not yet exercised against real GitHub
+  and AWS; see PLAN.md.
+
 Safety, enforced by the server and not only by the screen: the stage is always `dev`; anything that
 touches AWS needs a profile and an account id that matches what AWS says that profile is; the server
 listens on 127.0.0.1 only and rejects requests whose Host or Origin is not the designer's. Deploy

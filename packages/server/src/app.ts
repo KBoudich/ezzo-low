@@ -1,11 +1,22 @@
+import { idleCostWarnings } from "@ezzo-low/catalog";
+import { createGitHubClient } from "@ezzo-low/github";
+import type { JwksSource } from "@ezzo-low/trust";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { AwsError, identityFor, listProfiles } from "./aws";
 import { type Config, DEV_STAGE } from "./config";
-import { loadDevState, NOT_DEPLOYED_NOTE, saveDevState, stateFromExport, viewOf } from "./devstate";
+import {
+  loadDevState,
+  NOT_DEPLOYED_NOTE,
+  PREVIEW_STATE_FILE,
+  saveDevState,
+  stateFromExport,
+  viewOf,
+} from "./devstate";
 import { guard } from "./guard";
+import { createPreviewService, loadPreview, type PreviewGitHub, previewView } from "./preview";
 import { bunRunner, type Runner } from "./runner";
 import { createRunManager, RUN_ID, type RunKind } from "./runs";
 import { createStackStore, StackError } from "./stacks";
@@ -28,7 +39,20 @@ const RunBody = z.object({
   confirmAccountId: z.string().optional(),
 });
 
-export function createServer(config: Config, runner: Runner = bunRunner) {
+const RepoBody = z.object({
+  owner: z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/),
+  name: z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/),
+  defaultBranch: z
+    .string()
+    .regex(/^[A-Za-z0-9._/-]{1,100}$/)
+    .optional(),
+});
+const PreviewBody = z.object({ action: z.enum(["deploy", "remove"]) });
+
+/** Things a test can replace: the GitHub client, GitHub's signing keys and the clock. */
+export type Deps = { github?: PreviewGitHub; jwks?: JwksSource; now?: () => number };
+
+export function createServer(config: Config, runner: Runner = bunRunner, deps: Deps = {}) {
   const store = createStackStore(config.homeDir);
   const app = new Hono();
 
@@ -71,6 +95,39 @@ export function createServer(config: Config, runner: Runner = bunRunner) {
     return false;
   }
 
+  const github =
+    deps.github ??
+    (config.githubToken
+      ? createGitHubClient({ token: config.githubToken, userAgent: "ezzo-low" })
+      : undefined);
+  const previews = createPreviewService({
+    homeDir: config.homeDir,
+    github,
+    ...(config.publicUrl ? { reportOrigin: new URL(config.publicUrl).origin } : {}),
+    ...(deps.jwks ? { jwks: deps.jwks } : {}),
+    ...(deps.now ? { now: deps.now } : {}),
+    stackIds: async () => (await store.list()).map((stack) => stack.id),
+  });
+
+  // The deploy report comes from GitHub's runners, not from the designer, so it sits outside the
+  // loopback guard below. Its protection is the OIDC token it must carry. It exists only when the
+  // server has a public address.
+  if (config.publicUrl) {
+    app.post(
+      "/api/preview/report",
+      bodyLimit({
+        maxSize: 1024 * 1024,
+        onError: (c) => c.json({ error: "Request too large" }, 413),
+      }),
+      async (c) => {
+        const token = /^Bearer (\S+)$/.exec(c.req.header("authorization") ?? "")?.[1];
+        if (!token) return c.json({ error: "Missing token" }, 401);
+        const outcome = await previews.acceptReport(token, await c.req.json().catch(() => null));
+        return c.json({ ok: outcome.accepted });
+      },
+    );
+  }
+
   app.use("*", guard(config));
   app.use(
     "/api/*",
@@ -109,11 +166,16 @@ export function createServer(config: Config, runner: Runner = bunRunner) {
       throw new StackError("A run is still in progress for this stack", 409);
     // Deleting the folder strands whatever is deployed: SST's record stays in AWS but nothing here can
     // remove it any more. Refuse unless the caller says they know (e.g. they removed it with the CLI).
-    if (c.req.query("orphan") !== "1" && (await mayBeDeployed(id))) {
+    await store.read(id); // validates the id and answers 404 before anything else touches the disk
+    const preview = await loadPreview(config.homeDir, id);
+    const previewLeft = preview
+      ? previewView(preview).phase !== "removed" && preview.dispatched
+      : false;
+    if (c.req.query("orphan") !== "1" && (previewLeft || (await mayBeDeployed(id)))) {
       return c.json(
         {
           error:
-            "This stack may still be deployed to dev. Remove it from the Dev stage panel first, or delete anyway and the AWS resources stay.",
+            "This stack may still be deployed (dev stage or cloud preview). Remove it first, or delete anyway and the AWS resources stay.",
           code: "deployed",
         },
         409,
@@ -121,6 +183,37 @@ export function createServer(config: Config, runner: Runner = bunRunner) {
     }
     await store.remove(id);
     return c.json({ ok: true });
+  });
+
+  // ---- cloud preview
+  app.get("/api/stacks/:id/preview", async (c) => {
+    const id = c.req.param("id");
+    const { graph } = await store.read(id);
+    const preview = await previews.refresh(id).catch(() => previews.get(id));
+    return c.json({
+      connected: github !== undefined,
+      preview: preview ?? null,
+      view: preview
+        ? viewOf(await loadDevState(config.homeDir, id, PREVIEW_STATE_FILE), graph)
+        : null,
+      warnings: idleCostWarnings(graph.nodes),
+    });
+  });
+  app.put("/api/stacks/:id/preview/repo", async (c) => {
+    const id = c.req.param("id");
+    await store.read(id);
+    const body = RepoBody.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw new StackError("Send the repository owner and name");
+    return c.json({ preview: await previews.link(id, body.data) });
+  });
+  app.post("/api/stacks/:id/preview", async (c) => {
+    const id = c.req.param("id");
+    await store.read(id);
+    const body = PreviewBody.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw new StackError("Send an action: deploy or remove");
+    const preview =
+      body.data.action === "deploy" ? await previews.deploy(id) : await previews.remove(id);
+    return c.json({ preview }, 202);
   });
 
   // ---- AWS
@@ -228,5 +321,5 @@ export function createServer(config: Config, runner: Runner = bunRunner) {
     return c.json(viewOf(await loadDevState(config.homeDir, id), graph));
   });
 
-  return { app, runs, store };
+  return { app, runs, store, previews };
 }

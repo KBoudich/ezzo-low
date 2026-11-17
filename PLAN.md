@@ -476,6 +476,65 @@ generated config now returns each API and website URL) and drift from the real s
   after Ctrl-C (a `bun run` wrapper does not forward the signal), and a proxy 500 that was shown as an
   ordinary error instead of "server not running".
 
+**Testing before production: the cloud preview (2026-11-17).** Decided after comparing the
+options with Codex, Antigravity and web research (SST's own docs, Vercel and Netlify previews,
+Bolt/WebContainers, Pulumi). Answer to "I have no domain yet": none is needed, because AWS and
+Cloudflare give every app a default URL; a custom domain is only a production step. The order we
+build the test paths in:
+1. Free browser checks (canvas validation, in-browser frontend preview), labelled as simulated.
+2. **Test in cloud (built, see below):** a button deploys a `preview-<login>` stage to the user's
+   own AWS through the user's own GitHub Actions. Explicit click only, never on every push.
+3. A local agent running `sst dev` for the fast loop (later). The self-hosted local server is
+   already most of it. Open question: whether a browser lets an HTTPS page call `127.0.0.1`
+   without a prompt; not checked.
+Not building: platform-hosted sandboxes (the platform would pay for and defend arbitrary user
+code), a LocalStack-style emulator, or any claim that a green canvas proves the backend works.
+
+What is built for step 2: `previewStage`/expiry rules (`packages/deploy`), an idle-cost warning
+for VPC/databases/load balancers/container services (`packages/catalog`), a server preview
+service and routes (`packages/server`), and the **Test in cloud** panel (`packages/web`).
+- It dispatches the generated workflow (`workflow_dispatch`, `action=deploy|remove`, the stage) on
+  the repository's default branch, follows the run, and shows URLs, resources and drift from the
+  state the workflow reports back.
+- The report is believed only if its GitHub OIDC token verifies for the linked repository (name,
+  owner id and repository id pinned, default branch only, audience is this server's origin) and
+  the body agrees with the token's repository, run, attempt, sha and ref, and with the last
+  request's stage and action. Everything before the token is verified answers the same 401, so the
+  route cannot be used to learn which repositories are linked. Run ids only grow: an older report
+  is refused as a replay. Our own clock, not the repository's, starts the time limit. Two stacks
+  cannot share a repository, and a repository cannot be swapped while a preview exists.
+- A run is bound to the preview by branch as well as by time. If it cannot be found, the preview
+  stays "starting" and then "unconfirmed" after five minutes; Remove stays available.
+- Expiry is enforced by the control plane, not by a workflow job: GitHub does not record a
+  stage's age. The 24 hours count from the deploy request, so a deploy whose report never arrived,
+  or that failed half way, is removed too; a failed remove is retried after 30 minutes. The server
+  checks every ten minutes, so this only works while the server is running.
+- The preview is per person (`preview-<your GitHub login>`), keeps its own state file so it never
+  overwrites the local `dev` stage's state, and shows results only while the phase is "deployed".
+- Mutation-tested: each of skipping the token/body check, the replay guard, the action match, the
+  branch match, stale-run handling, trusting the repository's timestamp, a per-owner stage, and
+  an expiry that ignores unconfirmed or failed runs makes a test fail. A second review of the
+  fixes found six more, also fixed and mutation-tested: a remove workflow started every 30 minutes
+  for ever when no report arrives (a remove run GitHub says succeeded now counts as removed, and the
+  sweep gives up after five tries), a run bound to another workflow or another person's dispatch
+  (now matched by workflow file, branch and actor), a re-run's report refused as a replay (now
+  compared by run id and attempt), a run missed at dispatch time never bound later (now looked for
+  again), two simultaneous requests both dispatching, and a report overwritten while a dispatch was
+  in flight (one request at a time per stack, in this process). An independent security
+  review found ten problems in the first version (a preview stuck "deploying" and never
+  cleaned up, weak run binding, a per-organisation stage, failed runs never swept, re-linking,
+  a lookup oracle, state saved before it was checked, a trusted timestamp, stale results, an
+  unvalidated id); all are fixed and tested.
+- **Not verified against real GitHub or AWS.** Tests use a fake GitHub client and a locally signed
+  token; nothing has dispatched a real workflow, received a real OIDC token, or deployed.
+- Known gaps: the per-stack lock lives in one server process (several instances would need a shared
+  lock); whether a repository id is linked can in principle be told apart by response time, though
+  not by response; the public report route has no rate limit, and does a 1 MB JSON read and a scan of
+  stack records before a token is verified. There is no GitHub sign-in yet (local mode reads `EZZO_LOW_GITHUB_TOKEN`; the SaaS needs
+  the GitHub App flow), no step that creates the repository, sets the OIDC role and commits the
+  workflow (the integration phase), no per-user isolation, and the report endpoint only exists
+  when `EZZO_LOW_PUBLIC_URL` is set to an address GitHub can reach.
+
 Not in the monorepo yet: project storage on a server, API, auth, the platform's own
 `sst.config.ts`, deploy. Each assistant request is independent: it sees the current canvas or
 files, not earlier messages. The editor is a plain text area (no syntax highlighting, no diff view).

@@ -79,15 +79,20 @@ export function viewOf(saved: SavedDevState | undefined, graph: Graph): DevView 
   };
 }
 
-const pathOf = (homeDir: string, stackId: string) =>
-  join(homeDir, "stacks", stackId, "dev-state.json");
+/** The local `dev` stage and the cloud preview keep separate state, so one never overwrites the other. */
+export const DEV_STATE_FILE = "dev-state.json";
+export const PREVIEW_STATE_FILE = "preview-state.json";
+
+const pathOf = (homeDir: string, stackId: string, file: string) =>
+  join(homeDir, "stacks", stackId, file);
 
 export async function loadDevState(
   homeDir: string,
   stackId: string,
+  file: string = DEV_STATE_FILE,
 ): Promise<SavedDevState | undefined> {
   try {
-    return JSON.parse(await readFile(pathOf(homeDir, stackId), "utf8")) as SavedDevState;
+    return JSON.parse(await readFile(pathOf(homeDir, stackId, file), "utf8")) as SavedDevState;
   } catch {
     return undefined;
   }
@@ -97,6 +102,7 @@ export async function saveDevState(
   homeDir: string,
   stackId: string,
   saved: SavedDevState,
+  file: string = DEV_STATE_FILE,
 ): Promise<void> {
-  await writeFile(pathOf(homeDir, stackId), `${JSON.stringify(saved)}\n`);
+  await writeFile(pathOf(homeDir, stackId, file), `${JSON.stringify(saved)}\n`);
 }

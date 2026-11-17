@@ -13,9 +13,13 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@ezzo-low/catalog": "workspace:*",
+    "@ezzo-low/deploy": "workspace:*",
+    "@ezzo-low/github": "workspace:*",
     "@ezzo-low/graph": "workspace:*",
     "@ezzo-low/state": "workspace:*",
     "@ezzo-low/sync": "workspace:*",
+    "@ezzo-low/trust": "workspace:*",
     "hono": "^4.13.19",
     "zod": "^3.25.76"
   }

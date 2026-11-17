@@ -1,0 +1,323 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, type PreviewPhase, type PreviewState } from "./api";
+
+const PHASE_LABEL: Record<PreviewPhase, string> = {
+  ready: "Ready to deploy",
+  unconfirmed: "Unconfirmed",
+  starting: "Starting",
+  deploying: "Deploying",
+  deployed: "Deployed",
+  removing: "Removing",
+  removed: "Removed",
+  failed: "Failed",
+};
+const BUSY: PreviewPhase[] = ["starting", "deploying", "removing"];
+
+/**
+ * Tests a stack for real before it goes to production: GitHub Actions in the user's own repository
+ * deploys a `preview-<you>` stage to their own AWS account. This panel starts it, follows it, and shows
+ * the default URLs AWS gives, so no domain is needed.
+ */
+export function CloudPreview({
+  stackId,
+  stackName,
+  region,
+  ensureSaved,
+  onClose,
+}: {
+  stackId: string;
+  stackName: string;
+  region: string;
+  ensureSaved: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const [state, setState] = useState<PreviewState>();
+  const [error, setError] = useState<string>();
+  const [owner, setOwner] = useState("");
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [understood, setUnderstood] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      setState(await api.preview(stackId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [stackId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // While a run is going, ask again every few seconds.
+  const phase = state?.preview?.phase;
+  useEffect(() => {
+    if (!phase || !BUSY.includes(phase)) return;
+    const timer = setInterval(() => void load(), 5000);
+    return () => clearInterval(timer);
+  }, [phase, load]);
+
+  const act = async (work: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await work();
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const preview = state?.preview;
+  const warnings = state?.warnings ?? [];
+  const working = busy || (phase !== undefined && BUSY.includes(phase));
+  const offline = !!state && !state.connected;
+  const canDeploy = !!preview && !offline && !working && (warnings.length === 0 || understood);
+
+  return (
+    <div className="devstage">
+      <div className="ds-bar">
+        <button type="button" onClick={onClose}>
+          ← Canvas
+        </button>
+        <b>Test in cloud</b>
+        <span className="pill">{stackName}</span>
+        {preview && <span className="pill">stage: {preview.stage}</span>}
+        <span className="pill">region: {region}</span>
+      </div>
+
+      <aside className="ds-side">
+        {error && (
+          <div className="error" role="alert">
+            {error}
+          </div>
+        )}
+
+        <section>
+          <h3>1 · Which repository?</h3>
+          {preview ? (
+            <div className="identity">
+              <b className="break">
+                {preview.repo.owner}/{preview.repo.name}
+              </b>
+              <span className="sub">
+                Deploys from the {preview.repo.defaultBranch} branch with that repository's own
+                GitHub Actions and AWS role.
+              </span>
+              {state && !state.connected && (
+                <span className="sub">
+                  GitHub is not connected, so nothing can be deployed or removed from here. Set{" "}
+                  <code>EZZO_LOW_GITHUB_TOKEN</code> and restart the server.
+                </span>
+              )}
+            </div>
+          ) : state && !state.connected ? (
+            <div className="sub">
+              GitHub is not connected. Start the server with <code>EZZO_LOW_GITHUB_TOKEN</code> set
+              to a token that can run workflows in your repository, then reopen this panel.
+            </div>
+          ) : (
+            <form
+              className="actions"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void act(() => api.linkPreview(stackId, owner.trim(), name.trim()));
+              }}
+            >
+              <label className="field stacked">
+                <span>Owner</span>
+                <input
+                  type="text"
+                  value={owner}
+                  placeholder="your GitHub login or organisation"
+                  onChange={(e) => setOwner(e.target.value)}
+                />
+              </label>
+              <label className="field stacked">
+                <span>Repository</span>
+                <input
+                  type="text"
+                  value={name}
+                  placeholder="the repository created for this stack"
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </label>
+              <button type="submit" disabled={busy || !owner.trim() || !name.trim()}>
+                Link repository
+              </button>
+            </form>
+          )}
+        </section>
+
+        {preview && (
+          <section>
+            <h3>2 · Before you deploy</h3>
+            <div className="sub">
+              This creates real resources in your AWS account and keeps them for 24 hours, then
+              removes them. You can remove them sooner below.
+            </div>
+            {warnings.length > 0 && (
+              <div className="drift" role="note">
+                <b>These can cost money while nothing uses them:</b>
+                {warnings.map((w) => (
+                  <div key={`${w.kind}:${w.name}`}>
+                    {w.name}: {w.reason}
+                  </div>
+                ))}
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={understood}
+                    onChange={(e) => setUnderstood(e.target.checked)}
+                  />{" "}
+                  I understand and want to deploy anyway
+                </label>
+              </div>
+            )}
+            <div className="actions">
+              <button
+                type="button"
+                className="primary"
+                disabled={!canDeploy}
+                onClick={() =>
+                  void act(async () => {
+                    await ensureSaved();
+                    await api.runPreview(stackId, "deploy");
+                  })
+                }
+              >
+                {phase === "deployed" || phase === "unconfirmed" || phase === "failed"
+                  ? "Redeploy preview"
+                  : "Deploy preview"}
+              </button>
+              <button
+                type="button"
+                disabled={offline || working || phase === "ready" || phase === "removed"}
+                onClick={() => void act(() => api.runPreview(stackId, "remove"))}
+              >
+                Remove
+              </button>
+            </div>
+            <div className="sub">
+              Deploys the saved version of the stack from the repository's{" "}
+              {preview.repo.defaultBranch} branch. Commit your latest changes there first.
+            </div>
+          </section>
+        )}
+
+        {preview && phase && phase !== "ready" && (
+          <section>
+            <h3>3 · Result</h3>
+            <div className="identity" aria-live="polite">
+              <b>{PHASE_LABEL[phase]}</b>
+              {phase === "deploying" && (
+                <span className="sub">
+                  Waiting for GitHub Actions. This usually takes a few minutes.
+                </span>
+              )}
+              {phase !== "deployed" && phase !== "removed" && preview.expiresAt && (
+                <span className="sub">
+                  Removed automatically at {new Date(preview.expiresAt).toLocaleString()} if still
+                  there.
+                </span>
+              )}
+              {phase === "deployed" && preview.expiresAt && (
+                <span className="sub">
+                  Removed automatically at {new Date(preview.expiresAt).toLocaleString()}.
+                </span>
+              )}
+              {phase === "unconfirmed" && (
+                <span className="sub">
+                  The run finished or could not be found, but no report reached this server, so what
+                  exists in your account is unknown. Check the run on GitHub. Remove is available,
+                  and the preview is removed automatically after 24 hours either way.
+                </span>
+              )}
+              {phase === "failed" && (
+                <span className="sub">
+                  The run did not succeed. Some resources may exist. Open the run on GitHub for the
+                  log; Remove clears them, and so does the 24-hour limit.
+                </span>
+              )}
+              {preview.runUrl && (
+                <a href={preview.runUrl} target="_blank" rel="noreferrer noopener">
+                  Open the run on GitHub
+                </a>
+              )}
+            </div>
+            {phase === "deployed" && state?.view?.urls && state.view.urls.length > 0 && (
+              <ul className="urls">
+                {state.view.urls.map((u) => (
+                  <li key={u.url}>
+                    <span className="sub">{u.label}</span>
+                    <a href={u.url} target="_blank" rel="noreferrer noopener">
+                      {u.url}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {phase === "deployed" && state?.view && state.view.resources.length > 0 && (
+              <div className="sub">Resources in the preview</div>
+            )}
+            {phase === "deployed" && state?.view && state.view.resources.length > 0 && (
+              <ul className="resources">
+                {state.view.resources.map((r) => (
+                  <li key={`${r.type}:${r.name}`}>
+                    <b>{r.name}</b> <span className="sub">{r.type.replace(/^sst:/, "")}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {phase === "deployed" &&
+              state?.view?.drift &&
+              (state.view.drift.missingFromState.length > 0 ||
+                state.view.drift.unexpectedInState.length > 0) && (
+                <div className="drift">
+                  {state.view.drift.missingFromState.length > 0 && (
+                    <div>
+                      On the canvas but not in the preview:{" "}
+                      {state.view.drift.missingFromState.map((d) => d.name).join(", ")}.
+                    </div>
+                  )}
+                  {state.view.drift.unexpectedInState.length > 0 && (
+                    <div>
+                      In the preview but not on the canvas:{" "}
+                      {state.view.drift.unexpectedInState.map((d) => d.name).join(", ")}.
+                    </div>
+                  )}
+                </div>
+              )}
+          </section>
+        )}
+      </aside>
+
+      <div className="ds-note">
+        <h3>No domain needed</h3>
+        <p>
+          AWS and Cloudflare give every app a working address of its own, such as an API Gateway
+          URL, a CloudFront address or <code>workers.dev</code>. They appear here once the preview
+          is deployed. A custom domain is only for production.
+        </p>
+        <h3>What a preview proves</h3>
+        <ul>
+          <li>
+            <b>Tested for real:</b> the stack deploys to your account, its permissions work, and you
+            can open its URLs and use it.
+          </li>
+          <li>
+            <b>Not tested here:</b> anything that depends on a custom domain, production data, or
+            load.
+          </li>
+          <li>
+            <b>Only simulated:</b> the canvas checks and the in-browser frontend preview run nothing
+            in AWS. A green canvas does not mean the backend works.
+          </li>
+        </ul>
+      </div>
+    </div>
+  );
+}

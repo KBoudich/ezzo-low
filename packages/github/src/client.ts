@@ -8,7 +8,9 @@ const repoSchema = z.object({
   full_name: z.string(),
   id: z.number(),
   owner: z.object({ login: z.string(), id: z.number() }),
+  default_branch: z.string().optional(),
 });
+const userSchema = z.object({ login: z.string() });
 const refSchema = z.object({ object: z.object({ sha: z.string() }) });
 const commitSchema = z.object({
   sha: z.string(),
@@ -32,6 +34,9 @@ const runSchema = z.object({
   updated_at: z.string(),
   html_url: z.string().optional(),
   workflow_id: z.number().optional(),
+  /** The workflow file, such as `.github/workflows/deploy.yml`. */
+  path: z.string().optional(),
+  actor: z.object({ login: z.string() }).nullable().optional(),
 });
 const runsSchema = z.object({ total_count: z.number(), workflow_runs: z.array(runSchema) });
 const jobSchema = z.object({
@@ -68,7 +73,14 @@ export type GitHubClientOptions = {
   userAgent: string;
 };
 /** Repository identity returned by repository operations, including numeric IDs needed for OIDC subjects. */
-export type RepoIdentity = { owner: string; repo: string; id: number; ownerId: number };
+export type RepoIdentity = {
+  owner: string;
+  repo: string;
+  id: number;
+  ownerId: number;
+  /** Present when GitHub reported it. */
+  defaultBranch?: string;
+};
 /** Parsed workflow run fields returned by run listing and lookup operations. */
 export type WorkflowRun = z.infer<typeof runSchema>;
 /** Parsed workflow job fields, including steps returned by listRunJobs. */
@@ -227,6 +239,7 @@ export function createGitHubClient(options: GitHubClientOptions) {
     repo: data.name,
     id: data.id,
     ownerId: data.owner.id,
+    ...(data.default_branch ? { defaultBranch: data.default_branch } : {}),
   });
   const workflowPermissionError = (error: unknown): never => {
     if (error instanceof GitHubError && [403, 404].includes(error.status)) {
@@ -275,6 +288,11 @@ export function createGitHubClient(options: GitHubClientOptions) {
         repoSchema.parse(v),
       );
       return identity(result);
+    },
+    /** The login of the account the token belongs to. */
+    async getAuthenticatedLogin(): Promise<string> {
+      const user = await send(endpoint("get", "/user"), {}, (v) => userSchema.parse(v));
+      return user.login;
     },
     /** Deletes a repository. */
     async deleteRepo(input: { owner: string; repo: string }): Promise<void> {
@@ -434,6 +452,8 @@ export function createGitHubClient(options: GitHubClientOptions) {
       owner: string;
       repo: string;
       workflow?: string | number;
+      /** Extra test a run must pass, for example its branch. The first run that matches wins. */
+      match?: (run: WorkflowRun) => boolean;
       createdAfter: string;
       timeoutMs?: number;
       pollIntervalMs?: number;
@@ -453,7 +473,8 @@ export function createGitHubClient(options: GitHubClientOptions) {
         const found = runs.find(
           (run) =>
             Date.parse(run.created_at) >= Date.parse(input.createdAfter) &&
-            (input.workflow === undefined || run.workflow_id === Number(input.workflow)),
+            (input.workflow === undefined || run.workflow_id === Number(input.workflow)) &&
+            (input.match === undefined || input.match(run)),
         );
         if (found) return found;
         const remaining = timeout - (now() - start);

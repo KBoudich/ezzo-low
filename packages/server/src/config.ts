@@ -11,6 +11,10 @@ export type Config = {
   port: number;
   /** Port the designer's dev server uses; its origin is allowed to call the API. */
   webPort: number;
+  /** A GitHub token that may run workflows in the user's repository. Without it, cloud previews are off. */
+  githubToken?: string;
+  /** Public address GitHub can reach, e.g. https://ezzo.example. Turns on the deploy-report endpoint. */
+  publicUrl?: string;
 };
 
 /** Reads settings from the environment; every one has a default that works on a laptop. */
@@ -22,5 +26,15 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (!Number.isInteger(webPort) || webPort < 1 || webPort > 65535) {
     throw new Error("EZZO_LOW_WEB_PORT is not a valid port");
   }
-  return { homeDir: env.EZZO_LOW_HOME?.trim() || join(homedir(), ".ezzo-low"), port, webPort };
+  const githubToken = env.EZZO_LOW_GITHUB_TOKEN?.trim();
+  const publicUrl = env.EZZO_LOW_PUBLIC_URL?.trim();
+  if (publicUrl && !/^https:\/\/[^/\s]+\/?$/.test(publicUrl))
+    throw new Error("EZZO_LOW_PUBLIC_URL must be an https origin such as https://ezzo.example");
+  return {
+    homeDir: env.EZZO_LOW_HOME?.trim() || join(homedir(), ".ezzo-low"),
+    port,
+    webPort,
+    ...(githubToken ? { githubToken } : {}),
+    ...(publicUrl ? { publicUrl } : {}),
+  };
 }

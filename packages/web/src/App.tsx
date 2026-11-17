@@ -38,6 +38,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, type Saved, type StackContents } from "./api";
 import { Chat, type Proposal } from "./Chat";
+import { CloudPreview } from "./CloudPreview";
 import { DevStage } from "./DevStage";
 import { ServerDown, StackList } from "./Stacks";
 import { Workbench } from "./Workbench";
@@ -299,6 +300,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   const saves = useRef<Promise<void>>(Promise.resolve());
   const [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved");
   const [devOpen, setDevOpen] = useState(false);
+  const [cloudOpen, setCloudOpen] = useState(false);
 
   /**
    * Writes the latest edits to disk. Saves never overlap, and a save that starts late still sends
@@ -400,6 +402,13 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
               ? "Saving…"
               : "Not saved, will retry on the next edit"}
         </span>
+        <button
+          type="button"
+          onClick={() => setCloudOpen(true)}
+          title="Deploy a short-lived preview to your own AWS account through your GitHub Actions"
+        >
+          Test in cloud
+        </button>
         <button
           type="button"
           className="primary"
@@ -569,6 +578,16 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           <textarea spellCheck={false} value={code} onChange={(e) => applyCode(e.target.value)} />
         </div>
       </section>
+
+      {cloudOpen && (
+        <CloudPreview
+          stackId={stackId}
+          stackName={initial.meta.name}
+          region={graph.app.region}
+          ensureSaved={flush}
+          onClose={() => setCloudOpen(false)}
+        />
+      )}
 
       {devOpen && (
         <DevStage

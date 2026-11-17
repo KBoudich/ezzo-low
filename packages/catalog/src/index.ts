@@ -4,6 +4,7 @@ import { frontends } from "./frontends";
 import type { Component, ConnectionRule } from "./types";
 
 export { type Frontend, frontends, isFrontend } from "./frontends";
+export { type IdleCostWarning, idleCostWarnings } from "./idle-cost";
 export type { Component, ConnectionRule, Control, Prop } from "./types";
 
 /** The SST version this catalog was extracted from. */

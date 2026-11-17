@@ -9,7 +9,7 @@ import { GRAPH_FILE, INFRA_FILE, projectFiles } from "@ezzo-low/sync";
 export class StackError extends Error {
   constructor(
     message: string,
-    public readonly status: 400 | 404 | 409 = 400,
+    public readonly status: 400 | 401 | 404 | 409 = 400,
   ) {
     super(message);
     this.name = "StackError";

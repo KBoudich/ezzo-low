@@ -531,6 +531,22 @@ describe("Actions workflow operations", () => {
       fake.close();
     }
   });
+
+  test("skips runs that fail the caller's own test, so another workflow's run is never bound", async () => {
+    const fake = startFakeGitHub();
+    try {
+      const none = await client(fake.url).findDispatchedRun({
+        ...repoInput,
+        createdAfter: "2000-01-01T00:00:00.000Z",
+        timeoutMs: 0,
+        now: () => 1,
+        match: () => false,
+      });
+      expect(none).toBeNull();
+    } finally {
+      fake.close();
+    }
+  });
 });
 
 describe("GitHub API errors", () => {
