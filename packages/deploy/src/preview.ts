@@ -2,8 +2,12 @@ import { STAGE_MAX_LENGTH, validateStage } from "./stage";
 
 /** Prefix of every stage the designer's "Test in cloud" button deploys. */
 export const PREVIEW_PREFIX = "preview-";
-/** How long a preview may stay deployed before the control plane removes it. */
+/** How long a preview may stay deployed before it is removed. */
 export const PREVIEW_TTL_MS = 24 * 60 * 60 * 1000;
+/** A remove that failed is retried no sooner than this. */
+export const PREVIEW_REMOVE_RETRY_MS = 30 * 60 * 1000;
+/** After this many failed removes in a row, automatic removal stops and a person has to look. */
+export const PREVIEW_MAX_REMOVE_TRIES = 5;
 
 /**
  * The stage name for one person's preview: `preview-` plus their GitHub login, cut down to what a

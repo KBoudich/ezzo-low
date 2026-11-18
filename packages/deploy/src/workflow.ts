@@ -1,6 +1,6 @@
 import type { Files } from "@ezzo-low/graph";
 import { z } from "zod";
-import { oidcClaimsScriptSource, reportScriptSource } from "./scripts";
+import { expirePreviewsScriptSource, oidcClaimsScriptSource, reportScriptSource } from "./scripts";
 import { actionShellScript, stageShellScript, WORKFLOW_ACTIONS } from "./stage";
 
 /** Repository variable holding the IAM role ARN assumed by GitHub Actions via OIDC. */
@@ -11,6 +11,11 @@ export const PLATFORM_REPORT_URL = "PLATFORM_REPORT_URL";
 
 /** Path of the generated GitHub Actions workflow inside the user's repository. */
 export const WORKFLOW_FILE = ".github/workflows/deploy.yml";
+
+/** Path of the generated workflow that removes previews past their time limit. */
+export const EXPIRY_WORKFLOW_FILE = ".github/workflows/preview-expiry.yml";
+/** Path of the script that workflow runs. */
+export const EXPIRY_SCRIPT_FILE = ".github/scripts/expire-previews.mjs";
 
 /** Path of the generated report-back script inside the user's repository. */
 export const REPORT_SCRIPT_FILE = ".github/scripts/report.mjs";
@@ -27,7 +32,13 @@ export const PINNED_ACTIONS = {
   setupNode: "actions/setup-node@v4",
   setupBun: "oven-sh/setup-bun@v2",
   configureAwsCredentials: "aws-actions/configure-aws-credentials@v4",
+  uploadArtifact: "actions/upload-artifact@v4",
 } as const;
+
+/** Where report.mjs writes the report, and what the workflow uploads. */
+export const REPORT_FILE = "ezzo-report.json";
+/** The artifact name is per attempt: a re-run cannot upload a second artifact under the same name. */
+export const REPORT_ARTIFACT_PREFIX = "ezzo-report-";
 
 const SAFE_APP_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const SAFE_BRANCH_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/;
@@ -164,6 +175,8 @@ export function deployWorkflowYaml(options: DeployOptions): string {
     "# Deploys run in this repository's GitHub Actions using short-lived AWS OIDC credentials.",
     '# To run the OIDC claim probe: open the Actions tab, select this workflow, click "Run workflow", and choose action "oidc-probe".',
     `name: Deploy ${appName}`,
+    "# The run name says what ran on which stage, so the expiry workflow can tell previews apart.",
+    `run-name: ${ghExpr("github.event_name == 'workflow_dispatch' && format('{0} {1}', inputs.action, inputs.stage) || format('{0} {1}', github.event_name, github.ref_name)")}`,
     "",
     "on:",
     "  push:",
@@ -250,6 +263,12 @@ export function deployWorkflowYaml(options: DeployOptions): string {
     `        if: github.event_name == 'workflow_dispatch' && steps.context.outputs.action == 'oidc-probe' && vars.${AWS_ROLE_ARN} == ''`,
     `        run: node ${OIDC_CLAIMS_SCRIPT_FILE}`,
     "",
+    "      # A person asked for a deploy or remove, so a green run that did nothing would mislead them (and",
+    "      # the expiry workflow would think the stage was removed). Fail loudly instead.",
+    "      - name: Fail a requested deploy or remove when AWS is not connected",
+    `        if: github.event_name == 'workflow_dispatch' && steps.context.outputs.action != 'oidc-probe' && vars.${AWS_ROLE_ARN} == ''`,
+    `        run: printf '::error title=AWS not connected::Repository variable ${AWS_ROLE_ARN} is not set, so nothing was deployed or removed.\\n'; exit 1`,
+    "",
     "      - name: Notice when AWS is not connected",
     `        if: vars.${AWS_ROLE_ARN} == ''`,
     `        run: printf '::notice title=AWS not connected::Repository variable ${AWS_ROLE_ARN} is not set; skipping the deploy job so this check run stays green.\\n'`,
@@ -312,14 +331,29 @@ export function deployWorkflowYaml(options: DeployOptions): string {
     sstStepRun,
     "",
     "      - name: Report deploy result",
-    `        if: always() && vars.${reportUrlVariable} != ''`,
+    "        if: always()",
     "        env:",
     `          PLATFORM_REPORT_URL: ${ghExpr(`vars.${reportUrlVariable}`)}`,
+    `          REPORT_OUT_PATH: ${REPORT_FILE}`,
     `          DEPLOY_STAGE: ${ghExpr("needs.check.outputs.stage")}`,
     `          DEPLOY_ACTION: ${ghExpr("needs.check.outputs.action")}`,
     `          DEPLOY_RESULT: ${ghExpr("steps.sst.outcome")}`,
     `          DEPLOY_STARTED_AT: ${ghExpr("steps.timing.outputs.started_at")}`,
     `        run: node ${REPORT_SCRIPT_FILE}`,
+    "",
+    "      # ezzo-low fetches this with its own GitHub token, so it needs no public address.",
+    "      - name: Upload deploy report",
+    "        if: always()",
+    "        # Reporting must never turn a good deploy red (a full artifact quota, a hiccup).",
+    "        continue-on-error: true",
+    `        uses: ${PINNED_ACTIONS.uploadArtifact}`,
+    "        with:",
+    `          name: ${REPORT_ARTIFACT_PREFIX}${ghExpr("github.run_attempt")}`,
+    `          path: ${REPORT_FILE}`,
+    "          if-no-files-found: ignore",
+    "          # One day: it holds the state export, readable by anyone who can read the repository.",
+    "          # ezzo-low deletes it as soon as it has read it.",
+    "          retention-days: 1",
     "",
   ];
 
@@ -327,10 +361,55 @@ export function deployWorkflowYaml(options: DeployOptions): string {
 }
 
 /**
- * Generates the three GitHub Actions files committed by the platform into a user's repository:
+ * Generates `.github/workflows/preview-expiry.yml`: an hourly job in the user's own repository that
+ * removes `preview-*` stages older than their time limit. It needs only the workflow's own token,
+ * so cleanup keeps working when ezzo-low is switched off. Scheduled workflows run from the default
+ * branch, and GitHub pauses them in a public repository after 60 days without activity.
+ */
+export function previewExpiryWorkflowYaml(options: DeployOptions): string {
+  const { appName, defaultBranch } = DeployOptions.parse(options);
+  return [
+    `# Generated by @ezzo-low/deploy for ${appName}.`,
+    "# Removes preview stages that are more than 24 hours old, using this repository's own token.",
+    `name: Expire previews of ${appName}`,
+    "",
+    "on:",
+    "  schedule:",
+    '    - cron: "17 * * * *"',
+    "  workflow_dispatch:",
+    "",
+    "permissions:",
+    "  actions: write",
+    "  contents: read",
+    "",
+    "concurrency:",
+    "  group: expire-previews",
+    "  cancel-in-progress: false",
+    "",
+    "jobs:",
+    "  expire:",
+    "    runs-on: ubuntu-latest",
+    "    timeout-minutes: 5",
+    "    steps:",
+    "      - name: Check out the repository",
+    `        uses: ${PINNED_ACTIONS.checkout}`,
+    "",
+    "      - name: Remove previews past their time limit",
+    "        env:",
+    `          GH_TOKEN: ${ghExpr("github.token")}`,
+    `          DEFAULT_BRANCH: ${defaultBranch}`,
+    `          DEPLOY_WORKFLOW: ${WORKFLOW_FILE.split("/").pop()}`,
+    `        run: node ${EXPIRY_SCRIPT_FILE}`,
+    "",
+  ].join("\n");
+}
+
+/**
+ * Generates the GitHub Actions files committed by the platform into a user's repository:
  * - `.github/workflows/deploy.yml`
  * - `.github/scripts/report.mjs`
  * - `.github/scripts/oidc-claims.mjs`
+ * - `.github/workflows/preview-expiry.yml` and `.github/scripts/expire-previews.mjs`
  *
  * Pure function with no filesystem or network access; safe in browser and Cloudflare Worker runtimes.
  * Throws a descriptive `Error` if `options` fails validation.
@@ -341,5 +420,7 @@ export function deployFiles(options: DeployOptions): Files {
     [WORKFLOW_FILE]: workflowYaml,
     [REPORT_SCRIPT_FILE]: reportScriptSource(),
     [OIDC_CLAIMS_SCRIPT_FILE]: oidcClaimsScriptSource(),
+    [EXPIRY_WORKFLOW_FILE]: previewExpiryWorkflowYaml(options),
+    [EXPIRY_SCRIPT_FILE]: expirePreviewsScriptSource(),
   };
 }

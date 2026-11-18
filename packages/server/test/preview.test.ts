@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
+import { strToU8, zipSync } from "fflate";
 import { createServer, type Deps } from "../src/app";
 import type { PreviewGitHub } from "../src/preview";
 
@@ -58,6 +59,29 @@ type Fake = PreviewGitHub & {
   ids: Record<string, number>;
   /** When set, looking up the dispatched run waits for it. Lets a test act in the middle of a dispatch. */
   gate?: Promise<void>;
+  /** Artifacts per run id, as GitHub would list them. */
+  artifacts: Record<
+    number,
+    { id: number; name: string; expired?: boolean; bytes: Uint8Array; size?: number }[]
+  >;
+  /** Runs of the deploy workflow, as the run history lists them (used to see removals made by the repository). */
+  repoRuns: {
+    id: number;
+    name: string;
+    status: string;
+    conclusion: string | null;
+    created_at: string;
+    run_started_at?: string;
+    path?: string;
+    head_branch?: string;
+  }[];
+  /** How often artifacts were listed, and which were deleted. */
+  listed: number;
+  deleted: number[];
+  runEvent: string;
+  runAttempt: number;
+  headBranch: string;
+  headSha: string;
 };
 function fakeGithub(): Fake {
   const base = () => ({
@@ -71,6 +95,14 @@ function fakeGithub(): Fake {
     dispatched: [],
     run: { id: 555, status: "queued", conclusion: null },
     login: "KBoudich",
+    artifacts: {},
+    repoRuns: [],
+    listed: 0,
+    deleted: [],
+    runEvent: "workflow_dispatch",
+    runAttempt: 1,
+    headBranch: "main",
+    headSha: SHA,
     findMode: "found",
     ids: { shortener: 74, "shortener-b": 75 },
     async getRepo(input) {
@@ -107,7 +139,44 @@ function fakeGithub(): Fake {
       return input.match && !input.match(run as never) ? null : (run as never);
     },
     async getWorkflowRun() {
-      return { ...base(), ...fake.run } as never;
+      return {
+        ...base(),
+        ...fake.run,
+        head_sha: fake.headSha,
+        head_branch: fake.headBranch,
+        run_attempt: fake.runAttempt,
+        event: fake.runEvent,
+        path: ".github/workflows/deploy.yml",
+      } as never;
+    },
+    async listWorkflowRuns() {
+      return fake.repoRuns.map((r) => ({
+        ...base(),
+        event: "workflow_dispatch",
+        html_url: "",
+        path: ".github/workflows/deploy.yml",
+        head_branch: "main",
+        ...r,
+      })) as never;
+    },
+    async deleteArtifact(input) {
+      fake.deleted.push(input.artifactId);
+    },
+    async listRunArtifacts(input) {
+      fake.listed++;
+      return (fake.artifacts[input.runId] ?? []).map((a) => ({
+        id: a.id,
+        name: a.name,
+        sizeInBytes: a.size ?? a.bytes.byteLength,
+        expired: a.expired ?? false,
+      }));
+    },
+    async downloadArtifact(input) {
+      for (const list of Object.values(fake.artifacts)) {
+        const found = list.find((a) => a.id === input.artifactId);
+        if (found) return found.bytes;
+      }
+      throw new Error("no such artifact");
     },
   };
   return fake;
@@ -819,5 +888,374 @@ describe("review findings", () => {
       preview: { runUrl?: string };
     };
     expect(preview.runUrl).toContain("/actions/runs/555");
+  });
+});
+
+describe("pulling the report from GitHub", () => {
+  const zipOf = (body: unknown, fileName = "ezzo-report.json") =>
+    zipSync({ [fileName]: strToU8(JSON.stringify(body)) });
+  const upload = (s: Setup, bytes: Uint8Array, name = "ezzo-report-1", runId = 555, id = 9001) => {
+    s.github!.artifacts[runId] = [...(s.github!.artifacts[runId] ?? []), { id, name, bytes }];
+  };
+  const finish = (s: Setup, conclusion = "success", id = 555) => {
+    s.github!.run = { id, status: "completed", conclusion };
+  };
+  /** A stack deployed with no public address at all, so a pushed report cannot arrive. */
+  const stack = async () => {
+    const s = setup({ public: false });
+    const id = await newStack(s);
+    await link(s, id);
+    await s.local(`/api/stacks/${id}/preview`, "POST", { action: "deploy" });
+    return { s, id };
+  };
+  /** Looks at the preview. Time passes first, so the throttle on looking at finished runs does not apply. */
+  const view = async (s: Setup, id: string) => {
+    clock += 31_000;
+    return (await (await s.local(`/api/stacks/${id}/preview`)).json()) as {
+      preview: { phase: string; expiresAt?: string; runUrl?: string };
+      view: { deployed: boolean; resources: unknown[]; note?: string };
+    };
+  };
+
+  test("a finished run's uploaded report is picked up with no public address, and shows the results", async () => {
+    const { s, id } = await stack();
+    finish(s);
+    upload(s, zipOf(bodyFor({ finishedAt: "2099-01-01T00:00:00.000Z" })));
+    clock += 3 * 60 * 60 * 1000; // we look three hours after the run finished
+    const got = await view(s, id);
+    expect(got.preview.phase).toBe("deployed");
+    expect(got.view.deployed).toBe(true);
+    expect(got.view.resources.length).toBeGreaterThan(0);
+    // The time limit counts from when GitHub says the run finished (T0), not from when we looked, and
+    // not from a date written in the report.
+    expect(Date.parse(got.preview.expiresAt ?? "")).toBe(T0 + 24 * 60 * 60 * 1000);
+  });
+
+  test("nothing is applied until the run has finished", async () => {
+    const { s, id } = await stack();
+    upload(s, zipOf(bodyFor()));
+    expect((await view(s, id)).preview.phase).toBe("deploying");
+  });
+
+  for (const [what, lie] of [
+    ["another commit", { sha: "b".repeat(40) }],
+    ["another branch", { ref: "refs/heads/other" }],
+    ["another stage", { stage: "preview-someoneelse" }],
+    ["another repository", { repo: { owner: "mallory", name: "evil" } }],
+    ["another run", { runId: 999 }],
+    ["the other action", { action: "remove" }],
+  ] as const) {
+    test(`a report that names ${what} is ignored`, async () => {
+      const { s, id } = await stack();
+      finish(s);
+      upload(s, zipOf(bodyFor(lie)));
+      expect((await view(s, id)).preview.phase).toBe("unconfirmed");
+    });
+  }
+
+  test("only the artifact for this attempt of this run is read", async () => {
+    const { s, id } = await stack();
+    finish(s);
+    upload(s, zipOf(bodyFor()), "ezzo-report-2"); // attempt 2's, while the run is on attempt 1
+    upload(s, zipOf(bodyFor()), "something-else", 555, 9002);
+    expect((await view(s, id)).preview.phase).toBe("unconfirmed");
+  });
+
+  test("an expired, oversized, malformed or wrongly named artifact is ignored without breaking the panel", async () => {
+    const { s, id } = await stack();
+    finish(s);
+    s.github!.artifacts[555] = [
+      { id: 1, name: "ezzo-report-1", expired: true, bytes: zipOf(bodyFor()) },
+    ];
+    expect((await view(s, id)).preview.phase).toBe("unconfirmed");
+    s.github!.artifacts[555] = [
+      { id: 2, name: "ezzo-report-1", bytes: zipOf(bodyFor()), size: 50 * 1024 * 1024 },
+    ];
+    expect((await view(s, id)).preview.phase).toBe("unconfirmed");
+    s.github!.artifacts[555] = [{ id: 3, name: "ezzo-report-1", bytes: new Uint8Array([1, 2, 3]) }];
+    expect((await view(s, id)).preview.phase).toBe("unconfirmed");
+    s.github!.artifacts[555] = [
+      { id: 4, name: "ezzo-report-1", bytes: zipOf(bodyFor(), "elsewhere.json") },
+    ];
+    expect((await view(s, id)).preview.phase).toBe("unconfirmed");
+    s.github!.artifacts[555] = [
+      {
+        id: 5,
+        name: "ezzo-report-1",
+        bytes: zipSync({ "ezzo-report.json": strToU8("{not json") }),
+      },
+    ];
+    expect((await view(s, id)).preview.phase).toBe("unconfirmed");
+  });
+
+  test("the same report is not applied twice, and an older run's report never replaces a newer one", async () => {
+    const { s, id } = await stack();
+    finish(s);
+    upload(s, zipOf(bodyFor()));
+    expect((await view(s, id)).preview.phase).toBe("deployed");
+    // Asking again changes nothing.
+    expect((await view(s, id)).preview.phase).toBe("deployed");
+    // A later deploy produces run 556; its report is accepted.
+    s.github!.run = { id: 556, status: "queued", conclusion: null };
+    await s.local(`/api/stacks/${id}/preview`, "POST", { action: "deploy" });
+    finish(s, "success", 556);
+    upload(s, zipOf(bodyFor({ runId: 556 })), "ezzo-report-1", 556, 9100);
+    expect((await view(s, id)).preview.phase).toBe("deployed");
+  });
+
+  test("a report for an older run than the current one is ignored", async () => {
+    const { s, id } = await stack();
+    finish(s, "success", 555);
+    upload(s, zipOf(bodyFor({ runId: 400 })));
+    expect((await view(s, id)).preview.phase).toBe("unconfirmed");
+  });
+
+  test("a re-run (attempt 2) is read from its own artifact", async () => {
+    const { s, id } = await stack();
+    finish(s, "failure");
+    upload(s, zipOf(bodyFor({ result: "failure", stateExportGzipBase64: undefined })));
+    expect((await view(s, id)).preview.phase).toBe("failed");
+    s.github!.runAttempt = 2;
+    finish(s, "success");
+    upload(s, zipOf(bodyFor({ runAttempt: 2 })), "ezzo-report-2", 555, 9002);
+    expect((await view(s, id)).preview.phase).toBe("deployed");
+  });
+
+  test("a remove run's report says nothing is deployed", async () => {
+    const { s, id } = await stack();
+    finish(s);
+    upload(s, zipOf(bodyFor()));
+    await view(s, id);
+    s.github!.run = { id: 556, status: "queued", conclusion: null };
+    await s.local(`/api/stacks/${id}/preview`, "POST", { action: "remove" });
+    finish(s, "success", 556);
+    upload(
+      s,
+      zipOf(bodyFor({ runId: 556, action: "remove", stateExportGzipBase64: undefined })),
+      "ezzo-report-1",
+      556,
+      9100,
+    );
+    const got = await view(s, id);
+    expect(got.preview.phase).toBe("removed");
+    expect(got.view.deployed).toBe(false);
+  });
+});
+
+describe("removal by the repository's own expiry workflow", () => {
+  const deployedNoPublic = async () => {
+    const s = setup({ public: false });
+    const id = await newStack(s);
+    await link(s, id);
+    await s.local(`/api/stacks/${id}/preview`, "POST", { action: "deploy" });
+    s.github!.run = { id: 555, status: "completed", conclusion: "success" };
+    s.github!.artifacts[555] = [
+      {
+        id: 1,
+        name: "ezzo-report-1",
+        bytes: zipSync({ "ezzo-report.json": strToU8(JSON.stringify(bodyFor())) }),
+      },
+    ];
+    return { s, id };
+  };
+  const phase = async (s: Setup, id: string) => {
+    clock += 31_000;
+    return (
+      (await (await s.local(`/api/stacks/${id}/preview`)).json()) as {
+        preview: { phase: string };
+      }
+    ).preview.phase;
+  };
+  const removeRun = (
+    hoursAfter: number,
+    over: Partial<{ name: string; conclusion: string | null; status: string }> = {},
+  ) => ({
+    id: 900,
+    name: "remove preview-kboudich",
+    status: "completed",
+    conclusion: "success" as string | null,
+    created_at: new Date(T0 + hoursAfter * 3_600_000).toISOString(),
+    ...over,
+  });
+
+  test("a successful remove run after the deploy marks the preview removed once it is past its limit", async () => {
+    const { s, id } = await deployedNoPublic();
+    expect(await phase(s, id)).toBe("deployed");
+    s.github!.repoRuns = [removeRun(25)];
+    clock += 26 * 60 * 60 * 1000;
+    expect(await phase(s, id)).toBe("removed");
+  });
+
+  test("it is not trusted before the limit, nor when the run failed, is another stage's, or is older than the deploy", async () => {
+    for (const [runs, hours] of [
+      [[removeRun(2)], 3], // not past the limit yet
+      [[removeRun(25, { conclusion: "failure" })], 26],
+      [[removeRun(25, { name: "remove preview-someoneelse" })], 26],
+      [[removeRun(25, { status: "in_progress", conclusion: null })], 26],
+      [[removeRun(-5)], 26], // before the deploy
+    ] as const) {
+      const { s, id } = await deployedNoPublic();
+      expect(await phase(s, id)).toBe("deployed");
+      s.github!.repoRuns = [...runs];
+      clock += hours * 60 * 60 * 1000;
+      expect(await phase(s, id)).toBe("deployed");
+      await rm(home, { recursive: true, force: true });
+      home = await mkdtemp(join(tmpdir(), "ezzo-preview-"));
+    }
+  });
+
+  test("the server's own sweep does not ask for a second remove when the repository already did it", async () => {
+    const { s, id } = await deployedNoPublic();
+    expect(await phase(s, id)).toBe("deployed");
+    s.github!.repoRuns = [removeRun(25)];
+    s.github!.dispatched.length = 0;
+    clock += 26 * 60 * 60 * 1000;
+    expect(await s.previews.sweepExpired()).toEqual([]);
+    expect(s.github?.dispatched).toHaveLength(0);
+    expect(await phase(s, id)).toBe("removed");
+  });
+});
+
+describe("limits on what is read from GitHub", () => {
+  const zipOf = (body: unknown, extra: Record<string, Uint8Array> = {}) =>
+    zipSync({ "ezzo-report.json": strToU8(JSON.stringify(body)), ...extra });
+  const stack = async () => {
+    const s = setup({ public: false });
+    const id = await newStack(s);
+    await link(s, id);
+    await s.local(`/api/stacks/${id}/preview`, "POST", { action: "deploy" });
+    s.github!.run = { id: 555, status: "completed", conclusion: "success" };
+    return { s, id };
+  };
+  const look = async (s: Setup, id: string, wait = 31_000) => {
+    clock += wait;
+    return (
+      (await (await s.local(`/api/stacks/${id}/preview`)).json()) as { preview: { phase: string } }
+    ).preview.phase;
+  };
+  const put = (s: Setup, bytes: Uint8Array, id = 9001) => {
+    s.github!.artifacts[555] = [{ id, name: "ezzo-report-1", bytes }];
+  };
+
+  test("a ZIP with many entries is not read", async () => {
+    const { s, id } = await stack();
+    const many = Object.fromEntries(
+      Array.from({ length: 8 }, (_, i) => [`pad-${i}.txt`, strToU8("x")]),
+    );
+    put(s, zipOf(bodyFor(), many));
+    expect(await look(s, id)).toBe("unconfirmed");
+    // The same report in a plain one-file ZIP is fine.
+    put(s, zipOf(bodyFor()));
+    expect(await look(s, id)).toBe("deployed");
+  });
+
+  test("an accepted report's artifact is deleted from the repository; a refused one is left alone", async () => {
+    const { s, id } = await stack();
+    put(s, zipOf(bodyFor({ sha: "b".repeat(40) })));
+    await look(s, id);
+    expect(s.github?.deleted).toEqual([]);
+    put(s, zipOf(bodyFor()));
+    expect(await look(s, id)).toBe("deployed");
+    expect(s.github?.deleted).toEqual([9001]);
+  });
+
+  test("a finished run is looked at once in a while, not on every refresh", async () => {
+    const { s, id } = await stack();
+    put(s, zipOf(bodyFor({ sha: "b".repeat(40) })));
+    await look(s, id);
+    const after = s.github!.listed;
+    for (let i = 0; i < 5; i++) await look(s, id, 1000); // five more refreshes within half a minute
+    expect(s.github?.listed).toBe(after);
+    await look(s, id, 31_000);
+    expect(s.github?.listed).toBe(after + 1);
+  });
+
+  test("a run on another branch, or not started by a dispatch, is never read", async () => {
+    for (const change of [
+      (f: Fake) => {
+        f.headBranch = "feature";
+      },
+      (f: Fake) => {
+        f.runEvent = "push";
+      },
+    ]) {
+      const { s, id } = await stack();
+      change(s.github!);
+      // An honest report from that run: its body agrees with the run, so only our own check refuses it.
+      put(s, zipOf(bodyFor({ ref: `refs/heads/${s.github!.headBranch}` })));
+      expect(await look(s, id)).toBe("unconfirmed");
+      await rm(home, { recursive: true, force: true });
+      home = await mkdtemp(join(tmpdir(), "ezzo-preview-"));
+    }
+  });
+});
+
+describe("what the run history is trusted for", () => {
+  const stack = async () => {
+    const s = setup({ public: false });
+    const id = await newStack(s);
+    await link(s, id);
+    await s.local(`/api/stacks/${id}/preview`, "POST", { action: "deploy" });
+    s.github!.run = { id: 555, status: "completed", conclusion: "success" };
+    s.github!.artifacts[555] = [
+      {
+        id: 1,
+        name: "ezzo-report-1",
+        bytes: zipSync({ "ezzo-report.json": strToU8(JSON.stringify(bodyFor())) }),
+      },
+    ];
+    clock += 31_000;
+    await s.local(`/api/stacks/${id}/preview`);
+    return { s, id };
+  };
+  const afterLimit = async (s: Setup, id: string) => {
+    clock += 26 * 60 * 60 * 1000;
+    return (
+      (await (await s.local(`/api/stacks/${id}/preview`)).json()) as { preview: { phase: string } }
+    ).preview.phase;
+  };
+  const removed = (over: Record<string, unknown> = {}) => ({
+    id: 900,
+    name: "remove preview-kboudich",
+    status: "completed",
+    conclusion: "success",
+    created_at: new Date(T0 + 25 * 3_600_000).toISOString(),
+    ...over,
+  });
+
+  test("a remove-named run of another workflow, or on another branch, does not mark the preview removed", async () => {
+    for (const over of [{ path: ".github/workflows/other.yml" }, { head_branch: "feature" }]) {
+      const { s, id } = await stack();
+      s.github!.repoRuns = [removed(over)];
+      expect(await afterLimit(s, id)).toBe("deployed");
+      await rm(home, { recursive: true, force: true });
+      home = await mkdtemp(join(tmpdir(), "ezzo-preview-"));
+    }
+  });
+
+  test("a deploy of the same stage after the removal means it is deployed again", async () => {
+    const { s, id } = await stack();
+    s.github!.repoRuns = [
+      {
+        ...removed(),
+        id: 901,
+        name: "deploy preview-kboudich",
+        created_at: new Date(T0 + 25.5 * 3_600_000).toISOString(),
+      },
+      removed(),
+    ];
+    expect(await afterLimit(s, id)).toBe("deployed");
+  });
+
+  test("a re-run is dated by when it started again, not by when it was first created", async () => {
+    const { s, id } = await stack();
+    // Created before the deploy, but re-run after it: the removal happened after the deploy.
+    s.github!.repoRuns = [
+      removed({
+        created_at: new Date(T0 - 3_600_000).toISOString(),
+        run_started_at: new Date(T0 + 25 * 3_600_000).toISOString(),
+      }),
+    ];
+    expect(await afterLimit(s, id)).toBe("removed");
   });
 });

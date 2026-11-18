@@ -9,6 +9,12 @@ import {
   STATE_EXPORT_TIMEOUT_MS,
   UTC_ISO_TIMESTAMP_PATTERN,
 } from "./payload";
+import {
+  PREVIEW_MAX_REMOVE_TRIES,
+  PREVIEW_PREFIX,
+  PREVIEW_REMOVE_RETRY_MS,
+  PREVIEW_TTL_MS,
+} from "./preview";
 import { STAGE_PATTERN, WORKFLOW_ACTIONS } from "./stage";
 
 /**
@@ -17,10 +23,11 @@ import { STAGE_PATTERN, WORKFLOW_ACTIONS } from "./stage";
  * The generated script is plain Node 22 ESM with zero external dependencies.
  * It validates required workflow environment variables (failing closed with a plain warning
  * if any is missing or malformed), requests a GitHub Actions OIDC token whose audience is the
- * origin of `PLATFORM_REPORT_URL`, gathers `.sst/outputs.json` and a gzip+base64-encoded
+ * origin of `PLATFORM_REPORT_URL` (only when that variable is set), gathers `.sst/outputs.json` and a gzip+base64-encoded
  * `sst state export` snapshot (capped at `MAX_STATE_EXPORT_GZIP_BYTES` compressed bytes with its
- * own `STATE_EXPORT_TIMEOUT_MS` timeout), and POSTs a `ReportPayload` JSON body to
- * `PLATFORM_REPORT_URL`.
+ * own `STATE_EXPORT_TIMEOUT_MS` timeout), writes a `ReportPayload` JSON file (`ezzo-report.json`,
+ * or `REPORT_OUT_PATH`) that the workflow uploads as an artifact, and, when `PLATFORM_REPORT_URL`
+ * is set, also POSTs it there.
  *
  * Security & reliability invariants enforced by the script:
  * - Fails closed when `DEPLOY_STAGE`, `DEPLOY_ACTION`, `GITHUB_REPOSITORY`, `GITHUB_RUN_ID`,
@@ -48,7 +55,7 @@ export function reportScriptSource(): string {
 // authenticating with a GitHub Actions OIDC token scoped to the report URL's origin.
 
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { delimiter, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 
@@ -313,18 +320,16 @@ async function main() {
   if (requestToken) secrets.push(requestToken);
 
   try {
+    // The report is always written to a file, which the workflow uploads as an artifact for ezzo-low
+    // to fetch. Pushing it to a platform address as well is optional: it needs PLATFORM_REPORT_URL.
     const reportUrlRaw = process.env.PLATFORM_REPORT_URL ?? "";
-    if (!reportUrlRaw) {
-      warnSafely("PLATFORM_REPORT_URL is not set; skipping deploy report.", secrets);
-      return;
-    }
-
     let reportUrl;
-    try {
-      reportUrl = new URL(reportUrlRaw);
-    } catch {
-      warnSafely("PLATFORM_REPORT_URL is not a valid URL.", secrets);
-      return;
+    if (reportUrlRaw) {
+      try {
+        reportUrl = new URL(reportUrlRaw);
+      } catch {
+        warnSafely("PLATFORM_REPORT_URL is not a valid URL; the report is only saved as a file.", secrets);
+      }
     }
 
     // Fail closed on required workflow and GitHub environment variables: never invent defaults
@@ -411,12 +416,12 @@ async function main() {
     const result = VALID_RESULTS.has(rawResult) ? rawResult : "failure";
 
     const requestUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL ?? "";
-    if (!requestUrl || !requestToken) {
+    if (reportUrl && (!requestUrl || !requestToken)) {
       warnSafely(
-        "ACTIONS_ID_TOKEN_REQUEST_URL or ACTIONS_ID_TOKEN_REQUEST_TOKEN is missing.",
+        "ACTIONS_ID_TOKEN_REQUEST_URL or ACTIONS_ID_TOKEN_REQUEST_TOKEN is missing; the report is only saved as a file.",
         secrets,
       );
-      return;
+      reportUrl = undefined;
     }
 
     const maxDurationParsed = Number.parseInt(
@@ -457,14 +462,6 @@ async function main() {
         ? stateTimeoutParsed
         : STATE_EXPORT_TIMEOUT_MS;
 
-    const audience = reportUrl.origin;
-    const oidcToken = await requestOidcToken(requestUrl, requestToken, audience, {
-      deadlineMs: Date.now() + httpDurationMs,
-      initialBackoffMs,
-      secrets,
-    });
-    secrets.push(oidcToken);
-
     const outputsPath = process.env.SST_OUTPUTS_PATH || ".sst/outputs.json";
     const outputs = await readSstOutputs(outputsPath);
 
@@ -499,6 +496,18 @@ async function main() {
       finishedAt,
     };
 
+    // Written first, so a failed or skipped push never loses the report.
+    const outPath = process.env.REPORT_OUT_PATH || "ezzo-report.json";
+    await writeFile(outPath, JSON.stringify(payload));
+
+    if (!reportUrl) return;
+    // Asked for last, so the short-lived token is fresh, and a failure here cannot lose the file above.
+    const oidcToken = await requestOidcToken(requestUrl, requestToken, reportUrl.origin, {
+      deadlineMs: Date.now() + httpDurationMs,
+      initialBackoffMs,
+      secrets,
+    });
+    secrets.push(oidcToken);
     await fetchWithRetry(
       reportUrl.toString(),
       {
@@ -628,5 +637,112 @@ async function main() {
 }
 
 await main();
+`;
+}
+
+/**
+ * Returns the source of `.github/scripts/expire-previews.mjs`.
+ *
+ * Runs on a schedule in the user's own repository and removes `preview-*` stages that have outlived
+ * their time limit, so cleanup does not depend on ezzo-low being switched on. It reads the deploy
+ * workflow's run history, where each run is named "<action> <stage>", and asks for a `remove` run
+ * of every preview stage whose latest deploy is too old. It uses only the workflow's own token.
+ *
+ * - A stage whose latest run is still running is left alone.
+ * - A stage whose latest run is a successful remove is done.
+ * - A remove that failed is retried after a pause, and given up on after a few tries in a row.
+ * - Nothing outside `preview-*` stages is ever touched: production, dev and pull-request
+ *   stages are never matched.
+ */
+export function expirePreviewsScriptSource(): string {
+  return `#!/usr/bin/env node
+// .github/scripts/expire-previews.mjs
+// Plain Node 22 ESM script (zero dependencies). Removes preview stages older than their time limit.
+
+const TTL_MS = ${PREVIEW_TTL_MS};
+const RETRY_MS = ${PREVIEW_REMOVE_RETRY_MS};
+const MAX_TRIES = ${PREVIEW_MAX_REMOVE_TRIES};
+const STAGE_PATTERN = ${STAGE_PATTERN.toString()};
+const RUN_NAME = /^(deploy|remove) (${PREVIEW_PREFIX}[a-z0-9-]+)$/;
+
+const api = (process.env.GITHUB_API_URL || "https://api.github.com").replace(/\\/+$/, "");
+const repo = process.env.GITHUB_REPOSITORY ?? "";
+const token = process.env.GH_TOKEN ?? "";
+const workflow = process.env.DEPLOY_WORKFLOW || "deploy.yml";
+const branch = process.env.DEFAULT_BRANCH || "main";
+const now = Number.parseInt(process.env.EXPIRY_NOW_MS ?? "", 10) || Date.now();
+
+if (!/^[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+$/.test(repo) || !token) {
+  console.error("GITHUB_REPOSITORY or GH_TOKEN is missing; nothing to do.");
+  process.exit(0);
+}
+
+async function call(path, init = {}) {
+  const response = await fetch(\`\${api}\${path}\`, {
+    ...init,
+    headers: {
+      Accept: "application/vnd.github+json",
+      Authorization: \`Bearer \${token}\`,
+      "X-GitHub-Api-Version": "2022-11-28",
+      ...(init.body ? { "Content-Type": "application/json" } : {}),
+    },
+  });
+  if (!response.ok) throw new Error(\`GitHub answered \${response.status} for \${init.method ?? "GET"} \${path.split("?")[0]}\`);
+  return response.status === 204 ? undefined : response.json();
+}
+
+// Newest first. Five pages of 100 is far more history than a preview's day.
+const runs = [];
+for (let page = 1; page <= 5; page++) {
+  const data = await call(
+    \`/repos/\${repo}/actions/workflows/\${workflow}/runs?event=workflow_dispatch&per_page=100&page=\${page}\`,
+  );
+  const batch = data?.workflow_runs ?? [];
+  runs.push(...batch);
+  if (batch.length < 100) break;
+}
+
+const byStage = new Map();
+for (const run of runs) {
+  const match = RUN_NAME.exec(run.name ?? "");
+  if (!match || !STAGE_PATTERN.test(match[2])) continue;
+  const list = byStage.get(match[2]) ?? [];
+  // A re-run keeps created_at but restarts run_started_at, and the stage is only as old as its last attempt.
+  list.push({ action: match[1], status: run.status, conclusion: run.conclusion, at: Date.parse(run.run_started_at ?? run.created_at) });
+  byStage.set(match[2], list);
+}
+
+let failed = false;
+for (const [stage, list] of byStage) {
+  list.sort((a, b) => b.at - a.at);
+  const latest = list[0];
+  if (latest.status !== "completed") continue; // something is running on it now
+  let due = false;
+  if (latest.action === "deploy") {
+    due = now - latest.at >= TTL_MS;
+  } else if (latest.conclusion !== "success") {
+    // A remove that failed. The clock is the deploy before the removes, not the failed attempts.
+    let tries = 0;
+    while (tries < list.length && list[tries].action === "remove" && list[tries].status === "completed" && list[tries].conclusion !== "success") tries++;
+    const deploy = list[tries];
+    if (tries >= MAX_TRIES) {
+      console.log(\`\${stage}: \${tries} removes in a row failed; not trying again. Remove it by hand.\`);
+      continue;
+    }
+    due = deploy?.action === "deploy" && now - deploy.at >= TTL_MS && now - latest.at >= RETRY_MS;
+  }
+  if (!due) continue;
+  try {
+    await call(\`/repos/\${repo}/actions/workflows/\${workflow}/dispatches\`, {
+      method: "POST",
+      body: JSON.stringify({ ref: branch, inputs: { action: "remove", stage } }),
+    });
+    console.log(\`\${stage}: asked for it to be removed.\`);
+  } catch (error) {
+    failed = true;
+    console.error(\`\${stage}: \${error instanceof Error ? error.message : String(error)}\`);
+  }
+}
+if (failed) process.exitCode = 1;
 `;
 }

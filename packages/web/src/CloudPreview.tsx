@@ -224,16 +224,24 @@ export function CloudPreview({
                   there.
                 </span>
               )}
-              {phase === "deployed" && preview.expiresAt && (
-                <span className="sub">
-                  Removed automatically at {new Date(preview.expiresAt).toLocaleString()}.
-                </span>
-              )}
+              {phase === "deployed" &&
+                preview.expiresAt &&
+                (Date.parse(preview.expiresAt) > Date.now() ? (
+                  <span className="sub">
+                    Removed automatically at {new Date(preview.expiresAt).toLocaleString()}.
+                  </span>
+                ) : (
+                  <span className="sub">
+                    This was due to be removed at {new Date(preview.expiresAt).toLocaleString()}.
+                    The scheduled removal may not have run yet. Press Remove, or check the "Expire
+                    previews" workflow on GitHub.
+                  </span>
+                ))}
               {phase === "unconfirmed" && (
                 <span className="sub">
-                  The run finished or could not be found, but no report reached this server, so what
-                  exists in your account is unknown. Check the run on GitHub. Remove is available,
-                  and the preview is removed automatically after 24 hours either way.
+                  GitHub finished the run, or it could not be found, but its report could not be
+                  read, so what exists in your account is unknown. Check the run on GitHub. Remove
+                  is available, and the preview is removed automatically after 24 hours either way.
                 </span>
               )}
               {phase === "failed" && (
@@ -301,6 +309,13 @@ export function CloudPreview({
           AWS and Cloudflare give every app a working address of its own, such as an API Gateway
           URL, a CloudFront address or <code>workers.dev</code>. They appear here once the preview
           is deployed. A custom domain is only for production.
+        </p>
+        <h3>How results get here</h3>
+        <p>
+          When the run finishes, ezzo-low reads the report the workflow uploaded to the run, using
+          your GitHub token. Nothing needs to reach this machine from the internet, so this works
+          from a laptop. The 24-hour removal runs in your repository on a schedule, so it happens
+          even when ezzo-low is switched off.
         </p>
         <h3>What a preview proves</h3>
         <ul>

@@ -572,3 +572,104 @@ describe("GitHub API errors", () => {
     }
   });
 });
+
+describe("run artifacts", () => {
+  /** An API host that answers like GitHub does: a redirect to a separate storage host. */
+  function artifactHosts(bytes: Uint8Array) {
+    const seen = { storageAuth: "unset" as string | null, apiAuth: null as string | null };
+    const storage = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        seen.storageAuth = req.headers.get("authorization");
+        return new Response(bytes as unknown as BodyInit);
+      },
+    });
+    const api = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        seen.apiAuth = req.headers.get("authorization");
+        if (url.pathname === "/repos/alice/demo/actions/runs/7/artifacts")
+          return Response.json({
+            total_count: 2,
+            artifacts: [
+              { id: 5, name: "ezzo-report-1", size_in_bytes: bytes.byteLength, expired: false },
+              { id: 6, name: "old", size_in_bytes: 10, expired: true },
+            ],
+          });
+        if (url.pathname === "/repos/alice/demo/actions/artifacts/5/zip")
+          return new Response(null, {
+            status: 302,
+            headers: { location: `http://127.0.0.1:${storage.port}/blob?sig=abc` },
+          });
+        if (url.pathname === "/repos/alice/demo/actions/artifacts/9/zip")
+          return new Response(null, {
+            status: 302,
+            headers: { location: "http://evil.example/x" },
+          });
+        return new Response("{}", { status: 404 });
+      },
+    });
+    return {
+      url: `http://127.0.0.1:${api.port}`,
+      seen,
+      close() {
+        api.stop(true);
+        storage.stop(true);
+      },
+    };
+  }
+
+  test("lists a run's artifacts", async () => {
+    const host = artifactHosts(new Uint8Array([1, 2, 3]));
+    try {
+      const list = await client(host.url).listRunArtifacts({ ...repoInput, runId: 7 });
+      expect(list).toEqual([
+        { id: 5, name: "ezzo-report-1", sizeInBytes: 3, expired: false },
+        { id: 6, name: "old", sizeInBytes: 10, expired: true },
+      ]);
+    } finally {
+      host.close();
+    }
+  });
+
+  test("downloads an artifact through GitHub's redirect without sending the token to the storage host", async () => {
+    const host = artifactHosts(new Uint8Array([9, 8, 7, 6]));
+    try {
+      const bytes = await client(host.url, "secret-token").downloadArtifact({
+        ...repoInput,
+        artifactId: 5,
+        maxBytes: 100,
+      });
+      expect([...bytes]).toEqual([9, 8, 7, 6]);
+      expect(host.seen.apiAuth).toBe("Bearer secret-token");
+      expect(host.seen.storageAuth).toBeNull();
+    } finally {
+      host.close();
+    }
+  });
+
+  test("stops a download that is larger than allowed", async () => {
+    const host = artifactHosts(new Uint8Array(5000));
+    try {
+      await expect(
+        client(host.url).downloadArtifact({ ...repoInput, artifactId: 5, maxBytes: 1000 }),
+      ).rejects.toThrow("larger than allowed");
+    } finally {
+      host.close();
+    }
+  });
+
+  test("refuses a redirect to a plain-HTTP host that is not local", async () => {
+    const host = artifactHosts(new Uint8Array([1]));
+    try {
+      await expect(
+        client(host.url).downloadArtifact({ ...repoInput, artifactId: 9, maxBytes: 100 }),
+      ).rejects.toThrow("not HTTPS");
+    } finally {
+      host.close();
+    }
+  });
+});

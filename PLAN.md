@@ -505,8 +505,10 @@ service and routes (`packages/server`), and the **Test in cloud** panel (`packag
   cannot share a repository, and a repository cannot be swapped while a preview exists.
 - A run is bound to the preview by branch as well as by time. If it cannot be found, the preview
   stays "starting" and then "unconfirmed" after five minutes; Remove stays available.
-- Expiry is enforced by the control plane, not by a workflow job: GitHub does not record a
-  stage's age. The 24 hours count from the deploy request, so a deploy whose report never arrived,
+- Expiry was first enforced by the control plane alone, on the belief that GitHub does not record a
+  stage's age. That was too strong: the run history does, once run names carry the stage, and the
+  later section below moves the main enforcement into the user's repository. The server's own
+  sweep remains as a second line. The 24 hours count from the deploy request, so a deploy whose report never arrived,
   or that failed half way, is removed too; a failed remove is retried after 30 minutes. The server
   checks every ten minutes, so this only works while the server is running.
 - The preview is per person (`preview-<your GitHub login>`), keeps its own state file so it never
@@ -534,6 +536,50 @@ service and routes (`packages/server`), and the **Test in cloud** panel (`packag
   the GitHub App flow), no step that creates the repository, sets the OIDC role and commits the
   workflow (the integration phase), no per-user isolation, and the report endpoint only exists
   when `EZZO_LOW_PUBLIC_URL` is set to an address GitHub can reach.
+
+**Results without a public address, and expiry without ezzo-low (2026-11-18).** The first version
+needed GitHub's servers to reach ezzo-low, which a laptop cannot offer, and the 24-hour removal
+needed ezzo-low to be running. Both now live in the user's repository and on GitHub:
+- The generated workflow always writes the report to `ezzo-report.json` and uploads it as the
+  artifact `ezzo-report-<attempt>` (per attempt, because a re-run cannot reuse a name). The report
+  script writes the file before it asks for a token or pushes anything, so a failed push cannot lose
+  it. Pushing to `PLATFORM_REPORT_URL` stays as an option.
+- When a run finishes, the server lists the run's artifacts with its own token, downloads that one
+  (the redirect to GitHub's storage is followed by hand so the token never reaches the other host,
+  with a size cap), reads one named file from the ZIP, and applies the report through the same checks
+  as a pushed one. The evidence is what GitHub's API says about the run (repository, run, attempt,
+  commit, branch) instead of an OIDC token, and the time limit counts from GitHub's finish time.
+- The generated `preview-expiry.yml` runs hourly in the user's repository with only
+  `actions: write` and `contents: read`. Run names are now "<action> <stage>", so it can see the
+  history; it asks for a `remove` of any `preview-*` stage whose latest deploy is over 24 hours old
+  (a failed deploy included), retries a failed remove after 30 minutes and stops after five in a row,
+  and never matches production, dev or pull-request stages. The server sees such a removal in the run
+  history and shows the preview as removed, and its own sweep no longer asks twice.
+- An independent review of this part found no way to forge or misroute a report (an artifact can
+  only be put on a run by that run's own jobs, and the evidence is bound to the run we dispatched),
+  and eight things to fix, all fixed and mutation-tested: the upload step could turn a green deploy
+  red (now `continue-on-error`); a ZIP with thousands of entries could stall the server (now at most
+  four entries, first match only); the panel's refreshes could burn the user's GitHub rate limit and a
+  stalled request could hold a stack's lock (finished runs are looked at once per 30 seconds, every
+  GitHub call has a timeout); a re-run was dated by its first creation (now by `run_started_at`); a
+  requested deploy or remove with no AWS role ended green, which fooled the expiry workflow (now it
+  fails); the run-history reconcile trusted a run name alone (now also the workflow file, branch and
+  that nothing deployed afterwards); the pull path skipped the branch and event checks the push path
+  makes; and the report artifact sat in the repository for seven days.
+- The artifact holds the state export (resource inventory, ARNs, account id, and any plaintext
+  environment variables or outputs), readable by anyone who can read the repository. It now lives one
+  day at most and ezzo-low deletes it as soon as it has read it; repositories are private by default.
+  Encrypting it to a key ezzo-low holds would remove the exposure and belongs with the integration
+  phase, where that key can be managed.
+- Known: `bun audit` reports zod 3.25.76 (memory exhaustion on oversized collections, fixed in 4.x)
+  for the whole workspace. Upgrading is a major change across every package, so it is left for its
+  own piece of work; reports are size-limited before they reach zod (1 MB pushed, 2 MB from an
+  artifact).
+- Mutation-tested like the rest. Gaps: the generated files only exist in a repository once the
+  integration phase commits them; GitHub pauses scheduled workflows in a public repository after 60
+  days without activity; both the repository's workflow and the server may ask for a remove, which the
+  per-stage concurrency group makes harmless; a report artifact is repository-authored content, so it
+  is trusted to the same degree as the repository, no more.
 
 Not in the monorepo yet: project storage on a server, API, auth, the platform's own
 `sst.config.ts`, deploy. Each assistant request is independent: it sees the current canvas or

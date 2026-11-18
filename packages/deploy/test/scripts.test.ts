@@ -1,7 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -1143,6 +1151,94 @@ describe("report.mjs end-to-end execution against local fake servers", () => {
       expect(exhausted.stderr).not.toContain(signaturePart);
     } finally {
       server.stop(true);
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("report.mjs writes the report to a file", () => {
+  const env = (extra: Record<string, string | undefined> = {}) => ({
+    GITHUB_REPOSITORY: "acme/orders-app",
+    GITHUB_RUN_ID: "321",
+    GITHUB_RUN_ATTEMPT: "1",
+    GITHUB_SHA: "0123456789abcdef0123456789abcdef01234567",
+    GITHUB_REF: "refs/heads/main",
+    DEPLOY_STAGE: "preview-karim",
+    DEPLOY_ACTION: "deploy",
+    DEPLOY_RESULT: "success",
+    ...extra,
+  });
+  const setup = () => {
+    const workDir = mkdtempSync(join(tmpdir(), "ezzo-report-file-"));
+    const files = deployFiles({
+      appName: "orders-app",
+      defaultBranch: "main",
+      packageManager: "bun",
+      awsRegion: "eu-west-1",
+    });
+    const scriptPath = join(workDir, "report.mjs");
+    writeFileSync(scriptPath, files[REPORT_SCRIPT_FILE] ?? "", "utf8");
+    mkdirSync(join(workDir, ".sst"), { recursive: true });
+    writeFileSync(
+      join(workDir, ".sst", "outputs.json"),
+      JSON.stringify({ ApiUrl: "https://a.example" }),
+    );
+    return { workDir, scriptPath, reportPath: join(workDir, "ezzo-report.json") };
+  };
+
+  test("with no platform address at all, the report is still written and is a valid ReportPayload", async () => {
+    const { workDir, scriptPath, reportPath } = setup();
+    try {
+      const run = await runNodeScript(scriptPath, workDir, env());
+      expect(run.code).toBe(0);
+      const parsed = ReportPayload.parse(JSON.parse(readFileSync(reportPath, "utf8")));
+      expect(parsed.stage).toBe("preview-karim");
+      expect(parsed.runId).toBe(321);
+      expect(parsed.result).toBe("success");
+      expect(parsed.outputs).toEqual({ ApiUrl: "https://a.example" });
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  test("a push that fails does not lose the report", async () => {
+    const { workDir, scriptPath, reportPath } = setup();
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => new Response("nope", { status: 500 }),
+    });
+    try {
+      const origin = `http://127.0.0.1:${server.port}`;
+      const run = await runNodeScript(
+        scriptPath,
+        workDir,
+        env({
+          PLATFORM_REPORT_URL: `${origin}/report`,
+          ACTIONS_ID_TOKEN_REQUEST_URL: `${origin}/oidc`,
+          ACTIONS_ID_TOKEN_REQUEST_TOKEN: "req-token",
+          REPORT_MAX_DURATION_MS: "300",
+          REPORT_INITIAL_BACKOFF_MS: "50",
+        }),
+      );
+      expect(run.code).toBe(0);
+      // The token request failed, so nothing was pushed, but the file is still there.
+      expect(existsSync(reportPath)).toBe(true);
+      expect(ReportPayload.safeParse(JSON.parse(readFileSync(reportPath, "utf8"))).success).toBe(
+        true,
+      );
+    } finally {
+      server.stop(true);
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  test("a failed run is recorded as a failure, never as a success", async () => {
+    const { workDir, scriptPath, reportPath } = setup();
+    try {
+      await runNodeScript(scriptPath, workDir, env({ DEPLOY_RESULT: "" }));
+      expect(JSON.parse(readFileSync(reportPath, "utf8")).result).toBe("failure");
+    } finally {
       rmSync(workDir, { recursive: true, force: true });
     }
   });

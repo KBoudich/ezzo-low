@@ -18,11 +18,14 @@ export {
 export {
   isPreviewExpired,
   isPreviewStage,
+  PREVIEW_MAX_REMOVE_TRIES,
   PREVIEW_PREFIX,
+  PREVIEW_REMOVE_RETRY_MS,
   PREVIEW_TTL_MS,
   previewStage,
 } from "./preview";
 export {
+  expirePreviewsScriptSource,
   oidcClaimsScriptSource,
   reportScriptSource,
 } from "./scripts";
@@ -45,9 +48,14 @@ export {
   DeployOptions,
   deployFiles,
   deployWorkflowYaml,
+  EXPIRY_SCRIPT_FILE,
+  EXPIRY_WORKFLOW_FILE,
   OIDC_CLAIMS_SCRIPT_FILE,
   PINNED_ACTIONS,
   PLATFORM_REPORT_URL,
+  previewExpiryWorkflowYaml,
+  REPORT_ARTIFACT_PREFIX,
+  REPORT_FILE,
   REPORT_SCRIPT_FILE,
   WORKFLOW_FILE,
 } from "./workflow";

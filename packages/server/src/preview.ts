@@ -5,6 +5,8 @@ import {
   isPreviewExpired,
   PREVIEW_TTL_MS,
   previewStage,
+  REPORT_ARTIFACT_PREFIX,
+  REPORT_FILE,
   ReportPayload,
   WORKFLOW_FILE,
 } from "@ezzo-low/deploy";
@@ -16,13 +18,22 @@ import {
   parseGithubId,
   verifyGithubOidcToken,
 } from "@ezzo-low/trust";
+import { strFromU8, unzipSync } from "fflate";
 import { NOT_DEPLOYED_NOTE, PREVIEW_STATE_FILE, saveDevState, stateFromExport } from "./devstate";
 import { StackError } from "./stacks";
 
 /** The few GitHub calls a preview needs. A test supplies a fake. */
 export type PreviewGitHub = Pick<
   ReturnType<typeof createGitHubClient>,
-  "dispatchWorkflow" | "findDispatchedRun" | "getWorkflowRun" | "getRepo" | "getAuthenticatedLogin"
+  | "dispatchWorkflow"
+  | "findDispatchedRun"
+  | "getWorkflowRun"
+  | "getRepo"
+  | "getAuthenticatedLogin"
+  | "listRunArtifacts"
+  | "listWorkflowRuns"
+  | "deleteArtifact"
+  | "downloadArtifact"
 >;
 
 /** The repository a stack deploys from. `id` and `ownerId` pin it, so a re-created or transferred repo is refused. */
@@ -80,6 +91,13 @@ export type PreviewPhase =
 export type PreviewView = PreviewRecord & { phase: PreviewPhase; expiresAt?: string };
 
 const MAX_STATE_BYTES = 20 * 1024 * 1024;
+/** The report artifact is a small ZIP of one JSON file; anything bigger is not one of ours. */
+const MAX_REPORT_ARTIFACT_BYTES = 1024 * 1024;
+const MAX_REPORT_JSON_BYTES = 2 * 1024 * 1024;
+/** Our report ZIP holds one file. A ZIP with many entries is not ours, and each entry costs work to open. */
+const MAX_ZIP_ENTRIES = 4;
+/** How often one stack may ask GitHub whether a finished run has a report or was removed. */
+const LOOK_INTERVAL_MS = 30 * 1000;
 const MAX_STATE_BASE64_CHARS = 400_000;
 const DISPATCH_WAIT_MS = 15_000;
 /** A run we never found, or one whose report never came, is called unconfirmed after this long. */
@@ -134,6 +152,20 @@ export function previewView(record: PreviewRecord, now: number = Date.now()): Pr
 
 export type ReportOutcome = { stackId: string; accepted: true };
 
+/**
+ * What vouches for a report. For a pushed report it is the verified OIDC token's claims; for a report we
+ * fetched ourselves it is what GitHub's API says about the run. Either way the body must agree with it.
+ */
+type Evidence = {
+  repository: string;
+  runId: string | number;
+  runAttempt?: string | number;
+  sha: string;
+  ref: string;
+  /** When the run finished, by a clock the repository does not control. Defaults to ours. */
+  at?: string;
+};
+
 const untrusted = () => new StackError("Report not trusted", 401);
 
 /** Reads `repository_id` from a token without trusting it. Only used to find which record to verify against. */
@@ -183,6 +215,16 @@ export function createPreviewService(options: {
     return run;
   }
 
+  // A finished run is looked at again only now and then: the panel refreshes often, and every look costs
+  // GitHub API calls against the user's own rate limit.
+  const looked = new Map<string, number>();
+  const lookDue = (key: string): boolean => {
+    const t = now();
+    if (t - (looked.get(key) ?? Number.NEGATIVE_INFINITY) < LOOK_INTERVAL_MS) return false;
+    looked.set(key, t);
+    return true;
+  };
+
   /** Whether a run is the one we dispatched: our workflow file, on the default branch, started by our token's user. */
   const isOurRun =
     (record: PreviewRecord, login: string | undefined) =>
@@ -223,18 +265,176 @@ export function createPreviewService(options: {
       }
     }
     if (!record.runId) return record;
-    if (record.runStatus === "completed") return await settleRemove(stackId, record);
+    let current = record;
+    if (current.runStatus !== "completed") {
+      try {
+        const run = await options.github.getWorkflowRun({
+          owner: record.repo.owner,
+          repo: record.repo.name,
+          runId: record.runId,
+        });
+        current = { ...record, runStatus: run.status, conclusion: run.conclusion };
+        await savePreview(options.homeDir, stackId, current);
+        if (run.status === "completed") {
+          looked.delete(`pull:${stackId}`); // it has just finished: look for the report straight away
+          looked.delete(`reconcile:${stackId}`);
+        }
+      } catch {
+        return record; // GitHub unreachable or the run is gone: keep what we know
+      }
+    }
+    return await reconcileRemoved(
+      stackId,
+      await pullReport(stackId, await settleRemove(stackId, current)),
+    );
+  }
+
+  /**
+   * The repository's own expiry workflow removes previews on a schedule, without telling us. When a deployed
+   * preview is past its limit, look for a successful remove run of its stage after the deploy, and if there is
+   * one, record the preview as removed.
+   */
+  async function reconcileRemoved(stackId: string, record: PreviewRecord): Promise<PreviewRecord> {
+    const github = options.github;
+    if (!github || record.action !== "deploy" || record.removedAt) return record;
+    const start = clockStart(record);
+    if (!start || !isPreviewExpired(start, now())) return record;
+    if (!lookDue(`reconcile:${stackId}`)) return record;
     try {
-      const run = await options.github.getWorkflowRun({
+      const runs = await github.listWorkflowRuns({
+        owner: record.repo.owner,
+        repo: record.repo.name,
+        event: "workflow_dispatch",
+        createdAfter: start,
+        perPage: 50,
+        maxPages: 2,
+      });
+      // Runs of our workflow on the default branch only: anyone who can dispatch can pick a run's name.
+      const ours = runs.filter(
+        (run) =>
+          (run.path === undefined || run.path.split("@")[0] === WORKFLOW_FILE) &&
+          (run.head_branch == null || run.head_branch === record.repo.defaultBranch),
+      );
+      // A re-run keeps created_at and restarts run_started_at; the later of the two is when it happened.
+      const startedAt = (run: { created_at: string; run_started_at?: string }) =>
+        Date.parse(run.run_started_at ?? run.created_at);
+      const done = ours.find(
+        (run) =>
+          run.name === `remove ${record.stage}` &&
+          run.status === "completed" &&
+          run.conclusion === "success" &&
+          startedAt(run) >= Date.parse(start) &&
+          // And nothing deployed the stage again afterwards.
+          !ours.some(
+            (later) => later.name === `deploy ${record.stage}` && startedAt(later) > startedAt(run),
+          ),
+      );
+      if (!done) return record;
+      const at = new Date(now()).toISOString();
+      const next: PreviewRecord = {
+        ...record,
+        action: "remove",
+        runId: done.id,
+        runUrl: done.html_url,
+        runStatus: "completed",
+        conclusion: "success",
+        removedAt: at,
+      };
+      delete next.deployedAt;
+      delete next.deployStartedAt;
+      await savePreview(options.homeDir, stackId, next);
+      await saveDevState(
+        options.homeDir,
+        stackId,
+        { fetchedAt: at, state: null, note: NOT_DEPLOYED_NOTE },
+        PREVIEW_STATE_FILE,
+      );
+      return next;
+    } catch {
+      return record;
+    }
+  }
+
+  /**
+   * When a run has finished and no report has been accepted for it, fetches the report the workflow
+   * uploaded as an artifact, with our own GitHub token, and applies it through the same checks as a
+   * pushed one. This is what makes results work without any public address.
+   */
+  async function pullReport(stackId: string, record: PreviewRecord): Promise<PreviewRecord> {
+    const github = options.github;
+    if (!github || !record.runId || record.runStatus !== "completed") return record;
+    if (!lookDue(`pull:${stackId}`)) return record;
+    try {
+      const run = await github.getWorkflowRun({
         owner: record.repo.owner,
         repo: record.repo.name,
         runId: record.runId,
       });
-      const next = { ...record, runStatus: run.status, conclusion: run.conclusion };
-      await savePreview(options.homeDir, stackId, next);
-      return await settleRemove(stackId, next);
+      const attempt = run.run_attempt ?? 1;
+      const lastRun = record.lastReportRunId ?? 0;
+      if (
+        record.runId < lastRun ||
+        (record.runId === lastRun && attempt <= (record.lastReportRunAttempt ?? 0))
+      )
+        return record; // already have this one
+      // Only a run of our workflow, started by a dispatch, on the linked default branch, is read.
+      if (
+        run.head_branch !== record.repo.defaultBranch ||
+        run.event !== "workflow_dispatch" ||
+        (run.path !== undefined && run.path.split("@")[0] !== WORKFLOW_FILE)
+      )
+        return record;
+      const artifacts = await github.listRunArtifacts({
+        owner: record.repo.owner,
+        repo: record.repo.name,
+        runId: record.runId,
+      });
+      const wanted = `${REPORT_ARTIFACT_PREFIX}${attempt}`;
+      const artifact = artifacts.find((a) => a.name === wanted && !a.expired);
+      if (!artifact || artifact.sizeInBytes > MAX_REPORT_ARTIFACT_BYTES) return record;
+      const zip = await github.downloadArtifact({
+        owner: record.repo.owner,
+        repo: record.repo.name,
+        artifactId: artifact.id,
+        maxBytes: MAX_REPORT_ARTIFACT_BYTES,
+      });
+      let entries = 0;
+      let taken = false;
+      const entry = unzipSync(zip, {
+        filter: (file) => {
+          // Every entry costs work to open, and a ZIP may repeat a name: take the first match, cap the rest.
+          if (++entries > MAX_ZIP_ENTRIES) throw new Error("too many entries");
+          if (taken || file.name !== REPORT_FILE || file.originalSize > MAX_REPORT_JSON_BYTES)
+            return false;
+          taken = true;
+          return true;
+        },
+      })[REPORT_FILE];
+      if (!entry) return record;
+      const parsed = ReportPayload.safeParse(JSON.parse(strFromU8(entry)));
+      if (!parsed.success) return record;
+      const finished = Date.parse(run.updated_at);
+      const applied = await applyReport(stackId, record, parsed.data, {
+        repository: `${record.repo.owner}/${record.repo.name}`,
+        runId: record.runId,
+        runAttempt: attempt,
+        sha: run.head_sha,
+        ref: `refs/heads/${run.head_branch}`,
+        ...(Number.isNaN(finished)
+          ? {}
+          : { at: new Date(Math.min(finished, now())).toISOString() }),
+      });
+      // Read and accepted: the state it holds should not sit in the repository for a day.
+      await github
+        .deleteArtifact({
+          owner: record.repo.owner,
+          repo: record.repo.name,
+          artifactId: artifact.id,
+        })
+        .catch(() => undefined);
+      return applied;
     } catch {
-      return record; // GitHub unreachable or the run is gone: keep what we know
+      return record; // not there yet, unreadable, or refused: stay as we are, and look again next time
     }
   }
 
@@ -253,6 +453,94 @@ export function createPreviewService(options: {
     return next;
   }
 
+  /**
+   * Applies a report that has been vouched for. Runs inside the stack's lock, on the record as it is now.
+   * Used for both a pushed report (evidence from its OIDC token) and a pulled one (evidence from GitHub's API).
+   */
+  async function applyReport(
+    stackId: string,
+    record: PreviewRecord,
+    body: ReportPayload,
+    evidence: Evidence,
+  ): Promise<PreviewRecord> {
+    // The evidence vouches for the run; the body must say the same thing about itself.
+    const same =
+      evidence.repository === `${body.repo.owner}/${body.repo.name}` &&
+      String(evidence.runId) === String(body.runId) &&
+      (evidence.runAttempt === undefined ||
+        String(evidence.runAttempt) === String(body.runAttempt)) &&
+      evidence.sha === body.sha &&
+      evidence.ref === body.ref;
+    if (!same) throw new StackError("Report does not match what GitHub says about the run", 400);
+    if (body.stage !== record.stage) throw new StackError("Report is for a different stage", 409);
+    // The record says what was last asked for; a report for the other action is stale or misplaced.
+    if (!record.dispatched || body.action !== record.action)
+      throw new StackError("Report does not match the last request", 409);
+    if (record.runId && record.runId !== body.runId)
+      throw new StackError("Report is for a different run", 409);
+    // Run ids only grow. A report for an older run than one already accepted is a replay.
+    const lastRun = record.lastReportRunId ?? 0;
+    const lastAttempt = record.lastReportRunAttempt ?? 0;
+    // A re-run keeps its run id and raises the attempt, so compare both.
+    if (body.runId < lastRun || (body.runId === lastRun && body.runAttempt <= lastAttempt))
+      throw new StackError("Report is older than one already accepted", 409);
+
+    // Decode the state before changing anything, so a bad payload never leaves a half-applied report.
+    let stateJson: string | undefined;
+    if (body.stateExportGzipBase64) {
+      if (body.stateExportGzipBase64.length > MAX_STATE_BASE64_CHARS)
+        throw new StackError("The state in the report is too large", 400);
+      try {
+        stateJson = gunzipSync(new Uint8Array(Buffer.from(body.stateExportGzipBase64, "base64")), {
+          maxOutputLength: MAX_STATE_BYTES,
+        }).toString("utf8");
+      } catch {
+        throw new StackError("The state in the report could not be read", 400);
+      }
+    }
+
+    const at = evidence.at ?? new Date(now()).toISOString(); // never the repository's own date
+    const next: PreviewRecord = {
+      ...record,
+      runId: body.runId,
+      runStatus: "completed",
+      conclusion: body.result,
+      lastReportRunId: body.runId,
+      lastReportRunAttempt: body.runAttempt,
+    };
+    const succeeded = body.result === "success";
+    if (succeeded && body.action === "deploy") {
+      next.deployedAt = at;
+      delete next.removedAt;
+    } else if (succeeded && body.action === "remove") {
+      next.removedAt = at;
+      delete next.deployedAt;
+      delete next.deployStartedAt;
+    }
+    await savePreview(options.homeDir, stackId, next);
+
+    // What the panel shows must match this run: never leave an older run's resources next to a newer status.
+    if (stateJson !== undefined) {
+      await saveDevState(options.homeDir, stackId, stateFromExport(stateJson), PREVIEW_STATE_FILE);
+    } else {
+      const note =
+        succeeded && body.action === "remove"
+          ? NOT_DEPLOYED_NOTE
+          : "This run did not report what it deployed";
+      await saveDevState(
+        options.homeDir,
+        stackId,
+        { fetchedAt: at, state: null, note },
+        PREVIEW_STATE_FILE,
+      );
+    }
+    return next;
+  }
+
+  type Dispatched = {
+    view: PreviewView /** False when there was nothing to ask for. */;
+    asked: boolean;
+  };
   const dispatch = (stackId: string, action: PreviewAction, bySweep = false) =>
     withLock(stackId, () => dispatchLocked(stackId, action, bySweep));
 
@@ -260,11 +548,14 @@ export function createPreviewService(options: {
     stackId: string,
     action: PreviewAction,
     bySweep: boolean,
-  ): Promise<PreviewView> {
+  ): Promise<Dispatched> {
     const github = need();
     const loaded = await loadPreview(options.homeDir, stackId);
     if (!loaded) throw new StackError("Link a GitHub repository to this stack first", 409);
     const existing = await refreshRecord(stackId, loaded);
+    // Removed already (for instance by the repository's own expiry workflow): nothing to ask for.
+    if (action === "remove" && existing.removedAt)
+      return { view: previewView(existing, now()), asked: false };
     // A deploy and a remove of the same stage must never overlap, bound or not.
     const bound = !!existing.runId && existing.runStatus !== "completed";
     const justStarted =
@@ -323,7 +614,7 @@ export function createPreviewService(options: {
     } catch {
       // The run exists but we could not look it up. It stays unbound; the report or a later look binds it.
     }
-    return previewView(await settleRemove(stackId, next), now());
+    return { view: previewView(await settleRemove(stackId, next), now()), asked: true };
   }
 
   async function linkLocked(
@@ -386,8 +677,8 @@ export function createPreviewService(options: {
       return record ? previewView(record, now()) : undefined;
     },
 
-    deploy: (stackId: string) => dispatch(stackId, "deploy"),
-    remove: (stackId: string) => dispatch(stackId, "remove"),
+    deploy: async (stackId: string) => (await dispatch(stackId, "deploy")).view,
+    remove: async (stackId: string) => (await dispatch(stackId, "remove")).view,
 
     refresh: (stackId: string): Promise<PreviewView | undefined> =>
       withLock(stackId, async () => {
@@ -414,8 +705,8 @@ export function createPreviewService(options: {
         if (record.action === "remove" && now() - Date.parse(record.dispatchedAt) < REMOVE_RETRY_MS)
           continue;
         try {
-          await dispatch(id, "remove", true);
-          acted.push(id);
+          // Nothing is asked for when it is already removed (say, by the repository's own workflow).
+          if ((await dispatch(id, "remove", true)).asked) acted.push(id);
         } catch (error) {
           // One stack's trouble (a run in progress, a revoked token) must not stop the others.
           console.error(`preview sweep: ${id}: ${(error as Error).message}`);
@@ -461,87 +752,13 @@ export function createPreviewService(options: {
         const record = (await loadPreview(options.homeDir, stackId)) ?? found.record;
         const parsed = ReportPayload.safeParse(rawBody);
         if (!parsed.success) throw new StackError("The report is not valid", 400);
-        const body = parsed.data;
-        // The token vouches for the run; the body must say the same thing about itself.
-        const same =
-          claims.repository === `${body.repo.owner}/${body.repo.name}` &&
-          String(claims.run_id) === String(body.runId) &&
-          (claims.run_attempt === undefined ||
-            String(claims.run_attempt) === String(body.runAttempt)) &&
-          claims.sha === body.sha &&
-          claims.ref === body.ref;
-        if (!same) throw new StackError("Report does not match its token", 400);
-        if (body.stage !== record.stage)
-          throw new StackError("Report is for a different stage", 409);
-        // The record says what was last asked for; a report for the other action is stale or misplaced.
-        if (!record.dispatched || body.action !== record.action)
-          throw new StackError("Report does not match the last request", 409);
-        if (record.runId && record.runId !== body.runId)
-          throw new StackError("Report is for a different run", 409);
-        // Run ids only grow. A report for an older run than one already accepted is a replay.
-        const lastRun = record.lastReportRunId ?? 0;
-        const lastAttempt = record.lastReportRunAttempt ?? 0;
-        // A re-run keeps its run id and raises the attempt, so compare both.
-        if (body.runId < lastRun || (body.runId === lastRun && body.runAttempt <= lastAttempt))
-          throw new StackError("Report is older than one already accepted", 409);
-
-        // Decode the state before changing anything, so a bad payload never leaves a half-applied report.
-        let stateJson: string | undefined;
-        if (body.stateExportGzipBase64) {
-          if (body.stateExportGzipBase64.length > MAX_STATE_BASE64_CHARS)
-            throw new StackError("The state in the report is too large", 400);
-          try {
-            stateJson = gunzipSync(
-              new Uint8Array(Buffer.from(body.stateExportGzipBase64, "base64")),
-              {
-                maxOutputLength: MAX_STATE_BYTES,
-              },
-            ).toString("utf8");
-          } catch {
-            throw new StackError("The state in the report could not be read", 400);
-          }
-        }
-
-        const at = new Date(now()).toISOString(); // our clock, never the repository's
-        const next: PreviewRecord = {
-          ...record,
-          runId: body.runId,
-          runStatus: "completed",
-          conclusion: body.result,
-          lastReportRunId: body.runId,
-          lastReportRunAttempt: body.runAttempt,
-        };
-        const succeeded = body.result === "success";
-        if (succeeded && body.action === "deploy") {
-          next.deployedAt = at;
-          delete next.removedAt;
-        } else if (succeeded && body.action === "remove") {
-          next.removedAt = at;
-          delete next.deployedAt;
-          delete next.deployStartedAt;
-        }
-        await savePreview(options.homeDir, stackId, next);
-
-        // What the panel shows must match this run: never leave an older run's resources next to a newer status.
-        if (stateJson !== undefined) {
-          await saveDevState(
-            options.homeDir,
-            stackId,
-            stateFromExport(stateJson),
-            PREVIEW_STATE_FILE,
-          );
-        } else {
-          const note =
-            succeeded && body.action === "remove"
-              ? NOT_DEPLOYED_NOTE
-              : "This run did not report what it deployed";
-          await saveDevState(
-            options.homeDir,
-            stackId,
-            { fetchedAt: at, state: null, note },
-            PREVIEW_STATE_FILE,
-          );
-        }
+        await applyReport(stackId, record, parsed.data, {
+          repository: claims.repository ?? "",
+          runId: String(claims.run_id),
+          ...(claims.run_attempt !== undefined ? { runAttempt: claims.run_attempt } : {}),
+          sha: claims.sha ?? "",
+          ref: claims.ref ?? "",
+        });
         return { stackId, accepted: true };
       });
     },

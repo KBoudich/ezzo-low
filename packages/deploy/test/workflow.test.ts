@@ -7,6 +7,8 @@ import { z } from "zod";
 import {
   AWS_ROLE_ARN,
   deployFiles,
+  EXPIRY_SCRIPT_FILE,
+  EXPIRY_WORKFLOW_FILE,
   OIDC_CLAIMS_SCRIPT_FILE,
   PINNED_ACTIONS,
   PLATFORM_REPORT_URL,
@@ -99,7 +101,7 @@ function findUnsafeRunExpressions(workflowYaml: string): string[] {
 }
 
 describe("generated file map and schema validation", () => {
-  test("returns the workflow and both helper scripts at their expected repository paths", () => {
+  test("returns the workflows and helper scripts at their expected repository paths", () => {
     const files = deployFiles({
       appName: "orders-app",
       defaultBranch: "main",
@@ -108,7 +110,13 @@ describe("generated file map and schema validation", () => {
     });
 
     expect(Object.keys(files).sort()).toEqual(
-      [WORKFLOW_FILE, REPORT_SCRIPT_FILE, OIDC_CLAIMS_SCRIPT_FILE].sort(),
+      [
+        WORKFLOW_FILE,
+        REPORT_SCRIPT_FILE,
+        OIDC_CLAIMS_SCRIPT_FILE,
+        EXPIRY_WORKFLOW_FILE,
+        EXPIRY_SCRIPT_FILE,
+      ].sort(),
     );
     expect(GITHUB_WORKFLOW_SCHEMA_SOURCE.url).toBe(
       "https://json.schemastore.org/github-workflow.json",
@@ -133,11 +141,38 @@ describe("generated file map and schema validation", () => {
         reportUrlVariable: "CUSTOM_REPORT_ENDPOINT",
       });
 
-      const parsed = parseYaml(files[WORKFLOW_FILE] ?? "");
-      const valid = validate(parsed);
-      expect(validate.errors).toBeNull();
-      expect(valid).toBe(true);
+      for (const file of [WORKFLOW_FILE, EXPIRY_WORKFLOW_FILE]) {
+        const parsed = parseYaml(files[file] ?? "");
+        const valid = validate(parsed);
+        expect(validate.errors).toBeNull();
+        expect(valid).toBe(true);
+      }
     }
+  });
+
+  test("the expiry workflow runs hourly and on demand with only the permissions it needs", () => {
+    const files = deployFiles({
+      appName: "orders-app",
+      defaultBranch: "trunk",
+      packageManager: "bun",
+      awsRegion: "eu-west-1",
+    });
+    const wf = parseYaml(files[EXPIRY_WORKFLOW_FILE] ?? "") as {
+      on: { schedule: { cron: string }[]; workflow_dispatch: unknown };
+      permissions: Record<string, string>;
+      jobs: { expire: { steps: { env?: Record<string, string>; run?: string }[] } };
+    };
+    expect(wf.on.schedule).toHaveLength(1);
+    expect(wf.on).toHaveProperty("workflow_dispatch");
+    // It dispatches the deploy workflow, so it needs actions: write, and nothing else beyond reading.
+    expect(wf.permissions).toEqual({ actions: "write", contents: "read" });
+    const step = wf.jobs.expire.steps.find((s) => s.run);
+    expect(step?.run).toBe(`node ${EXPIRY_SCRIPT_FILE}`);
+    expect(step?.env?.DEFAULT_BRANCH).toBe("trunk");
+    expect(step?.env?.GH_TOKEN).toBe("${{ github.token }}");
+    expect(step?.env?.DEPLOY_WORKFLOW).toBe("deploy.yml");
+    // No expression is interpolated into the run line.
+    expect(step?.run).not.toContain("${{");
   });
 });
 
@@ -331,7 +366,8 @@ describe("workflow triggers, permissions, jobs, and concurrency", () => {
     expect(sstStep?.run).toContain(`node ${OIDC_CLAIMS_SCRIPT_FILE}`);
 
     const reportStep = wf.jobs.deploy.steps.find((s) => s.name === "Report deploy result");
-    expect(reportStep?.if).toBe(`always() && vars.${PLATFORM_REPORT_URL} != ''`);
+    // The report is written and uploaded whether or not a platform address is configured.
+    expect(reportStep?.if).toBe("always()");
     expect(reportStep?.run).toBe(`node ${REPORT_SCRIPT_FILE}`);
   });
 });
@@ -404,5 +440,61 @@ describe("workflow security and runtime compatibility", () => {
       expect(source).not.toMatch(/\bBuffer\b/);
       expect(source).not.toMatch(/\bprocess\b/);
     }
+  });
+
+  test("uploads the report as a per-attempt artifact so ezzo-low can fetch it, and names runs by action and stage", () => {
+    const files = deployFiles({
+      appName: "orders-app",
+      defaultBranch: "main",
+      packageManager: "npm",
+      awsRegion: "eu-west-1",
+    });
+    const raw = files[WORKFLOW_FILE] ?? "";
+    const wf = ParsedWorkflow.parse(parseYaml(raw));
+    const steps = wf.jobs.deploy.steps;
+    const reportAt = steps.findIndex((s) => s.name === "Report deploy result");
+    const upload = steps.find((s) => s.name === "Upload deploy report");
+    expect(upload?.uses).toBe(PINNED_ACTIONS.uploadArtifact);
+    expect(upload?.if).toBe("always()");
+    // After the report step, which writes the file, and one artifact name per attempt: a re-run cannot clash.
+    expect(steps.findIndex((s) => s.name === "Upload deploy report")).toBeGreaterThan(reportAt);
+    expect(upload?.with?.name).toBe("ezzo-report-${{ github.run_attempt }}");
+    expect(upload?.with?.path).toBe("ezzo-report.json");
+    // The run name is how the repository's expiry workflow tells previews apart.
+    expect(raw).toContain("run-name:");
+    expect(raw).toContain("format('{0} {1}', inputs.action, inputs.stage)");
+  });
+
+  test("reporting never fails a deploy, keeps the artifact for one day, and a requested deploy without AWS fails instead of passing", () => {
+    const files = deployFiles({
+      appName: "orders-app",
+      defaultBranch: "main",
+      packageManager: "npm",
+      awsRegion: "eu-west-1",
+    });
+    const wf = parseYaml(files[WORKFLOW_FILE] ?? "") as {
+      jobs: Record<
+        string,
+        {
+          steps: {
+            name?: string;
+            if?: string;
+            run?: string;
+            "continue-on-error"?: boolean;
+            with?: Record<string, unknown>;
+          }[];
+        }
+      >;
+    };
+    const upload = wf.jobs.deploy?.steps.find((s) => s.name === "Upload deploy report");
+    expect(upload?.["continue-on-error"]).toBe(true);
+    expect(upload?.with?.["retention-days"]).toBe(1);
+    // The check job stays green for pushes and pull requests, but a person-requested deploy or remove
+    // with no AWS role fails: a green run that did nothing would also fool the expiry workflow.
+    const guard = wf.jobs.check?.steps.find((s) => s.name?.startsWith("Fail a requested deploy"));
+    expect(guard?.if).toContain("github.event_name == 'workflow_dispatch'");
+    expect(guard?.if).toContain("action != 'oidc-probe'");
+    expect(guard?.if).toContain(`vars.${AWS_ROLE_ARN} == ''`);
+    expect(guard?.run).toContain("exit 1");
   });
 });

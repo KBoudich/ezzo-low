@@ -2,6 +2,8 @@ import type { Files } from "@ezzo-low/graph";
 import type { paths } from "@octokit/openapi-types";
 import { z } from "zod";
 
+const REQUEST_TIMEOUT_MS = 30_000;
+const DOWNLOAD_TIMEOUT_MS = 60_000;
 const API_VERSION = "2022-11-28"; // The coordinator will verify this with x-github-api-version-selected.
 const repoSchema = z.object({
   name: z.string(),
@@ -34,11 +36,25 @@ const runSchema = z.object({
   updated_at: z.string(),
   html_url: z.string().optional(),
   workflow_id: z.number().optional(),
+  run_attempt: z.number().optional(),
+  /** When this attempt started. A re-run keeps `created_at` but changes this. */
+  run_started_at: z.string().optional(),
   /** The workflow file, such as `.github/workflows/deploy.yml`. */
   path: z.string().optional(),
   actor: z.object({ login: z.string() }).nullable().optional(),
 });
 const runsSchema = z.object({ total_count: z.number(), workflow_runs: z.array(runSchema) });
+const artifactsSchema = z.object({
+  artifacts: z.array(
+    z.object({
+      id: z.number(),
+      name: z.string(),
+      size_in_bytes: z.number(),
+      expired: z.boolean(),
+    }),
+  ),
+});
+export type RunArtifact = { id: number; name: string; sizeInBytes: number; expired: boolean };
 const jobSchema = z.object({
   id: z.number(),
   run_id: z.number(),
@@ -181,8 +197,16 @@ export function createGitHubClient(options: GitHubClientOptions) {
     headers.set("X-GitHub-Api-Version", API_VERSION);
     headers.set("User-Agent", options.userAgent);
     if (init.body !== undefined) headers.set("Content-Type", "application/json");
-    const response = await requestFetch(target, { ...init, method: route.method, headers });
-    if (!response.ok) {
+    // No call may hang for ever: one stalled request would hold a caller's lock.
+    const response = await requestFetch(target, {
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      ...init,
+      method: route.method,
+      headers,
+    });
+    const manualRedirect =
+      init.redirect === "manual" && response.status >= 300 && response.status < 400;
+    if (!response.ok && !manualRedirect) {
       let message = `GitHub request failed with status ${response.status}`;
       try {
         const body: unknown = await response.json();
@@ -540,6 +564,118 @@ export function createGitHubClient(options: GitHubClientOptions) {
         undefined,
         undefined,
         async (response) => new Uint8Array(await response.arrayBuffer()),
+      );
+    },
+    /** Lists the artifacts a workflow run uploaded (the latest attempt's, and earlier attempts' by name). */
+    async listRunArtifacts(input: {
+      owner: string;
+      repo: string;
+      runId: number;
+    }): Promise<RunArtifact[]> {
+      const route = endpoint("get", "/repos/{owner}/{repo}/actions/runs/{run_id}/artifacts", {
+        ...repo(input.owner, input.repo),
+        run_id: input.runId,
+      });
+      return send(route, {}, (value) =>
+        artifactsSchema.parse(value).artifacts.map((a) => ({
+          id: a.id,
+          name: a.name,
+          sizeInBytes: a.size_in_bytes,
+          expired: a.expired,
+        })),
+      );
+    },
+    /**
+     * Downloads an artifact's ZIP. GitHub answers with a redirect to its storage host; the redirect is
+     * followed by hand and the token is never sent there. The download stops at `maxBytes`.
+     */
+    async downloadArtifact(input: {
+      owner: string;
+      repo: string;
+      artifactId: number;
+      maxBytes: number;
+    }): Promise<Uint8Array> {
+      const route = endpoint(
+        "get",
+        "/repos/{owner}/{repo}/actions/artifacts/{artifact_id}/{archive_format}",
+        {
+          ...repo(input.owner, input.repo),
+          artifact_id: input.artifactId,
+          archive_format: "zip",
+        },
+      );
+      return send(route, { redirect: "manual" }, undefined, undefined, async (response) => {
+        const location = response.headers.get("location");
+        if (!location)
+          throw new GitHubError("The artifact download did not redirect to storage", {
+            status: response.status,
+            requestId: response.headers.get("x-github-request-id"),
+            rateLimitRemaining: null,
+            rateLimitReset: null,
+            retryAfter: null,
+          });
+        const target = new URL(location, apiUrl(route.path));
+        const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(target.hostname);
+        if (target.protocol !== "https:" && !loopback)
+          throw new GitHubError("The artifact download redirected somewhere that is not HTTPS", {
+            status: 0,
+            requestId: null,
+            rateLimitRemaining: null,
+            rateLimitReset: null,
+            retryAfter: null,
+          });
+        // No Authorization header: the storage URL carries its own signature.
+        const download = await requestFetch(target, {
+          redirect: "error",
+          signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+        });
+        if (!download.ok || !download.body)
+          throw new GitHubError(`The artifact download failed with status ${download.status}`, {
+            status: download.status,
+            requestId: null,
+            rateLimitRemaining: null,
+            rateLimitReset: null,
+            retryAfter: null,
+          });
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        const reader = download.body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > input.maxBytes) {
+            await reader.cancel();
+            throw new GitHubError("The artifact is larger than allowed", {
+              status: 0,
+              requestId: null,
+              rateLimitRemaining: null,
+              rateLimitReset: null,
+              retryAfter: null,
+            });
+          }
+          chunks.push(value);
+        }
+        const out = new Uint8Array(total);
+        let offset = 0;
+        for (const chunk of chunks) {
+          out.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        return out;
+      });
+    },
+    /** Deletes a run artifact. */
+    async deleteArtifact(input: {
+      owner: string;
+      repo: string;
+      artifactId: number;
+    }): Promise<void> {
+      await send(
+        endpoint("delete", "/repos/{owner}/{repo}/actions/artifacts/{artifact_id}", {
+          ...repo(input.owner, input.repo),
+          artifact_id: input.artifactId,
+        }),
       );
     },
     /** Cancels a queued or in-progress workflow run. */

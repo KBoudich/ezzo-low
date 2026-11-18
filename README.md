@@ -35,10 +35,12 @@ Press Ctrl-C to stop both. What you get:
 
 - **Test in cloud.** Deploys a short-lived `preview-<you>` stage to your own AWS account through your
   own repository's GitHub Actions, so you can try a stack before production, with no domain needed
-  (AWS and Cloudflare give every app a default URL). It removes itself after 24 hours. Needs
-  `EZZO_LOW_GITHUB_TOKEN` (a token that can run workflows in the repository); results arrive when
-  `EZZO_LOW_PUBLIC_URL` is an https address GitHub can reach. Not yet exercised against real GitHub
-  and AWS; see PLAN.md.
+  (AWS and Cloudflare give every app a default URL). Needs `EZZO_LOW_GITHUB_TOKEN` (a token that can run
+  workflows in the repository). Results come back by ezzo-low reading the report the workflow uploads
+  to the run, so nothing has to reach your machine from the internet. The 24-hour removal is a
+  scheduled workflow in your repository, so it works even when ezzo-low is off. Optionally set
+  `EZZO_LOW_PUBLIC_URL` and the `PLATFORM_REPORT_URL` repository variable to have results pushed
+  instead of fetched. Not yet exercised against real GitHub and AWS; see PLAN.md.
 
 Safety, enforced by the server and not only by the screen: the stage is always `dev`; anything that
 touches AWS needs a profile and an account id that matches what AWS says that profile is; the server
