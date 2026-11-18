@@ -123,7 +123,23 @@ export async function loadPreview(
   stackId: string,
 ): Promise<PreviewRecord | undefined> {
   try {
-    return JSON.parse(await readFile(pathOf(homeDir, stackId), "utf8")) as PreviewRecord;
+    const record = JSON.parse(await readFile(pathOf(homeDir, stackId), "utf8")) as PreviewRecord;
+    // An earlier version dropped `createdByUs` when a run started. The role setup only runs for a repository
+    // ezzo-low created and records that repository's id, so a role made for this very repository proves it.
+    if (!record.createdByUs && (await roleWasMadeFor(homeDir, stackId)) === record.repo.id)
+      record.createdByUs = true;
+    return record;
+  } catch {
+    return undefined;
+  }
+}
+
+async function roleWasMadeFor(homeDir: string, stackId: string): Promise<number | undefined> {
+  try {
+    const saved = JSON.parse(
+      await readFile(join(homeDir, "stacks", stackId, "aws-role.json"), "utf8"),
+    ) as { repoId?: unknown };
+    return typeof saved.repoId === "number" ? saved.repoId : undefined;
   } catch {
     return undefined;
   }
@@ -637,6 +653,8 @@ export function createPreviewService(options: {
       dispatched: true,
       action,
       dispatchedAt,
+      // Starting a run must not forget who made the repository: pushing and the AWS role depend on it.
+      ...(existing.createdByUs ? { createdByUs: true } : {}),
       ...(existing.lastReportRunId ? { lastReportRunId: existing.lastReportRunId } : {}),
       ...(existing.lastReportRunAttempt
         ? { lastReportRunAttempt: existing.lastReportRunAttempt }

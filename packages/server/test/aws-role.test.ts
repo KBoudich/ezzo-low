@@ -442,4 +442,26 @@ describe("creating the AWS deploy role", () => {
     expect(error).toContain(`ezzo-low-${id}-github`);
     expect((await s.call(`/api/stacks/${id}?orphan=1`, "DELETE")).status).toBe(200);
   });
+
+  test("a record that lost its created-by-us flag in an older version gets it back from the role made for it", async () => {
+    const s = await setup();
+    const id = await s.stack();
+    await s.start(id);
+    await s.awsRole.settled(id);
+    const path = join(home, "stacks", id, "preview.json");
+    const record = JSON.parse(await readFile(path, "utf8"));
+    delete record.createdByUs; // what the older version wrote after the first deploy
+    await writeFile(path, JSON.stringify(record));
+    const got = (await (await s.call(`/api/stacks/${id}/preview`)).json()) as {
+      preview: { createdByUs?: boolean };
+    };
+    expect(got.preview.createdByUs).toBe(true);
+    // The role was made for this repository only: another repository does not inherit the flag.
+    record.repo.id = 4242;
+    await writeFile(path, JSON.stringify(record));
+    const other = (await (await s.call(`/api/stacks/${id}/preview`)).json()) as {
+      preview: { createdByUs?: boolean };
+    };
+    expect(other.preview.createdByUs).toBeUndefined();
+  });
 });

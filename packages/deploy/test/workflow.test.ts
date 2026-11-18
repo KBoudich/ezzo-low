@@ -1,5 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Ajv from "ajv";
 import { parse as parseYaml } from "yaml";
@@ -393,7 +404,7 @@ describe("workflow security and runtime compatibility", () => {
       awsRegion: "eu-west-1",
     });
     const tampered = (files[WORKFLOW_FILE] ?? "").replace(
-      "run: bun install",
+      "run: bunx sst install",
       `run: echo ${ghExpr("inputs.stage")} && echo ${ghExpr("github.event.pull_request.title")} && echo ${ghExpr("github.head_ref")}`,
     );
     const detected = findUnsafeRunExpressions(tampered);
@@ -496,5 +507,95 @@ describe("workflow security and runtime compatibility", () => {
     expect(guard?.if).toContain("action != 'oidc-probe'");
     expect(guard?.if).toContain(`vars.${AWS_ROLE_ARN} == ''`);
     expect(guard?.run).toContain("exit 1");
+  });
+
+  describe("installing dependencies", () => {
+    const script = (packageManager: "bun" | "npm", job: "check" | "deploy") => {
+      const files = deployFiles({
+        appName: "orders-app",
+        defaultBranch: "main",
+        packageManager,
+        awsRegion: "eu-west-1",
+      });
+      const wf = parseYaml(files[WORKFLOW_FILE] ?? "") as {
+        jobs: Record<string, { steps: { name?: string; run?: string }[] }>;
+      };
+      return wf.jobs[job]?.steps.find((step) => step.name === "Install dependencies")?.run ?? "";
+    };
+
+    /** Runs the generated script in a scratch project with a fake package manager that logs where it ran. */
+    const runIn = (text: string, manager: "bun" | "npm", layout: string[], failIn?: string) => {
+      // The real path: on macOS the temp folder is a link, and `pwd` reports the resolved one.
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), "ezzo-install-")));
+      try {
+        for (const path of layout) {
+          mkdirSync(join(dir, path.split("/").slice(0, -1).join("/") || "."), { recursive: true });
+          writeFileSync(join(dir, path), path.endsWith("package.json") ? "{}" : "");
+        }
+        const bin = join(dir, "fake-bin");
+        mkdirSync(bin);
+        const log = join(dir, "install.log");
+        writeFileSync(
+          join(bin, manager),
+          `#!/bin/sh\necho "$(pwd | sed "s|^${dir}||")|$*" >> "${log}"\n${
+            failIn ? `case "$(pwd)" in *"${failIn}") exit 1;; esac\n` : ""
+          }exit 0\n`,
+        );
+        chmodSync(join(bin, manager), 0o755);
+        const result = spawnSync("bash", ["-e", "-c", text], {
+          cwd: dir,
+          env: { PATH: `${bin}:/usr/bin:/bin` },
+          encoding: "utf8",
+        });
+        let lines: string[] = [];
+        try {
+          lines = readFileSync(log, "utf8").trim().split("\n");
+        } catch {
+          // nothing ran
+        }
+        return { code: result.status, lines };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+
+    test("installs the root and every package that has its own package.json", () => {
+      for (const manager of ["bun", "npm"] as const) {
+        for (const job of ["check", "deploy"] as const) {
+          const run = runIn(script(manager, job), manager, [
+            "package.json",
+            "packages/web/package.json",
+            "packages/admin/package.json",
+            "packages/functions/src/handler.ts", // handlers only: no package.json, nothing to install
+          ]);
+          expect(run.code).toBe(0);
+          expect(run.lines).toEqual([
+            `|install`,
+            `/packages/admin|install`,
+            `/packages/web|install`,
+          ]);
+        }
+      }
+    });
+
+    test("a project with no packages folder installs just the root", () => {
+      expect(runIn(script("bun", "deploy"), "bun", ["package.json"]).lines).toEqual(["|install"]);
+    });
+
+    test("a failing install of a site stops the workflow instead of letting the build fail later", () => {
+      const run = runIn(
+        script("bun", "deploy"),
+        "bun",
+        // A package after the failing one that installs fine: the failure must not be forgotten.
+        ["package.json", "packages/web/package.json", "packages/zeta/package.json"],
+        "/packages/web",
+      );
+      expect(run.code).not.toBe(0);
+    });
+
+    test("is plain shell with no expression in it, so no input can reach the shell", () => {
+      expect(script("bun", "deploy")).not.toContain("${{");
+      expect(script("npm", "check")).not.toContain("${{");
+    });
   });
 });

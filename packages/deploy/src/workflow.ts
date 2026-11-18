@@ -101,6 +101,24 @@ function ghExpr(expr: string): string {
   return `$${`{{ ${expr} }}`}`;
 }
 
+/**
+ * Installs the project's dependencies: the root, then every package that has its own package.json.
+ * A site such as `packages/web` (Astro, Vite) keeps its own dependencies, and `sst deploy` builds it
+ * with `astro build` or `vite build`, which fail with "command not found" if only the root was installed.
+ * Doing it here, not in the user's package.json, means an existing repository gets it with a new workflow.
+ */
+export function installDependenciesScript(installCmd: string): string {
+  return [
+    "set -eu",
+    installCmd,
+    "for dir in packages/*/; do",
+    '  if [ -f "$dir/package.json" ]; then',
+    `    (cd "$dir" && ${installCmd})`,
+    "  fi",
+    "done",
+  ].join("\n");
+}
+
 function buildContextStepRun(): string {
   return [
     "set -eu",
@@ -157,6 +175,7 @@ export function deployWorkflowYaml(options: DeployOptions): string {
 
   const execPrefix = packageManager === "bun" ? "bunx" : "npx";
   const installCmd = packageManager === "bun" ? "bun install" : "npm install";
+  const installScript = indentBlock(installDependenciesScript(installCmd), 10);
   const setupBunStep =
     packageManager === "bun"
       ? ["      - name: Set up Bun", `        uses: ${PINNED_ACTIONS.setupBun}`].join("\n")
@@ -249,7 +268,8 @@ export function deployWorkflowYaml(options: DeployOptions): string {
     ...(setupBunStep ? ["", setupBunStep] : []),
     "",
     "      - name: Install dependencies",
-    `        run: ${installCmd}`,
+    "        run: |",
+    installScript,
     "",
     "      # SST writes .sst/platform/config.d.ts referenced by sst.config.ts only when",
     "      # `sst install` runs (no AWS credentials needed).",
@@ -312,7 +332,8 @@ export function deployWorkflowYaml(options: DeployOptions): string {
     ...(setupBunStep ? ["", setupBunStep] : []),
     "",
     "      - name: Install dependencies",
-    `        run: ${installCmd}`,
+    "        run: |",
+    installScript,
     "",
     "      - name: Configure AWS credentials",
     "        if: needs.check.outputs.action != 'oidc-probe'",

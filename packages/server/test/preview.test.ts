@@ -1494,6 +1494,34 @@ describe("creating the repository for the stack", () => {
     expect(t.github?.commits).toHaveLength(0);
   });
 
+  test("a repository stays ezzo-low's after deploys and removes, so pushing and the AWS role still work", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    await make(s, id);
+    for (const action of ["deploy", "remove"] as const) {
+      s.github!.run = {
+        id: action === "deploy" ? 555 : 556,
+        status: "completed",
+        conclusion: "success",
+      };
+      expect((await s.local(`/api/stacks/${id}/preview`, "POST", { action })).status).toBe(202);
+      const got = (await (await s.local(`/api/stacks/${id}/preview`)).json()) as {
+        preview: { createdByUs?: boolean };
+      };
+      expect(got.preview.createdByUs).toBe(true);
+    }
+    expect((await s.local(`/api/stacks/${id}/repo/push`, "POST")).status).toBe(200);
+    // A repository the person linked never becomes ours by being deployed.
+    const t = setup();
+    const mine = await newStack(t);
+    await link(t, mine);
+    await t.local(`/api/stacks/${mine}/preview`, "POST", { action: "deploy" });
+    const theirs = (await (await t.local(`/api/stacks/${mine}/preview`)).json()) as {
+      preview: { createdByUs?: boolean };
+    };
+    expect(theirs.preview.createdByUs).toBeUndefined();
+  });
+
   test("a stack too large to push is refused instead of hanging the server", async () => {
     const s = setup();
     const id = await newStack(s);

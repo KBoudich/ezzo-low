@@ -50,6 +50,7 @@ export {
   deployWorkflowYaml,
   EXPIRY_SCRIPT_FILE,
   EXPIRY_WORKFLOW_FILE,
+  installDependenciesScript,
   OIDC_CLAIMS_SCRIPT_FILE,
   PINNED_ACTIONS,
   PLATFORM_REPORT_URL,
