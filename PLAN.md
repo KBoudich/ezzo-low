@@ -537,6 +537,44 @@ service and routes (`packages/server`), and the **Test in cloud** panel (`packag
   workflow (the integration phase), no per-user isolation, and the report endpoint only exists
   when `EZZO_LOW_PUBLIC_URL` is set to an address GitHub can reach.
 
+**Repository and AWS role created from the panel (2026-11-18).** Until now the user had to create
+the repository, commit the generated workflow files and make the AWS role by hand, and the panel
+did not say so. The owner chose to have ezzo-low do it.
+- **Repository.** `POST /api/stacks/:id/repo` creates a private repository on the signed-in account,
+  links it, and commits the stack's project and the five generated deploy files to its default branch
+  through the Git Data API. The repository is linked before the commit, so a failed commit leaves
+  something to retry with **Push latest changes**. Pushing is allowed only to a repository ezzo-low
+  created (`createdByUs`), so a repository the user linked is never overwritten.
+- **AWS role.** `POST /api/stacks/:id/aws-role` is gated like a dev-stage deploy: a profile, and the
+  account id typed by the person, compared with what AWS says the profile is. It then runs one
+  CloudFormation stack with the user's own profile: the role trusts only this repository, by id (the
+  immutable subject format, which repositories created after 2026-07-15 use), on its default branch,
+  with AdministratorAccess because SST creates IAM roles. It reuses GitHub's identity provider when the
+  account has one, reads the role's ARN back, refuses one outside the confirmed account, and sets the
+  `AWS_ROLE_ARN` repository variable. It runs in the background with a status. Offered only for
+  repositories ezzo-low created.
+- **Token.** Creating a repository needs a broader token than running workflows: Administration,
+  Contents, Workflows and Variables as well as Actions, with access to all repositories. The prefilled
+  link asks for them; only `actions`, `administration` and `contents` are confirmed parameter names in
+  GitHub's documentation, so `workflows` and `actions_variables` are best effort and the panel tells
+  the user to tick them if GitHub did not. Each refusal names the missing permission. The user is told
+  they can narrow the token to the one repository afterwards.
+- An independent review found no way for an outsider to assume the role or use the token, and six
+  defects, all fixed and mutation-tested. The serious one: running the role setup a second time found
+  the provider the first run had created, deployed with "do not create it", and CloudFormation would
+  have deleted GitHub's identity provider for the whole account. The provider is now retained on delete
+  and replace, and a stack that owns it keeps creating it. Also fixed: the background job re-checks that
+  the repository is still the one that was checked and still ours (a direct request could swap it
+  mid-job); the AWS account is asked again just before the deploy; a saved role is not shown as done for
+  a different repository; the token file is written privately under a temporary name and moved into
+  place, so a link left at the path is replaced rather than followed; pushes are limited to 300 files and
+  8 MB; deleting a stack that has a deploy role asks first and says how to remove it; and the UI names
+  the real branch instead of "main".
+- **Not verified:** all of it against real GitHub and AWS. Open questions: whether a fine-grained token
+  with "All repositories" can create a repository on a personal account (the permission is documented,
+  the scoping to a not-yet-existing repository is not), and whether the Git Data API accepts files
+  under `.github/workflows` with the Workflows permission.
+
 **Results without a public address, and expiry without ezzo-low (2026-11-18).** The first version
 needed GitHub's servers to reach ezzo-low, which a laptop cannot offer, and the 24-hour removal
 needed ezzo-low to be running. Both now live in the user's repository and on GitHub:

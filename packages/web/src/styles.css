@@ -188,3 +188,9 @@ header .pill.save.error { color: var(--err); border-color: var(--err); }
 .token-help pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .token-help .actions { flex-wrap: nowrap; }
 .token-help .actions input { flex: 1; min-width: 0; }
+
+/* ---- cloud preview: guided setup */
+.setup-form { display: grid; gap: 8px; }
+.setup-alt { margin-top: 8px; }
+.setup-alt summary { cursor: pointer; color: var(--muted); font-size: 12px; margin-bottom: 8px; }
+.setup-alt form { display: grid; gap: 8px; }

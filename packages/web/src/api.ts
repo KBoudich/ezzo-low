@@ -36,6 +36,11 @@ export type GithubStatus = {
   login: string | null;
   problem?: string;
 };
+export type AwsRoleStatus =
+  | { state: "none" }
+  | { state: "running"; step: string }
+  | { state: "failed"; error: string }
+  | { state: "done"; roleArn: string; account: string; stackName: string; at: string };
 export type PreviewPhase =
   | "ready"
   | "starting"
@@ -52,6 +57,8 @@ export type PreviewInfo = {
   runUrl?: string;
   runStatus?: string;
   conclusion?: string | null;
+  /** True when ezzo-low created the repository, so it can push to it and set up the AWS role for it. */
+  createdByUs?: boolean;
   deployedAt?: string;
   expiresAt?: string;
 };
@@ -130,6 +137,12 @@ export const api = {
     }),
   disconnectGithub: () =>
     request<{ connected: boolean }>("/api/github/token", { method: "DELETE" }),
+  createRepo: (id: string, name?: string) =>
+    request<{ preview: PreviewInfo; files: number }>(`/api/stacks/${id}/repo`, post({ name })),
+  pushRepo: (id: string) => request<{ files: number }>(`/api/stacks/${id}/repo/push`, post({})),
+  awsRole: (id: string) => request<AwsRoleStatus>(`/api/stacks/${id}/aws-role`),
+  createAwsRole: (id: string, profile: string, confirmAccountId: string) =>
+    request<AwsRoleStatus>(`/api/stacks/${id}/aws-role`, post({ profile, confirmAccountId })),
   preview: (id: string) => request<PreviewState>(`/api/stacks/${id}/preview`),
   linkPreview: (id: string, owner: string, name: string) =>
     request<{ preview: PreviewInfo }>(`/api/stacks/${id}/preview/repo`, {

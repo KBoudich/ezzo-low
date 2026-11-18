@@ -64,6 +64,10 @@ export function oidcRoleTemplate(options: OidcRoleTemplateOptions): Template {
     GitHubOidcProvider: {
       Type: "AWS::IAM::OIDCProvider",
       Condition: "CreateProviderCondition",
+      // One provider per account is shared by every GitHub role in it. Deleting this stack, or a later
+      // update that stops creating it, must never delete it.
+      DeletionPolicy: "Retain",
+      UpdateReplacePolicy: "Retain",
       Properties: {
         Url: "https://token.actions.githubusercontent.com",
         ClientIdList: ["sts.amazonaws.com"],

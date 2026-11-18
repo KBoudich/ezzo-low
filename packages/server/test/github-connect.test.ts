@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GitHubError } from "@ezzo-low/github";
@@ -145,6 +145,26 @@ describe("connecting GitHub from the designer", () => {
     const s = start();
     await s.call("/api/github/token", "PUT", { token: GOOD });
     expect((await stat(tokenFile())).mode & 0o777).toBe(0o600);
+  });
+
+  test("a link left at the token path is replaced, never followed", async () => {
+    const victim = join(home, "victim.txt");
+    await writeFile(victim, "keep me\n");
+    await symlink(victim, tokenFile());
+    const s = start();
+    expect((await s.call("/api/github/token", "PUT", { token: GOOD })).status).toBe(200);
+    expect(await readFile(victim, "utf8")).toBe("keep me\n");
+    expect((await stat(tokenFile())).isFile()).toBe(true);
+    expect((await stat(tokenFile())).mode & 0o777).toBe(0o600);
+    expect(await readFile(tokenFile(), "utf8")).toBe(`${GOOD}\n`);
+  });
+
+  test("no half-written or temporary token files are left behind", async () => {
+    const s = start();
+    await s.call("/api/github/token", "PUT", { token: GOOD });
+    expect((await readdir(home)).filter((n) => n.includes("github-token"))).toEqual([
+      "github-token",
+    ]);
   });
 
   test("a token set when the server starts takes priority and cannot be replaced or removed from the designer", async () => {

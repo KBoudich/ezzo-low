@@ -35,27 +35,39 @@ Press Ctrl-C to stop both. What you get:
 
 - **Test in cloud.** Deploys a short-lived `preview-<you>` stage to your own AWS account through your
   own repository's GitHub Actions, so you can try a stack before production, with no domain needed
-  (AWS and Cloudflare give every app a default URL). Needs a GitHub token, which you
-  connect from the panel (see below). Results come back by ezzo-low reading the report the workflow uploads
+  (AWS and Cloudflare give every app a default URL). Needs a GitHub token and an AWS
+  profile; the panel sets both up (see below). Results come back by ezzo-low reading the report the workflow uploads
   to the run, so nothing has to reach your machine from the internet. The 24-hour removal is a
   scheduled workflow in your repository, so it works even when ezzo-low is off. Optionally set
   `EZZO_LOW_PUBLIC_URL` and the `PLATFORM_REPORT_URL` repository variable to have results pushed
   instead of fetched. Not yet exercised against real GitHub and AWS; see PLAN.md.
 
-### Connect GitHub (for Test in cloud)
+### Test in cloud: setup in three steps
 
-Open a stack, click **Test in cloud**, and use the **Connect GitHub** box:
+Open a stack and click **Test in cloud**. The panel walks you through it, and nothing needs a terminal.
 
-1. Click the link. GitHub opens with a token already filled in. Under **Repository access** choose
-   *Only select repositories*, pick the repository for this stack, and click **Generate token**.
-2. Copy the token GitHub shows you, paste it into the box, and click **Connect**.
+1. **Connect GitHub.** Click the link: GitHub opens with a token already filled in. Choose *All
+   repositories* (a new repository cannot be picked before it exists), check that Actions,
+   Administration, Contents, Workflows and Variables all say *Read and write*, click **Generate
+   token**, copy it, paste it into the box and click **Connect**. The token is saved on your
+   computer in `~/.ezzo-low/github-token`, readable only by you, and sent only to GitHub.
+   **Disconnect** deletes it. Because it can change your repositories, you can narrow it on GitHub
+   afterwards (Settings, Developer settings, your token, Repository access) to just the repository
+   it created.
+2. **Create the repository.** One button creates a private repository on your account and puts the
+   stack and the deploy workflows in it. **Push latest changes** sends later edits. (Already have a
+   repository? Use *I already have a repository*, then add the workflow files and the
+   `AWS_ROLE_ARN` repository variable yourself; ezzo-low never pushes to a repository it did not
+   create.)
+3. **Give GitHub access to AWS.** Choose an AWS profile, check which account it is, type the
+   account id to confirm, and click **Create the role**. ezzo-low runs a CloudFormation stack in
+   that account with your own AWS profile, then stores the role's address in the repository. The
+   role has full access (AdministratorAccess), because SST creates IAM roles for your functions, so
+   prefer an account you use for testing. Only this repository's workflows, on its main branch, can
+   assume it. To remove it, delete the CloudFormation stack `ezzo-low-<stack>-github` (GitHub's identity provider in your account is kept, because other roles may use it).
 
-That is all. The token is saved on your computer in `~/.ezzo-low/github-token`, readable only by you,
-and sent only to GitHub. **Disconnect** deletes it. You can also revoke it any time in GitHub under
-Settings, Developer settings, Fine-grained tokens. It has one permission, **Actions: Read and write**,
-on that one repository.
-
-(Advanced: setting `EZZO_LOW_GITHUB_TOKEN` when the server starts does the same and takes priority.)
+After that, **Deploy preview** starts the run. (Advanced: setting `EZZO_LOW_GITHUB_TOKEN` when the
+server starts replaces step 1 and takes priority.)
 
 Safety, enforced by the server and not only by the screen: the stage is always `dev`; anything that
 touches AWS needs a profile and an account id that matches what AWS says that profile is; the server

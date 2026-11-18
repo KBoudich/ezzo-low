@@ -33,6 +33,9 @@ export type PreviewGitHub = Pick<
   | "listRunArtifacts"
   | "listWorkflowRuns"
   | "deleteArtifact"
+  | "createRepoForAuthenticatedUser"
+  | "commitFiles"
+  | "setActionsVariable"
   | "downloadArtifact"
 >;
 
@@ -70,6 +73,8 @@ export type PreviewRecord = {
   /** Set (by our clock) when a verified deploy report says it succeeded. */
   deployedAt?: string;
   removedAt?: string;
+  /** True when ezzo-low created the repository, so it may push the stack's latest files to it. Never set for one the user linked. */
+  createdByUs?: boolean;
   /** The highest run a report has been accepted for. An older run, or an older attempt of it, is a replay. */
   lastReportRunId?: number;
   lastReportRunAttempt?: number;
@@ -91,6 +96,8 @@ export type PreviewPhase =
 export type PreviewView = PreviewRecord & { phase: PreviewPhase; expiresAt?: string };
 
 const MAX_STATE_BYTES = 20 * 1024 * 1024;
+const MAX_PUSH_FILES = 300;
+const MAX_PUSH_BYTES = 8 * 1024 * 1024;
 /** The report artifact is a small ZIP of one JSON file; anything bigger is not one of ours. */
 const MAX_REPORT_ARTIFACT_BYTES = 1024 * 1024;
 const MAX_REPORT_JSON_BYTES = 2 * 1024 * 1024;
@@ -172,11 +179,19 @@ const untrusted = () => new StackError("Report not trusted", 401);
  * Turns GitHub's refusal into what the person should do about their token. Anything else is passed on
  * untouched. GitHubError messages never contain the token.
  */
+const NEEDS: Record<string, string> = {
+  "run workflows": '"Actions: Read and write"',
+  "create repositories": '"Administration: Read and write" with access to all repositories',
+  "commit files": '"Contents: Read and write" and "Workflows: Read and write"',
+  "set a repository variable": '"Variables: Read and write"',
+};
+
 function explainGitHub(error: unknown, what: string): never {
   if (error instanceof GitHubError) {
+    const fix = 'Make a new token with "Connect GitHub" in the Test in cloud panel.';
     if (error.status === 401)
       throw new StackError(
-        "GitHub did not accept the token. It may be wrong, expired or revoked: create a new one (see the README, 'Create a GitHub token').",
+        `GitHub did not accept the token. It may be wrong, expired or revoked. ${fix}`,
         409,
       );
     if (error.status === 403 && error.rateLimitRemaining === "0")
@@ -184,9 +199,9 @@ function explainGitHub(error: unknown, what: string): never {
         "GitHub's rate limit is used up for this token. Try again in a while.",
         409,
       );
-    if (error.status === 403)
+    if (error.status === 403 || (error.status === 404 && what in NEEDS && what !== "run workflows"))
       throw new StackError(
-        `The token is not allowed to ${what}. It needs "Actions: Read and write" on this repository (see the README, 'Create a GitHub token').`,
+        `The token is not allowed to ${what}. It needs ${NEEDS[what] ?? "more permissions"}. ${fix}`,
         409,
       );
     if (error.status === 404 && what === "run workflows")
@@ -227,6 +242,8 @@ export function createPreviewService(options: {
   now?: () => number;
   /** Lists every stack id, for matching a report to its stack. */
   stackIds: () => Promise<string[]>;
+  /** Every file the repository should hold for a stack: its project and the deploy workflows. */
+  filesFor?: (stackId: string, defaultBranch: string) => Promise<Record<string, string>>;
 }) {
   const now = options.now ?? Date.now;
   const need = (): PreviewGitHub => {
@@ -656,6 +673,91 @@ export function createPreviewService(options: {
     return { view: previewView(await settleRemove(stackId, next), now()), asked: true };
   }
 
+  async function commitStack(
+    stackId: string,
+    record: PreviewRecord,
+  ): Promise<{ files: number; commit: string }> {
+    const github = need();
+    if (!options.filesFor) throw new StackError("This server cannot commit files", 409);
+    const files = await options.filesFor(stackId, record.repo.defaultBranch);
+    // Every file is sent as its own request while this stack is locked. Refuse what would take for ever
+    // or run into GitHub's limits.
+    const bytes = Object.values(files).reduce((sum, text) => sum + text.length, 0);
+    if (Object.keys(files).length > MAX_PUSH_FILES || bytes > MAX_PUSH_BYTES)
+      throw new StackError(
+        "This stack is too large to push from here. Commit it to the repository yourself.",
+        409,
+      );
+    const commit = await github
+      .commitFiles({
+        owner: record.repo.owner,
+        repo: record.repo.name,
+        branch: record.repo.defaultBranch,
+        message: "Update the stack from ezzo-low",
+        files,
+      })
+      .catch((error) => explainGitHub(error, "commit files"));
+    return { files: Object.keys(files).length, commit };
+  }
+
+  async function createRepositoryLocked(stackId: string, name: string) {
+    const github = need();
+    const existing = await loadPreview(options.homeDir, stackId);
+    if (existing)
+      throw new StackError(
+        `This stack already has a repository (${existing.repo.owner}/${existing.repo.name}).`,
+        409,
+      );
+    const identity = await github.createRepoForAuthenticatedUser(name, true).catch((error) => {
+      if (error instanceof GitHubError && error.status === 422)
+        throw new StackError(
+          `A repository named "${name}" already exists on your account. Choose another name.`,
+          409,
+        );
+      return explainGitHub(error, "create repositories");
+    });
+    const login = await github
+      .getAuthenticatedLogin()
+      .catch((error) => explainGitHub(error, "say whose token this is"));
+    const record: PreviewRecord = {
+      repo: {
+        owner: identity.owner,
+        name: identity.repo,
+        id: identity.id,
+        ownerId: identity.ownerId,
+        defaultBranch: identity.defaultBranch ?? "main",
+      },
+      stage: previewStage(login),
+      dispatched: false,
+      action: "deploy",
+      dispatchedAt: new Date(now()).toISOString(),
+      createdByUs: true,
+    };
+    await savePreview(options.homeDir, stackId, record);
+    try {
+      const committed = await commitStack(stackId, record);
+      return { preview: previewView(record, now()), ...committed };
+    } catch (error) {
+      if (error instanceof StackError)
+        throw new StackError(
+          `The repository ${record.repo.owner}/${record.repo.name} was created, but its files could not be committed. ${error.message} Then press "Push latest changes".`,
+          error.status,
+        );
+      throw error;
+    }
+  }
+
+  async function pushLocked(stackId: string) {
+    const record = await loadPreview(options.homeDir, stackId);
+    if (!record) throw new StackError("This stack has no repository yet", 409);
+    if (!record.createdByUs)
+      throw new StackError(
+        "ezzo-low only pushes to repositories it created, so it never overwrites yours. Commit your changes there yourself.",
+        409,
+      );
+    return { preview: previewView(record, now()), ...(await commitStack(stackId, record)) };
+  }
+
   async function linkLocked(
     stackId: string,
     input: { owner: string; name: string; defaultBranch?: string },
@@ -716,6 +818,16 @@ export function createPreviewService(options: {
     /** Links the stack to a repository, checking with GitHub that it exists and who owns it. */
     link: (stackId: string, input: { owner: string; name: string; defaultBranch?: string }) =>
       withLock(stackId, () => linkLocked(stackId, input)),
+
+    /**
+     * Creates a private repository for the stack, links it, and commits the project and the deploy workflows.
+     * The repository is linked before the commit, so a failed commit leaves something to retry with "push".
+     */
+    createRepository: (stackId: string, input: { name: string }) =>
+      withLock(stackId, () => createRepositoryLocked(stackId, input.name)),
+
+    /** Commits the stack's latest files to a repository ezzo-low created. Never to one the user linked. */
+    pushRepository: (stackId: string) => withLock(stackId, () => pushLocked(stackId)),
 
     async get(stackId: string): Promise<PreviewView | undefined> {
       const record = await loadPreview(options.homeDir, stackId);

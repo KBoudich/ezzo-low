@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type GithubStatus, type PreviewPhase, type PreviewState } from "./api";
+import {
+  type AwsRoleStatus,
+  api,
+  type GithubStatus,
+  type PreviewPhase,
+  type PreviewState,
+} from "./api";
+import { AwsAccess, CreateRepository, PushLatest } from "./CloudSetup";
 
 const PHASE_LABEL: Record<PreviewPhase, string> = {
   ready: "Ready to deploy",
@@ -15,7 +22,7 @@ const BUSY: PreviewPhase[] = ["starting", "deploying", "removing"];
 
 /** Opens GitHub's token page with the name, expiry and the one permission we need already filled in. */
 const TOKEN_PAGE =
-  "https://github.com/settings/personal-access-tokens/new?name=ezzo-low&description=ezzo-low+Test+in+cloud&expires_in=30&actions=write";
+  "https://github.com/settings/personal-access-tokens/new?name=ezzo-low&description=ezzo-low+Test+in+cloud&expires_in=30&actions=write&administration=write&contents=write&workflows=write&actions_variables=write";
 
 /** Connects GitHub: one link to create the token, one box to paste it. The server keeps it on this machine. */
 function ConnectGitHub({ onConnected }: { onConnected: () => void }) {
@@ -30,9 +37,10 @@ function ConnectGitHub({ onConnected }: { onConnected: () => void }) {
           <a href={TOKEN_PAGE} target="_blank" rel="noreferrer noopener">
             Open GitHub to create a token
           </a>
-          . It is already filled in. Under <b>Repository access</b> choose{" "}
-          <b>Only select repositories</b> and pick the repository for this stack, then click{" "}
-          <b>Generate token</b>.
+          . It is already filled in. Under <b>Repository access</b> choose <b>All repositories</b>{" "}
+          (a new repository cannot be picked before it exists), check that <b>Actions</b>,{" "}
+          <b>Administration</b>, <b>Contents</b>, <b>Workflows</b> and <b>Variables</b> all say{" "}
+          <b>Read and write</b>, then click <b>Generate token</b>.
         </li>
         <li>Copy the token GitHub shows you and paste it here.</li>
       </ol>
@@ -70,8 +78,10 @@ function ConnectGitHub({ onConnected }: { onConnected: () => void }) {
         </div>
       )}
       <span className="sub">
-        If you pick an organisation as the owner, check that <b>Actions</b> still says{" "}
-        <b>Read and write</b>. The token is kept on this computer only and is sent only to GitHub.
+        This token can change your repositories, so it is kept on this computer only and sent only
+        to GitHub. Once your repository exists you can narrow it on GitHub (Settings, Developer
+        settings, your token, Repository access) to just that one. If GitHub did not tick Workflows
+        or Variables for you, tick them.
       </span>
     </div>
   );
@@ -97,6 +107,7 @@ export function CloudPreview({
 }) {
   const [state, setState] = useState<PreviewState>();
   const [github, setGithub] = useState<GithubStatus>();
+  const [role, setRole] = useState<AwsRoleStatus>();
   const [error, setError] = useState<string>();
   const [owner, setOwner] = useState("");
   const [name, setName] = useState("");
@@ -142,7 +153,10 @@ export function CloudPreview({
   const warnings = state?.warnings ?? [];
   const working = busy || (phase !== undefined && BUSY.includes(phase));
   const offline = !!state && !state.connected;
-  const canDeploy = !!preview && !offline && !working && (warnings.length === 0 || understood);
+  // A repository ezzo-low created has no AWS role until step 2 is done, so a deploy could only fail.
+  const needsRole = !!preview?.createdByUs && role?.state !== "done";
+  const canDeploy =
+    !!preview && !offline && !working && !needsRole && (warnings.length === 0 || understood);
 
   return (
     <div className="devstage">
@@ -195,7 +209,7 @@ export function CloudPreview({
         </section>
 
         <section>
-          <h3>1 · Which repository?</h3>
+          <h3>1 · Repository</h3>
           {preview ? (
             <>
               <div className="identity">
@@ -212,45 +226,65 @@ export function CloudPreview({
                   </span>
                 )}
               </div>
+              {preview.createdByUs && (
+                <PushLatest stackId={stackId} ensureSaved={ensureSaved} disabled={offline} />
+              )}
             </>
           ) : state && !state.connected ? (
             <div className="sub">Connect GitHub first, above.</div>
           ) : (
-            <form
-              className="actions"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void act(() => api.linkPreview(stackId, owner.trim(), name.trim()));
-              }}
-            >
-              <label className="field stacked">
-                <span>Owner</span>
-                <input
-                  type="text"
-                  value={owner}
-                  placeholder="your GitHub login or organisation"
-                  onChange={(e) => setOwner(e.target.value)}
-                />
-              </label>
-              <label className="field stacked">
-                <span>Repository</span>
-                <input
-                  type="text"
-                  value={name}
-                  placeholder="the repository created for this stack"
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </label>
-              <button type="submit" disabled={busy || !owner.trim() || !name.trim()}>
-                Link repository
-              </button>
-            </form>
+            <>
+              <CreateRepository stackId={stackId} onDone={() => void load()} />
+              <details className="setup-alt">
+                <summary>I already have a repository</summary>
+                <form
+                  className="actions"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void act(() => api.linkPreview(stackId, owner.trim(), name.trim()));
+                  }}
+                >
+                  <label className="field stacked">
+                    <span>Owner</span>
+                    <input
+                      type="text"
+                      value={owner}
+                      placeholder="your GitHub login or organisation"
+                      onChange={(e) => setOwner(e.target.value)}
+                    />
+                  </label>
+                  <label className="field stacked">
+                    <span>Repository</span>
+                    <input
+                      type="text"
+                      value={name}
+                      placeholder="the repository created for this stack"
+                      onChange={(e) => setName(e.target.value)}
+                    />
+                  </label>
+                  <button type="submit" disabled={busy || !owner.trim() || !name.trim()}>
+                    Link repository
+                  </button>
+                </form>
+                <span className="sub">
+                  Its workflow files and the AWS_ROLE_ARN variable are then yours to set up (see the
+                  README).
+                </span>
+              </details>
+            </>
           )}
         </section>
 
+        {preview?.createdByUs && (
+          <section>
+            <h3>2 · Give GitHub access to AWS</h3>
+            <AwsAccess stackId={stackId} branch={preview.repo.defaultBranch} onStatus={setRole} />
+          </section>
+        )}
+
         {preview && (
           <section>
-            <h3>2 · Before you deploy</h3>
+            <h3>{preview.createdByUs ? "3" : "2"} · Before you deploy</h3>
             <div className="sub">
               This creates real resources in your AWS account and keeps them for 24 hours, then
               removes them. You can remove them sooner below.
@@ -271,6 +305,12 @@ export function CloudPreview({
                   />{" "}
                   I understand and want to deploy anyway
                 </label>
+              </div>
+            )}
+            {needsRole && (
+              <div className="sub" role="note">
+                Create the AWS role in step 2 first; until then a deploy has nothing to sign in
+                with.
               </div>
             )}
             <div className="actions">
@@ -306,7 +346,7 @@ export function CloudPreview({
 
         {preview && phase && phase !== "ready" && (
           <section>
-            <h3>3 · Result</h3>
+            <h3>{preview?.createdByUs ? "4" : "3"} · Result</h3>
             <div className="identity" aria-live="polite">
               <b>{PHASE_LABEL[phase]}</b>
               {phase === "deploying" && (

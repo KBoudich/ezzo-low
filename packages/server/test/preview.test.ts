@@ -78,10 +78,20 @@ type Fake = PreviewGitHub & {
   }[];
   /** Makes one call fail the way GitHub does, for a token that is wrong or too weak. */
   fail?: {
-    call: "getRepo" | "dispatchWorkflow" | "getAuthenticatedLogin";
+    call:
+      | "getRepo"
+      | "dispatchWorkflow"
+      | "getAuthenticatedLogin"
+      | "createRepoForAuthenticatedUser"
+      | "commitFiles"
+      | "setActionsVariable";
     status: number;
     remaining?: string;
   };
+  /** What ezzo-low asked GitHub to create, commit and set. */
+  created: { name: string; private: boolean }[];
+  commits: { branch: string; message: string; files: Record<string, string | null> }[];
+  variables: { name: string; value: string }[];
   /** How often artifacts were listed, and which were deleted. */
   listed: number;
   deleted: number[];
@@ -98,7 +108,7 @@ function fakeGithub(): Fake {
     created_at: new Date(T0).toISOString(),
     updated_at: new Date(T0).toISOString(),
   });
-  const refuse = (call: "getRepo" | "dispatchWorkflow" | "getAuthenticatedLogin") => {
+  const refuse = (call: NonNullable<Fake["fail"]>["call"]) => {
     if (fake.fail?.call !== call) return;
     throw new GitHubError("GitHub said no (ghp_SECRETTOKEN123 was refused)", {
       status: fake.fail.status,
@@ -114,6 +124,9 @@ function fakeGithub(): Fake {
     login: "KBoudich",
     artifacts: {},
     repoRuns: [],
+    created: [],
+    commits: [],
+    variables: [],
     listed: 0,
     deleted: [],
     runEvent: "workflow_dispatch",
@@ -135,6 +148,26 @@ function fakeGithub(): Fake {
     async getAuthenticatedLogin() {
       refuse("getAuthenticatedLogin");
       return fake.login;
+    },
+    async createRepoForAuthenticatedUser(name, isPrivate = true) {
+      refuse("createRepoForAuthenticatedUser");
+      fake.created.push({ name, private: isPrivate });
+      return {
+        owner: fake.login,
+        repo: name,
+        id: 80 + fake.created.length,
+        ownerId: 65,
+        defaultBranch: "main",
+      };
+    },
+    async commitFiles(input) {
+      refuse("commitFiles");
+      fake.commits.push({ branch: input.branch, message: input.message, files: input.files });
+      return `commit-${fake.commits.length}`;
+    },
+    async setActionsVariable(input) {
+      refuse("setActionsVariable");
+      fake.variables.push({ name: input.name, value: input.value });
     },
     async dispatchWorkflow(input) {
       refuse("dispatchWorkflow");
@@ -1302,7 +1335,7 @@ describe("telling the person what is wrong with their token", () => {
     const r = await messageFor({ call: "getRepo", status: 401 }, "link");
     expect(r.status).toBe(409);
     expect(r.error).toContain("did not accept the token");
-    expect(r.error).toContain("Create a GitHub token");
+    expect(r.error).toContain("Connect GitHub");
   });
 
   test("a token that may not run workflows says which permission it needs", async () => {
@@ -1330,5 +1363,164 @@ describe("telling the person what is wrong with their token", () => {
       const r = await messageFor({ call: "getRepo", status }, "link");
       expect(r.error).not.toContain("ghp_SECRETTOKEN123");
     }
+  });
+});
+
+describe("creating the repository for the stack", () => {
+  const make = (s: Setup, id: string, body: unknown = {}) =>
+    s.local(`/api/stacks/${id}/repo`, "POST", body);
+  const previewOf = async (s: Setup, id: string) =>
+    (await (await s.local(`/api/stacks/${id}/preview`)).json()) as {
+      preview: { repo: { owner: string; name: string }; phase: string; stage: string } | null;
+    };
+  const lastCommit = (s: Setup) => s.github!.commits[s.github!.commits.length - 1];
+
+  test("creates a private repository, commits the stack and the workflows, and links it", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    const res = await make(s, id);
+    expect(res.status).toBe(201);
+    expect(s.github?.created).toEqual([{ name: id, private: true }]);
+    const commit = lastCommit(s)!;
+    expect(commit.branch).toBe("main");
+    const paths = Object.keys(commit.files);
+    for (const expected of [
+      "package.json",
+      "sst.config.ts",
+      "infra/app.ts",
+      "lowcode/app.graph.json",
+      ".github/workflows/deploy.yml",
+      ".github/workflows/preview-expiry.yml",
+      ".github/scripts/report.mjs",
+      ".github/scripts/expire-previews.mjs",
+    ])
+      expect(paths).toContain(expected);
+    // Nothing we never manage is committed.
+    expect(paths.some((p) => p.includes("node_modules") || p.startsWith(".sst"))).toBe(false);
+    // The workflow is for this app and this repository's default branch.
+    expect(commit.files[".github/workflows/deploy.yml"]).toContain(`Deploy ${id}`);
+    const got = await previewOf(s, id);
+    expect(got.preview?.repo).toMatchObject({ owner: "KBoudich", name: id });
+    expect(got.preview?.phase).toBe("ready");
+    expect(got.preview?.stage).toBe("preview-kboudich");
+  });
+
+  test("uses a name the person chose, and refuses names GitHub would not allow", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    expect((await make(s, id, { name: "my-shortener" })).status).toBe(201);
+    expect(s.github?.created[0]?.name).toBe("my-shortener");
+    for (const name of ["..", ".", "has space", "a/b", "x".repeat(101), ""]) {
+      const t = setup();
+      const other = await newStack(t);
+      expect((await make(t, other, { name })).status).toBe(400);
+      expect(t.github?.created).toHaveLength(0);
+      await rm(home, { recursive: true, force: true });
+      home = await mkdtemp(join(tmpdir(), "ezzo-preview-"));
+    }
+  });
+
+  test("a name that is taken says so and links nothing", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    s.github!.fail = { call: "createRepoForAuthenticatedUser", status: 422 };
+    const res = await make(s, id);
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toContain("already exists");
+    expect((await previewOf(s, id)).preview).toBeNull();
+  });
+
+  test("a token that may not create repositories says which permission it needs, and links nothing", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    s.github!.fail = { call: "createRepoForAuthenticatedUser", status: 403 };
+    const res = await make(s, id);
+    expect(((await res.json()) as { error: string }).error).toContain("Administration");
+    expect((await previewOf(s, id)).preview).toBeNull();
+  });
+
+  test("when the commit fails the repository stays linked, the error says what to do, and a push can finish the job", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    s.github!.fail = { call: "commitFiles", status: 403 };
+    const res = await make(s, id);
+    expect(res.status).toBe(409);
+    const error = ((await res.json()) as { error: string }).error;
+    expect(error).toContain("was created, but its files could not be committed");
+    expect(error).toContain("Workflows");
+    expect((await previewOf(s, id)).preview?.repo.name).toBe(id);
+    s.github!.fail = undefined;
+    const push = await s.local(`/api/stacks/${id}/repo/push`, "POST");
+    expect(push.status).toBe(200);
+    expect(s.github?.commits).toHaveLength(1);
+  });
+
+  test("a stack that already has a repository does not get a second", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    await make(s, id);
+    expect((await make(s, id)).status).toBe(409);
+    expect(s.github?.created).toHaveLength(1);
+  });
+
+  test("push sends the latest edits, but only to a repository ezzo-low created", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    await make(s, id);
+    const read = (await (await s.local(`/api/stacks/${id}`)).json()) as {
+      graph: unknown;
+      code: string;
+      userFiles: Record<string, string>;
+    };
+    await s.local(`/api/stacks/${id}`, "PUT", {
+      graph: read.graph,
+      code: `${read.code}\n// edited after the repository was created\n`,
+      userFiles: read.userFiles,
+    });
+    expect((await s.local(`/api/stacks/${id}/repo/push`, "POST")).status).toBe(200);
+    expect(lastCommit(s)?.files["infra/app.ts"]).toContain(
+      "edited after the repository was created",
+    );
+
+    // A repository the person linked is theirs: never pushed to.
+    const t = setup();
+    const mine = await newStack(t);
+    await link(t, mine);
+    const refused = await t.local(`/api/stacks/${mine}/repo/push`, "POST");
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as { error: string }).error).toContain(
+      "only pushes to repositories it created",
+    );
+    expect(t.github?.commits).toHaveLength(0);
+  });
+
+  test("a stack too large to push is refused instead of hanging the server", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    await make(s, id);
+    const read = (await (await s.local(`/api/stacks/${id}`)).json()) as {
+      graph: unknown;
+      code: string;
+      userFiles: Record<string, string>;
+    };
+    const many = Object.fromEntries(Array.from({ length: 320 }, (_, i) => [`data/f${i}.txt`, "x"]));
+    await s.local(`/api/stacks/${id}`, "PUT", {
+      graph: read.graph,
+      code: read.code,
+      userFiles: { ...read.userFiles, ...many },
+    });
+    const before = s.github!.commits.length;
+    const res = await s.local(`/api/stacks/${id}/repo/push`, "POST");
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toContain("too large");
+    expect(s.github?.commits).toHaveLength(before);
+  });
+
+  test("without a GitHub connection it says to connect first", async () => {
+    const s = setup({ github: null });
+    const id = await newStack(s);
+    const res = await make(s, id);
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toContain("Connect GitHub");
   });
 });

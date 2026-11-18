@@ -1,11 +1,14 @@
 import { idleCostWarnings } from "@ezzo-low/catalog";
+import { deployFiles } from "@ezzo-low/deploy";
 import { createGitHubClient, GitHubError } from "@ezzo-low/github";
+import { INFRA_FILE, projectFiles } from "@ezzo-low/sync";
 import type { JwksSource } from "@ezzo-low/trust";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { AwsError, identityFor, listProfiles } from "./aws";
+import { createAwsRoleService } from "./aws-role";
 import { type Config, DEV_STAGE } from "./config";
 import {
   loadDevState,
@@ -48,7 +51,14 @@ const RepoBody = z.object({
     .regex(/^[A-Za-z0-9._/-]{1,100}$/)
     .optional(),
 });
+const AwsRoleBody = z.object({ profile: z.string(), confirmAccountId: z.string() });
 const PreviewBody = z.object({ action: z.enum(["deploy", "remove"]) });
+const CreateRepoBody = z.object({
+  name: z
+    .string()
+    .regex(/^(?!\.{1,2}$)[A-Za-z0-9_.-]{1,100}$/)
+    .optional(),
+});
 
 /** Things a test can replace: the GitHub client, GitHub's signing keys and the clock. */
 export type Deps = {
@@ -127,6 +137,27 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     ...(deps.jwks ? { jwks: deps.jwks } : {}),
     ...(deps.now ? { now: deps.now } : {}),
     stackIds: async () => (await store.list()).map((stack) => stack.id),
+    // The stack's project plus the deploy workflows, exactly as they should sit in the repository.
+    filesFor: async (stackId, defaultBranch) => {
+      const { graph, code, userFiles } = await store.read(stackId);
+      return {
+        ...projectFiles(graph, { ...userFiles, [INFRA_FILE]: code }),
+        ...deployFiles({
+          appName: graph.app.name,
+          defaultBranch,
+          packageManager: "bun",
+          awsRegion: graph.app.region,
+        }),
+      };
+    },
+  });
+
+  const awsRole = createAwsRoleService({
+    homeDir: config.homeDir,
+    runner,
+    github,
+    previews,
+    region: async (stackId) => (await store.read(stackId)).graph.app.region,
   });
 
   // The deploy report comes from GitHub's runners, not from the designer, so it sits outside the
@@ -191,15 +222,23 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     const previewLeft = preview
       ? previewView(preview).phase !== "removed" && preview.dispatched
       : false;
-    if (c.req.query("orphan") !== "1" && (previewLeft || (await mayBeDeployed(id)))) {
-      return c.json(
-        {
-          error:
-            "This stack may still be deployed (dev stage or cloud preview). Remove it first, or delete anyway and the AWS resources stay.",
-          code: "deployed",
-        },
-        409,
-      );
+    // The deploy role made for this stack has full access to the AWS account and outlives the stack's folder.
+    const roleLeft = (await awsRole.status(id)).state === "done";
+    const deployedLeft = previewLeft || (await mayBeDeployed(id));
+    if (c.req.query("orphan") !== "1" && (deployedLeft || roleLeft)) {
+      const parts = [
+        ...(deployedLeft
+          ? [
+              "This stack may still be deployed (dev stage or cloud preview). Remove it first, or delete anyway and the AWS resources stay.",
+            ]
+          : []),
+        ...(roleLeft
+          ? [
+              `It also has an AWS deploy role with full access. Delete the CloudFormation stack ezzo-low-${id}-github in that AWS account first, or delete anyway and the role stays.`,
+            ]
+          : []),
+      ];
+      return c.json({ error: parts.join(" "), code: "deployed" }, 409);
     }
     await store.remove(id);
     return c.json({ ok: true });
@@ -280,6 +319,30 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
         : null,
       warnings: idleCostWarnings(graph.nodes),
     });
+  });
+  app.post("/api/stacks/:id/repo", async (c) => {
+    const id = c.req.param("id");
+    await store.read(id);
+    const body = CreateRepoBody.safeParse(await c.req.json().catch(() => ({})));
+    if (!body.success) throw new StackError("That is not a valid repository name");
+    return c.json(await previews.createRepository(id, { name: body.data.name ?? id }), 201);
+  });
+  app.post("/api/stacks/:id/repo/push", async (c) => {
+    const id = c.req.param("id");
+    await store.read(id);
+    return c.json(await previews.pushRepository(id));
+  });
+  app.get("/api/stacks/:id/aws-role", async (c) => {
+    const id = c.req.param("id");
+    await store.read(id);
+    return c.json(await awsRole.status(id));
+  });
+  app.post("/api/stacks/:id/aws-role", async (c) => {
+    const id = c.req.param("id");
+    await store.read(id);
+    const body = AwsRoleBody.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw new StackError("Choose an AWS profile and confirm the account id");
+    return c.json(await awsRole.start(id, body.data), 202);
   });
   app.put("/api/stacks/:id/preview/repo", async (c) => {
     const id = c.req.param("id");
@@ -403,5 +466,5 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     return c.json(viewOf(await loadDevState(config.homeDir, id), graph));
   });
 
-  return { app, runs, store, previews };
+  return { app, runs, store, previews, awsRole };
 }
