@@ -30,6 +30,12 @@ export type DevView = {
   };
 };
 
+export type GithubStatus = {
+  connected: boolean;
+  source: "env" | "saved" | "test" | null;
+  login: string | null;
+  problem?: string;
+};
 export type PreviewPhase =
   | "ready"
   | "starting"
@@ -116,6 +122,14 @@ export const api = {
     request<{ runs: RunSummary[] }>(`/api/stacks/${id}/runs`).then((r) => r.runs),
   cancelRun: (runId: string) =>
     request<{ cancelled: boolean }>(`/api/runs/${runId}/cancel`, post({})),
+  github: () => request<GithubStatus>("/api/github"),
+  connectGithub: (token: string) =>
+    request<GithubStatus>("/api/github/token", {
+      method: "PUT",
+      body: JSON.stringify({ token }),
+    }),
+  disconnectGithub: () =>
+    request<{ connected: boolean }>("/api/github/token", { method: "DELETE" }),
   preview: (id: string) => request<PreviewState>(`/api/stacks/${id}/preview`),
   linkPreview: (id: string, owner: string, name: string) =>
     request<{ preview: PreviewInfo }>(`/api/stacks/${id}/preview/repo`, {

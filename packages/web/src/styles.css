@@ -55,7 +55,7 @@ header button:hover, .inspector button:hover, .chat button:hover, .banner button
 .inspector .sub { color: var(--muted); margin-bottom: 10px; font-size: 12px; }
 .field { display: grid; grid-template-columns: 128px 1fr; gap: 8px; align-items: center; margin-bottom: 6px; }
 .field > span { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
-input[type="text"], input[type="search"], input[type="number"], select, textarea { font: inherit; width: 100%; padding: 4px 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: var(--ink); }
+input[type="text"], input[type="search"], input[type="password"], input[type="number"], select, textarea { font: inherit; width: 100%; padding: 4px 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: var(--ink); }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 input.bad, textarea.bad { border-color: var(--err); }
 details { margin-top: 8px; } summary { cursor: pointer; color: var(--muted); font-size: 12px; margin-bottom: 6px; }
@@ -186,3 +186,5 @@ header .pill.save.error { color: var(--err); border-color: var(--err); }
 /* A long line must never stretch a grid cell wider than the panel. */
 .ds-side section, .ds-side section > *, .token-help { min-width: 0; }
 .token-help pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.token-help .actions { flex-wrap: nowrap; }
+.token-help .actions input { flex: 1; min-width: 0; }

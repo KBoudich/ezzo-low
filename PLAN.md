@@ -532,7 +532,7 @@ service and routes (`packages/server`), and the **Test in cloud** panel (`packag
 - Known gaps: the per-stack lock lives in one server process (several instances would need a shared
   lock); whether a repository id is linked can in principle be told apart by response time, though
   not by response; the public report route has no rate limit, and does a 1 MB JSON read and a scan of
-  stack records before a token is verified. There is no GitHub sign-in yet (local mode reads `EZZO_LOW_GITHUB_TOKEN`; the SaaS needs
+  stack records before a token is verified. There is no GitHub sign-in yet (local mode takes a fine-grained token pasted into the panel, kept in `~/.ezzo-low/github-token` with mode 600, or `EZZO_LOW_GITHUB_TOKEN`; the SaaS needs
   the GitHub App flow), no step that creates the repository, sets the OIDC role and commits the
   workflow (the integration phase), no per-user isolation, and the report endpoint only exists
   when `EZZO_LOW_PUBLIC_URL` is set to an address GitHub can reach.

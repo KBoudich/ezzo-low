@@ -35,43 +35,27 @@ Press Ctrl-C to stop both. What you get:
 
 - **Test in cloud.** Deploys a short-lived `preview-<you>` stage to your own AWS account through your
   own repository's GitHub Actions, so you can try a stack before production, with no domain needed
-  (AWS and Cloudflare give every app a default URL). Needs `EZZO_LOW_GITHUB_TOKEN` (a token that can run
-  workflows in the repository). Results come back by ezzo-low reading the report the workflow uploads
+  (AWS and Cloudflare give every app a default URL). Needs a GitHub token, which you
+  connect from the panel (see below). Results come back by ezzo-low reading the report the workflow uploads
   to the run, so nothing has to reach your machine from the internet. The 24-hour removal is a
   scheduled workflow in your repository, so it works even when ezzo-low is off. Optionally set
   `EZZO_LOW_PUBLIC_URL` and the `PLATFORM_REPORT_URL` repository variable to have results pushed
   instead of fetched. Not yet exercised against real GitHub and AWS; see PLAN.md.
 
-### Create a GitHub token (for Test in cloud)
+### Connect GitHub (for Test in cloud)
 
-Test in cloud needs a GitHub token so ezzo-low can start your repository's workflow and read its
-result. Use a **fine-grained token limited to the one repository**, not a broad classic one.
+Open a stack, click **Test in cloud**, and use the **Connect GitHub** box:
 
-1. Open <https://github.com/settings/personal-access-tokens/new> (GitHub, then Settings, Developer
-   settings, Personal access tokens, Fine-grained tokens, Generate new token).
-2. **Token name:** `ezzo-low`. **Expiration:** 30 days or less; you can make a new one later.
-3. **Resource owner:** the account or organisation that owns the repository. (For an organisation,
-   its owner may have to approve the token.)
-4. **Repository access:** *Only select repositories*, then pick the repository your stack deploys
-   from.
-5. **Permissions, Repository permissions:** set **Actions** to **Read and write**. Leave everything
-   else alone; **Metadata: Read-only** is added for you.
-6. **Generate token** and copy it now; GitHub shows it only once. It starts with `github_pat_`.
-7. Give it to the server without leaving it in your shell history, then start as usual:
+1. Click the link. GitHub opens with a token already filled in. Under **Repository access** choose
+   *Only select repositories*, pick the repository for this stack, and click **Generate token**.
+2. Copy the token GitHub shows you, paste it into the box, and click **Connect**.
 
-   ```bash
-   read -s EZZO_LOW_GITHUB_TOKEN && export EZZO_LOW_GITHUB_TOKEN   # paste the token, press Enter
-   bun run dev
-   ```
+That is all. The token is saved on your computer in `~/.ezzo-low/github-token`, readable only by you,
+and sent only to GitHub. **Disconnect** deletes it. You can also revoke it any time in GitHub under
+Settings, Developer settings, Fine-grained tokens. It has one permission, **Actions: Read and write**,
+on that one repository.
 
-The token stays in the server's environment on your machine. It is never sent to the browser or
-saved in a stack, and it only goes to `api.github.com`. Revoke it any time under the same Settings
-page. If something is wrong, the Test in cloud panel says what: a token GitHub rejects (wrong or
-expired), one that cannot run workflows (missing **Actions: Read and write**), or a repository or
-workflow it cannot see.
-
-A classic token with the `repo` scope also works, but it can reach all your repositories, so prefer
-the fine-grained one above.
+(Advanced: setting `EZZO_LOW_GITHUB_TOKEN` when the server starts does the same and takes priority.)
 
 Safety, enforced by the server and not only by the screen: the stage is always `dev`; anything that
 touches AWS needs a profile and an account id that matches what AWS says that profile is; the server

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type PreviewPhase, type PreviewState } from "./api";
+import { api, type GithubStatus, type PreviewPhase, type PreviewState } from "./api";
 
 const PHASE_LABEL: Record<PreviewPhase, string> = {
   ready: "Ready to deploy",
@@ -13,42 +13,65 @@ const PHASE_LABEL: Record<PreviewPhase, string> = {
 };
 const BUSY: PreviewPhase[] = ["starting", "deploying", "removing"];
 
-/** How to get the GitHub token the server needs. Shown whenever the server has none. */
-function TokenHelp() {
+/** Opens GitHub's token page with the name, expiry and the one permission we need already filled in. */
+const TOKEN_PAGE =
+  "https://github.com/settings/personal-access-tokens/new?name=ezzo-low&description=ezzo-low+Test+in+cloud&expires_in=30&actions=write";
+
+/** Connects GitHub: one link to create the token, one box to paste it. The server keeps it on this machine. */
+function ConnectGitHub({ onConnected }: { onConnected: () => void }) {
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
   return (
     <div className="token-help">
       <b>Connect GitHub</b>
       <ol>
         <li>
-          Open{" "}
-          <a
-            href="https://github.com/settings/personal-access-tokens/new"
-            target="_blank"
-            rel="noreferrer noopener"
-          >
-            GitHub's new fine-grained token page
+          <a href={TOKEN_PAGE} target="_blank" rel="noreferrer noopener">
+            Open GitHub to create a token
           </a>
-          .
+          . It is already filled in. Under <b>Repository access</b> choose{" "}
+          <b>Only select repositories</b> and pick the repository for this stack, then click{" "}
+          <b>Generate token</b>.
         </li>
-        <li>
-          Name it, pick an expiry of 30 days or less, and give it access to{" "}
-          <b>only the repository</b> this stack deploys from.
-        </li>
-        <li>
-          Under repository permissions, set <b>Actions</b> to <b>Read and write</b>. Nothing else is
-          needed.
-        </li>
-        <li>
-          Generate the token and copy it; it starts with <code>github_pat_</code>.
-        </li>
-        <li>
-          Stop the server and start it with the token, without typing it into your shell history:
-          <pre>{"read -s EZZO_LOW_GITHUB_TOKEN && export EZZO_LOW_GITHUB_TOKEN\nbun run dev"}</pre>
-        </li>
+        <li>Copy the token GitHub shows you and paste it here.</li>
       </ol>
+      <form
+        className="actions"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setBusy(true);
+          setError(undefined);
+          api
+            .connectGithub(token)
+            .then(() => {
+              setToken("");
+              onConnected();
+            })
+            .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+            .finally(() => setBusy(false));
+        }}
+      >
+        <input
+          type="password"
+          aria-label="GitHub token"
+          autoComplete="off"
+          placeholder="Paste the token (github_pat_…)"
+          value={token}
+          onChange={(e) => setToken(e.target.value)}
+        />
+        <button type="submit" className="primary" disabled={busy || token.trim().length === 0}>
+          {busy ? "Checking…" : "Connect"}
+        </button>
+      </form>
+      {error && (
+        <div className="error" role="alert">
+          {error}
+        </div>
+      )}
       <span className="sub">
-        The token stays on this machine, in the server. It is never sent to the browser. The README
-        has the same steps in more detail.
+        If you pick an organisation as the owner, check that <b>Actions</b> still says{" "}
+        <b>Read and write</b>. The token is kept on this computer only and is sent only to GitHub.
       </span>
     </div>
   );
@@ -73,6 +96,7 @@ export function CloudPreview({
   onClose: () => void;
 }) {
   const [state, setState] = useState<PreviewState>();
+  const [github, setGithub] = useState<GithubStatus>();
   const [error, setError] = useState<string>();
   const [owner, setOwner] = useState("");
   const [name, setName] = useState("");
@@ -81,7 +105,9 @@ export function CloudPreview({
 
   const load = useCallback(async () => {
     try {
-      setState(await api.preview(stackId));
+      const [next, status] = await Promise.all([api.preview(stackId), api.github()]);
+      setState(next);
+      setGithub(status);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -138,6 +164,37 @@ export function CloudPreview({
         )}
 
         <section>
+          <h3>GitHub</h3>
+          {github?.connected && !github.problem ? (
+            <div className="identity">
+              <b>Connected{github.login ? ` as @${github.login}` : ""}</b>
+              {github.source === "saved" ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void act(() => api.disconnectGithub())}
+                >
+                  Disconnect
+                </button>
+              ) : (
+                <span className="sub">The token comes from the EZZO_LOW_GITHUB_TOKEN setting.</span>
+              )}
+            </div>
+          ) : (
+            <>
+              {github?.problem && (
+                <div className="error" role="alert">
+                  {github.problem} Paste a new token below.
+                </div>
+              )}
+              {github && github.source !== "env" && (
+                <ConnectGitHub onConnected={() => void load()} />
+              )}
+            </>
+          )}
+        </section>
+
+        <section>
           <h3>1 · Which repository?</h3>
           {preview ? (
             <>
@@ -155,10 +212,9 @@ export function CloudPreview({
                   </span>
                 )}
               </div>
-              {state && !state.connected && <TokenHelp />}
             </>
           ) : state && !state.connected ? (
-            <TokenHelp />
+            <div className="sub">Connect GitHub first, above.</div>
           ) : (
             <form
               className="actions"

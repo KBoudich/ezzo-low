@@ -295,7 +295,7 @@ describe("starting a preview", () => {
     const id = await newStack(s);
     const res = await link(s, id);
     expect(res.status).toBe(409);
-    expect(((await res.json()) as { error: string }).error).toContain("EZZO_LOW_GITHUB_TOKEN");
+    expect(((await res.json()) as { error: string }).error).toContain("Connect GitHub");
     const view = (await (await s.local(`/api/stacks/${id}/preview`)).json()) as {
       connected: boolean;
     };

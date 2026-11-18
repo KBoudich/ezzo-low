@@ -219,8 +219,8 @@ function claimedRepoId(token: string): number | undefined {
 
 export function createPreviewService(options: {
   homeDir: string;
-  /** Undefined when GitHub is not connected: every action then answers 409 with what to do. */
-  github: PreviewGitHub | undefined;
+  /** Returns undefined when GitHub is not connected: every action then answers 409 with what to do. Asked each time, so a token connected later is used. */
+  github: () => PreviewGitHub | undefined;
   /** Origin the deploy reports are sent to; it is the audience of their OIDC token. */
   reportOrigin?: string;
   jwks?: JwksSource;
@@ -230,12 +230,13 @@ export function createPreviewService(options: {
 }) {
   const now = options.now ?? Date.now;
   const need = (): PreviewGitHub => {
-    if (!options.github)
+    const github = options.github();
+    if (!github)
       throw new StackError(
-        "GitHub is not connected. Set EZZO_LOW_GITHUB_TOKEN to a token that can run workflows in your repository.",
+        'GitHub is not connected. Open "Test in cloud" and choose "Connect GitHub".',
         409,
       );
-    return options.github;
+    return github;
   };
 
   // Changes to one stack's preview happen one at a time: a click, the sweep and a report must not interleave.
@@ -274,11 +275,12 @@ export function createPreviewService(options: {
    * A run we could not find at dispatch time is looked for again here.
    */
   async function refreshRecord(stackId: string, record: PreviewRecord): Promise<PreviewRecord> {
-    if (!options.github) return record;
+    const github = options.github();
+    if (!github) return record;
     if (!record.runId && record.dispatched) {
       try {
-        const login = await options.github.getAuthenticatedLogin();
-        const run = await options.github.findDispatchedRun({
+        const login = await github.getAuthenticatedLogin();
+        const run = await github.findDispatchedRun({
           owner: record.repo.owner,
           repo: record.repo.name,
           createdAfter: record.dispatchedAt,
@@ -303,7 +305,7 @@ export function createPreviewService(options: {
     let current = record;
     if (current.runStatus !== "completed") {
       try {
-        const run = await options.github.getWorkflowRun({
+        const run = await github.getWorkflowRun({
           owner: record.repo.owner,
           repo: record.repo.name,
           runId: record.runId,
@@ -330,7 +332,7 @@ export function createPreviewService(options: {
    * one, record the preview as removed.
    */
   async function reconcileRemoved(stackId: string, record: PreviewRecord): Promise<PreviewRecord> {
-    const github = options.github;
+    const github = options.github();
     if (!github || record.action !== "deploy" || record.removedAt) return record;
     const start = clockStart(record);
     if (!start || !isPreviewExpired(start, now())) return record;
@@ -396,7 +398,7 @@ export function createPreviewService(options: {
    * pushed one. This is what makes results work without any public address.
    */
   async function pullReport(stackId: string, record: PreviewRecord): Promise<PreviewRecord> {
-    const github = options.github;
+    const github = options.github();
     if (!github || !record.runId || record.runStatus !== "completed") return record;
     if (!lookDue(`pull:${stackId}`)) return record;
     try {
@@ -735,7 +737,7 @@ export function createPreviewService(options: {
      * whether the last attempt was a deploy, a failed deploy or a failed remove. Returns the stacks acted on.
      */
     async sweepExpired(): Promise<string[]> {
-      if (!options.github) return [];
+      if (!options.github()) return [];
       const acted: string[] = [];
       for (const id of await options.stackIds()) {
         const record = await loadPreview(options.homeDir, id);

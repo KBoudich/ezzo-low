@@ -1,5 +1,5 @@
 import { idleCostWarnings } from "@ezzo-low/catalog";
-import { createGitHubClient } from "@ezzo-low/github";
+import { createGitHubClient, GitHubError } from "@ezzo-low/github";
 import type { JwksSource } from "@ezzo-low/trust";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -15,6 +15,7 @@ import {
   stateFromExport,
   viewOf,
 } from "./devstate";
+import { deleteToken, loadSavedToken, saveToken, TOKEN_SHAPE } from "./github-token";
 import { guard } from "./guard";
 import { createPreviewService, loadPreview, type PreviewGitHub, previewView } from "./preview";
 import { bunRunner, type Runner } from "./runner";
@@ -50,7 +51,14 @@ const RepoBody = z.object({
 const PreviewBody = z.object({ action: z.enum(["deploy", "remove"]) });
 
 /** Things a test can replace: the GitHub client, GitHub's signing keys and the clock. */
-export type Deps = { github?: PreviewGitHub; jwks?: JwksSource; now?: () => number };
+export type Deps = {
+  github?: PreviewGitHub;
+  /** Builds a GitHub client from a token. A test replaces it so no real request is made. */
+  githubFor?: (token: string) => PreviewGitHub;
+  jwks?: JwksSource;
+  now?: () => number;
+};
+const TokenBody = z.object({ token: z.string().trim() });
 
 export function createServer(config: Config, runner: Runner = bunRunner, deps: Deps = {}) {
   const store = createStackStore(config.homeDir);
@@ -95,11 +103,23 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     return false;
   }
 
-  const github =
-    deps.github ??
-    (config.githubToken
-      ? createGitHubClient({ token: config.githubToken, userAgent: "ezzo-low" })
-      : undefined);
+  // The GitHub connection. It can change while the server runs: the token is pasted into the designer.
+  const githubFor =
+    deps.githubFor ??
+    ((token: string): PreviewGitHub => createGitHubClient({ token, userAgent: "ezzo-low" }));
+  const savedToken = loadSavedToken(config.homeDir);
+  const connection: {
+    client: PreviewGitHub | undefined;
+    source: "env" | "saved" | "test" | undefined;
+    login: string | undefined;
+  } = deps.github
+    ? { client: deps.github, source: "test", login: undefined }
+    : config.githubToken
+      ? { client: githubFor(config.githubToken), source: "env", login: undefined }
+      : savedToken
+        ? { client: githubFor(savedToken), source: "saved", login: undefined }
+        : { client: undefined, source: undefined, login: undefined };
+  const github = () => connection.client;
   const previews = createPreviewService({
     homeDir: config.homeDir,
     github,
@@ -185,13 +205,75 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     return c.json({ ok: true });
   });
 
+  // ---- GitHub connection
+  app.get("/api/github", async (c) => {
+    let problem: string | undefined;
+    if (connection.client && !connection.login) {
+      try {
+        connection.login = await connection.client.getAuthenticatedLogin();
+      } catch (error) {
+        problem =
+          error instanceof GitHubError && error.status === 401
+            ? "GitHub no longer accepts this token. It may have expired or been revoked."
+            : "Could not check the token with GitHub just now.";
+      }
+    }
+    return c.json({
+      connected: connection.client !== undefined,
+      source: connection.source ?? null,
+      login: connection.login ?? null,
+      ...(problem ? { problem } : {}),
+    });
+  });
+  app.put("/api/github/token", async (c) => {
+    if (connection.source === "env" || connection.source === "test")
+      throw new StackError(
+        "A token is already set when the server starts (EZZO_LOW_GITHUB_TOKEN), and it takes priority. Remove that setting to connect from here.",
+        409,
+      );
+    const body = TokenBody.safeParse(await c.req.json().catch(() => null));
+    if (!body.success || !TOKEN_SHAPE.test(body.data.token))
+      throw new StackError(
+        "That does not look like a GitHub token. Copy all of it, including the part that starts with github_pat_.",
+      );
+    const client = githubFor(body.data.token);
+    let login: string;
+    try {
+      login = await client.getAuthenticatedLogin();
+    } catch (error) {
+      if (error instanceof GitHubError && error.status === 401)
+        throw new StackError(
+          "GitHub did not accept that token. Check that you copied all of it, and that it has not expired.",
+          409,
+        );
+      throw new StackError("Could not reach GitHub to check the token. Try again.", 409);
+    }
+    await saveToken(config.homeDir, body.data.token);
+    connection.client = client;
+    connection.source = "saved";
+    connection.login = login;
+    return c.json({ connected: true, source: "saved", login });
+  });
+  app.delete("/api/github/token", async (c) => {
+    if (connection.source === "env" || connection.source === "test")
+      throw new StackError(
+        "This token comes from EZZO_LOW_GITHUB_TOKEN. Remove that setting and restart the server to disconnect.",
+        409,
+      );
+    await deleteToken(config.homeDir);
+    connection.client = undefined;
+    connection.source = undefined;
+    connection.login = undefined;
+    return c.json({ connected: false });
+  });
+
   // ---- cloud preview
   app.get("/api/stacks/:id/preview", async (c) => {
     const id = c.req.param("id");
     const { graph } = await store.read(id);
     const preview = await previews.refresh(id).catch(() => previews.get(id));
     return c.json({
-      connected: github !== undefined,
+      connected: github() !== undefined,
       preview: preview ?? null,
       view: preview
         ? viewOf(await loadDevState(config.homeDir, id, PREVIEW_STATE_FILE), graph)
