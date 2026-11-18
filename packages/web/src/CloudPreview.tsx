@@ -13,6 +13,47 @@ const PHASE_LABEL: Record<PreviewPhase, string> = {
 };
 const BUSY: PreviewPhase[] = ["starting", "deploying", "removing"];
 
+/** How to get the GitHub token the server needs. Shown whenever the server has none. */
+function TokenHelp() {
+  return (
+    <div className="token-help">
+      <b>Connect GitHub</b>
+      <ol>
+        <li>
+          Open{" "}
+          <a
+            href="https://github.com/settings/personal-access-tokens/new"
+            target="_blank"
+            rel="noreferrer noopener"
+          >
+            GitHub's new fine-grained token page
+          </a>
+          .
+        </li>
+        <li>
+          Name it, pick an expiry of 30 days or less, and give it access to{" "}
+          <b>only the repository</b> this stack deploys from.
+        </li>
+        <li>
+          Under repository permissions, set <b>Actions</b> to <b>Read and write</b>. Nothing else is
+          needed.
+        </li>
+        <li>
+          Generate the token and copy it; it starts with <code>github_pat_</code>.
+        </li>
+        <li>
+          Stop the server and start it with the token, without typing it into your shell history:
+          <pre>{"read -s EZZO_LOW_GITHUB_TOKEN && export EZZO_LOW_GITHUB_TOKEN\nbun run dev"}</pre>
+        </li>
+      </ol>
+      <span className="sub">
+        The token stays on this machine, in the server. It is never sent to the browser. The README
+        has the same steps in more detail.
+      </span>
+    </div>
+  );
+}
+
 /**
  * Tests a stack for real before it goes to production: GitHub Actions in the user's own repository
  * deploys a `preview-<you>` stage to their own AWS account. This panel starts it, follows it, and shows
@@ -99,26 +140,25 @@ export function CloudPreview({
         <section>
           <h3>1 · Which repository?</h3>
           {preview ? (
-            <div className="identity">
-              <b className="break">
-                {preview.repo.owner}/{preview.repo.name}
-              </b>
-              <span className="sub">
-                Deploys from the {preview.repo.defaultBranch} branch with that repository's own
-                GitHub Actions and AWS role.
-              </span>
-              {state && !state.connected && (
+            <>
+              <div className="identity">
+                <b className="break">
+                  {preview.repo.owner}/{preview.repo.name}
+                </b>
                 <span className="sub">
-                  GitHub is not connected, so nothing can be deployed or removed from here. Set{" "}
-                  <code>EZZO_LOW_GITHUB_TOKEN</code> and restart the server.
+                  Deploys from the {preview.repo.defaultBranch} branch with that repository's own
+                  GitHub Actions and AWS role.
                 </span>
-              )}
-            </div>
+                {state && !state.connected && (
+                  <span className="sub">
+                    GitHub is not connected, so nothing can be deployed or removed from here.
+                  </span>
+                )}
+              </div>
+              {state && !state.connected && <TokenHelp />}
+            </>
           ) : state && !state.connected ? (
-            <div className="sub">
-              GitHub is not connected. Start the server with <code>EZZO_LOW_GITHUB_TOKEN</code> set
-              to a token that can run workflows in your repository, then reopen this panel.
-            </div>
+            <TokenHelp />
           ) : (
             <form
               className="actions"

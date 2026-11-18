@@ -176,3 +176,13 @@ header .pill.save.error { color: var(--err); border-color: var(--err); }
 .ds-note p { margin: 0 0 18px; }
 .ds-note ul { margin: 0; padding-left: 18px; display: grid; gap: 8px; }
 .ds-note li b { color: var(--ink); }
+
+/* ---- cloud preview: how to get a GitHub token */
+.token-help { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 12px; }
+.token-help ol { margin: 0; padding-left: 18px; display: grid; gap: 6px; color: var(--muted); }
+.token-help li b { color: var(--ink); }
+.token-help a { color: var(--accent); }
+.token-help pre { margin: 6px 0 0; padding: 8px; overflow: auto; background: var(--code-bg); color: var(--code-ink); border-radius: 6px; font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+/* A long line must never stretch a grid cell wider than the panel. */
+.ds-side section, .ds-side section > *, .token-help { min-width: 0; }
+.token-help pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }

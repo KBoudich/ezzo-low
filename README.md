@@ -42,6 +42,37 @@ Press Ctrl-C to stop both. What you get:
   `EZZO_LOW_PUBLIC_URL` and the `PLATFORM_REPORT_URL` repository variable to have results pushed
   instead of fetched. Not yet exercised against real GitHub and AWS; see PLAN.md.
 
+### Create a GitHub token (for Test in cloud)
+
+Test in cloud needs a GitHub token so ezzo-low can start your repository's workflow and read its
+result. Use a **fine-grained token limited to the one repository**, not a broad classic one.
+
+1. Open <https://github.com/settings/personal-access-tokens/new> (GitHub, then Settings, Developer
+   settings, Personal access tokens, Fine-grained tokens, Generate new token).
+2. **Token name:** `ezzo-low`. **Expiration:** 30 days or less; you can make a new one later.
+3. **Resource owner:** the account or organisation that owns the repository. (For an organisation,
+   its owner may have to approve the token.)
+4. **Repository access:** *Only select repositories*, then pick the repository your stack deploys
+   from.
+5. **Permissions, Repository permissions:** set **Actions** to **Read and write**. Leave everything
+   else alone; **Metadata: Read-only** is added for you.
+6. **Generate token** and copy it now; GitHub shows it only once. It starts with `github_pat_`.
+7. Give it to the server without leaving it in your shell history, then start as usual:
+
+   ```bash
+   read -s EZZO_LOW_GITHUB_TOKEN && export EZZO_LOW_GITHUB_TOKEN   # paste the token, press Enter
+   bun run dev
+   ```
+
+The token stays in the server's environment on your machine. It is never sent to the browser or
+saved in a stack, and it only goes to `api.github.com`. Revoke it any time under the same Settings
+page. If something is wrong, the Test in cloud panel says what: a token GitHub rejects (wrong or
+expired), one that cannot run workflows (missing **Actions: Read and write**), or a repository or
+workflow it cannot see.
+
+A classic token with the `repo` scope also works, but it can reach all your repositories, so prefer
+the fine-grained one above.
+
 Safety, enforced by the server and not only by the screen: the stage is always `dev`; anything that
 touches AWS needs a profile and an account id that matches what AWS says that profile is; the server
 listens on 127.0.0.1 only and rejects requests whose Host or Origin is not the designer's. Deploy

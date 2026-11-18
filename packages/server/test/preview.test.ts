@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
+import { GitHubError } from "@ezzo-low/github";
 import { strToU8, zipSync } from "fflate";
 import { createServer, type Deps } from "../src/app";
 import type { PreviewGitHub } from "../src/preview";
@@ -75,6 +76,12 @@ type Fake = PreviewGitHub & {
     path?: string;
     head_branch?: string;
   }[];
+  /** Makes one call fail the way GitHub does, for a token that is wrong or too weak. */
+  fail?: {
+    call: "getRepo" | "dispatchWorkflow" | "getAuthenticatedLogin";
+    status: number;
+    remaining?: string;
+  };
   /** How often artifacts were listed, and which were deleted. */
   listed: number;
   deleted: number[];
@@ -91,6 +98,16 @@ function fakeGithub(): Fake {
     created_at: new Date(T0).toISOString(),
     updated_at: new Date(T0).toISOString(),
   });
+  const refuse = (call: "getRepo" | "dispatchWorkflow" | "getAuthenticatedLogin") => {
+    if (fake.fail?.call !== call) return;
+    throw new GitHubError("GitHub said no (ghp_SECRETTOKEN123 was refused)", {
+      status: fake.fail.status,
+      requestId: null,
+      rateLimitRemaining: fake.fail.remaining ?? "4000",
+      rateLimitReset: null,
+      retryAfter: null,
+    });
+  };
   const fake: Fake = {
     dispatched: [],
     run: { id: 555, status: "queued", conclusion: null },
@@ -106,6 +123,7 @@ function fakeGithub(): Fake {
     findMode: "found",
     ids: { shortener: 74, "shortener-b": 75 },
     async getRepo(input) {
+      refuse("getRepo");
       return {
         owner: input.owner,
         repo: input.repo,
@@ -115,9 +133,11 @@ function fakeGithub(): Fake {
       };
     },
     async getAuthenticatedLogin() {
+      refuse("getAuthenticatedLogin");
       return fake.login;
     },
     async dispatchWorkflow(input) {
+      refuse("dispatchWorkflow");
       fake.dispatched.push({ workflow: input.workflow, ref: input.ref, inputs: input.inputs });
     },
     async findDispatchedRun(input) {
@@ -1257,5 +1277,58 @@ describe("what the run history is trusted for", () => {
       }),
     ];
     expect(await afterLimit(s, id)).toBe("removed");
+  });
+});
+
+describe("telling the person what is wrong with their token", () => {
+  const messageFor = async (
+    fail: NonNullable<Fake["fail"]>,
+    step: "link" | "deploy",
+  ): Promise<{ status: number; error: string }> => {
+    const s = setup();
+    const id = await newStack(s);
+    if (step === "deploy") {
+      await link(s, id);
+      s.github!.fail = fail;
+      const res = await s.local(`/api/stacks/${id}/preview`, "POST", { action: "deploy" });
+      return { status: res.status, error: ((await res.json()) as { error: string }).error };
+    }
+    s.github!.fail = fail;
+    const res = await link(s, id);
+    return { status: res.status, error: ((await res.json()) as { error: string }).error };
+  };
+
+  test("a rejected token says to create a new one", async () => {
+    const r = await messageFor({ call: "getRepo", status: 401 }, "link");
+    expect(r.status).toBe(409);
+    expect(r.error).toContain("did not accept the token");
+    expect(r.error).toContain("Create a GitHub token");
+  });
+
+  test("a token that may not run workflows says which permission it needs", async () => {
+    const r = await messageFor({ call: "dispatchWorkflow", status: 403 }, "deploy");
+    expect(r.error).toContain("Actions: Read and write");
+  });
+
+  test("a repository the token cannot see is named as that, and a missing workflow as that", async () => {
+    expect((await messageFor({ call: "getRepo", status: 404 }, "link")).error).toContain(
+      "cannot find that repository",
+    );
+    expect((await messageFor({ call: "dispatchWorkflow", status: 404 }, "deploy")).error).toContain(
+      "deploy workflow",
+    );
+  });
+
+  test("a used-up rate limit is not blamed on the token's permissions", async () => {
+    const r = await messageFor({ call: "dispatchWorkflow", status: 403, remaining: "0" }, "deploy");
+    expect(r.error).toContain("rate limit");
+    expect(r.error).not.toContain("Actions: Read and write");
+  });
+
+  test("the token never appears in what the person is shown", async () => {
+    for (const status of [401, 403, 404]) {
+      const r = await messageFor({ call: "getRepo", status }, "link");
+      expect(r.error).not.toContain("ghp_SECRETTOKEN123");
+    }
   });
 });

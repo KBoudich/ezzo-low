@@ -10,7 +10,7 @@ import {
   ReportPayload,
   WORKFLOW_FILE,
 } from "@ezzo-low/deploy";
-import type { createGitHubClient } from "@ezzo-low/github";
+import { type createGitHubClient, GitHubError } from "@ezzo-low/github";
 import {
   type GithubOidcClaims,
   type JwksSource,
@@ -167,6 +167,41 @@ type Evidence = {
 };
 
 const untrusted = () => new StackError("Report not trusted", 401);
+
+/**
+ * Turns GitHub's refusal into what the person should do about their token. Anything else is passed on
+ * untouched. GitHubError messages never contain the token.
+ */
+function explainGitHub(error: unknown, what: string): never {
+  if (error instanceof GitHubError) {
+    if (error.status === 401)
+      throw new StackError(
+        "GitHub did not accept the token. It may be wrong, expired or revoked: create a new one (see the README, 'Create a GitHub token').",
+        409,
+      );
+    if (error.status === 403 && error.rateLimitRemaining === "0")
+      throw new StackError(
+        "GitHub's rate limit is used up for this token. Try again in a while.",
+        409,
+      );
+    if (error.status === 403)
+      throw new StackError(
+        `The token is not allowed to ${what}. It needs "Actions: Read and write" on this repository (see the README, 'Create a GitHub token').`,
+        409,
+      );
+    if (error.status === 404 && what === "run workflows")
+      throw new StackError(
+        "GitHub cannot find the deploy workflow on this repository's default branch, or the token cannot see it. The workflow files are committed to the repository during setup.",
+        409,
+      );
+    if (error.status === 404)
+      throw new StackError(
+        "GitHub cannot find that repository with this token. Check the name, and that the token's repository access includes it.",
+        409,
+      );
+  }
+  throw error;
+}
 
 /** Reads `repository_id` from a token without trusting it. Only used to find which record to verify against. */
 function claimedRepoId(token: string): number | undefined {
@@ -567,13 +602,15 @@ export function createPreviewService(options: {
       throw new StackError("A preview run is still in progress for this stack", 409);
 
     const dispatchedAt = new Date(now() - 2000).toISOString(); // a little early: clocks differ
-    await github.dispatchWorkflow({
-      owner: existing.repo.owner,
-      repo: existing.repo.name,
-      workflow: workflowFile,
-      ref: existing.repo.defaultBranch,
-      inputs: { action, stage: existing.stage },
-    });
+    await github
+      .dispatchWorkflow({
+        owner: existing.repo.owner,
+        repo: existing.repo.name,
+        workflow: workflowFile,
+        ref: existing.repo.defaultBranch,
+        inputs: { action, stage: existing.stage },
+      })
+      .catch((error) => explainGitHub(error, "run workflows"));
     // Save at once, with no run bound: a stale run id from an earlier request must never carry over.
     const next: PreviewRecord = {
       repo: existing.repo,
@@ -622,7 +659,9 @@ export function createPreviewService(options: {
     input: { owner: string; name: string; defaultBranch?: string },
   ): Promise<PreviewView> {
     const github = need();
-    const identity = await github.getRepo({ owner: input.owner, repo: input.name });
+    const identity = await github
+      .getRepo({ owner: input.owner, repo: input.name })
+      .catch((error) => explainGitHub(error, "read this repository"));
     if (
       input.defaultBranch &&
       identity.defaultBranch &&
@@ -658,7 +697,11 @@ export function createPreviewService(options: {
     // One preview per person per repository, so one person's remove or expiry never touches another's.
     const record: PreviewRecord = {
       repo,
-      stage: previewStage(await github.getAuthenticatedLogin()),
+      stage: previewStage(
+        await github
+          .getAuthenticatedLogin()
+          .catch((error) => explainGitHub(error, "say whose token this is")),
+      ),
       dispatched: false,
       action: "deploy",
       dispatchedAt: new Date(now()).toISOString(),
