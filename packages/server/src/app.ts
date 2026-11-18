@@ -51,7 +51,12 @@ const RepoBody = z.object({
     .regex(/^[A-Za-z0-9._/-]{1,100}$/)
     .optional(),
 });
-const AwsRoleBody = z.object({ profile: z.string(), confirmAccountId: z.string() });
+const AwsRoleBody = z.object({
+  profile: z.string(),
+  confirmAccountId: z.string(),
+  mode: z.enum(["scoped", "full"]).optional(),
+  confirmFullAccess: z.boolean().optional(),
+});
 const PreviewBody = z.object({ action: z.enum(["deploy", "remove"]) });
 const CreateRepoBody = z.object({
   name: z
@@ -157,7 +162,15 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     runner,
     github,
     previews,
-    region: async (stackId) => (await store.read(stackId)).graph.app.region,
+    stack: async (stackId) => {
+      const { graph } = await store.read(stackId);
+      return {
+        region: graph.app.region,
+        app: graph.app.name,
+        kinds: graph.nodes.filter((node) => node.managed).map((node) => node.kind),
+        customDomain: graph.nodes.some((node) => node.managed && node.props.domain !== undefined),
+      };
+    },
   });
 
   // The deploy report comes from GitHub's runners, not from the designer, so it sits outside the
@@ -336,6 +349,11 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     const id = c.req.param("id");
     await store.read(id);
     return c.json(await awsRole.status(id));
+  });
+  app.get("/api/stacks/:id/aws-role/plan", async (c) => {
+    const id = c.req.param("id");
+    await store.read(id);
+    return c.json(await awsRole.plan(id));
   });
   app.post("/api/stacks/:id/aws-role", async (c) => {
     const id = c.req.param("id");

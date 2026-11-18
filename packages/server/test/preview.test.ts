@@ -95,6 +95,10 @@ type Fake = PreviewGitHub & {
   /** How often artifacts were listed, and which were deleted. */
   listed: number;
   deleted: number[];
+  /** What the failed job's log says, and how often it was read. */
+  jobLog: string;
+  jobLogReads: number;
+  jobLogFails: boolean;
   runEvent: string;
   runAttempt: number;
   headBranch: string;
@@ -129,6 +133,9 @@ function fakeGithub(): Fake {
     variables: [],
     listed: 0,
     deleted: [],
+    jobLog: "",
+    jobLogReads: 0,
+    jobLogFails: false,
     runEvent: "workflow_dispatch",
     runAttempt: 1,
     headBranch: "main",
@@ -211,6 +218,16 @@ function fakeGithub(): Fake {
         head_branch: "main",
         ...r,
       })) as never;
+    },
+    async listRunJobs() {
+      return [
+        { id: 7, run_id: 555, name: "Deploy", status: "completed", conclusion: "failure" },
+      ] as never;
+    },
+    async getJobLogs() {
+      fake.jobLogReads++;
+      if (fake.jobLogFails) throw new Error("logs are not ready");
+      return fake.jobLog;
     },
     async deleteArtifact(input) {
       fake.deleted.push(input.artifactId);
@@ -1550,5 +1567,86 @@ describe("creating the repository for the stack", () => {
     const res = await make(s, id);
     expect(res.status).toBe(409);
     expect(((await res.json()) as { error: string }).error).toContain("Connect GitHub");
+  });
+});
+
+describe("telling the person which AWS actions were refused", () => {
+  const ROLE = "arn:aws:sts::123456789012:assumed-role/ezzo-low-demo/GitHubActions";
+  const DENIAL = `User: ${ROLE} is not authorized to perform: s3:CreateBucket on resource: "arn:aws:s3:::other" because no identity-based policy allows the s3:CreateBucket action`;
+  const failedRun = async (s: Setup) => {
+    const id = await newStack(s);
+    await link(s, id);
+    await s.local(`/api/stacks/${id}/preview`, "POST", { action: "deploy" });
+    s.github!.run = { id: 555, status: "completed", conclusion: "failure" };
+    return id;
+  };
+  const look = async (s: Setup, id: string, wait = 31_000) => {
+    clock += wait;
+    return (
+      (await (await s.local(`/api/stacks/${id}/preview`)).json()) as {
+        preview: { denied?: { action: string; resource?: string; because?: string }[] };
+      }
+    ).preview;
+  };
+
+  test("a failed run's refused actions are read from its log and shown", async () => {
+    const s = setup({ public: false });
+    const id = await failedRun(s);
+    s.github!.jobLog = `noise\n${DENIAL}\nmore noise`;
+    expect((await look(s, id)).denied).toEqual([
+      { action: "s3:CreateBucket", resource: "arn:aws:s3:::other", because: "role" },
+    ]);
+  });
+
+  test("a failure that is not a refusal shows an empty list, and the log is read once per run", async () => {
+    const s = setup({ public: false });
+    const id = await failedRun(s);
+    s.github!.jobLog = "astro: command not found";
+    expect((await look(s, id)).denied).toEqual([]);
+    const reads = s.github!.jobLogReads;
+    await look(s, id);
+    await look(s, id);
+    expect(s.github!.jobLogReads).toBe(reads);
+  });
+
+  test("a run that succeeded never has its log read", async () => {
+    const s = setup({ public: false });
+    const id = await newStack(s);
+    await link(s, id);
+    await s.local(`/api/stacks/${id}/preview`, "POST", { action: "deploy" });
+    s.github!.run = { id: 555, status: "completed", conclusion: "success" };
+    s.github!.jobLog = DENIAL;
+    expect((await look(s, id)).denied).toBeUndefined();
+    expect(s.github!.jobLogReads).toBe(0);
+  });
+
+  test("a log that cannot be read yet does not break the panel, and is tried again", async () => {
+    const s = setup({ public: false });
+    const id = await failedRun(s);
+    s.github!.jobLogFails = true;
+    expect((await look(s, id)).denied).toBeUndefined();
+    s.github!.jobLogFails = false;
+    s.github!.jobLog = DENIAL;
+    expect((await look(s, id)).denied).toHaveLength(1);
+  });
+
+  test("a log that keeps failing is not asked for on every refresh", async () => {
+    const s = setup({ public: false });
+    const id = await failedRun(s);
+    s.github!.jobLogFails = true;
+    await look(s, id);
+    const reads = s.github!.jobLogReads;
+    for (let i = 0; i < 6; i++) await look(s, id, 1000); // six refreshes within a few seconds
+    expect(s.github!.jobLogReads).toBe(reads);
+  });
+
+  test("a new deploy clears the old refusals", async () => {
+    const s = setup({ public: false });
+    const id = await failedRun(s);
+    s.github!.jobLog = DENIAL;
+    expect((await look(s, id)).denied).toHaveLength(1);
+    s.github!.run = { id: 556, status: "queued", conclusion: null };
+    await s.local(`/api/stacks/${id}/preview`, "POST", { action: "deploy" });
+    expect((await look(s, id)).denied).toBeUndefined();
   });
 });

@@ -1,6 +1,12 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { oidcRoleTemplate, toJson } from "@ezzo-low/trust";
+import {
+  oidcRoleTemplate,
+  type ScopedPolicies,
+  scopedDeployPolicies,
+  toJson,
+  UnsupportedKindError,
+} from "@ezzo-low/trust";
 import { z } from "zod";
 import { AwsError, identityFor, PROFILE } from "./aws";
 import { loadPreview, type PreviewGitHub, type PreviewService } from "./preview";
@@ -9,8 +15,12 @@ import { StackError } from "./stacks";
 
 /** The repository variable the deploy workflow reads to know which role to assume. */
 export const AWS_ROLE_VARIABLE = "AWS_ROLE_ARN";
-/** SST creates IAM roles for functions, so a deploy role needs broad access. The person is told so before they confirm. */
+/** Full access. Only used when the person explicitly chooses it; the default is a role scoped to this app. */
 export const ROLE_POLICY_ARN = "arn:aws:iam::aws:policy/AdministratorAccess";
+/** Tells the deploy workflow which permissions boundary SST must put on the roles it creates. */
+export const BOUNDARY_VARIABLE = "AWS_PERMISSIONS_BOUNDARY_ARN";
+
+export type RoleMode = "scoped" | "full";
 
 const REGION = /^[a-z]{2}(?:-[a-z]+)+-\d$/;
 const OIDC_PROVIDER = "token.actions.githubusercontent.com";
@@ -19,7 +29,18 @@ export type RoleStatus =
   | { state: "none" }
   | { state: "running"; step: string }
   | { state: "failed"; error: string }
-  | { state: "done"; roleArn: string; account: string; stackName: string; at: string };
+  | {
+      state: "done";
+      roleArn: string;
+      account: string;
+      stackName: string;
+      at: string;
+      /** "scoped" for a role limited to this app and stage; "full" for AdministratorAccess. */
+      mode: RoleMode;
+      /** The AWS services a scoped role may use. */
+      services?: string[];
+      stage?: string;
+    };
 
 const Saved = z.object({
   /** The repository the role was made for. A role is not "done" for a different repository. */
@@ -28,6 +49,10 @@ const Saved = z.object({
   account: z.string(),
   stackName: z.string(),
   at: z.string(),
+  // Roles made before the scoped option existed were full access.
+  mode: z.enum(["scoped", "full"]).default("full"),
+  services: z.array(z.string()).optional(),
+  stage: z.string().optional(),
 });
 
 const fileOf = (homeDir: string, stackId: string) =>
@@ -57,7 +82,14 @@ export function createAwsRoleService(options: {
   runner: Runner;
   github: () => PreviewGitHub | undefined;
   previews: PreviewService;
-  region: (stackId: string) => Promise<string>;
+  /** What the stack contains: its AWS region, the app name and the kinds of its components. */
+  stack: (stackId: string) => Promise<{
+    region: string;
+    app: string;
+    kinds: string[];
+    /** True when any component has a custom domain, which needs certificates and DNS permissions. */
+    customDomain?: boolean;
+  }>;
 }) {
   const running = new Map<string, { step: string }>();
   const failed = new Map<string, string>();
@@ -82,21 +114,24 @@ export function createAwsRoleService(options: {
     }
   }
 
-  async function job(stackId: string, input: { profile: string; account: string; repoId: number }) {
+  async function job(
+    stackId: string,
+    input: { profile: string; account: string; repoId: number; mode: RoleMode },
+  ) {
     const step = (text: string) => running.set(stackId, { step: text });
     try {
       // The repository checked when this was requested must still be the one linked, and still ours: a role with
       // full access is only ever made for it.
       const stillOurs = async () => {
         const current = await loadPreview(options.homeDir, stackId);
-        if (!current || !current.createdByUs || current.repo.id !== input.repoId)
+        if (!current?.createdByUs || current.repo.id !== input.repoId)
           throw new Error("The repository for this stack changed, so nothing more was done.");
         return current;
       };
       const record = await stillOurs();
       const github = options.github();
       if (!github) throw new Error("The GitHub connection is gone");
-      const region = await options.region(stackId);
+      const { region, app, kinds, customDomain } = await options.stack(stackId);
       if (!REGION.test(region)) throw new Error("The stack's AWS region is not valid");
       const env = { AWS_PAGER: "", AWS_REGION: region };
       const aws = (args: string[], timeoutMs: number) =>
@@ -139,6 +174,36 @@ export function createAwsRoleService(options: {
 
       // Only workflows of this exact repository (by id, so a re-created or renamed one is refused),
       // running on its default branch, can assume the role.
+      // The default: a role that can only do what this app and stage need, with the boundary that caps the
+      // roles SST creates. Full access is only used when the person chose it.
+      // SST writes /sst/bootstrap once it has set up the shared buckets in a region. When it exists, the role does
+      // not get the permissions that only that first setup needs.
+      let bootstrapped = false;
+      if (input.mode === "scoped") {
+        const check = await aws(
+          ["ssm", "get-parameter", "--name", "/sst/bootstrap", "--region", region],
+          30_000,
+        );
+        if (check.code === 0) bootstrapped = true;
+        // Only "it is not there" means not bootstrapped. Any other failure (no permission, throttling, a lost
+        // connection) says nothing, and guessing "not bootstrapped" would hand out the bootstrap permissions.
+        else if (!/ParameterNotFound/.test(check.stderr))
+          throw new Error(
+            `Could not check whether SST is already set up in this account, so no role was made: ${reason(check.stderr) || "no answer from AWS"}`,
+          );
+      }
+      const scoped: ScopedPolicies | undefined =
+        input.mode === "scoped"
+          ? scopedDeployPolicies({
+              bootstrapped,
+              account: input.account,
+              region,
+              app,
+              stage: record.stage,
+              kinds,
+              customDomain,
+            })
+          : undefined;
       const template = oidcRoleTemplate({
         owner: record.repo.owner,
         repo: record.repo.name,
@@ -147,7 +212,13 @@ export function createAwsRoleService(options: {
         subjectFormat: "immutable",
         allow: [{ branch: record.repo.defaultBranch }],
         roleName: roleNameFor(stackId),
-        managedPolicyArns: [ROLE_POLICY_ARN],
+        managedPolicyArns: scoped ? [] : [ROLE_POLICY_ARN],
+        ...(scoped
+          ? {
+              inlinePolicies: [{ name: "ezzo-low-deploy", document: scoped.deployPolicy }],
+              boundaryPolicy: { name: scoped.boundaryName, document: scoped.boundaryPolicy },
+            }
+          : {}),
         maxSessionSeconds: 3600,
         createOidcProvider: createProvider,
       });
@@ -211,27 +282,36 @@ export function createAwsRoleService(options: {
       if (!new RegExp(`^arn:aws:iam::${input.account}:role/[\\w+=,.@/-]+$`).test(roleArn))
         throw new Error("AWS did not return a role in the account you confirmed");
 
+      // In scoped mode the stack also made the boundary, and it must be the one the policy expects.
+      const boundaryArn = outputs?.find((o) => o.OutputKey === "BoundaryArn")?.OutputValue ?? "";
+      if (scoped && boundaryArn !== scoped.boundaryArn)
+        throw new Error("AWS did not return the permissions boundary the role depends on");
+
       step("Telling your repository about the role");
       await stillOurs();
-      await github
-        .setActionsVariable({
+      const setVariable = (name: string, value: string) =>
+        github.setActionsVariable({
           owner: record.repo.owner,
           repo: record.repo.name,
-          name: AWS_ROLE_VARIABLE,
-          value: roleArn,
-        })
-        .catch((error: unknown) => {
-          const status = (error as { status?: number }).status;
-          throw new Error(
-            status === 401 || status === 403 || status === 404
-              ? `The role was created (${roleArn}), but the token may not set repository variables. It needs "Variables: Read and write". Make a new token with "Connect GitHub", then try again.`
-              : `The role was created (${roleArn}), but GitHub would not take the variable.`,
-          );
+          name,
+          value,
         });
+      try {
+        await setVariable(AWS_ROLE_VARIABLE, roleArn);
+        // The workflow reads this to put the boundary on every role SST creates. "none" means no boundary.
+        await setVariable(BOUNDARY_VARIABLE, scoped ? scoped.boundaryArn : "none");
+      } catch (error: unknown) {
+        const status = (error as { status?: number }).status;
+        throw new Error(
+          status === 401 || status === 403 || status === 404
+            ? `The role was created (${roleArn}), but the token may not set repository variables. It needs "Variables: Read and write". Make a new token with "Connect GitHub", then try again.`
+            : `The role was created (${roleArn}), but GitHub would not take the variable.`,
+        );
+      }
 
       await writeFile(
         fileOf(options.homeDir, stackId),
-        `${JSON.stringify({ repoId: input.repoId, roleArn, account: input.account, stackName: name, at: new Date().toISOString() })}\n`,
+        `${JSON.stringify({ repoId: input.repoId, mode: input.mode, services: scoped?.services, stage: scoped ? record.stage : undefined, roleArn, account: input.account, stackName: name, at: new Date().toISOString() })}\n`,
       );
       failed.delete(stackId);
     } catch (error) {
@@ -245,13 +325,54 @@ export function createAwsRoleService(options: {
     status,
 
     /**
+     * What a scoped role would allow for this stack, so the person can see it before choosing. Nothing in
+     * AWS is touched.
+     */
+    async plan(stackId: string): Promise<{
+      stage: string;
+      services: string[];
+      /** Components scoped access cannot cover yet. Full access is then the only way to deploy them. */
+      unsupported: string[];
+    }> {
+      const record = await loadPreview(options.homeDir, stackId);
+      if (!record) throw new StackError("Create or link a repository first", 409);
+      const { region, app, kinds, customDomain } = await options.stack(stackId);
+      try {
+        const { services } = scopedDeployPolicies({
+          account: "000000000000",
+          region,
+          app,
+          stage: record.stage,
+          kinds,
+          customDomain,
+        });
+        return { stage: record.stage, services, unsupported: [] };
+      } catch (error) {
+        if (error instanceof UnsupportedKindError)
+          return { stage: record.stage, services: [], unsupported: error.kinds };
+        throw error;
+      }
+    },
+
+    /**
      * Starts creating the role. Everything that can be refused is refused here, before AWS is touched; the
      * work itself runs in the background and is followed with `status`.
      */
     async start(
       stackId: string,
-      input: { profile: string; confirmAccountId: string },
+      input: {
+        profile: string;
+        confirmAccountId: string;
+        mode?: RoleMode;
+        /** Required for full access: it must be chosen on purpose, never by default. */
+        confirmFullAccess?: boolean;
+      },
     ): Promise<RoleStatus> {
+      const mode: RoleMode = input.mode ?? "scoped";
+      if (mode === "full" && input.confirmFullAccess !== true)
+        throw new StackError(
+          "Full access gives the role control of the whole AWS account. Confirm that you want it.",
+        );
       if (running.has(stackId)) throw new StackError("The role is already being created", 409);
       // Claim the slot before the first await, so two requests cannot both get past the check above.
       running.set(stackId, { step: "Checking" });
@@ -271,6 +392,27 @@ export function createAwsRoleService(options: {
             409,
           );
         repoId = record.repo.id;
+        if (mode === "scoped") {
+          // Refuse before touching AWS if a component has no scoped permissions yet.
+          try {
+            const { region, app, kinds, customDomain } = await options.stack(stackId);
+            scopedDeployPolicies({
+              account: "000000000000",
+              region,
+              app,
+              stage: record.stage,
+              kinds,
+              customDomain,
+            });
+          } catch (error) {
+            if (error instanceof UnsupportedKindError)
+              throw new StackError(
+                `Scoped access does not cover ${error.kinds.join(", ")} yet. Remove it from the stack, or choose full access.`,
+                409,
+              );
+            throw error;
+          }
+        }
         if (!PROFILE.test(input.profile)) throw new StackError("Invalid AWS profile name");
         try {
           // Ask AWS who this profile is now and compare with what the person typed. The screen is not trusted.
@@ -296,6 +438,7 @@ export function createAwsRoleService(options: {
           profile: input.profile,
           account: identity.account,
           repoId,
+          mode,
         }).finally(() => jobs.delete(stackId)),
       );
       return { state: "running", step: "Starting" };

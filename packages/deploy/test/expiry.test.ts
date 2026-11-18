@@ -168,7 +168,7 @@ describe("expire-previews.mjs", () => {
       run("deploy preview-", 100),
       run("deploy preview-Bad", 100),
       run("deploy preview-x; rm -rf /", 100),
-      run("deploy preview-" + "a".repeat(30), 100),
+      run(`deploy preview-${"a".repeat(30)}`, 100),
       run("something else", 100),
     ]);
     expect(removes(r)).toEqual([]);

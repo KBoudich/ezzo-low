@@ -22,7 +22,6 @@ import {
   EXPIRY_WORKFLOW_FILE,
   OIDC_CLAIMS_SCRIPT_FILE,
   PINNED_ACTIONS,
-  PLATFORM_REPORT_URL,
   REPORT_SCRIPT_FILE,
   WORKFLOW_FILE,
 } from "../src";
@@ -180,7 +179,7 @@ describe("generated file map and schema validation", () => {
     const step = wf.jobs.expire.steps.find((s) => s.run);
     expect(step?.run).toBe(`node ${EXPIRY_SCRIPT_FILE}`);
     expect(step?.env?.DEFAULT_BRANCH).toBe("trunk");
-    expect(step?.env?.GH_TOKEN).toBe("${{ github.token }}");
+    expect(step?.env?.GH_TOKEN).toBe(ghExpr("github.token"));
     expect(step?.env?.DEPLOY_WORKFLOW).toBe("deploy.yml");
     // No expression is interpolated into the run line.
     expect(step?.run).not.toContain("${{");
@@ -304,6 +303,8 @@ describe("workflow triggers, permissions, jobs, and concurrency", () => {
     expect(sstStep?.env).toEqual({
       STAGE: ghExpr("needs.check.outputs.stage"),
       ACTION: ghExpr("needs.check.outputs.action"),
+      // The boundary the roles SST creates must carry; "none" or empty means no boundary.
+      EZZO_PERMISSIONS_BOUNDARY: ghExpr("vars.AWS_PERMISSIONS_BOUNDARY_ARN"),
     });
 
     const reportStep = wf.jobs.deploy.steps.find((s) => s.name === "Report deploy result");
@@ -469,7 +470,7 @@ describe("workflow security and runtime compatibility", () => {
     expect(upload?.if).toBe("always()");
     // After the report step, which writes the file, and one artifact name per attempt: a re-run cannot clash.
     expect(steps.findIndex((s) => s.name === "Upload deploy report")).toBeGreaterThan(reportAt);
-    expect(upload?.with?.name).toBe("ezzo-report-${{ github.run_attempt }}");
+    expect(upload?.with?.name).toBe(`ezzo-report-${ghExpr("github.run_attempt")}`);
     expect(upload?.with?.path).toBe("ezzo-report.json");
     // The run name is how the repository's expiry workflow tells previews apart.
     expect(raw).toContain("run-name:");

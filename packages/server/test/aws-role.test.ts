@@ -52,6 +52,12 @@ type World = {
   /** What `sts get-caller-identity` answers from the second call on (credentials changed). */
   identityLater?: string;
   stsCalls: number;
+  /** What the stack reports as its permissions boundary. Empty means it reports none. */
+  boundaryArn?: string;
+  /** Makes the bootstrap check fail for a reason other than "not found" (no permission, throttled...). */
+  bootstrapCheckError?: string;
+  /** Whether SST has already bootstrapped the account in this region (its /sst/bootstrap parameter exists). */
+  bootstrapped: boolean;
   /** Whether this stack's own CloudFormation stack already holds GitHub's identity provider. */
   ownsProvider: boolean;
 };
@@ -63,6 +69,7 @@ const world = (): World => ({
   holdMs: 0,
   identity: ACCOUNT,
   stsCalls: 0,
+  bootstrapped: false,
   ownsProvider: false,
 });
 
@@ -74,6 +81,15 @@ function aws(w: World) {
       const account = w.stsCalls > 1 && w.identityLater ? w.identityLater : w.identity;
       return out({ Account: account, Arn: `arn:aws:iam::${account}:user/dev`, UserId: "AID" });
     }
+    if (key === "ssm get-parameter") {
+      if (w.bootstrapCheckError) return { code: 255, lines: [[w.bootstrapCheckError, "stderr"]] };
+      return w.bootstrapped
+        ? out({ Parameter: {} })
+        : {
+            code: 254,
+            lines: [["An error occurred (ParameterNotFound) when calling GetParameter", "stderr"]],
+          };
+    }
     if (key === "cloudformation describe-stack-resource")
       return w.ownsProvider ? out({ StackResourceDetail: {} }) : { code: 255 };
     if (key === "iam list-open-id-connect-providers")
@@ -84,8 +100,23 @@ function aws(w: World) {
         holdMs: w.holdMs,
         lines: w.deployError ? [[w.deployError, "stderr"]] : [],
       };
-    if (key === "cloudformation describe-stacks")
-      return out({ Stacks: [{ Outputs: [{ OutputKey: "RoleArn", OutputValue: w.roleArn }] }] });
+    if (key === "cloudformation describe-stacks") {
+      // Scoped mode also makes a permissions boundary named for the app and stage; the stack name carries the app.
+      const name = cmd[cmd.indexOf("--stack-name") + 1] ?? "";
+      const app = name.replace(/^ezzo-low-/, "").replace(/-github$/, "");
+      const boundary =
+        w.boundaryArn ?? `arn:aws:iam::${ACCOUNT}:policy/ezzo-low-${app}-preview-kboudich-boundary`;
+      return out({
+        Stacks: [
+          {
+            Outputs: [
+              { OutputKey: "RoleArn", OutputValue: w.roleArn },
+              ...(boundary ? [{ OutputKey: "BoundaryArn", OutputValue: boundary }] : []),
+            ],
+          },
+        ],
+      });
+    }
     return {};
   };
 }
@@ -171,9 +202,12 @@ describe("creating the AWS deploy role", () => {
     await s.awsRole.settled(id);
     const done = await s.status(id);
     expect(done).toMatchObject({ state: "done", account: ACCOUNT });
-    expect(s.gh.variables).toEqual([
-      { owner: "KBoudich", repo: id, name: "AWS_ROLE_ARN", value: s.w.roleArn },
-    ]);
+    expect(s.gh.variables).toContainEqual({
+      owner: "KBoudich",
+      repo: id,
+      name: "AWS_ROLE_ARN",
+      value: s.w.roleArn,
+    });
     // Still known after a restart.
     const again = createServer({ homeDir: home, port: 5190, webPort: 5199 }, s.runner, {
       github: s.gh.github,
@@ -209,10 +243,12 @@ describe("creating the AWS deploy role", () => {
     ]);
     expect(condition?.["token.actions.githubusercontent.com:aud"]).toBe("sts.amazonaws.com");
     expect(role.RoleName).toBe(`ezzo-low-${id}`);
-    expect(role.ManagedPolicyArns).toEqual(["arn:aws:iam::aws:policy/AdministratorAccess"]);
-    // Nothing broader than that one branch of that one repository.
-    expect(JSON.stringify(template)).not.toContain("*");
-    expect(JSON.stringify(template)).not.toContain("pull_request");
+    // The default role is scoped to this app: no managed admin policy, and its permissions are inline.
+    expect(role.ManagedPolicyArns).toEqual([]);
+    // Nothing broader than that one branch of that one repository may assume it.
+    const trust = JSON.stringify(role.AssumeRolePolicyDocument);
+    expect(trust).not.toContain("*");
+    expect(trust).not.toContain("pull_request");
   });
 
   test("uses the AWS profile and region it was given, with exactly the commands it needs", async () => {
@@ -233,6 +269,7 @@ describe("creating the AWS deploy role", () => {
       "cloudformation deploy",
       "cloudformation describe-stacks",
       "iam list-open-id-connect-providers",
+      "ssm get-parameter",
       "sts get-caller-identity",
     ]);
   });
@@ -463,5 +500,245 @@ describe("creating the AWS deploy role", () => {
       preview: { createdByUs?: boolean };
     };
     expect(other.preview.createdByUs).toBeUndefined();
+  });
+
+  type Template = {
+    Resources: Record<string, { Properties: Record<string, unknown> }>;
+  };
+  const templateOf = async (id: string) =>
+    JSON.parse(
+      await readFile(join(home, "stacks", id, "aws-role-template.json"), "utf8"),
+    ) as Template;
+
+  test("by default the role is scoped to this app and stage, not administrator", async () => {
+    const s = await setup();
+    const id = await s.stack();
+    await s.start(id);
+    await s.awsRole.settled(id);
+    const template = await templateOf(id);
+    const role = template.Resources.DeployRole?.Properties as {
+      ManagedPolicyArns: string[];
+      Policies: {
+        PolicyName: string;
+        PolicyDocument: { Statement: { Sid: string; Resource: string[] }[] };
+      }[];
+    };
+    expect(role.ManagedPolicyArns).toEqual([]);
+    const policy = role.Policies[0]!.PolicyDocument;
+    const text = JSON.stringify(policy);
+    expect(text).toContain("function:*-preview-kboudich-*"); // only this stage, however SST shortened the name
+    expect(text).not.toContain("AdministratorAccess");
+    // The boundary exists in the same stack, and the deploy policy requires it on every role it makes.
+    expect(template.Resources.BoundaryPolicy).toBeDefined();
+    expect(text).toContain(`policy/ezzo-low-${id}-preview-kboudich-boundary`);
+    const done = await s.status(id);
+    expect(done).toMatchObject({ state: "done", mode: "scoped", stage: "preview-kboudich" });
+    expect(JSON.parse(JSON.stringify(done)).services).toEqual(
+      expect.arrayContaining(["lambda", "dynamodb", "apigateway"]),
+    );
+  });
+
+  test("the repository is told which boundary SST must put on the roles it creates", async () => {
+    const s = await setup();
+    const id = await s.stack();
+    await s.start(id);
+    await s.awsRole.settled(id);
+    const variable = (name: string) => s.gh.variables.find((v) => v.name === name)?.value;
+    expect(variable("AWS_ROLE_ARN")).toBe(s.w.roleArn);
+    expect(variable("AWS_PERMISSIONS_BOUNDARY_ARN")).toBe(
+      `arn:aws:iam::${ACCOUNT}:policy/ezzo-low-${id}-preview-kboudich-boundary`,
+    );
+  });
+
+  test("full access is never the default, and needs to be confirmed on purpose", async () => {
+    const s = await setup();
+    const id = await s.stack();
+    expect(
+      (await s.start(id, { profile: "work", confirmAccountId: ACCOUNT, mode: "full" })).status,
+    ).toBe(400);
+    expect(s.cmds("cloudformation deploy")).toHaveLength(0);
+    const ok = await s.start(id, {
+      profile: "work",
+      confirmAccountId: ACCOUNT,
+      mode: "full",
+      confirmFullAccess: true,
+    });
+    expect(ok.status).toBe(202);
+    await s.awsRole.settled(id);
+    const template = await templateOf(id);
+    const role = template.Resources.DeployRole?.Properties as { ManagedPolicyArns: string[] };
+    expect(role.ManagedPolicyArns).toEqual(["arn:aws:iam::aws:policy/AdministratorAccess"]);
+    expect(template.Resources.BoundaryPolicy).toBeUndefined();
+    expect(await s.status(id)).toMatchObject({ state: "done", mode: "full" });
+    // No boundary is asked of the roles SST creates.
+    expect(s.gh.variables.find((v) => v.name === "AWS_PERMISSIONS_BOUNDARY_ARN")?.value).toBe(
+      "none",
+    );
+  });
+
+  test("a scoped role is refused if AWS reports a different boundary than the policy depends on", async () => {
+    const s = await setup();
+    s.w.boundaryArn = `arn:aws:iam::${ACCOUNT}:policy/something-else`;
+    const id = await s.stack();
+    await s.start(id);
+    await s.awsRole.settled(id);
+    expect((await s.status(id)).state).toBe("failed");
+    expect(s.gh.variables).toHaveLength(0);
+  });
+
+  test("a component with no scoped permissions is refused before AWS is touched", async () => {
+    const s = await setup();
+    const id = await s.stack();
+    const { createAwsRoleService } = await import("../src/aws-role");
+    const svc = createAwsRoleService({
+      homeDir: home,
+      runner: s.runner,
+      github: () => s.gh.github,
+      previews: s.previews,
+      stack: async () => ({
+        region: "eu-west-1",
+        app: id,
+        kinds: ["aws.Function", "aws.Invented"],
+      }),
+    });
+    await expect(svc.start(id, { profile: "work", confirmAccountId: ACCOUNT })).rejects.toThrow(
+      "Scoped access does not cover aws.Invented",
+    );
+    expect(s.cmds("cloudformation deploy")).toHaveLength(0);
+    expect(s.runner.calls.some((c) => c.cmd.join(" ").includes("sts get-caller-identity"))).toBe(
+      false,
+    );
+  });
+
+  test("a role made before the scoped option existed is shown as full access", async () => {
+    const s = await setup();
+    const id = await s.stack();
+    const preview = JSON.parse(await readFile(join(home, "stacks", id, "preview.json"), "utf8"));
+    await writeFile(
+      join(home, "stacks", id, "aws-role.json"),
+      JSON.stringify({
+        repoId: preview.repo.id,
+        roleArn: s.w.roleArn,
+        account: ACCOUNT,
+        stackName: `ezzo-low-${id}-github`,
+        at: "2026-11-18T00:00:00.000Z",
+      }),
+    );
+    expect(await s.status(id)).toMatchObject({ state: "done", mode: "full" });
+  });
+
+  test("shows what a scoped role would allow before anything is created", async () => {
+    const s = await setup();
+    const id = await s.stack();
+    const plan = (await (await s.call(`/api/stacks/${id}/aws-role/plan`)).json()) as {
+      stage: string;
+      services: string[];
+      unsupported: string[];
+    };
+    expect(plan.stage).toBe("preview-kboudich");
+    expect(plan.services).toEqual(expect.arrayContaining(["lambda", "dynamodb", "apigateway"]));
+    expect(plan.services).not.toContain("ec2");
+    expect(plan.unsupported).toEqual([]);
+    expect(s.runner.calls).toHaveLength(0); // nothing in AWS was touched
+  });
+
+  test("the plan names components scoped access cannot cover, and needs a repository", async () => {
+    const s = await setup();
+    const id = await s.stack();
+    const { createAwsRoleService } = await import("../src/aws-role");
+    const svc = createAwsRoleService({
+      homeDir: home,
+      runner: s.runner,
+      github: () => s.gh.github,
+      previews: s.previews,
+      stack: async () => ({
+        region: "eu-west-1",
+        app: id,
+        kinds: ["aws.Function", "aws.Invented"],
+      }),
+    });
+    expect((await svc.plan(id)).unsupported).toEqual(["aws.Invented"]);
+    const bare = (await (await s.call("/api/stacks", "POST", { name: "Bare" })).json()) as {
+      stack: { id: string };
+    };
+    expect((await s.call(`/api/stacks/${bare.stack.id}/aws-role/plan`)).status).toBe(409);
+  });
+
+  test("a stack with a custom domain gets certificate and DNS permissions; one without does not", async () => {
+    for (const customDomain of [false, true]) {
+      await rm(home, { recursive: true, force: true });
+      home = await mkdtemp(join(tmpdir(), "ezzo-awsrole-"));
+      const s = await setup();
+      const id = await s.stack();
+      const { createAwsRoleService } = await import("../src/aws-role");
+      const svc = createAwsRoleService({
+        homeDir: home,
+        runner: s.runner,
+        github: () => s.gh.github,
+        previews: s.previews,
+        stack: async () => ({ region: "eu-west-1", app: id, kinds: ["aws.Astro"], customDomain }),
+      });
+      expect((await svc.plan(id)).services.includes("route53")).toBe(customDomain);
+      await svc.start(id, { profile: "work", confirmAccountId: ACCOUNT });
+      await svc.settled(id);
+      const text = await readFile(join(home, "stacks", id, "aws-role-template.json"), "utf8");
+      expect(text.includes("route53:*")).toBe(customDomain);
+    }
+  });
+
+  test("a bootstrapped account gets a role without the permissions that only the first deploy needs", async () => {
+    const policyText = async (bootstrapped: boolean) => {
+      await rm(home, { recursive: true, force: true });
+      home = await mkdtemp(join(tmpdir(), "ezzo-awsrole-"));
+      const s = await setup();
+      s.w.bootstrapped = bootstrapped;
+      const id = await s.stack();
+      await s.start(id);
+      await s.awsRole.settled(id);
+      expect((await s.status(id)).state).toBe("done");
+      return readFile(join(home, "stacks", id, "aws-role-template.json"), "utf8");
+    };
+    const fresh = await policyText(false);
+    const later = await policyText(true);
+    for (const action of ["s3:CreateBucket", "s3:PutBucketPolicy", "ecr:CreateRepository"]) {
+      expect(fresh).toContain(action);
+      expect(later).not.toContain(action);
+    }
+    // Reading and writing the state is still allowed: a deploy needs it.
+    expect(later).toContain("s3:PutObject");
+  });
+
+  test("full access asks nothing about bootstrap, and the check never changes what a scoped role may do beyond that", async () => {
+    const s = await setup();
+    const id = await s.stack();
+    await s.start(id, {
+      profile: "work",
+      confirmAccountId: ACCOUNT,
+      mode: "full",
+      confirmFullAccess: true,
+    });
+    await s.awsRole.settled(id);
+    expect(s.cmds("ssm get-parameter")).toHaveLength(0);
+  });
+
+  test("if the bootstrap check fails for any reason but 'not found', no role is made, instead of guessing", async () => {
+    for (const error of [
+      "An error occurred (AccessDeniedException) when calling the GetParameter operation",
+      "An error occurred (ThrottlingException): Rate exceeded",
+      "Could not connect to the endpoint URL",
+    ]) {
+      await rm(home, { recursive: true, force: true });
+      home = await mkdtemp(join(tmpdir(), "ezzo-awsrole-"));
+      const s = await setup();
+      s.w.bootstrapCheckError = error;
+      const id = await s.stack();
+      await s.start(id);
+      await s.awsRole.settled(id);
+      const got = await s.status(id);
+      expect(got.state).toBe("failed");
+      expect(got.error).toContain("Could not check whether SST is already set up");
+      expect(s.cmds("cloudformation deploy")).toHaveLength(0);
+      expect(s.gh.variables).toHaveLength(0);
+    }
   });
 });

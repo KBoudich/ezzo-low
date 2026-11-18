@@ -194,3 +194,6 @@ header .pill.save.error { color: var(--err); border-color: var(--err); }
 .setup-alt { margin-top: 8px; }
 .setup-alt summary { cursor: pointer; color: var(--muted); font-size: 12px; margin-bottom: 8px; }
 .setup-alt form { display: grid; gap: 8px; }
+.choice { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.choice > span { display: grid; gap: 2px; }
+.choice input { margin-top: 3px; }

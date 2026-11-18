@@ -40,7 +40,18 @@ export type AwsRoleStatus =
   | { state: "none" }
   | { state: "running"; step: string }
   | { state: "failed"; error: string }
-  | { state: "done"; roleArn: string; account: string; stackName: string; at: string };
+  | {
+      state: "done";
+      roleArn: string;
+      account: string;
+      stackName: string;
+      at: string;
+      mode: "scoped" | "full";
+      services?: string[];
+      stage?: string;
+    };
+export type AwsRolePlan = { stage: string; services: string[]; unsupported: string[] };
+export type DeniedAction = { action: string; resource?: string; because?: string };
 export type PreviewPhase =
   | "ready"
   | "starting"
@@ -59,6 +70,8 @@ export type PreviewInfo = {
   conclusion?: string | null;
   /** True when ezzo-low created the repository, so it can push to it and set up the AWS role for it. */
   createdByUs?: boolean;
+  /** AWS actions the last failed run was refused, read from its log. */
+  denied?: DeniedAction[];
   deployedAt?: string;
   expiresAt?: string;
 };
@@ -141,8 +154,18 @@ export const api = {
     request<{ preview: PreviewInfo; files: number }>(`/api/stacks/${id}/repo`, post({ name })),
   pushRepo: (id: string) => request<{ files: number }>(`/api/stacks/${id}/repo/push`, post({})),
   awsRole: (id: string) => request<AwsRoleStatus>(`/api/stacks/${id}/aws-role`),
-  createAwsRole: (id: string, profile: string, confirmAccountId: string) =>
-    request<AwsRoleStatus>(`/api/stacks/${id}/aws-role`, post({ profile, confirmAccountId })),
+  awsRolePlan: (id: string) => request<AwsRolePlan>(`/api/stacks/${id}/aws-role/plan`),
+  createAwsRole: (
+    id: string,
+    profile: string,
+    confirmAccountId: string,
+    mode: "scoped" | "full" = "scoped",
+    confirmFullAccess = false,
+  ) =>
+    request<AwsRoleStatus>(
+      `/api/stacks/${id}/aws-role`,
+      post({ profile, confirmAccountId, mode, confirmFullAccess }),
+    ),
   preview: (id: string) => request<PreviewState>(`/api/stacks/${id}/preview`),
   linkPreview: (id: string, owner: string, name: string) =>
     request<{ preview: PreviewInfo }>(`/api/stacks/${id}/preview/repo`, {

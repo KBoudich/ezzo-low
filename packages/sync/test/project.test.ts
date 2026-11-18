@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { sstVersion } from "@ezzo-low/catalog";
 import { makeEdge } from "@ezzo-low/graph";
 import { sample } from "@ezzo-low/graph/sample";
@@ -230,4 +230,33 @@ test("the generated config returns nothing when the stack has no API or website"
   const config = projectFiles(g)["sst.config.ts"]!;
   expect(config).toContain('await import("./infra/app");');
   expect(config).not.toContain("const app = await import");
+});
+
+describe("the permissions boundary on roles SST creates", () => {
+  const cfg = (g = sample) => projectFiles(g)["sst.config.ts"] ?? "";
+
+  test("an AWS stack applies the boundary the deploy workflow supplies, to every IAM role", () => {
+    const text = cfg();
+    expect(text).toContain("process.env.EZZO_PERMISSIONS_BOUNDARY");
+    expect(text).toContain("$transform(aws.iam.Role");
+    expect(text).toContain("args.permissionsBoundary = boundary");
+    // Only a real ARN counts: "none" (full access) or an empty variable leaves roles as they are.
+    expect(text).toContain('boundary?.startsWith("arn:")');
+  });
+
+  test("the transform is registered before any component is created, or the first roles would miss it", () => {
+    const text = cfg();
+    expect(text.indexOf("$transform(aws.iam.Role")).toBeLessThan(
+      text.indexOf('import("./infra/app")'),
+    );
+  });
+
+  test("a Cloudflare-only stack has no AWS transform", () => {
+    const g = structuredClone(sample);
+    g.nodes = g.nodes.map((n) => ({
+      ...n,
+      kind: n.kind.startsWith("aws.") ? "cloudflare.Worker" : n.kind,
+    }));
+    expect(cfg(g)).not.toContain("aws.iam.Role");
+  });
 });

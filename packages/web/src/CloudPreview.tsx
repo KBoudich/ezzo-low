@@ -386,6 +386,23 @@ export function CloudPreview({
                   log; Remove clears them, and so does the 24-hour limit.
                 </span>
               )}
+              {phase === "failed" && preview.denied && preview.denied.length > 0 && (
+                <div className="drift" role="note">
+                  <b>AWS refused these actions:</b>
+                  {preview.denied.map((d) => (
+                    <div key={`${d.action}:${d.resource ?? ""}`} className="break">
+                      <code>{d.action}</code>
+                      {d.resource ? ` on ${d.resource}` : ""}
+                      {d.because === "boundary" ? " (blocked by the permissions boundary)" : ""}
+                      {d.because === "organisation" ? " (blocked by an organisation policy)" : ""}
+                    </div>
+                  ))}
+                  <span className="sub">
+                    The role is limited to this app, so it may be missing something the stack needs.
+                    Tell us which action, or change the role to full access in step 2.
+                  </span>
+                </div>
+              )}
               {preview.runUrl && (
                 <a href={preview.runUrl} target="_blank" rel="noreferrer noopener">
                   Open the run on GitHub

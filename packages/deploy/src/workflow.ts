@@ -4,6 +4,7 @@ import { expirePreviewsScriptSource, oidcClaimsScriptSource, reportScriptSource 
 import { actionShellScript, stageShellScript, WORKFLOW_ACTIONS } from "./stage";
 
 /** Repository variable holding the IAM role ARN assumed by GitHub Actions via OIDC. */
+export const AWS_BOUNDARY_ARN = "AWS_PERMISSIONS_BOUNDARY_ARN";
 export const AWS_ROLE_ARN = "AWS_ROLE_ARN";
 
 /** Default repository variable holding the platform endpoint URL that receives deploy reports. */
@@ -348,6 +349,8 @@ export function deployWorkflowYaml(options: DeployOptions): string {
     "        env:",
     `          STAGE: ${ghExpr("needs.check.outputs.stage")}`,
     `          ACTION: ${ghExpr("needs.check.outputs.action")}`,
+    "          # The permissions boundary every role SST creates must carry (set when the AWS role was made).",
+    `          EZZO_PERMISSIONS_BOUNDARY: ${ghExpr(`vars.${AWS_BOUNDARY_ARN}`)}`,
     "        run: |",
     sstStepRun,
     "",

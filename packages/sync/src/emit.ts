@@ -182,9 +182,25 @@ export default $config({
     };
   },
   async run() {
-${runBody(g)}
+${boundaryTransform(providers.has("aws"))}${runBody(g)}
   },
 });
+`;
+}
+
+/**
+ * Puts a permissions boundary on every IAM role SST creates, when the deploy workflow supplies one. The
+ * role GitHub deploys with is allowed to create roles only if they carry it, which caps what a role made
+ * through it can do. Locally there is no boundary and the variable is unset, so nothing changes.
+ */
+function boundaryTransform(hasAws: boolean): string {
+  if (!hasAws) return "";
+  return `    const boundary = process.env.EZZO_PERMISSIONS_BOUNDARY;
+    if (boundary?.startsWith("arn:")) {
+      $transform(aws.iam.Role, (args) => {
+        args.permissionsBoundary = boundary;
+      });
+    }
 `;
 }
 

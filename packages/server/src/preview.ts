@@ -19,6 +19,7 @@ import {
   verifyGithubOidcToken,
 } from "@ezzo-low/trust";
 import { strFromU8, unzipSync } from "fflate";
+import { type DeniedAction, deniedActionsFrom } from "./denied";
 import { NOT_DEPLOYED_NOTE, PREVIEW_STATE_FILE, saveDevState, stateFromExport } from "./devstate";
 import { StackError } from "./stacks";
 
@@ -36,6 +37,8 @@ export type PreviewGitHub = Pick<
   | "createRepoForAuthenticatedUser"
   | "commitFiles"
   | "setActionsVariable"
+  | "listRunJobs"
+  | "getJobLogs"
   | "downloadArtifact"
 >;
 
@@ -75,6 +78,10 @@ export type PreviewRecord = {
   removedAt?: string;
   /** True when ezzo-low created the repository, so it may push the stack's latest files to it. Never set for one the user linked. */
   createdByUs?: boolean;
+  /** AWS actions the last failed run was refused, read from its log. Empty when none were found. */
+  denied?: DeniedAction[];
+  /** The run `denied` was read for, so a log is fetched once per run. */
+  deniedRunId?: number;
   /** The highest run a report has been accepted for. An older run, or an older attempt of it, is a replay. */
   lastReportRunId?: number;
   lastReportRunAttempt?: number;
@@ -355,8 +362,45 @@ export function createPreviewService(options: {
     }
     return await reconcileRemoved(
       stackId,
-      await pullReport(stackId, await settleRemove(stackId, current)),
+      await diagnoseFailure(
+        stackId,
+        await pullReport(stackId, await settleRemove(stackId, current)),
+      ),
     );
+  }
+
+  /**
+   * When a run fails, reads its log for the AWS actions it was refused. A role limited to this app may be
+   * missing one the stack needs, and "AccessDenied: s3:CreateBucket" is far more useful than "failed".
+   */
+  async function diagnoseFailure(stackId: string, record: PreviewRecord): Promise<PreviewRecord> {
+    const github = options.github();
+    if (
+      !github ||
+      !record.runId ||
+      record.runStatus !== "completed" ||
+      record.conclusion == null ||
+      record.conclusion === "success" ||
+      record.deniedRunId === record.runId ||
+      !lookDue(`logs:${stackId}`)
+    )
+      return record;
+    try {
+      const target = { owner: record.repo.owner, repo: record.repo.name };
+      const jobs = await github.listRunJobs({ ...target, runId: record.runId, maxPages: 1 });
+      const failing = jobs.find((job) => job.conclusion === "failure") ?? jobs[0];
+      if (!failing) return record;
+      const log = await github.getJobLogs({ ...target, jobId: failing.id });
+      const next: PreviewRecord = {
+        ...record,
+        denied: deniedActionsFrom(log),
+        deniedRunId: record.runId,
+      };
+      await savePreview(options.homeDir, stackId, next);
+      return next;
+    } catch {
+      return record; // the log is not available yet, or GitHub is unreachable: look again later
+    }
   }
 
   /**

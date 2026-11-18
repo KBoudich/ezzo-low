@@ -16,6 +16,10 @@ export type OidcRoleTemplateOptions = {
   allow: RoleAllowRule[];
   roleName: string;
   managedPolicyArns: string[];
+  /** Policies written into the role itself, for a role that should do less than a managed policy gives it. */
+  inlinePolicies?: { name: string; document: object }[];
+  /** A permissions boundary policy created in the same stack, for the roles the deploy role creates. */
+  boundaryPolicy?: { name: string; document: object };
   permissionsBoundaryArn?: string;
   maxSessionSeconds: number;
   createOidcProvider: boolean;
@@ -24,6 +28,10 @@ type Template = Record<string, unknown>;
 
 function assertName(value: string, label: string): void {
   if (!/^[A-Za-z0-9_.-]{1,64}$/.test(value)) throw new Error(`Invalid ${label}`);
+}
+/** IAM allows policy names up to 128 characters. */
+function assertPolicyName(value: string, label: string): void {
+  if (!/^[A-Za-z0-9_+=,.@-]{1,128}$/.test(value)) throw new Error(`Invalid ${label}`);
 }
 function repoPrefix(options: OidcRoleTemplateOptions): string {
   if (options.subjectFormat === "immutable") {
@@ -39,6 +47,7 @@ export function oidcRoleTemplate(options: OidcRoleTemplateOptions): Template {
   assertName(options.owner, "owner");
   assertName(options.repo, "repository");
   assertName(options.roleName, "role name");
+  if (options.boundaryPolicy) assertPolicyName(options.boundaryPolicy.name, "boundary policy name");
   if (
     !Number.isInteger(options.maxSessionSeconds) ||
     options.maxSessionSeconds < 3600 ||
@@ -73,8 +82,22 @@ export function oidcRoleTemplate(options: OidcRoleTemplateOptions): Template {
         ClientIdList: ["sts.amazonaws.com"],
       },
     },
+    ...(options.boundaryPolicy
+      ? {
+          BoundaryPolicy: {
+            Type: "AWS::IAM::ManagedPolicy",
+            Properties: {
+              ManagedPolicyName: options.boundaryPolicy.name,
+              Description: "Caps every role the deploy role creates",
+              PolicyDocument: options.boundaryPolicy.document,
+            },
+          },
+        }
+      : {}),
     DeployRole: {
       Type: "AWS::IAM::Role",
+      // The boundary must exist before the deploy role can be used to create anything under it.
+      ...(options.boundaryPolicy ? { DependsOn: ["BoundaryPolicy"] } : {}),
       Properties: {
         RoleName: options.roleName,
         MaxSessionDuration: options.maxSessionSeconds,
@@ -82,6 +105,14 @@ export function oidcRoleTemplate(options: OidcRoleTemplateOptions): Template {
           ? { PermissionsBoundary: options.permissionsBoundaryArn }
           : {}),
         ManagedPolicyArns: options.managedPolicyArns,
+        ...(options.inlinePolicies?.length
+          ? {
+              Policies: options.inlinePolicies.map((p) => {
+                assertPolicyName(p.name, "policy name");
+                return { PolicyName: p.name, PolicyDocument: p.document };
+              }),
+            }
+          : {}),
         AssumeRolePolicyDocument: {
           Version: "2012-10-17",
           Statement: [
@@ -148,6 +179,14 @@ export function oidcRoleTemplate(options: OidcRoleTemplateOptions): Template {
         Description: "Role ARN for the deployment workflow",
         Value: { "Fn::GetAtt": ["DeployRole", "Arn"] },
       },
+      ...(options.boundaryPolicy
+        ? {
+            BoundaryArn: {
+              Description: "Permissions boundary the deployed app's roles must carry",
+              Value: { Ref: "BoundaryPolicy" },
+            },
+          }
+        : {}),
     },
   };
 }

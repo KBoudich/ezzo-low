@@ -537,6 +537,71 @@ service and routes (`packages/server`), and the **Test in cloud** panel (`packag
   workflow (the integration phase), no per-user isolation, and the report endpoint only exists
   when `EZZO_LOW_PUBLIC_URL` is set to an address GitHub can reach.
 
+**Scoped deploy role instead of AdministratorAccess (2026-11-18).** The first real run showed the
+role was admin, and the owner rejected that. SST's own IAM guide (sst.dev/docs/iam-credentials) gives
+scoped statements for what SST bootstraps (the `sst-state-*` and `sst-asset-*` buckets, the
+`sst-asset` ECR repository, SSM parameters) and leaves "Deployments" as a placeholder (`Action: *`,
+`Resource: *`) to fill in for the app. It gives no per-component list; for tightening it suggests
+sandbox accounts with admin, or IAM Access Analyzer over CloudTrail activity. We fill the placeholder
+from the stack. Two independent security reviews shaped it; the second also read SST's source.
+- **The generator** (`packages/trust/src/scoped-policy.ts`, a pure function) maps every AWS catalog kind
+  to the services it needs. A test fails if a kind is missing or stale; an unknown kind refuses scoped
+  mode instead of silently allowing it. Certificates and DNS only when a component has a custom domain.
+- **Names are matched by the stage, not the app.** SST names a resource `<app>-<stage>-<name>`, but it
+  shortens the app part, or drops it, when a name is too long (`platform/src/components/naming.ts`).
+  For the first real stack a Lambda is `url-shorten-preview-kboudich-CreateLinkFunctionFunction-…`; a
+  policy keyed to the whole app name would have refused it. Resources are matched by `*-<stage>-*` and
+  `<stage>-*`, which SST always keeps. The cost: another app in the same account using the same stage
+  name is in reach, and a stage that is a hyphen-prefix of another (`preview-karim` and
+  `preview-karim-dev`) overlaps. Regional services are also limited to the stack's region.
+- **Stage isolation for secrets:** SSM access is limited to `/sst/passphrase/<app>/<stage>` and
+  `/sst/<app>/<stage>/*`, so a preview role cannot read production's secrets. The shared bootstrap record
+  is read-only after SST has bootstrapped.
+- **IAM is where escalation happens.** Roles only for this stage; creating a role or changing its
+  permissions only with `iam:PermissionsBoundary` equal to a boundary policy made in the same stack;
+  PassRole only to services the stack uses (and the statement is left out when there are none); no
+  `iam:UpdateAssumeRolePolicy`, which would let a role be handed to an outside account; explicit Denies
+  on changing or deleting the boundary, removing it from a role, or putting any other boundary on one.
+  Putting OUR boundary on a role is allowed (that is how roles made earlier are brought under it), and
+  detaching or deleting a role's policies is not tied to it, since taking permissions away cannot
+  escalate. The deploy role's own name (`ezzo-low-<app>`) must not match the names it may manage.
+- **The boundary must be narrow by itself.** The first version allowed `<service>:*` on every resource.
+  Review showed why that fails: the workflow writes whatever policy it likes into a role it creates, so
+  the effective permissions are the boundary, and `lambda:*` on `*` would let a bounded role overwrite the
+  code of any other function in the account and take over that function's role. The boundary now lists
+  runtime data access only (read and write this stage's tables, buckets, queues, topics, streams, state
+  machines and secrets; invoke its functions; write its logs). A service with no entry gives the app's
+  roles nothing, so a function that needs it is refused and the panel names the action. Tests evaluate
+  the boundary against another app's function, table, bucket and secrets, and another stage's secrets.
+- **Bootstrap permissions are first-deploy only.** Once SST has bootstrapped the region (its
+  `/sst/bootstrap` parameter exists) the role no longer gets: creating the shared buckets and their policies
+  (a bucket policy could grant outsiders access to every app's state), creating the ECR repository,
+  writing the bootstrap record, or AppSync on every API. The check treats only "parameter not found" as
+  not bootstrapped; any other error stops the setup rather than guessing. ECR is limited to push and
+  pull, not `ecr:*`.
+- **Refused outright:** `ecs:ExecuteCommand`, `ssm:StartSession`/`SendCommand`, sharing EC2 or RDS
+  snapshots and images, and Cognito admin password and auth actions. A deploy never needs them, and on
+  services AWS does not let us name they would let a workflow act as another workload.
+- Full access still exists, behind an explicit confirmation; roles made before this change show as full.
+  The generated `sst.config.ts` puts the boundary on every `aws.iam.Role` with `$transform`, reading it from
+  `EZZO_PERMISSIONS_BOUNDARY`, which the workflow fills from the `AWS_PERMISSIONS_BOUNDARY_ARN` variable
+  (unset locally, so `sst dev` is unaffected). A failed run's log is read for "is not authorized to
+  perform: x:y" and the panel lists the refused actions.
+- **Honest limits.** Much narrower than AdministratorAccess, not minimal. For services AWS does not let us
+  name (API Gateway, CloudFront, Cognito, SES, EC2, ECS, RDS, ElastiCache) the role can act on any
+  resource of that service in the region or account, minus the refused actions above, so other apps' API
+  integrations, CloudFront origins or Lambda event-source mappings can be changed. The state bucket is
+  shared by every SST app in the account. PassRole cannot be tied to the boundary, so a role left
+  unbounded by an earlier full-access deploy could be handed to a new function until it is brought under
+  it. The boundary allows `ses:Send*` on every identity and a VPC function's network-interface actions
+  in any VPC. The boundary and the `$transform` live in the repository, so anyone who can push can
+  remove the transform; only IAM is a real control, and it is the boundary condition that stops a role
+  without one being created. Some SST components use names or paths nobody has checked (SST's CLI, which
+  writes the passphrase and secrets, is not in the source we read). **None of it has deployed on real AWS
+  yet:** the first run may be refused an action nobody predicted, and the diagnosis above is how it is
+  found. After a few real runs the right move is SST's own advice: let IAM Access Analyzer generate the
+  policy from CloudTrail.
+
 **Repository and AWS role created from the panel (2026-11-18).** Until now the user had to create
 the repository, commit the generated workflow files and make the AWS role by hand, and the panel
 did not say so. The owner chose to have ezzo-low do it.
