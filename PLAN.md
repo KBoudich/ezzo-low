@@ -488,7 +488,17 @@ build the test paths in:
    already most of it. Open question: whether a browser lets an HTTPS page call `127.0.0.1`
    without a prompt; not checked.
 Not building: platform-hosted sandboxes (the platform would pay for and defend arbitrary user
-code), a LocalStack-style emulator, or any claim that a green canvas proves the backend works.
+code), our own emulator of AWS or Cloudflare, or any claim that a green canvas proves the backend
+works.
+
+**Emulator-first testing: researched, spiked, and shelved (2026-11-19, owner's decision).** The idea
+was a stage before Test in cloud that runs a stack on a third-party emulator (Floci, the official AWS
+Emulator, Miniflare) with no cloud account. It was set aside because it needs a second runtime, never
+replaces Cloud preview (fidelity gaps), has no deploy target for Cloudflare, and drifts from the
+tool's purpose. The one tested result worth remembering: SST 4.17.2 deployed a Bucket, Queue,
+Function and ApiGatewayV2 into Floci and the Function, the API route, an S3 object and an SQS message
+all worked. Full findings, the spike setup, the failures and what would revive it:
+`docs/emulation-research.md`.
 
 What is built for step 2: `previewStage`/expiry rules (`packages/deploy`), an idle-cost warning
 for VPC/databases/load balancers/container services (`packages/catalog`), a server preview
