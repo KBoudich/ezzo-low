@@ -105,7 +105,7 @@ function aws(w: World) {
       const name = cmd[cmd.indexOf("--stack-name") + 1] ?? "";
       const app = name.replace(/^ezzo-low-/, "").replace(/-github$/, "");
       const boundary =
-        w.boundaryArn ?? `arn:aws:iam::${ACCOUNT}:policy/ezzo-low-${app}-preview-kboudich-boundary`;
+        w.boundaryArn ?? `arn:aws:iam::${ACCOUNT}:policy/ezzo-low-${app}_preview-kboudich-boundary`;
       return out({
         Stacks: [
           {
@@ -530,7 +530,7 @@ describe("creating the AWS deploy role", () => {
     expect(text).not.toContain("AdministratorAccess");
     // The boundary exists in the same stack, and the deploy policy requires it on every role it makes.
     expect(template.Resources.BoundaryPolicy).toBeDefined();
-    expect(text).toContain(`policy/ezzo-low-${id}-preview-kboudich-boundary`);
+    expect(text).toContain(`policy/ezzo-low-${id}_preview-kboudich-boundary`);
     const done = await s.status(id);
     expect(done).toMatchObject({ state: "done", mode: "scoped", stage: "preview-kboudich" });
     expect(JSON.parse(JSON.stringify(done)).services).toEqual(
@@ -546,7 +546,7 @@ describe("creating the AWS deploy role", () => {
     const variable = (name: string) => s.gh.variables.find((v) => v.name === name)?.value;
     expect(variable("AWS_ROLE_ARN")).toBe(s.w.roleArn);
     expect(variable("AWS_PERMISSIONS_BOUNDARY_ARN")).toBe(
-      `arn:aws:iam::${ACCOUNT}:policy/ezzo-low-${id}-preview-kboudich-boundary`,
+      `arn:aws:iam::${ACCOUNT}:policy/ezzo-low-${id}_preview-kboudich-boundary`,
     );
   });
 

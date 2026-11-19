@@ -167,12 +167,12 @@ const SERVICES: Record<string, Service> = {
     listing: ["events:List*", "events:DescribeEventBus"],
   },
   scheduler: {
-    named: false,
+    named: true,
     id: "scheduler",
     resources: (c) =>
       c.prefixes.flatMap((p) => [
         `arn:aws:scheduler:${c.region}:${c.account}:schedule/*/${p}*`,
-        `arn:aws:scheduler:${c.region}:${c.account}:schedule-group/*`,
+        `arn:aws:scheduler:${c.region}:${c.account}:schedule-group/${p}*`,
       ]),
   },
   states: {
@@ -410,8 +410,6 @@ const RUNTIME: Record<
       "dynamodb:Scan",
       "dynamodb:BatchGetItem",
       "dynamodb:BatchWriteItem",
-      "dynamodb:TransactGetItems",
-      "dynamodb:TransactWriteItems",
       "dynamodb:DescribeTable",
       "dynamodb:DescribeStream",
       "dynamodb:GetRecords",
@@ -518,8 +516,14 @@ export function scopedDeployPolicies(input: ScopedPolicyInput): ScopedPolicies {
   if (!ACCOUNT.test(input.account)) throw new Error("Invalid AWS account id");
   if (!REGION.test(input.region)) throw new Error("Invalid AWS region");
   if (!NAME.test(input.app)) throw new Error("Invalid app name");
+  // /sst/<app>/<stage>/... must not overlap SST's own parameter paths (/sst/passphrase/<app>/<stage>, ...): an app
+  // named "passphrase" would otherwise reach another app's passphrase.
+  if (["passphrase", "bootstrap", "cluster", "vpc"].includes(input.app))
+    throw new Error(`The app name "${input.app}" is reserved by SST's own parameter paths`);
   if (!/^[a-z0-9][a-z0-9-]{0,18}$/.test(input.stage)) throw new Error("Invalid stage name");
 
+  const misspelled = input.kinds.filter((kind) => /^aws/i.test(kind) && !kind.startsWith("aws."));
+  if (misspelled.length > 0) throw new UnsupportedKindError(unique(misspelled));
   const awsKinds = input.kinds.filter((kind) => kind.startsWith("aws."));
   const unknown = unique(awsKinds.filter((kind) => !(kind in KIND_SERVICES)));
   if (unknown.length > 0) throw new UnsupportedKindError(unknown);
@@ -537,7 +541,7 @@ export function scopedDeployPolicies(input: ScopedPolicyInput): ScopedPolicies {
   ]);
   // SST's own bootstrap has its own statements above; these are only what the stack's components need.
   const services = used.filter((s) => s in SERVICES);
-  const boundaryName = `ezzo-low-${input.app}-${input.stage}-boundary`.slice(0, 128);
+  const boundaryName = `ezzo-low-${input.app}_${input.stage}-boundary`;
   const boundaryArn = `arn:aws:iam::${input.account}:policy/${boundaryName}`;
   const rolePatterns = prefixes.map((p) => `arn:aws:iam::${input.account}:role/${p}*`);
 
@@ -775,6 +779,48 @@ export function scopedDeployPolicies(input: ScopedPolicyInput): ScopedPolicies {
         ]
       : []),
     {
+      // Every stack's deploy role is named ezzo-low-<stack id>. A stage like "dev" matches ezzo-low-my-dev-app, so
+      // no role of that name may be changed through the stage patterns, whichever stack it belongs to.
+      Sid: "NeverTouchADeployRole",
+      Effect: "Deny",
+      Action: [
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:UpdateRole",
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:AttachRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:PutRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:PutRolePermissionsBoundary",
+        "iam:DeleteRolePermissionsBoundary",
+        "iam:PassRole",
+      ],
+      Resource: [`arn:aws:iam::${input.account}:role/ezzo-low-*`],
+    },
+    {
+      // SST creates roles with no path. `*` in an ARN also matches `/`, so the stage patterns would otherwise
+      // reach roles such as role/team-dev-tools/Admin. A role in a path is never managed or handed over.
+      Sid: "NeverTouchARoleInAPath",
+      Effect: "Deny",
+      Action: [
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:UpdateRole",
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:AttachRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:PutRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:PutRolePermissionsBoundary",
+        "iam:PassRole",
+      ],
+      Resource: [`arn:aws:iam::${input.account}:role/*/*`],
+    },
+    {
       Sid: "NeverChangeOrRemoveTheBoundary",
       Effect: "Deny",
       Action: [
@@ -829,7 +875,7 @@ export function scopedDeployPolicies(input: ScopedPolicyInput): ScopedPolicies {
     const runtime = RUNTIME[id];
     if (!runtime) continue;
     boundaryStatements.push({
-      Sid: `AppRolesMay_${id.replace(/[^A-Za-z0-9]/g, "")}`,
+      Sid: `AppRolesMay${id.replace(/[^A-Za-z0-9]/g, "")}`,
       Effect: "Allow",
       Action: runtime.actions,
       Resource: runtime.resources({ ...ctx, app: input.app }),
@@ -839,12 +885,44 @@ export function scopedDeployPolicies(input: ScopedPolicyInput): ScopedPolicies {
     });
   }
   const boundaryPolicy: PolicyDocument = { Version: "2012-10-17", Statement: boundaryStatements };
+  const deployPolicy: PolicyDocument = { Version: "2012-10-17", Statement: statements };
+  // What IAM would refuse is caught here, not by CloudFormation halfway through a role change.
+  assertAcceptableToIam(deployPolicy, "deploy policy", INLINE_POLICY_LIMIT);
+  assertAcceptableToIam(boundaryPolicy, "permissions boundary", MANAGED_POLICY_LIMIT);
 
-  return {
-    services,
-    boundaryName,
-    boundaryArn,
-    deployPolicy: { Version: "2012-10-17", Statement: statements },
-    boundaryPolicy,
-  };
+  return { services, boundaryName, boundaryArn, deployPolicy, boundaryPolicy };
+}
+
+/** IAM limits, counted without whitespace: an inline role policy, and a customer managed policy. */
+const INLINE_POLICY_LIMIT = 10_240;
+const MANAGED_POLICY_LIMIT = 6_144;
+
+/**
+ * Checks the rules IAM enforces when a policy is created, so a mistake in the generator fails in tests and
+ * before any AWS call. The first real run failed because a statement id contained an underscore.
+ */
+export function assertAcceptableToIam(doc: PolicyDocument, label: string, sizeLimit: number): void {
+  const ids = new Set<string>();
+  for (const [i, st] of doc.Statement.entries()) {
+    const where = `${label}, statement ${i + 1}${st.Sid ? ` (${st.Sid})` : ""}`;
+    if (!st.Sid || !/^[0-9A-Za-z]+$/.test(st.Sid))
+      throw new Error(`${where}: a statement id must be letters and digits only`);
+    if (ids.has(st.Sid)) throw new Error(`${where}: the statement id is used twice`);
+    ids.add(st.Sid);
+    if (st.Effect !== "Allow" && st.Effect !== "Deny")
+      throw new Error(`${where}: Effect must be Allow or Deny`);
+    if (st.Action.length === 0) throw new Error(`${where}: no actions`);
+    for (const action of st.Action)
+      if (!/^[a-z0-9-]+:[A-Za-z0-9*]+$/.test(action))
+        throw new Error(`${where}: "${action}" is not an action name`);
+    if (st.Resource.length === 0) throw new Error(`${where}: no resources`);
+    for (const resource of st.Resource)
+      if (resource !== "*" && !resource.startsWith("arn:"))
+        throw new Error(`${where}: "${resource}" is not an ARN`);
+  }
+  const size = JSON.stringify(doc).replace(/\s/g, "").length;
+  if (size > sizeLimit)
+    throw new Error(
+      `${label} is ${size} characters; IAM allows ${sizeLimit}. Use fewer components or full access.`,
+    );
 }

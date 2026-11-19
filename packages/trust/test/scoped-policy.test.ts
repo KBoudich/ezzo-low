@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import catalog from "../../catalog/src/catalog.json";
 import {
+  assertAcceptableToIam,
   type PolicyDocument,
   type ScopedPolicyInput,
   SUPPORTED_KINDS,
@@ -15,7 +16,14 @@ const base: ScopedPolicyInput = {
   stage: "preview-karim",
   kinds: ["aws.Function", "aws.Dynamo", "aws.ApiGatewayV2"],
 };
-const make = (over: Partial<ScopedPolicyInput> = {}) => scopedDeployPolicies({ ...base, ...over });
+// A first deploy of every component at once no longer fits one inline policy (see the size tests at the end),
+// so the tests that need every component use the smaller, already-bootstrapped form.
+const make = (over: Partial<ScopedPolicyInput> = {}) =>
+  scopedDeployPolicies({
+    ...base,
+    ...((over.kinds?.length ?? 0) > 20 ? { bootstrapped: true } : {}),
+    ...over,
+  });
 const allowed = (doc: PolicyDocument) => doc.Statement.filter((x) => x.Effect === "Allow");
 const allowedActions = (doc: PolicyDocument) => allowed(doc).flatMap((x) => x.Action);
 const sid = (doc: PolicyDocument, name: string) => doc.Statement.find((s) => s.Sid === name);
@@ -548,5 +556,152 @@ describe("components and inputs", () => {
       { stage: "x".repeat(30) },
     ])
       expect(() => make(bad)).toThrow();
+  });
+});
+
+describe("findings from the third review (Codex and Claude)", () => {
+  const A = "123456789012";
+  const denied = (doc: PolicyDocument, action: string, resource: string) =>
+    doc.Statement.filter((x) => x.Effect === "Deny").some(
+      (x) => x.Action.some((a) => glob(a, action)) && x.Resource.some((r) => glob(r, resource)),
+    );
+
+  test("Scheduler is limited to this stage's schedules and groups, not every group in the region", () => {
+    const p = make({ kinds: ["aws.CronV2"] });
+    const other = `arn:aws:scheduler:eu-west-1:${A}:schedule-group/production-other-app`;
+    expect(allows(p.deployPolicy, "scheduler:DeleteScheduleGroup", other)).toBe(false);
+    expect(
+      allows(
+        p.deployPolicy,
+        "scheduler:CreateScheduleGroup",
+        `arn:aws:scheduler:eu-west-1:${A}:schedule-group/orders-preview-karim-Cron`,
+      ),
+    ).toBe(true);
+  });
+
+  test("an app cannot be named after SST's own parameter paths, which would overlap another app's passphrase", () => {
+    for (const app of ["passphrase", "bootstrap", "cluster", "vpc"])
+      expect(() => make({ app, stage: "shop" })).toThrow("reserved");
+    expect(() => make({ app: "passphrase-shop" })).not.toThrow();
+  });
+
+  test("no stack's deploy role can be changed, deleted or handed over, whatever stage it matches", () => {
+    const p = make({ stage: "dev" });
+    for (const action of [
+      "iam:DeleteRole",
+      "iam:DeleteRolePolicy",
+      "iam:DetachRolePolicy",
+      "iam:PutRolePolicy",
+      "iam:PassRole",
+    ])
+      expect(denied(p.deployPolicy, action, `arn:aws:iam::${A}:role/ezzo-low-my-dev-app`)).toBe(
+        true,
+      );
+    // ...while an app's own role of that stage is still managed.
+    expect(denied(p.deployPolicy, "iam:DeleteRole", `arn:aws:iam::${A}:role/orders-dev-Fn`)).toBe(
+      false,
+    );
+  });
+
+  test("roles in an IAM path are never managed, though '*' in an ARN would match across the slash", () => {
+    const p = make({ stage: "dev" });
+    for (const action of ["iam:DeleteRole", "iam:AttachRolePolicy", "iam:PassRole"])
+      expect(
+        denied(p.deployPolicy, action, `arn:aws:iam::${A}:role/team-dev-tools/BreakGlassAdmin`),
+      ).toBe(true);
+    expect(denied(p.deployPolicy, "iam:DeleteRole", `arn:aws:iam::${A}:role/orders-dev-Fn`)).toBe(
+      false,
+    );
+  });
+
+  test("boundary policy names are unambiguous, so two stacks never share one", () => {
+    const one = make({ app: "a-b", stage: "c", kinds: [] }).boundaryName;
+    const two = make({ app: "a", stage: "b-c", kinds: [] }).boundaryName;
+    expect(one).not.toBe(two);
+  });
+
+  test("a kind that looks like an AWS one but is misspelled is refused, not ignored", () => {
+    for (const kind of ["Aws.Function", "aws-Function", "AWS.Dynamo"])
+      expect(() => make({ kinds: [kind] })).toThrow(UnsupportedKindError);
+  });
+});
+
+describe("what IAM itself refuses (the first real run failed on a statement id)", () => {
+  const stack = {
+    account: "567686919184",
+    region: "eu-west-1",
+    app: "url-shortening-78a0",
+    stage: "preview-kboudich",
+  };
+  const userStack = ["aws.Dynamo", "aws.Function", "aws.ApiGatewayV2", "aws.Astro"];
+
+  test("every statement id is letters and digits only, in both documents, for every component", () => {
+    for (const kinds of [userStack, SUPPORTED_KINDS])
+      for (const bootstrapped of [true, false]) {
+        if (kinds === SUPPORTED_KINDS && !bootstrapped) continue; // too big for one inline policy, tested below
+        const p = scopedDeployPolicies({ ...stack, kinds, bootstrapped });
+        for (const doc of [p.deployPolicy, p.boundaryPolicy]) {
+          const ids = doc.Statement.map((x) => x.Sid ?? "");
+          for (const id of ids) expect(id).toMatch(/^[0-9A-Za-z]+$/);
+          expect(new Set(ids).size).toBe(ids.length);
+        }
+      }
+  });
+
+  test("the stack that failed for real now passes IAM's rules, with room to spare under both size limits", () => {
+    const p = scopedDeployPolicies({ ...stack, kinds: userStack, bootstrapped: true });
+    expect(() => assertAcceptableToIam(p.deployPolicy, "deploy policy", 10_240)).not.toThrow();
+    expect(() => assertAcceptableToIam(p.boundaryPolicy, "boundary", 6_144)).not.toThrow();
+    expect(JSON.stringify(p.boundaryPolicy).replace(/\s/g, "").length).toBeLessThan(6_144);
+  });
+
+  test("the checker refuses what IAM refuses: a bad id, a repeated id, a bad action, a bad resource, too big", () => {
+    const ok = {
+      Sid: "Fine",
+      Effect: "Allow" as const,
+      Action: ["s3:GetObject"],
+      Resource: ["arn:aws:s3:::b/*"],
+    };
+    const doc = (...Statement: (typeof ok)[]): PolicyDocument => ({
+      Version: "2012-10-17",
+      Statement,
+    });
+    expect(() => assertAcceptableToIam(doc(ok), "p", 10_240)).not.toThrow();
+    expect(() =>
+      assertAcceptableToIam(doc({ ...ok, Sid: "With_Underscore" }), "p", 10_240),
+    ).toThrow("letters and digits");
+    expect(() => assertAcceptableToIam(doc({ ...ok, Sid: "With-Dash" }), "p", 10_240)).toThrow(
+      "letters and digits",
+    );
+    expect(() => assertAcceptableToIam(doc({ ...ok, Sid: "" }), "p", 10_240)).toThrow(
+      "letters and digits",
+    );
+    expect(() => assertAcceptableToIam(doc(ok, ok), "p", 10_240)).toThrow("used twice");
+    expect(() =>
+      assertAcceptableToIam(doc({ ...ok, Action: ["not an action"] }), "p", 10_240),
+    ).toThrow("action name");
+    expect(() => assertAcceptableToIam(doc({ ...ok, Resource: ["bucket"] }), "p", 10_240)).toThrow(
+      "not an ARN",
+    );
+    expect(() => assertAcceptableToIam(doc({ ...ok, Resource: [] }), "p", 10_240)).toThrow(
+      "no resources",
+    );
+    expect(() => assertAcceptableToIam(doc(ok), "p", 20)).toThrow("IAM allows 20");
+  });
+
+  test("a stack too big for one inline policy is refused with a clear message instead of failing in AWS", () => {
+    expect(() =>
+      scopedDeployPolicies({ ...stack, kinds: SUPPORTED_KINDS, customDomain: true }),
+    ).toThrow(/deploy policy is \d+ characters; IAM allows 10240/);
+  });
+});
+
+describe("action names IAM does not know", () => {
+  test("no policy names an action Access Analyzer reports as non-existent", () => {
+    // Found by running `aws accessanalyzer validate-policy` over every component's policy: DynamoDB transactions are
+    // authorised by the ordinary item actions, so dynamodb:TransactGetItems / TransactWriteItems do not exist.
+    const text = JSON.stringify(scopedDeployPolicies({ ...base, kinds: ["aws.Dynamo"] }));
+    expect(text).not.toContain("dynamodb:Transact");
+    expect(text).toContain("dynamodb:PutItem"); // what a transaction write actually needs
   });
 });
