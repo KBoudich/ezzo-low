@@ -51,6 +51,12 @@ const SAFE_ENV_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
  * Error messages describe the violated constraint without echoing rejected values.
  */
 export const DeployOptions = z.object({
+  /**
+   * Deploy without being asked: a push to the default branch deploys `production`, and every pull request deploys
+   * a `pr-<number>` stage. Off by default, so the workflow only runs when someone starts it ("Deploy preview" in
+   * ezzo-low, or "Run workflow" on GitHub). Pushing the stack's files to the repository then deploys nothing.
+   */
+  automatic: z.boolean().default(false),
   appName: z
     .string({ errorMap: () => ({ message: "Invalid appName: expected a string." }) })
     .refine((v) => SAFE_APP_NAME.test(v), {
@@ -170,8 +176,15 @@ function buildSstStepRun(execPrefix: "bunx" | "npx"): string {
  */
 export function deployWorkflowYaml(options: DeployOptions): string {
   const parsed = DeployOptions.parse(options);
-  const { appName, defaultBranch, nodeVersion, packageManager, awsRegion, reportUrlVariable } =
-    parsed;
+  const {
+    appName,
+    defaultBranch,
+    nodeVersion,
+    packageManager,
+    awsRegion,
+    reportUrlVariable,
+    automatic,
+  } = parsed;
 
   const execPrefix = packageManager === "bun" ? "bunx" : "npx";
   const installCmd = packageManager === "bun" ? "bun install" : "npm install";
@@ -198,15 +211,19 @@ export function deployWorkflowYaml(options: DeployOptions): string {
     `run-name: ${ghExpr("github.event_name == 'workflow_dispatch' && format('{0} {1}', inputs.action, inputs.stage) || format('{0} {1}', github.event_name, github.ref_name)")}`,
     "",
     "on:",
-    "  push:",
-    "    branches:",
-    `      - ${defaultBranch}`,
-    "  pull_request:",
-    "    types:",
-    "      - opened",
-    "      - synchronize",
-    "      - reopened",
-    "      - closed",
+    ...(automatic
+      ? [
+          "  push:",
+          "    branches:",
+          `      - ${defaultBranch}`,
+          "  pull_request:",
+          "    types:",
+          "      - opened",
+          "      - synchronize",
+          "      - reopened",
+          "      - closed",
+        ]
+      : ["  # Nothing here deploys by itself: a push or a pull request never starts a deploy."]),
     "  workflow_dispatch:",
     "    inputs:",
     "      action:",

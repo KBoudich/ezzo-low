@@ -82,6 +82,9 @@ export function PushLatest({
       >
         {busy ? "Pushing…" : "Push latest changes"}
       </button>
+      <span className="sub">
+        Updates the repository only. Nothing deploys until you click Deploy preview.
+      </span>
       {note && (
         <span className={note.ok ? "sub" : "error"} role={note.ok ? "status" : "alert"}>
           {note.text}

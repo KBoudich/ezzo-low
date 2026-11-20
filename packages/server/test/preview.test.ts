@@ -1392,6 +1392,20 @@ describe("creating the repository for the stack", () => {
     };
   const lastCommit = (s: Setup) => s.github!.commits[s.github!.commits.length - 1];
 
+  test("what is committed deploys nothing by itself: no push or pull request trigger, only a manual run", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    await make(s, id);
+    const workflow = lastCommit(s)?.files[".github/workflows/deploy.yml"] ?? "";
+    expect(workflow).toContain("workflow_dispatch:");
+    expect(workflow).not.toMatch(/^\s+push:/m);
+    expect(workflow).not.toMatch(/^\s+pull_request:/m);
+    // And pushing the latest changes later commits the same kind of workflow.
+    await s.local(`/api/stacks/${id}/repo/push`, "POST", {});
+    const again = lastCommit(s)?.files[".github/workflows/deploy.yml"];
+    if (again !== undefined) expect(again).not.toMatch(/^\s+push:/m);
+  });
+
   test("creates a private repository, commits the stack and the workflows, and links it", async () => {
     const s = setup();
     const id = await newStack(s);

@@ -483,7 +483,11 @@ Cloudflare give every app a default URL; a custom domain is only a production st
 build the test paths in:
 1. Free browser checks (canvas validation, in-browser frontend preview), labelled as simulated.
 2. **Test in cloud (built, see below):** a button deploys a `preview-<login>` stage to the user's
-   own AWS through the user's own GitHub Actions. Explicit click only, never on every push.
+   own AWS through the user's own GitHub Actions. Explicit click only, never on every push. (This was
+   not true of the generated workflow until 2026-11-20: it deployed `production` on every push to the
+   default branch and a `pr-<n>` stage on every pull request. It found out when "Push latest changes"
+   started a production deploy. The workflow now has `automatic: false` by default, so its only trigger is a
+   manual run; `automatic: true` brings the push and pull-request triggers back.)
 3. A local agent running `sst dev` for the fast loop (later). The self-hosted local server is
    already most of it. Open question: whether a browser lets an HTTPS page call `127.0.0.1`
    without a prompt; not checked.

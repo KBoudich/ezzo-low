@@ -75,7 +75,10 @@ Open a stack and click **Test in cloud**. The panel walks you through it, and no
    `ezzo-low-deploy-<your GitHub login>` (GitHub's identity provider in your account is kept, because
    other roles may use it).
 
-After that, **Deploy preview** starts the run. (Advanced: setting `EZZO_LOW_GITHUB_TOKEN` when the
+After that, **Deploy preview** starts the run. Nothing else deploys: the generated workflow only runs when
+you start it, so pushing the stack's files, or opening a pull request, deploys nothing. (A team that wants CI
+deploys can generate the workflow with `automatic: true`: a push to the default branch then deploys
+`production` and each pull request deploys `pr-<number>`.) (Advanced: setting `EZZO_LOW_GITHUB_TOKEN` when the
 server starts replaces step 1 and takes priority.)
 
 Safety, enforced by the server and not only by the screen: the stage is always `dev`; anything that

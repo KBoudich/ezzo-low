@@ -17,7 +17,8 @@ import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import {
   AWS_ROLE_ARN,
-  deployFiles,
+  type DeployOptions,
+  deployFiles as deployFilesWith,
   EXPIRY_SCRIPT_FILE,
   EXPIRY_WORKFLOW_FILE,
   OIDC_CLAIMS_SCRIPT_FILE,
@@ -26,6 +27,13 @@ import {
   WORKFLOW_FILE,
 } from "../src";
 import workflowSchema from "./schemas/github-workflow.json";
+
+/**
+ * Most tests look at the workflow that deploys on its own (a push, a pull request, or a manual run), so they ask for
+ * it. The default, which only runs when someone starts it, has its own tests at the end.
+ */
+const deployFiles = (options: DeployOptions) => deployFilesWith({ automatic: true, ...options });
+
 import { GITHUB_WORKFLOW_SCHEMA_SOURCE } from "./schemas/github-workflow.source";
 
 const WorkflowStep = z.object({
@@ -596,5 +604,41 @@ describe("workflow security and runtime compatibility", () => {
       expect(script("bun", "deploy")).not.toContain("${{");
       expect(script("npm", "check")).not.toContain("${{");
     });
+  });
+});
+
+describe("a workflow that only runs when someone starts it (the default)", () => {
+  const options = {
+    appName: "orders-app",
+    defaultBranch: "main",
+    packageManager: "bun" as const,
+    awsRegion: "eu-west-1",
+  };
+  const triggers = (files: Record<string, string>) =>
+    Object.keys((parseYaml(files[WORKFLOW_FILE] ?? "") as { on: Record<string, unknown> }).on);
+
+  test("has no push or pull_request trigger, so pushing the stack deploys nothing", () => {
+    expect(triggers(deployFilesWith(options))).toEqual(["workflow_dispatch"]);
+  });
+
+  test("asking for the automatic one brings back both, so a team that wants CI deploys can have them", () => {
+    expect(triggers(deployFilesWith({ ...options, automatic: true })).sort()).toEqual([
+      "pull_request",
+      "push",
+      "workflow_dispatch",
+    ]);
+  });
+
+  test("a push-deployed production stage is not reachable from the default workflow", () => {
+    const text = deployFilesWith(options)[WORKFLOW_FILE] ?? "";
+    expect(text).not.toMatch(/^\s+push:/m);
+    expect(text).not.toMatch(/^\s+pull_request:/m);
+  });
+
+  test("the manual run still takes a stage and an action, and the expiry workflow is unchanged", () => {
+    const files = deployFilesWith(options);
+    expect(files[WORKFLOW_FILE]).toContain("workflow_dispatch:");
+    expect(files[WORKFLOW_FILE]).toContain("Target stage name");
+    expect(files[EXPIRY_WORKFLOW_FILE]).toContain("schedule:");
   });
 });
