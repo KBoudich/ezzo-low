@@ -517,3 +517,135 @@ describe("watching a run", () => {
     expect(text).toContain("working");
   });
 });
+
+describe("conversations with the assistant", () => {
+  const msg = (id: string, role: "user" | "assistant", text: string) => ({
+    id,
+    role,
+    parts: [{ type: "text", text }],
+  });
+  const chatId = "a1b2c3d4e5f60718";
+
+  test("a conversation is saved, listed and read back after a restart", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    expect(await (await s.call(`/api/stacks/${id}/chats`)).json()).toEqual({ chats: [] });
+    const saved = await s.json(`/api/stacks/${id}/chats/${chatId}`, "PUT", {
+      title: "Orders API",
+      messages: [
+        msg("m1", "user", "add a queue"),
+        {
+          id: "m2",
+          role: "assistant",
+          parts: [
+            { type: "text", text: "Proposed change:" },
+            { type: "data-list", data: { items: ["Add queue"] } },
+          ],
+        },
+      ],
+      turns: [{ request: "add a queue", summary: ["Add queue"] }],
+      revision: 0,
+    });
+    expect(saved.status).toBe(200);
+    expect(((await saved.json()) as { revision: number }).revision).toBe(1);
+
+    // A new server on the same home directory, as after a restart.
+    const again = setup();
+    const list = (await (await again.call(`/api/stacks/${id}/chats`)).json()) as {
+      chats: { id: string; title: string; messages: number }[];
+    };
+    expect(list.chats).toMatchObject([{ id: chatId, title: "Orders API", messages: 2 }]);
+    const chat = (await (await again.call(`/api/stacks/${id}/chats/${chatId}`)).json()) as {
+      messages: unknown[];
+      turns: unknown[];
+      revision: number;
+    };
+    expect(chat.messages).toHaveLength(2);
+    expect(chat.turns).toEqual([{ request: "add a queue", summary: ["Add queue"] }]);
+    expect(chat.revision).toBe(1);
+  });
+
+  test("a save based on an old revision is refused, so two windows cannot overwrite each other", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    const body = { messages: [msg("m1", "user", "hi")], revision: 0 };
+    expect((await s.json(`/api/stacks/${id}/chats/${chatId}`, "PUT", body)).status).toBe(200);
+    expect((await s.json(`/api/stacks/${id}/chats/${chatId}`, "PUT", body)).status).toBe(409);
+    expect(
+      (await s.json(`/api/stacks/${id}/chats/${chatId}`, "PUT", { ...body, revision: 1 })).status,
+    ).toBe(200);
+  });
+
+  test("keys pasted into the chat are not written to disk", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    const key = `sk-or-v1-${"a".repeat(40)}`;
+    await s.json(`/api/stacks/${id}/chats/${chatId}`, "PUT", {
+      messages: [
+        msg("m1", "user", `my key is ${key} and AKIAABCDEFGHIJKLMNOP`),
+        msg("m2", "user", "aws_secret_access_key = wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY12"),
+        msg(
+          "m3",
+          "user",
+          "-----BEGIN RSA PRIVATE KEY-----\nMIIEabc\n-----END RSA PRIVATE KEY-----",
+        ),
+      ],
+      revision: 0,
+    });
+    const raw = await readFile(join(home, "stacks", id, "chats", `${chatId}.json`), "utf8");
+    expect(raw).not.toContain(key);
+    expect(raw).not.toContain("AKIAABCDEFGHIJKLMNOP");
+    expect(raw).not.toContain("wJalrXUtnFEMI");
+    expect(raw).toContain("aws_secret_access_key = [removed secret]");
+    expect(raw).not.toContain("MIIEabc");
+  });
+
+  test("refuses bad ids, unknown stacks, and messages it cannot keep", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    const ok = { messages: [msg("m1", "user", "hi")], revision: 0 };
+    expect((await s.json(`/api/stacks/${id}/chats/..%2Fmeta`, "PUT", ok)).status).toBe(400);
+    expect((await s.json(`/api/stacks/nope-nope/chats/${chatId}`, "PUT", ok)).status).toBe(404);
+    expect((await s.call(`/api/stacks/${id}/chats/${chatId}`)).status).toBe(404);
+    for (const messages of [
+      [{ id: "m1", role: "system", parts: [{ type: "text", text: "x" }] }],
+      [{ id: "m1", role: "user", parts: [{ type: "tool-deploy", input: {} }] }],
+      [{ id: "m1", role: "user", parts: [{ type: "text", text: "x".repeat(70 * 1024) }] }],
+    ])
+      expect(
+        (await s.json(`/api/stacks/${id}/chats/${chatId}`, "PUT", { messages, revision: 0 }))
+          .status,
+      ).toBe(400);
+  });
+
+  test("a damaged file is left alone and not loaded; delete removes a conversation", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    await mkdir(join(home, "stacks", id, "chats"), { recursive: true });
+    await writeFile(join(home, "stacks", id, "chats", "0000000000000000.json"), "{not json");
+    expect(await (await s.call(`/api/stacks/${id}/chats`)).json()).toEqual({ chats: [] });
+    await s.json(`/api/stacks/${id}/chats/${chatId}`, "PUT", {
+      messages: [msg("m1", "user", "hi")],
+      revision: 0,
+    });
+    expect((await s.json(`/api/stacks/${id}/chats/${chatId}`, "DELETE")).status).toBe(200);
+    expect((await s.call(`/api/stacks/${id}/chats/${chatId}`)).status).toBe(404);
+    expect(await readFile(join(home, "stacks", id, "chats", "0000000000000000.json"), "utf8")).toBe(
+      "{not json",
+    );
+    // Saving over it keeps the damaged file aside instead of losing it.
+    await s.json(`/api/stacks/${id}/chats/0000000000000000`, "PUT", {
+      messages: [msg("m1", "user", "hi")],
+      revision: 0,
+    });
+    const { readdir } = await import("node:fs/promises");
+    const aside = (await readdir(join(home, "stacks", id, "chats"))).find((f) =>
+      f.startsWith("0000000000000000.json.damaged-"),
+    );
+    expect(aside).toBeDefined();
+    expect(await readFile(join(home, "stacks", id, "chats", String(aside)), "utf8")).toBe(
+      "{not json",
+    );
+  });
+});

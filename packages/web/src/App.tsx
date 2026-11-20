@@ -39,6 +39,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, type Saved, type StackContents } from "./api";
 import { Chat, type Proposal } from "./Chat";
 import { CloudPreview } from "./CloudPreview";
+import { useConversation } from "./conversation";
 import { DevStage } from "./DevStage";
 import { ServerDown, StackList } from "./Stacks";
 import { Workbench } from "./Workbench";
@@ -294,6 +295,9 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
 
   // ---- saving to the local server
   const stackId = initial.meta.id;
+  // One conversation per stack, shared by the canvas chat and the workbench, kept by the server.
+  const conversation = useConversation(stackId);
+  const siteName = (id: string) => graph.nodes.find((n) => n.id === id)?.name ?? "a removed site";
   const latest = useRef<Saved>({ graph, code, userFiles });
   latest.current = { graph, code, userFiles };
   const dirty = useRef(false);
@@ -526,8 +530,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           </div>
           {tab === "assistant" ? (
             <Chat
-              key={initial.meta.id}
-              stackId={initial.meta.id}
+              conversation={conversation}
               graph={graph}
               proposal={proposal}
               onPropose={setProposal}
@@ -605,6 +608,8 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           node={site}
           template={siteTemplate as Template}
           files={siteFiles}
+          conversation={conversation}
+          siteName={siteName}
           onWrite={(changed) =>
             setUserFiles((f) => ({
               ...f,

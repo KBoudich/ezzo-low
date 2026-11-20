@@ -3,11 +3,12 @@ import type { Files, Node as GNode } from "@ezzo-low/graph";
 import { BundlerRuntime, type PreviewRuntime } from "@ezzo-low/preview";
 import type { Template } from "@ezzo-low/templates";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MessageView } from "./Chat";
+import { type ConversationHandle, message } from "./conversation";
 import { SettingsForm, useSettings } from "./settings";
 
 /** Files the assistant wants to write. Shown in the editor and the preview before being accepted. */
 type FileProposal = { files: Files; rejected: string[] };
-type Message = { role: "user" | "assistant" | "error"; text: string; list?: string[] };
 type PreviewState = "idle" | "starting" | "running" | "failed";
 
 async function createRuntime(template: Template): Promise<PreviewRuntime> {
@@ -21,9 +22,14 @@ export function Workbench({
   node,
   template,
   files,
+  conversation,
+  siteName,
   onWrite,
   onClose,
 }: {
+  /** The stack's one conversation; what is said here is saved in it too, marked with this site. */
+  conversation: ConversationHandle;
+  siteName: (id: string) => string;
   node: GNode;
   template: Template;
   /** The site's files, relative to its folder. */
@@ -36,7 +42,7 @@ export function Workbench({
   const [open, setOpen] = useState(() =>
     template.ai.context.at(-1)! in files ? template.ai.context.at(-1)! : Object.keys(files)[0]!,
   );
-  const [messages, setMessages] = useState<Message[]>([]);
+  const { messages } = conversation;
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [showSettings, setShowSettings] = useState(() => !settings.apiKey);
@@ -107,34 +113,33 @@ export function Workbench({
     if (!settings.apiKey) return setShowSettings(true);
     setProposal(undefined);
     setDraft("");
-    setMessages((m) => [...m, { role: "user", text: request }]);
+    const focus = node.id;
+    const { append } = conversation.writer();
+    append(message("user", request, { focus }));
     setBusy(true);
     try {
       const answer = await askForFiles({ ...settings, template, files, request });
       const changed = Object.entries(answer.files).filter(([p, c]) => files[p] !== c);
       if (changed.length === 0) {
-        setMessages((m) => [
-          ...m,
-          {
-            role: "error",
-            text: "The model did not write any file I could use.",
+        append(
+          message("assistant", "The model did not write any file I could use.", {
             list: answer.rejected,
-          },
-        ]);
+            error: true,
+            focus,
+          }),
+        );
       } else {
         setProposal({ files: Object.fromEntries(changed), rejected: answer.rejected });
         setOpen(changed[0]![0]);
-        setMessages((m) => [
-          ...m,
-          {
-            role: "assistant",
-            text: "Proposed files (shown in the editor and the preview):",
+        append(
+          message("assistant", "Proposed files (shown in the editor and the preview):", {
             list: changed.map(([p]) => `${p in files ? "Change" : "Add"} ${p}`),
-          },
-        ]);
+            focus,
+          }),
+        );
       }
     } catch (err) {
-      setMessages((m) => [...m, { role: "error", text: String(err).replace(/^Error: /, "") }]);
+      append(message("assistant", String(err).replace(/^Error: /, ""), { error: true, focus }));
     } finally {
       setBusy(false);
     }
@@ -227,18 +232,8 @@ export function Workbench({
                 function per route on the canvas.
               </div>
             )}
-            {messages.map((m, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: the log is append-only
-              <div key={i} className={`msg ${m.role}`}>
-                {m.text}
-                {m.list && (
-                  <ul>
-                    {m.list.map((line) => (
-                      <li key={line}>{line}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+            {messages.map((m) => (
+              <MessageView key={m.id} message={m} siteName={siteName} />
             ))}
             {busy && <div className="msg assistant">Writing…</div>}
             {proposal && (

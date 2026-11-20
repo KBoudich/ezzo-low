@@ -9,6 +9,7 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { AwsError, identityFor, listProfiles } from "./aws";
 import { createAwsRoleService } from "./aws-role";
+import { ChatBody, createChatStore } from "./chats";
 import { type Config, DEV_STAGE } from "./config";
 import {
   loadDevState,
@@ -72,6 +73,7 @@ const TokenBody = z.object({ token: z.string().trim() });
 
 export function createServer(config: Config, runner: Runner = bunRunner, deps: Deps = {}) {
   const store = createStackStore(config.homeDir);
+  const chats = createChatStore(config.homeDir);
   const app = new Hono();
 
   const runs = createRunManager({
@@ -314,6 +316,31 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
       warnings: idleCostWarnings(graph.nodes),
     });
   });
+  // ---- conversations with the assistant
+  app.get("/api/stacks/:id/chats", async (c) => {
+    const id = c.req.param("id");
+    await store.read(id);
+    return c.json({ chats: await chats.list(id) });
+  });
+  app.get("/api/stacks/:id/chats/:chatId", async (c) => {
+    const id = c.req.param("id");
+    await store.read(id);
+    return c.json(await chats.read(id, c.req.param("chatId")));
+  });
+  app.put("/api/stacks/:id/chats/:chatId", async (c) => {
+    const id = c.req.param("id");
+    await store.read(id);
+    const body = ChatBody.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw new StackError("That is not a conversation this app can keep");
+    return c.json(await chats.write(id, c.req.param("chatId"), body.data));
+  });
+  app.delete("/api/stacks/:id/chats/:chatId", async (c) => {
+    const id = c.req.param("id");
+    await store.read(id);
+    await chats.remove(id, c.req.param("chatId"));
+    return c.json({ ok: true });
+  });
+
   app.post("/api/stacks/:id/repo", async (c) => {
     const id = c.req.param("id");
     await store.read(id);

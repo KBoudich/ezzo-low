@@ -9,6 +9,8 @@ import {
 } from "@ezzo-low/ai";
 import type { Graph } from "@ezzo-low/graph";
 import { useEffect, useRef, useState } from "react";
+import type { ChatMessage } from "./api";
+import { type ConversationHandle, message, view } from "./conversation";
 import { ModelPicker, SettingsForm, useSettings } from "./settings";
 
 /** A change the assistant suggests. Nothing on the canvas changes until it is accepted. */
@@ -22,46 +24,14 @@ export type Proposal = {
   request: string;
 };
 
-type Message = { role: "user" | "assistant" | "error"; text: string; list?: string[] };
-
-/** What survives a reload: the visible log and the turns the model remembers. Kept per stack in this browser. */
-type Saved = { messages: Message[]; history: Turn[] };
-const MAX_SAVED_MESSAGES = 200;
-const keyFor = (stackId: string) => `ezzo-low.chat.${stackId}`;
-
-function loadChat(stackId: string): Saved {
-  try {
-    const raw = JSON.parse(
-      localStorage.getItem(keyFor(stackId)) ?? "null",
-    ) as Partial<Saved> | null;
-    return {
-      messages: Array.isArray(raw?.messages) ? raw.messages : [],
-      history: Array.isArray(raw?.history) ? raw.history : [],
-    };
-  } catch {
-    return { messages: [], history: [] };
-  }
-}
-
-function saveChat(stackId: string, saved: Saved) {
-  try {
-    localStorage.setItem(
-      keyFor(stackId),
-      JSON.stringify({ ...saved, messages: saved.messages.slice(-MAX_SAVED_MESSAGES) }),
-    );
-  } catch {
-    // Storage may be full or blocked; the conversation then lasts for this page only.
-  }
-}
-
 export function Chat({
-  stackId,
+  conversation,
   graph,
   proposal,
   onPropose,
   onAccept,
 }: {
-  stackId: string;
+  conversation: ConversationHandle;
   graph: Graph;
   proposal: Proposal | undefined;
   onPropose: (p: Proposal | undefined) => void;
@@ -69,25 +39,17 @@ export function Chat({
 }) {
   const settings = useSettings();
   const [showSettings, setShowSettings] = useState(() => !settings.apiKey);
-  const [messages, setMessages] = useState<Message[]>(() => loadChat(stackId).messages);
+  const { messages } = conversation;
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLDivElement>(null);
-  // What earlier requests did, so a follow-up like "make it run at 2am" can be understood.
-  const history = useRef<Turn[]>(loadChat(stackId).history);
-  // The last proposal, kept as history only if it was accepted (the canvas then matches it).
+  // The last proposal, remembered by the model only if it was accepted (the canvas then matches it).
   const pending = useRef<{ turn: Turn; graph: Graph }>(undefined);
 
-  // Save after every change, so the conversation is back after a reload or a tab switch.
-  useEffect(() => {
-    saveChat(stackId, { messages, history: history.current });
-  }, [stackId, messages]);
-
-  const clear = () => {
-    history.current = [];
+  const startNew = () => {
     pending.current = undefined;
     onPropose(undefined);
-    setMessages([]);
+    void conversation.startNew();
   };
 
   // Keep the newest message in view.
@@ -105,13 +67,17 @@ export function Chat({
     }
     const shape = (g: Graph) =>
       JSON.stringify([g.nodes.map((n) => n.id), g.edges.map((e) => e.id)]);
+    const { append, addTurn } = conversation.writer();
+    // What earlier requests did, so a follow-up like "make it run at 2am" can be understood.
+    let history = conversation.turns;
     if (pending.current && shape(pending.current.graph) === shape(graph)) {
-      history.current.push(pending.current.turn);
+      addTurn(pending.current.turn);
+      history = [...history, pending.current.turn];
     }
     pending.current = undefined;
     onPropose(undefined);
     setDraft("");
-    setMessages((m) => [...m, { role: "user", text: request }]);
+    append(message("user", request));
     setBusy(true);
     try {
       let feedback: string | undefined;
@@ -121,7 +87,7 @@ export function Chat({
         const answer = await askForOps({
           ...settings,
           offered: WIDE,
-          user: userPrompt(graph, request, history.current),
+          user: userPrompt(graph, request, history),
           feedback,
         });
         result =
@@ -140,14 +106,12 @@ export function Chat({
       const next = placeNew(graph, result.graph);
       const summary = describeChange(graph, next);
       if (summary.length === 0) {
-        setMessages((m) => [
-          ...m,
-          {
-            role: "error",
-            text: "The model did not produce a change I could apply.",
+        append(
+          message("assistant", "The model did not produce a change I could apply.", {
             list: result.errors,
-          },
-        ]);
+            error: true,
+          }),
+        );
       } else {
         pending.current = { turn: { request, summary }, graph: next };
         onPropose({
@@ -157,10 +121,10 @@ export function Chat({
           incomplete: result.incomplete,
           request,
         });
-        setMessages((m) => [...m, { role: "assistant", text: "Proposed change:", list: summary }]);
+        append(message("assistant", "Proposed change:", { list: summary }));
       }
     } catch (err) {
-      setMessages((m) => [...m, { role: "error", text: String(err).replace(/^Error: /, "") }]);
+      append(message("assistant", String(err).replace(/^Error: /, ""), { error: true }));
     } finally {
       setBusy(false);
     }
@@ -179,33 +143,19 @@ export function Chat({
         >
           {settings.apiKey ? "Key & endpoint" : "Add key"}
         </button>
-        {messages.length > 0 && (
-          <button type="button" onClick={clear} title="Forget this conversation">
-            Clear
-          </button>
-        )}
       </div>
       {showSettings && <SettingsForm />}
+      <ConversationBar conversation={conversation} onNew={startNew} busy={busy} />
       <div className="chat-log">
-        {messages.length === 0 && (
+        {messages.length === 0 && !conversation.loading && (
           <div className="sub">
             Describe a system or a change, for example "an API to upload images to a bucket, with a
             queue and a worker that makes thumbnails". The assistant proposes a change on the
             canvas; nothing is applied until you accept it.
           </div>
         )}
-        {messages.map((m, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: the log is append-only
-          <div key={i} className={`msg ${m.role}`}>
-            {m.text}
-            {m.list && (
-              <ul>
-                {m.list.map((line) => (
-                  <li key={line}>{line}</li>
-                ))}
-              </ul>
-            )}
-          </div>
+        {messages.map((m) => (
+          <MessageView key={m.id} message={m} />
         ))}
         {busy && <div className="msg assistant">Thinking…</div>}
         {proposal && (
@@ -259,5 +209,102 @@ export function Chat({
         </div>
       </form>
     </div>
+  );
+}
+
+/** One message of the conversation. Workbench messages say which site they were about. */
+export function MessageView({
+  message: m,
+  siteName,
+}: {
+  message: ChatMessage;
+  siteName?: (id: string) => string;
+}) {
+  const { text, list } = view(m);
+  const focus = m.metadata?.focus;
+  return (
+    <div className={`msg ${m.metadata?.error ? "error" : m.role}`}>
+      {focus && <span className="msg-focus">{siteName ? siteName(focus) : focus}</span>}
+      {text}
+      {list.length > 0 && (
+        <ul>
+          {list.map((line, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: lines can repeat and never reorder
+            <li key={i}>{line}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Which conversation is open, the others, and a fresh one. */
+export function ConversationBar({
+  conversation,
+  onNew,
+  busy,
+}: {
+  conversation: ConversationHandle;
+  onNew: () => void;
+  /** While the assistant is answering, the conversation stays where the answer will go. */
+  busy: boolean;
+}) {
+  const { chats, chatId, messages, problem } = conversation;
+  const listed = chats.some((c) => c.id === chatId);
+  // Deleting cannot be undone, so it takes a second click.
+  const [confirming, setConfirming] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a different conversation resets the question
+  useEffect(() => setConfirming(false), [chatId]);
+  return (
+    <>
+      <div className="chat-convo">
+        <select
+          aria-label="Conversation"
+          value={chatId}
+          disabled={busy || chats.length === 0}
+          onChange={(e) => void conversation.open(e.target.value)}
+        >
+          {!listed && (
+            <option value={chatId}>
+              {messages.length ? "This conversation" : "New conversation"}
+            </option>
+          )}
+          {chats.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.title || "Untitled"} · {new Date(c.updatedAt).toLocaleDateString()}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          onClick={onNew}
+          disabled={busy || messages.length === 0}
+          title="Start a new conversation; this one stays in the list"
+        >
+          New
+        </button>
+        {listed &&
+          (confirming ? (
+            <>
+              <button type="button" className="danger" onClick={() => void conversation.remove()}>
+                Delete for good
+              </button>
+              <button type="button" onClick={() => setConfirming(false)}>
+                Keep
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setConfirming(true)}
+              title="Delete this conversation"
+            >
+              Delete
+            </button>
+          ))}
+      </div>
+      {problem && <div className="sub chat-problem">{problem}</div>}
+    </>
   );
 }

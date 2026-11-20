@@ -5,6 +5,27 @@ export type StackMeta = { id: string; name: string; createdAt: string; updatedAt
 export type StackContents = { meta: StackMeta; graph: Graph; code: string; userFiles: Files };
 export type Saved = { graph: Graph; code: string; userFiles: Files };
 
+/** A message as the server keeps it: the shape of the AI SDK's `UIMessage`. */
+export type ChatPart =
+  | { type: "text"; text: string }
+  | { type: "data-list"; data: { items: string[] } };
+export type ChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  parts: ChatPart[];
+  metadata?: { at?: string; error?: boolean; focus?: string };
+};
+export type ChatTurn = { request: string; summary: string[] };
+export type Conversation = {
+  id: string;
+  title: string;
+  messages: ChatMessage[];
+  turns: ChatTurn[];
+  revision: number;
+  updatedAt: string;
+};
+export type ChatSummary = { id: string; title: string; updatedAt: string; messages: number };
+
 export type RunKind = "prepare" | "diff" | "deploy" | "remove" | "state";
 export type RunStatus = "running" | "succeeded" | "failed" | "cancelled";
 export type RunSummary = {
@@ -154,6 +175,23 @@ export const api = {
     }),
   runPreview: (id: string, action: "deploy" | "remove") =>
     request<{ preview: PreviewInfo }>(`/api/stacks/${id}/preview`, post({ action })),
+  listChats: (id: string) =>
+    request<{ chats: ChatSummary[] }>(`/api/stacks/${id}/chats`).then((r) => r.chats),
+  readChat: (id: string, chatId: string) =>
+    request<Conversation>(`/api/stacks/${id}/chats/${chatId}`),
+  saveChat: (
+    id: string,
+    chatId: string,
+    body: { title: string; messages: ChatMessage[]; turns: ChatTurn[]; revision: number },
+  ) =>
+    request<{ revision: number; updatedAt: string }>(`/api/stacks/${id}/chats/${chatId}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+      // Lets the last save finish when the page is closed. Browsers only allow it for bodies under 64 KB.
+      keepalive: JSON.stringify(body).length < 60_000,
+    }),
+  deleteChat: (id: string, chatId: string) =>
+    request<{ ok: boolean }>(`/api/stacks/${id}/chats/${chatId}`, { method: "DELETE" }),
   devView: (id: string) => request<DevView>(`/api/stacks/${id}/dev`),
 };
 

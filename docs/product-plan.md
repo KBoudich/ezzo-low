@@ -74,7 +74,14 @@ drop the sandbox, since they load from WebContainer's own origin. `document.cook
 - WebContainer previews already load from another origin; check they stay there.
 - **Test:** a preview that tries `parent.localStorage`, `document.cookie` and `top.location` gets errors, and the designer is unaffected.
 
-### P1. Conversations that persist
+### P1. Conversations that persist — done 2026-11-20
+
+Built as below, with these specifics: messages are `UIMessage`-shaped with `text` and `data-list` parts
+only (tool parts are added in P2, when tools exist); each save carries the revision it was based on and a
+stale one is refused with 409, so two windows cannot overwrite each other; text that looks like a provider,
+AWS or GitHub key is replaced with `[removed secret]` before it is written; deleting a conversation takes a
+second click. Checked in Chrome: an old browser-kept chat moved to the server, survived a reload, and showed
+in both the canvas chat and the workbench; "New" and switching back worked.
 
 - Server store: `~/.ezzo-low/stacks/<id>/chats/<chatId>.json`, as AI SDK `UIMessage[]`
   (`{id, role, parts}`, tool parts included). Routes: `GET/PUT /api/stacks/:id/chats/:chatId`,
