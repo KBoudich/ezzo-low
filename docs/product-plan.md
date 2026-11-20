@@ -1,0 +1,159 @@
+# Product plan: one place for the whole system
+
+Date: 2026-11-20. Status: proposed, not started.
+
+ezzo-low should take a person from an idea to a deployed system without leaving it: the system design
+(canvas), the cloud setup (SST, IAM, deploy), the backend code, **a frontend that looks finished**, and
+**sign-in**. All of it is done by talking to one assistant that remembers the conversation.
+
+Today the gaps are:
+
+| Area | Today | Gap |
+| --- | --- | --- |
+| Assistant | `Chat.tsx`: one call, forced single tool (`askForOps`), no streaming, history in `localStorage` | Not a conversation with tools; history lost with the browser; cannot see the site's files or errors |
+| Frontend | `Workbench.tsx`: one-shot `askForFiles` overwrites files; chat not saved | No diffs, no undo, no error feedback; output looks bare (the url-shortening site's `index.astro` is empty) |
+| Auth | `aws.Auth` / `cloudflare.Auth` exist in the catalog | Nothing generates the issuer, wires the API, or gives the site a login |
+| Designer UX | Plain CSS, hand-built chat panel | Chat lacks streaming, tool cards, diff and preview pieces |
+
+## How this plan was made
+
+An OMC team review on 2026-11-20 (`omc team`, read-only), three seats on different models, each with
+one lens, followed by my synthesis and checks against the code:
+
+- **Claude (worker-1):** architecture, fit with the code, phase order.
+- **Codex `gpt-6-luna` (worker-2):** security and correctness.
+- **Antigravity `Gemini 3.8 Flash (Medium)` (worker-3):** product, UX, prior art (bolt.diy, v0, Lovable), what to cut.
+
+Research inputs (Tavily, earlier the same day): SST's OpenAuth component, the AI SDK's message
+persistence guide, bolt.diy's design, and the AI Elements status.
+
+### Where the reviewers agreed
+
+1. **One conversation per stack**, with tools chosen by what is in focus (canvas or a site). All three.
+2. **Keep the "propose, then accept" gate.** The agent changes nothing until the person accepts. All three.
+3. **Do not move the designer to Tailwind for AI Elements.** Copy the patterns into plain CSS. Claude and Agy; Codex had no view.
+4. **Fake sign-in in the preview, real OpenAuth only once deployed.** All three.
+5. **Feed preview errors back to the agent**, as untrusted data (Codex). All three.
+
+### Where they disagreed, and the call
+
+| Question | Claude | Codex | Agy | Decision |
+| --- | --- | --- | --- | --- |
+| What comes first | Chat persistence | Preview isolation | Template polish | **Isolation first** (it is small, and a real bug today, see P0), then persistence. Template work runs in parallel because it touches different files. |
+| Where the agent loop runs | Browser (key and preview live there) | Not stated; no deploy/shell/secret tools | Server | **Browser.** The BYOK key and the preview are in the browser; a server loop would need the key on the server. The tool layer stays transport-agnostic for a hosted SaaS later. |
+| Astro in the workbench | Later | n/a | Cut | **React-Vite first** for "stunning" work; Astro keeps working as now and gets the kit later. |
+
+### Checked against the code
+
+- **Confirmed (Codex):** the preview iframe has no `sandbox` attribute, and the bundler sets it with
+  `srcdoc` (`packages/preview/src/bundler-runtime.ts:58`, `packages/web/src/Workbench.tsx:215`).
+  An `srcdoc` iframe without `sandbox` runs **in the designer's own origin**. So generated code (and
+  any `esm.sh` dependency it pulls) can read `localStorage`, including the model API key from
+  `settings.tsx`. PLAN.md §6b says generated code "runs only in the browser sandbox"; it does not yet.
+- **Corrected (Agy):** the React-Vite template already has Tailwind 3 (`packages/templates/src/react-vite.ts`).
+  What it lacks is pre-built components; its prompt says "Do not add npm packages".
+- **Confirmed (Claude):** model calls are browser `fetch`es to OpenRouter with a forced single tool
+  call (`packages/ai/src/model.ts`, `frontend.ts`); the repo has no `ai` package dependency yet.
+
+## Phases
+
+Each phase ships on its own and leaves the app working.
+
+### P0. Isolate the preview (small, first)
+
+- `sandbox="allow-scripts allow-forms"` on the bundler iframe, **without** `allow-same-origin`, so
+  generated code gets an opaque origin and cannot reach the designer's storage or key.
+- Check `event.source === frame.contentWindow` and the message shape on every `preview-*` message.
+- The generated `api.ts` in-memory fallback must still work without storage (use memory).
+- WebContainer previews already load from another origin; check they stay there.
+- **Test:** a preview that tries `parent.localStorage`, `document.cookie` and `top.location` gets errors, and the designer is unaffected.
+
+### P1. Conversations that persist
+
+- Server store: `~/.ezzo-low/stacks/<id>/chats/<chatId>.json`, as AI SDK `UIMessage[]`
+  (`{id, role, parts}`, tool parts included). Routes: `GET/PUT /api/stacks/:id/chats/:chatId`,
+  `GET /api/stacks/:id/chats` (list), `DELETE`.
+- Validate on load and on save (schema, size cap, stack ownership). Old records that fail validation
+  are kept on disk and not loaded.
+- One conversation per stack by default, with "New conversation" and a list of past ones.
+- Move the stack chat off `localStorage` (migrate once), and save the workbench chat in the same conversation.
+- Never store the API key, provider secrets or AWS credentials in a chat.
+
+### P2. The assistant becomes an agent
+
+- Adopt AI SDK core in `packages/ai` (`streamText` with tools, a step cap, streaming) with the
+  OpenRouter / OpenAI-compatible provider, replacing the two one-shot calls. Keep a forced
+  single-tool fallback for models with weak tool calling.
+- **Tools, offered by focus:**
+  - Canvas: `read_graph`, `propose_canvas_changes` (the existing ops, validated by `applyOps`).
+  - Site: `list_files`, `read_file`, `propose_file_changes` (whole-file or search/replace edits, checked by `checkWrites`), `read_preview_errors`.
+  - Never: deploy, IAM, secrets, shell, git push. Those stay buttons the person presses.
+- Validator errors go back to the model as tool results, so it corrects itself (today there is one fixed retry).
+- **Context per turn is built from state, not from history:** system prompt, a compact graph digest,
+  the open site's file tree, files the agent read this turn, the last preview errors, then history
+  trimmed by tokens with older turns summarised. File contents and errors are wrapped as untrusted data.
+- **Snapshots:** each accepted proposal saves a snapshot (the stack file already serialises the graph
+  and user files). Diff view against the last snapshot; undo, and "go back to here" from any message.
+
+### P3. Frontends that look finished (can run in parallel with P1–P2)
+
+This is the feature people will judge ezzo-low by.
+
+- **A curated kit in the React-Vite template:** shadcn-style components copied into `src/components/ui/`
+  (Button, Card, Input, Dialog, Table, Tabs, Badge, Avatar, Toast) plus `lucide-react`, preinstalled so
+  the bundler resolves them. The prompt then says "compose these" rather than "do not add packages".
+- **A design brief per site:** a small `design.json` (palette, type scale, radius, density, tone) chosen
+  from a few named looks or written by the assistant from the idea. It becomes CSS variables/Tailwind
+  theme, so every generated page shares one look and a later "make it warmer" is one change.
+- **Pages wired to the real API:** the agent reads the stack's routes and uses the generated typed
+  client, so the url-shortening site gets a working "shorten" form, a links table and redirect stats,
+  not an empty page.
+- **Self-healing:** a build or runtime error in the preview is offered to the agent as `read_preview_errors`, with one "Fix this" action.
+- Fill the sample stacks' sites as the acceptance test.
+- Astro gets the same kit after React-Vite proves it.
+
+### P4. Sign-in with OpenAuth (AWS first)
+
+A catalog recipe, not free-form generation. Adding **Auth** to a stack and connecting it to an API and a site produces:
+
+- `auth/index.ts`: the OpenAuth `issuer` (Hono handler) for `sst.aws.Auth`, with a shared
+  `auth/subjects.ts` (valibot) and **one provider first: email code**, then GitHub. Provider secrets
+  are `sst.Secret`s that the person sets; ezzo-low never asks for them in chat.
+- **The API:** a verify middleware on the routes marked "signed in" on the canvas, which checks the token with the shared subjects and returns 401 otherwise.
+- **The site:** an auth client (`createClient`, `authorize` with PKCE, `exchange`, refresh) and a sign-in page plus a "signed in" guard in the template.
+- **The preview:** a fake auth mode when the issuer URL is missing, with a "Sign in as test user" button,
+  so logged-in screens can be built and tested without deploying. Labelled as fake in the UI.
+- **Real check:** the dev-stage deploy (already gated) runs the real flow end to end.
+- Cloudflare auth and other social providers come later.
+
+### P5. Designer UX
+
+- Chat pieces in **plain CSS**, borrowing the patterns (MIT) from AI Elements rather than the package:
+  streamed message, collapsible tool card ("Read `src/App.tsx`", "Proposed 3 file changes"),
+  proposal card with diff and Accept/Discard, prompt input with a focus chip (Canvas / site name) and model picker, preview pane with error badge.
+- One right-hand assistant panel that follows the person between canvas and workbench.
+- Run `impeccable` critique/polish passes on the panel and the workbench as each piece lands.
+- **Why not AI Elements as a package:** it needs Tailwind and shadcn, and the designer is plain CSS;
+  Vercel's package is also reported deprecated at the end of November 2026 in favour of shadcn's own
+  AI patterns (secondary source, not checked against the repository notice).
+
+## Cut from this plan
+
+Multi-user/shared chat, a server-side agent loop, bolt.diy's text-tag file protocol (function calls
+with validation already do the job), arbitrary npm installs in the preview, Cloudflare auth,
+social providers beyond GitHub, Tailwind in the designer.
+
+## Risks
+
+- **Token cost on the person's own key.** Bounded context, file reads on demand, summaries, and a per-turn token display.
+- **Weak tool calling on cheap models.** Single-tool fallback; validators as tool results; a recommended-models list.
+- **Prompt injection** through files, dependencies and errors. Untrusted-data wrapping, no dangerous tools, the accept gate, and P0 isolation.
+- **Scope.** Four goals. Ship P0–P2 before the design work in P5; P3 runs alongside.
+
+## Not verified
+
+- The AI SDK API names (`streamText`, `UIMessage`, `validateUIMessages`, `convertToModelMessages`) against a pinned version; nothing is installed yet.
+- The AI SDK's OpenRouter provider running in the browser with a BYOK key.
+- Whether `sst.aws.Auth` creates its own storage table or needs `DynamoStorage` configured, and the exact issuer/handler shape in SST 4.17.2. Read the component docs before P4.
+- The AI Elements deprecation (secondary source).
+- That `sandbox` without `allow-same-origin` keeps the bundler's module loading working (blob/esm.sh imports); P0's test settles it.
