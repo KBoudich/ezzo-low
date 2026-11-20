@@ -1,14 +1,7 @@
-import {
-  applyOps,
-  askForOps,
-  describeChange,
-  placeNew,
-  type Turn,
-  userPrompt,
-  WIDE,
-} from "@ezzo-low/ai";
+import { runAgent, type Turn } from "@ezzo-low/ai";
 import type { Graph } from "@ezzo-low/graph";
 import { useEffect, useRef, useState } from "react";
+import { errorText, LiveView, pastMessages, useAgentTurn } from "./agentTurn";
 import type { ChatMessage } from "./api";
 import { type ConversationHandle, message, view } from "./conversation";
 import { ModelPicker, SettingsForm, useSettings } from "./settings";
@@ -41,7 +34,8 @@ export function Chat({
   const [showSettings, setShowSettings] = useState(() => !settings.apiKey);
   const { messages } = conversation;
   const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { live, run, stop } = useAgentTurn();
+  const busy = live !== undefined;
   const end = useRef<HTMLDivElement>(null);
   // The last proposal, remembered by the model only if it was accepted (the canvas then matches it).
   const pending = useRef<{ turn: Turn; graph: Graph }>(undefined);
@@ -56,7 +50,7 @@ export function Chat({
   // biome-ignore lint/correctness/useExhaustiveDependencies: scrolling follows these on purpose
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
-  }, [messages, proposal, busy]);
+  }, [messages, proposal, live]);
 
   const send = async () => {
     const request = draft.trim();
@@ -77,56 +71,34 @@ export function Chat({
     pending.current = undefined;
     onPropose(undefined);
     setDraft("");
+    const past = pastMessages(messages);
     append(message("user", request));
-    setBusy(true);
     try {
-      let feedback: string | undefined;
-      let result = { graph, errors: ["no answer"], applied: 0, incomplete: [] as string[] };
-      // One retry with the validation errors fed back to the model.
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const answer = await askForOps({
-          ...settings,
-          offered: WIDE,
-          user: userPrompt(graph, request, history),
-          feedback,
-        });
-        result =
-          answer.operations === undefined
-            ? {
-                graph,
-                errors: ["The model answered without using the canvas tool."],
-                applied: 0,
-                incomplete: [],
-              }
-            : applyOps(graph, answer.operations);
-        const bad = [...result.errors, ...result.incomplete];
-        if (bad.length === 0) break;
-        feedback = bad.join("\n");
-      }
-      const next = placeNew(graph, result.graph);
-      const summary = describeChange(graph, next);
-      if (summary.length === 0) {
-        append(
-          message("assistant", "The model did not produce a change I could apply.", {
-            list: result.errors,
-            error: true,
-          }),
-        );
-      } else {
-        pending.current = { turn: { request, summary }, graph: next };
-        onPropose({
-          graph: next,
-          summary,
-          skipped: result.errors,
-          incomplete: result.incomplete,
+      const result = await run(({ model, signal, onEvent }) =>
+        runAgent({
+          model,
+          graph,
+          focus: { kind: "canvas" },
           request,
-        });
-        append(message("assistant", "Proposed change:", { list: summary }));
+          turns: history,
+          history: past,
+          onEvent,
+          signal,
+        }),
+      );
+      const canvas = result.canvas;
+      if (canvas) {
+        pending.current = { turn: { request, summary: canvas.summary }, graph: canvas.graph };
+        onPropose({ ...canvas, request });
       }
+      append(
+        message("assistant", result.text || (canvas ? "Proposed change:" : "No answer."), {
+          ...(canvas ? { list: canvas.summary } : {}),
+          steps: result.steps,
+        }),
+      );
     } catch (err) {
-      append(message("assistant", String(err).replace(/^Error: /, ""), { error: true }));
-    } finally {
-      setBusy(false);
+      append(message("assistant", errorText(err), { error: true }));
     }
   };
 
@@ -157,7 +129,7 @@ export function Chat({
         {messages.map((m) => (
           <MessageView key={m.id} message={m} />
         ))}
-        {busy && <div className="msg assistant">Thinking…</div>}
+        {live && <LiveView live={live} idle="Thinking…" />}
         {proposal && (
           <div className="proposal">
             {proposal.incomplete.length > 0 && (
@@ -203,9 +175,15 @@ export function Chat({
         />
         <div className="chat-actions">
           <span className="sub">Enter to send · Shift+Enter for a new line</span>
-          <button type="submit" className="primary" disabled={busy || !draft.trim()}>
-            Send
-          </button>
+          {busy ? (
+            <button type="button" onClick={stop}>
+              Stop
+            </button>
+          ) : (
+            <button type="submit" className="primary" disabled={!draft.trim()}>
+              Send
+            </button>
+          )}
         </div>
       </form>
     </div>
@@ -220,11 +198,21 @@ export function MessageView({
   message: ChatMessage;
   siteName?: (id: string) => string;
 }) {
-  const { text, list } = view(m);
+  const { text, list, steps } = view(m);
   const focus = m.metadata?.focus;
   return (
     <div className={`msg ${m.metadata?.error ? "error" : m.role}`}>
       {focus && <span className="msg-focus">{siteName ? siteName(focus) : focus}</span>}
+      {steps.length > 0 && (
+        <ul className="msg-steps">
+          {steps.map((line, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: lines can repeat and never reorder
+            <li key={i} className={line.endsWith(")") ? "fix" : "done"}>
+              {line}
+            </li>
+          ))}
+        </ul>
+      )}
       {text}
       {list.length > 0 && (
         <ul>

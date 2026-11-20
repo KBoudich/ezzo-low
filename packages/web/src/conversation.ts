@@ -26,9 +26,11 @@ const newId = () =>
 export function message(
   role: "user" | "assistant",
   text: string,
-  options: { list?: string[]; error?: boolean; focus?: string } = {},
+  options: { list?: string[]; steps?: string[]; error?: boolean; focus?: string } = {},
 ): ChatMessage {
-  const parts: ChatPart[] = [{ type: "text", text }];
+  const parts: ChatPart[] = [];
+  if (options.steps?.length) parts.push({ type: "data-steps", data: { items: options.steps } });
+  parts.push({ type: "text", text });
   if (options.list?.length) parts.push({ type: "data-list", data: { items: options.list } });
   return {
     id: crypto.randomUUID(),
@@ -43,10 +45,11 @@ export function message(
 }
 
 /** What a message shows: its text and its list. */
-export function view(m: ChatMessage): { text: string; list: string[] } {
+export function view(m: ChatMessage): { text: string; list: string[]; steps: string[] } {
   return {
     text: m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n"),
     list: m.parts.flatMap((p) => (p.type === "data-list" ? p.data.items : [])),
+    steps: m.parts.flatMap((p) => (p.type === "data-steps" ? p.data.items : [])),
   };
 }
 

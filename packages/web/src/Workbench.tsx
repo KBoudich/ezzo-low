@@ -1,10 +1,12 @@
-import { askForFiles } from "@ezzo-low/ai";
-import type { Files, Node as GNode } from "@ezzo-low/graph";
+import { runAgent } from "@ezzo-low/ai";
+import type { Files, Node as GNode, Graph } from "@ezzo-low/graph";
 import { BundlerRuntime, type PreviewRuntime } from "@ezzo-low/preview";
 import type { Template } from "@ezzo-low/templates";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { errorText, LiveView, pastMessages, useAgentTurn } from "./agentTurn";
 import { MessageView } from "./Chat";
 import { type ConversationHandle, message } from "./conversation";
+import { diffStat, lineDiff } from "./diff";
 import { SettingsForm, useSettings } from "./settings";
 
 /** Files the assistant wants to write. Shown in the editor and the preview before being accepted. */
@@ -20,6 +22,7 @@ async function createRuntime(template: Template): Promise<PreviewRuntime> {
 
 export function Workbench({
   node,
+  graph,
   template,
   files,
   conversation,
@@ -31,6 +34,8 @@ export function Workbench({
   conversation: ConversationHandle;
   siteName: (id: string) => string;
   node: GNode;
+  /** The whole system, so the assistant knows what the site can call. */
+  graph: Graph;
   template: Template;
   /** The site's files, relative to its folder. */
   files: Files;
@@ -44,7 +49,9 @@ export function Workbench({
   );
   const { messages } = conversation;
   const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { live, run, stop } = useAgentTurn();
+  const busy = live !== undefined;
+  const [showDiff, setShowDiff] = useState(true);
   const [showSettings, setShowSettings] = useState(() => !settings.apiKey);
   const [preview, setPreview] = useState<PreviewState>("idle");
   const [log, setLog] = useState<string[]>([]);
@@ -60,12 +67,27 @@ export function Workbench({
   const sent = useRef<Files>({});
   const latest = useRef(shown);
   latest.current = shown;
-  const addLog = useCallback((line: string) => setLog((l) => [...l.slice(-80), line]), []);
+  // Build and runtime errors from the preview, which the assistant can read. Cleared on each (re)start.
+  const errors = useRef<string[]>([]);
+  const [errorCount, setErrorCount] = useState(0);
+  const addError = useCallback((line: string) => {
+    errors.current = [...errors.current.slice(-30), line];
+    setErrorCount(errors.current.length);
+  }, []);
+  const addLog = useCallback(
+    (line: string) => {
+      setLog((l) => [...l.slice(-80), line]);
+      if (line.startsWith("error in preview")) addError(line);
+    },
+    [addError],
+  );
 
   const start = useCallback(async () => {
     if (!frame.current) return;
     setPreview("starting");
     setLog([]);
+    errors.current = [];
+    setErrorCount(0);
     try {
       await runtime.current?.stop();
       runtime.current = await createRuntime(template);
@@ -74,9 +96,10 @@ export function Workbench({
       setPreview("running");
     } catch (err) {
       addLog(String(err));
+      addError(String(err).slice(0, 2000));
       setPreview("failed");
     }
-  }, [template, addLog]);
+  }, [template, addLog, addError]);
 
   // A client-side project previews instantly, so start it straight away. One that needs a dev
   // server takes a while and downloads a runtime, so that waits for the user to ask.
@@ -95,55 +118,79 @@ export function Workbench({
       }
       if (Object.keys(changed).length === 0) return;
       sent.current = { ...shown };
-      runtime.current?.update(changed).catch((err) => addLog(String(err).split("\n")[0]!));
+      runtime.current?.update(changed).catch((err) => {
+        addLog(String(err).split("\n")[0]!);
+        addError(String(err).slice(0, 2000));
+      });
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [shown, preview, addLog]);
+  }, [shown, preview, addLog, addError]);
 
   // ---- assistant
   const end = useRef<HTMLDivElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: scrolling follows these on purpose
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
-  }, [messages, proposal, busy]);
+  }, [messages, proposal, live]);
 
-  const send = async () => {
-    const request = draft.trim();
+  const send = async (text?: string) => {
+    const request = (text ?? draft).trim();
     if (!request || busy) return;
     if (!settings.apiKey) return setShowSettings(true);
     setProposal(undefined);
     setDraft("");
     const focus = node.id;
     const { append } = conversation.writer();
+    const past = pastMessages(messages);
     append(message("user", request, { focus }));
-    setBusy(true);
     try {
-      const answer = await askForFiles({ ...settings, template, files, request });
-      const changed = Object.entries(answer.files).filter(([p, c]) => files[p] !== c);
-      if (changed.length === 0) {
-        append(
-          message("assistant", "The model did not write any file I could use.", {
-            list: answer.rejected,
-            error: true,
-            focus,
-          }),
-        );
-      } else {
-        setProposal({ files: Object.fromEntries(changed), rejected: answer.rejected });
-        setOpen(changed[0]![0]);
-        append(
-          message("assistant", "Proposed files (shown in the editor and the preview):", {
-            list: changed.map(([p]) => `${p in files ? "Change" : "Add"} ${p}`),
-            focus,
-          }),
-        );
+      const result = await run(({ model, signal, onEvent }) =>
+        runAgent({
+          model,
+          graph,
+          focus: {
+            kind: "site",
+            name: node.name,
+            template,
+            files,
+            previewErrors: () => errors.current,
+          },
+          request,
+          history: past,
+          onEvent,
+          signal,
+        }),
+      );
+      const proposed = result.files;
+      const changed = Object.keys(proposed?.files ?? {});
+      if (proposed && changed.length > 0) {
+        setProposal(proposed);
+        setOpen(changed[0]!);
+        setShowDiff(true);
       }
+      append(
+        message("assistant", result.text || (changed.length ? "Proposed files:" : "No answer."), {
+          ...(changed.length
+            ? { list: changed.map((p) => `${p in files ? "Change" : "Add"} ${p}`) }
+            : {}),
+          steps: [
+            ...result.steps,
+            ...(proposed?.rejected.length ? [`Left out: ${proposed.rejected.join("; ")}`] : []),
+          ],
+          focus,
+        }),
+      );
     } catch (err) {
-      append(message("assistant", String(err).replace(/^Error: /, ""), { error: true, focus }));
-    } finally {
-      setBusy(false);
+      append(message("assistant", errorText(err), { error: true, focus }));
     }
   };
+
+  const before = files[open] ?? "";
+  const diff = useMemo(
+    () =>
+      proposal && open in proposal.files ? lineDiff(before, proposal.files[open]!) : undefined,
+    [proposal, open, before],
+  );
 
   const status =
     preview === "running"
@@ -186,26 +233,61 @@ export function Workbench({
         <div className="bar">
           <span>{open}</span>
           <span>
-            {open === template.ai.apiClient
-              ? "generated from the canvas routes · read-only"
-              : proposal
-                ? "proposal · accept or discard to edit"
-                : "editable"}
+            {diff ? (
+              <>
+                <span className="diff-stat">
+                  +{diffStat(diff).added} −{diffStat(diff).removed}
+                </span>{" "}
+                <button type="button" onClick={() => setShowDiff((v) => !v)}>
+                  {showDiff ? "Show file" : "Show changes"}
+                </button>
+              </>
+            ) : open === template.ai.apiClient ? (
+              "generated from the canvas routes · read-only"
+            ) : proposal ? (
+              "proposal · accept or discard to edit"
+            ) : (
+              "editable"
+            )}
           </span>
         </div>
-        <textarea
-          aria-label={`Contents of ${open}`}
-          spellCheck={false}
-          readOnly={readOnly}
-          value={shown[open] ?? ""}
-          onChange={(e) => onWrite({ [open]: e.target.value })}
-        />
+        {diff && showDiff ? (
+          <pre className="wb-diff" title={`Proposed changes to ${open}`}>
+            {diff.map((line, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: a fixed rendering of one diff
+              <div key={i} className={`d-${line.kind}`}>
+                <span className="d-sign">
+                  {line.kind === "add" ? "+" : line.kind === "del" ? "−" : " "}
+                </span>
+                {line.text || " "}
+              </div>
+            ))}
+          </pre>
+        ) : (
+          <textarea
+            aria-label={`Contents of ${open}`}
+            spellCheck={false}
+            readOnly={readOnly}
+            value={shown[open] ?? ""}
+            onChange={(e) => onWrite({ [open]: e.target.value })}
+          />
+        )}
       </div>
 
       <div className="wb-right">
         <div className="wb-preview">
           <div className="bar">
             <span>Preview · {status}</span>
+            {errorCount > 0 && !busy && (
+              <button
+                type="button"
+                className="primary"
+                onClick={() => void send("The preview shows errors. Read them and fix the cause.")}
+                title="Ask the assistant to read the preview's errors and fix them"
+              >
+                Fix {errorCount} error{errorCount > 1 ? "s" : ""}
+              </button>
+            )}
             <button type="button" onClick={() => void start()} disabled={preview === "starting"}>
               {preview === "idle" ? "Start" : "Restart"}
             </button>
@@ -235,7 +317,7 @@ export function Workbench({
             {messages.map((m) => (
               <MessageView key={m.id} message={m} siteName={siteName} />
             ))}
-            {busy && <div className="msg assistant">Writing…</div>}
+            {live && <LiveView live={live} idle="Writing…" />}
             {proposal && (
               <div className="proposal">
                 {proposal.rejected.length > 0 && (
@@ -285,9 +367,15 @@ export function Workbench({
               <button type="button" onClick={() => setShowSettings((s) => !s)}>
                 {showSettings ? "Hide settings" : settings.model}
               </button>
-              <button type="submit" className="primary" disabled={busy || !draft.trim()}>
-                Send
-              </button>
+              {busy ? (
+                <button type="button" onClick={stop}>
+                  Stop
+                </button>
+              ) : (
+                <button type="submit" className="primary" disabled={!draft.trim()}>
+                  Send
+                </button>
+              )}
             </div>
           </form>
         </div>

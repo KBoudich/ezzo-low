@@ -62,7 +62,12 @@ export function systemPrompt(offered: string[] = OFFERED): string {
   return `You design serverless systems for the SST framework by editing a canvas.
 You never write code. You call the tool apply_canvas_operations exactly once with the list of operations.
 
-Components you can use:
+${canvasRules(offered)}`;
+}
+
+/** What the model must know to edit the canvas: the components and how they connect. */
+export function canvasRules(offered: string[] = OFFERED): string {
+  return `Components you can use:
 ${offered.map(describeKind).join("\n")}
 
 Rules:

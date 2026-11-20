@@ -24,6 +24,11 @@ const Part = z.discriminatedUnion("type", [
     type: z.literal("data-list"),
     data: z.object({ items: z.array(Text).max(MAX_LIST) }),
   }),
+  /** What the assistant did to get there: "Read src/App.tsx", "Proposed 2 file(s)". */
+  z.object({
+    type: z.literal("data-steps"),
+    data: z.object({ items: z.array(Text).max(MAX_LIST) }),
+  }),
 ]);
 
 export const ChatMessage = z.object({

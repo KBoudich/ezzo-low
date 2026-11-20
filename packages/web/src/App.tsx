@@ -606,6 +606,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         <Workbench
           key={site.id}
           node={site}
+          graph={graph}
           template={siteTemplate as Template}
           files={siteFiles}
           conversation={conversation}

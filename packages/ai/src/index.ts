@@ -1,3 +1,16 @@
+export {
+  type AgentEvent,
+  type AgentResult,
+  type CanvasProposal,
+  canvasInstructions,
+  type FilesProposal,
+  type Focus,
+  modelFrom,
+  type PastMessage,
+  runAgent,
+  siteInstructions,
+  untrusted,
+} from "./agent";
 export { describeChange } from "./describe";
 export {
   askForFiles,
@@ -16,4 +29,4 @@ export {
   opsJsonSchema,
   placeNew,
 } from "./ops";
-export { OFFERED, systemPrompt, type Turn, userPrompt, WIDE } from "./prompt";
+export { canvasRules, OFFERED, systemPrompt, type Turn, userPrompt, WIDE } from "./prompt";

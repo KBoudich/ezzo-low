@@ -1,0 +1,206 @@
+import { describe, expect, test } from "bun:test";
+import { emptyGraph } from "@ezzo-low/graph";
+import { reactVite } from "@ezzo-low/templates";
+import { MockLanguageModelV4 } from "ai/test";
+import { runAgent } from "../src";
+
+type Step = { tool: string; input: unknown }[] | string;
+
+/**
+ * A model that plays a script: each step either calls tools or answers with text. It records what it was
+ * sent, so a test can check that tool results (errors included) went back to the model.
+ */
+function scripted(steps: Step[]) {
+  const prompts: unknown[] = [];
+  let i = 0;
+  const finish = (reason: "tool-calls" | "stop") => ({
+    type: "finish",
+    finishReason: { unified: reason, raw: reason },
+    usage: { inputTokens: { total: 10 }, outputTokens: { total: 5 } },
+  });
+  const model = new MockLanguageModelV4({
+    doStream: async (options: { prompt: unknown }) => {
+      prompts.push(options.prompt);
+      const step = steps[i++] ?? "done";
+      const chunks: unknown[] = [{ type: "stream-start", warnings: [] }];
+      if (typeof step === "string") {
+        chunks.push(
+          { type: "text-start", id: "t" },
+          { type: "text-delta", id: "t", delta: step },
+          { type: "text-end", id: "t" },
+          finish("stop"),
+        );
+      } else {
+        for (const [n, call] of step.entries())
+          chunks.push({
+            type: "tool-call",
+            toolCallId: `c${i}-${n}`,
+            toolName: call.tool,
+            input: JSON.stringify(call.input),
+          });
+        chunks.push(finish("tool-calls"));
+      }
+      return {
+        stream: new ReadableStream({
+          start(c) {
+            for (const x of chunks) c.enqueue(x);
+            c.close();
+          },
+        }),
+      };
+    },
+  } as never);
+  return { model, prompts };
+}
+
+const graph = emptyGraph("t");
+const table = {
+  op: "addNode",
+  kind: "aws.Dynamo",
+  name: "Links",
+  props: { fields: { code: "string" }, primaryIndex: { hashKey: "code" } },
+};
+
+describe("the assistant as an agent on the canvas", () => {
+  test("validation errors go back to the model, which corrects itself; the result is a proposal", async () => {
+    const { model, prompts } = scripted([
+      [
+        {
+          tool: "propose_canvas_changes",
+          input: { operations: [{ op: "addNode", kind: "aws.Nope", name: "X" }] },
+        },
+      ],
+      [{ tool: "propose_canvas_changes", input: { operations: [table] } }],
+      "Added a Links table keyed by code.",
+    ]);
+    const events: string[] = [];
+    const result = await runAgent({
+      model,
+      graph,
+      focus: { kind: "canvas" },
+      request: "store short links",
+      onEvent: (e) => events.push(e.type),
+    });
+    expect(result.canvas?.summary.join(" ")).toContain("Links");
+    expect(result.canvas?.graph.nodes.map((n) => n.name)).toEqual(["Links"]);
+    expect(result.text).toBe("Added a Links table keyed by code.");
+    expect(result.steps).toEqual([
+      "Proposed 1 canvas operation(s) (needs fixing)",
+      "Proposed 1 canvas operation(s)",
+    ]);
+    // The second model call saw the first call's errors.
+    expect(JSON.stringify(prompts[1])).toContain("fixThese");
+    expect(events).toContain("text");
+    // Nothing was applied to the graph it was given.
+    expect(graph.nodes).toEqual([]);
+  });
+
+  test("a question gets an answer and no proposal", async () => {
+    const { model } = scripted(["A queue decouples the two functions."]);
+    const result = await runAgent({
+      model,
+      graph,
+      focus: { kind: "canvas" },
+      request: "why a queue?",
+    });
+    expect(result.canvas).toBeUndefined();
+    expect(result.text).toContain("queue");
+  });
+
+  test("the conversation so far is sent, starting with the person and within a budget", async () => {
+    const { model, prompts } = scripted(["ok"]);
+    await runAgent({
+      model,
+      graph,
+      focus: { kind: "canvas" },
+      request: "and now?",
+      history: [
+        { role: "assistant", text: "hello" },
+        { role: "user", text: "x".repeat(20_000) },
+        { role: "user", text: "add a table" },
+        { role: "assistant", text: "Proposed change" },
+      ],
+    });
+    const sent = prompts[0] as { role: string; content: unknown }[];
+    const roles = sent.filter((m) => m.role !== "system").map((m) => m.role);
+    // The leading assistant message is dropped; the long one is cut, not left out.
+    expect(roles).toEqual(["user", "user", "assistant", "user"]);
+    expect(JSON.stringify(sent)).not.toContain("x".repeat(3000));
+  });
+});
+
+describe("the assistant as an agent on a site", () => {
+  const files = { ...reactVite.files };
+  const focus = {
+    kind: "site" as const,
+    name: "Web",
+    template: reactVite,
+    files,
+    previewErrors: () => ["TypeError: x is undefined"],
+  };
+
+  test("reads files as untrusted data, stages allowed writes and rejects locked ones", async () => {
+    const { model, prompts } = scripted([
+      [
+        { tool: "list_files", input: {} },
+        { tool: "read_file", input: { path: "src/App.tsx" } },
+      ],
+      [
+        {
+          tool: "propose_file_changes",
+          input: {
+            files: [
+              { path: "src/App.tsx", contents: "export const App = () => <h1>Links</h1>;" },
+              { path: "package.json", contents: "{}" },
+            ],
+          },
+        },
+      ],
+      [{ tool: "read_preview_errors", input: {} }],
+      "Wrote the links page.",
+    ]);
+    const result = await runAgent({ model, graph, focus, request: "a links page" });
+    expect(Object.keys(result.files?.files ?? {})).toEqual(["src/App.tsx"]);
+    expect(result.files?.rejected.join(" ")).toContain("package.json");
+    expect(result.steps).toEqual([
+      "Listed the files",
+      "Read src/App.tsx",
+      "Proposed 2 file(s) (needs fixing)",
+      "Checked the preview for errors",
+    ]);
+    const second = JSON.stringify(prompts[1]);
+    expect(second).toContain('<untrusted source=\\"src/App.tsx\\">');
+    expect(JSON.stringify(prompts[3])).toContain("TypeError: x is undefined");
+    // The project's own files were not changed.
+    expect(files["src/App.tsx"]).toBe(reactVite.files["src/App.tsx"]);
+  });
+
+  test("a site turn offers only file tools, never canvas, deploy or shell tools", async () => {
+    let offered: string[] = [];
+    const model = new MockLanguageModelV4({
+      doStream: async (options: { tools?: { name: string }[] }) => {
+        offered = (options.tools ?? []).map((t) => t.name);
+        return {
+          stream: new ReadableStream({
+            start(c) {
+              c.enqueue({ type: "stream-start", warnings: [] });
+              c.enqueue({
+                type: "finish",
+                finishReason: { unified: "stop", raw: "stop" },
+                usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } },
+              });
+              c.close();
+            },
+          }),
+        };
+      },
+    } as never);
+    await runAgent({ model, graph, focus, request: "hi" });
+    expect(offered.sort()).toEqual([
+      "list_files",
+      "propose_file_changes",
+      "read_file",
+      "read_preview_errors",
+    ]);
+  });
+});

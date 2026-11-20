@@ -8,7 +8,8 @@ export type Saved = { graph: Graph; code: string; userFiles: Files };
 /** A message as the server keeps it: the shape of the AI SDK's `UIMessage`. */
 export type ChatPart =
   | { type: "text"; text: string }
-  | { type: "data-list"; data: { items: string[] } };
+  | { type: "data-list"; data: { items: string[] } }
+  | { type: "data-steps"; data: { items: string[] } };
 export type ChatMessage = {
   id: string;
   role: "user" | "assistant";

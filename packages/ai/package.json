@@ -11,10 +11,12 @@
     "eval": "bun --env-file=../../.env.local scripts/eval.ts"
   },
   "dependencies": {
+    "@ai-sdk/openai-compatible": "3.0.85",
     "@ezzo-low/catalog": "workspace:*",
     "@ezzo-low/graph": "workspace:*",
-    "zod": "^3.25.76",
-    "@ezzo-low/templates": "workspace:*"
+    "@ezzo-low/templates": "workspace:*",
+    "ai": "7.0.163",
+    "zod": "^3.25.76"
   },
   "devDependencies": {
     "@ezzo-low/sync": "workspace:*"
