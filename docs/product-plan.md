@@ -142,6 +142,10 @@ installs with it: 283 packages in 8 s, the url-shortening site running in about 
 container is booted once per tab and kept (a second boot after teardown hung), so Restart takes about 26 s;
 installs show progress and stop with a plain message after 90 s without output.
 
+Licence: WebContainer needs a paid StackBlitz licence for commercial production use, so it is kept for local
+use only for now; free alternatives (Wasmer SDK, unkernel, both MIT) are compared in
+[preview-runtime-research.md](preview-runtime-research.md) and are to be spiked before the SaaS.
+
 Not done: shared Astro components (beyond CSS classes) and more looks.
 
 This is the feature people will judge ezzo-low by.
