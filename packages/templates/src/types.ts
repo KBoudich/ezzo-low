@@ -14,6 +14,19 @@ export type Template = {
    * - "node":    needs a real dev server, so a Node runtime in the browser (WebContainer)
    */
   preview: "bundler" | "node";
+  /** The design kit: the theme file (the site's design brief) and the components that read it. */
+  kit: {
+    /** The theme file, relative to the site's folder. */
+    theme: string;
+    /** Component files that ship with the template; offered to older sites that lack them. */
+    files: Files;
+    /** What the model is told about the kit, so it need not read it. */
+    guide: string;
+    /** The file that must load the theme and kit, and the line that does it. */
+    entry: { file: string; line: string };
+    /** The file with the page's <head>, which loads the look's web font. */
+    head: string;
+  };
   /** What a model is told and allowed to do. */
   ai: {
     summary: string;

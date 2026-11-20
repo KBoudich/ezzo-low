@@ -154,11 +154,18 @@ export function previewHtml(files: Files, b: Bundle): string {
     imports[spec] = `https://esm.sh/${name}@${version(name)}${sub}${external}`;
   }
   const usesTailwind = /@tailwind\s/.test(b.css);
+  // The look's web font, from the project's own page head (the preview builds its own page).
+  // Rebuilt from its href, and only for Google Fonts: nothing else from the project's markup reaches the page head.
+  const fontHref = files["index.html"]
+    ?.match(/<link[^>]*data-theme-font[^>]*>/)?.[0]
+    .match(/href="(https:\/\/fonts\.googleapis\.com\/css2\?[^"<>\s]+)"/)?.[1];
+  const font = fontHref ? `<link rel="stylesheet" href="${fontHref}" />` : "";
   return `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    ${font}
     <script type="importmap">${JSON.stringify({ imports })}</script>
     ${usesTailwind ? '<script src="https://cdn.tailwindcss.com"></script>' : ""}
     <style${usesTailwind ? ' type="text/tailwindcss"' : ""}>${b.css.replace(/<\/style/g, "<\\/style")}</style>

@@ -6,6 +6,19 @@ import type { Template } from "./types";
 
 export { apiClientSource, type ClientFunction, clientFunctions } from "./api-client";
 export { astro } from "./astro";
+export {
+  applyLook,
+  DEFAULT_LOOK,
+  fontLink,
+  fontLinkIn,
+  kitUpgrade,
+  LOOKS,
+  type Look,
+  lookById,
+  lookOf,
+  themeCss,
+  withFontLink,
+} from "./design";
 export { ordersScreen, reactVite } from "./react-vite";
 export type { Template } from "./types";
 

@@ -116,9 +116,13 @@ export default {\n${methods.join(",\n")}\n};\n`,
   for (const n of g.nodes) {
     const template = templateFor(n.kind);
     if (!template || typeof n.props.path !== "string") continue;
-    for (const [path, contents] of Object.entries(filesAt(template, n.props.path))) {
-      once(path, contents);
-    }
+    // A site is seeded while it has no package.json, which every template has and nobody deletes: then
+    // each missing starter file is added (edited ones are kept). An existing site is not given files a
+    // newer template adds, one by one (they would sit there unused); the designer offers those as a change.
+    const prefix = `${n.props.path.replace(/^\.?\/+|\/+$/g, "")}/`;
+    if (!(`${prefix}package.json` in existing))
+      for (const [path, contents] of Object.entries(filesAt(template, n.props.path)))
+        once(path, contents);
     // The API client is the exception: it follows the routes of the API the frontend is
     // connected to, so it is rewritten every time.
     const api = g.edges.find((e) => e.kind === "url" && e.from === n.id)?.to;

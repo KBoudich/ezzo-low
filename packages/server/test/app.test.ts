@@ -669,14 +669,16 @@ describe("points to go back to", () => {
       });
     expect((await take("first", "m1")).status).toBe(201);
     expect((await take("second")).status).toBe(201);
+    // A long request as the label is shortened, not refused.
+    expect((await take("x".repeat(500))).status).toBe(201);
     const list = (
       (await (await s.call(`/api/stacks/${id}/snapshots`)).json()) as {
         snapshots: { id: string; label: string; messageId?: string }[];
       }
     ).snapshots;
-    expect(list.map((x) => x.label)).toEqual(["second", "first"]);
-    expect(list[1]?.messageId).toBe("m1");
-    const one = (await (await s.call(`/api/stacks/${id}/snapshots/${list[1]!.id}`)).json()) as {
+    expect(list.map((x) => x.label.length)).toEqual([200, 6, 5]);
+    expect(list[2]?.messageId).toBe("m1");
+    const one = (await (await s.call(`/api/stacks/${id}/snapshots/${list[2]!.id}`)).json()) as {
       code: string;
       userFiles: Record<string, string>;
     };

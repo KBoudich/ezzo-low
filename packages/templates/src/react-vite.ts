@@ -1,4 +1,6 @@
 import type { Files } from "@ezzo-low/graph";
+import { DEFAULT_LOOK, DESIGN_RULES, fontLink, themeCss } from "./design";
+import { REACT_KIT_GUIDE, reactKit } from "./react-kit";
 import type { Template } from "./types";
 
 const files: Files = {
@@ -8,7 +10,7 @@ const files: Files = {
       private: true,
       type: "module",
       scripts: { dev: "vite", build: "vite build" },
-      dependencies: { react: "^18.3.1", "react-dom": "^18.3.1" },
+      dependencies: { "lucide-react": "1.68.0", react: "^18.3.1", "react-dom": "^18.3.1" },
       devDependencies: {
         "@vitejs/plugin-react": "^4.3.4",
         autoprefixer: "^10.4.20",
@@ -27,6 +29,7 @@ const files: Files = {
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>App</title>
+    ${fontLink(DEFAULT_LOOK)}
   </head>
   <body>
     <div id="root"></div>
@@ -44,9 +47,12 @@ export default defineConfig({ plugins: [react()] });
 export default { content: ["./index.html", "./src/**/*.{ts,tsx}"], theme: { extend: {} }, plugins: [] };
 `,
   "src/index.css": "@tailwind base;\n@tailwind components;\n@tailwind utilities;\n",
+  "src/theme.css": themeCss(DEFAULT_LOOK),
+  ...reactKit,
   "src/main.tsx": `import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import "./index.css";
+import "./theme.css";
 
 createRoot(document.getElementById("root")!).render(<App />);
 `,
@@ -76,12 +82,15 @@ export const api = {
   },
 };
 `,
-  "src/App.tsx": `export function App() {
+  "src/App.tsx": `import { Card, CardContent, Page } from "./components/ui";
+
+export function App() {
   return (
-    <main className="mx-auto max-w-xl p-8">
-      <h1 className="text-2xl font-semibold">Starter</h1>
-      <p className="mt-2 text-slate-600">Ask the assistant for a screen.</p>
-    </main>
+    <Page title="Your app" description="Ask the assistant for a screen, and it appears here.">
+      <Card>
+        <CardContent className="text-[var(--muted)]">Nothing here yet.</CardContent>
+      </Card>
+    </Page>
   );
 }
 `,
@@ -94,17 +103,26 @@ export const reactVite: Template = {
   files,
   nodeProps: (path) => ({ path, build: { command: "npm run build", output: "dist" } }),
   preview: "bundler",
+  kit: {
+    theme: "src/theme.css",
+    files: reactKit,
+    guide: REACT_KIT_GUIDE,
+    entry: { file: "src/main.tsx", line: 'import "./theme.css";' },
+    head: "index.html",
+  },
   ai: {
     summary:
       "React 18 + Vite + Tailwind CSS 3, TypeScript. Entry is src/main.tsx, which renders <App /> from src/App.tsx.",
     rules: [
-      "Use only react, react-dom and Tailwind utility classes. Do not add npm packages.",
+      "Use react, react-dom, lucide-react, Tailwind utility classes and the components in src/components/ui. Do not add npm packages.",
+      "Build screens from the components in src/components/ui; change a component there only when the look itself must change.",
       "Keep src/App.tsx exporting a component named App.",
+      ...DESIGN_RULES.map((r) => r.replace("the theme file", "src/theme.css")),
     ],
     apiClient: "src/api.ts",
     writable: ["src/"],
     locked: ["src/api.ts"],
-    context: ["src/api.ts", "src/main.tsx", "src/App.tsx"],
+    context: ["src/api.ts", "src/theme.css", "src/App.tsx"],
   },
 };
 

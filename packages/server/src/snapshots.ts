@@ -16,7 +16,7 @@ const KEEP = 50;
 
 export const SnapshotBody = z.object({
   /** What was about to be applied, such as the request that led to it. */
-  label: z.string().max(200),
+  label: z.string().transform((label) => label.slice(0, 200)),
   /** The assistant message whose proposal was accepted. */
   messageId: z.string().max(64).optional(),
   graph: Graph,

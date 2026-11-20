@@ -218,3 +218,6 @@ header .pill.save.error { color: var(--err); border-color: var(--err); }
 button.link { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .msg-back { display: block; margin-top: 6px; font-size: 12px; }
 .msg-cost { margin-top: 6px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.wb-bar-end { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.wb-look { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.wb-look select { width: auto; }

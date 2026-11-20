@@ -119,7 +119,22 @@ Not done yet: search/replace edits (whole files only), summarising older turns.
 - **Snapshots:** each accepted proposal saves a snapshot (the stack file already serialises the graph
   and user files). Diff view against the last snapshot; undo, and "go back to here" from any message.
 
-### P3. Frontends that look finished (can run in parallel with P1–P2)
+### P3. Frontends that look finished — first pass done 2026-11-20
+
+Built: a design brief per site as a theme file of CSS variables, chosen from four named looks (Studio, Midnight,
+Fresh, Editorial), each with a web font linked in the page head; a shadcn-style component kit in the React
+template (Page, Card, Button, Field/Input, Table, Badge, Alert, EmptyState, Spinner; lucide-react icons) and the
+same look as CSS classes for Astro; the agent is told what the kit offers so it does not spend calls reading it.
+The workbench has a Look picker and, for sites made before the kit, "Add the design kit". Both are shown as a
+change to accept, with a diff and undo. New template files are no longer dropped one by one into existing sites.
+
+Acceptance: on url-shortening, the kit was added and the agent built the home page in 2 model calls (6.3k
+tokens in, 4.7k out): hero, a form that calls `api.postLinks` through the generated client, a copyable result,
+a how-it-works row, and field-level errors. Checked in a local Astro dev server against the client's stand-in
+backend. Found and fixed on the way: kit classes overrode the `hidden` attribute.
+
+Not done: the in-browser Astro preview (WebContainer) stalls at `npm install`, and a second boot in the same page
+hangs at "booting"; React sites preview instantly. Shared Astro components (beyond CSS classes) and more looks.
 
 This is the feature people will judge ezzo-low by.
 

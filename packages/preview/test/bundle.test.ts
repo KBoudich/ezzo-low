@@ -8,9 +8,26 @@ const starter = reactVite.files;
 describe("bundling a generated frontend without Node in the browser", () => {
   test("the starter bundles, keeps npm packages external, and collects CSS", async () => {
     const b = await bundle(esbuild, starter);
-    expect(b.packages).toEqual(["react-dom/client", "react/jsx-runtime"]);
+    expect(b.packages).toEqual(["lucide-react", "react-dom/client", "react/jsx-runtime"]);
     expect(b.css).toContain("@tailwind base");
-    expect(b.js).toContain("Starter");
+    expect(b.css).toContain("--accent");
+    // The look's web font is linked in the preview page, as in the project's index.html.
+    expect(previewHtml(starter, b)).toContain(
+      'href="https://fonts.googleapis.com/css2?family=Inter+Tight',
+    );
+    // Only a Google Fonts href is carried over, as a fresh tag: no other attributes from the project.
+    const hostile = {
+      ...starter,
+      "index.html":
+        '<link rel="stylesheet" href="https://evil.example/x.css" data-theme-font onload="x()">',
+    };
+    expect(previewHtml(hostile, b)).not.toContain("evil.example");
+    expect(previewHtml(hostile, b)).not.toContain("onload");
+    // Icons come from the CDN at the version the template pins, sharing the page's React.
+    expect(previewHtml(starter, b)).toContain(
+      '"lucide-react":"https://esm.sh/lucide-react@1.68.0?external=react,react-dom"',
+    );
+    expect(b.js).toContain("Your app");
   });
 
   test("an AI edit that adds imports still bundles, and the page maps packages to one React", async () => {

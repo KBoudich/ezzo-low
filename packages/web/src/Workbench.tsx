@@ -1,7 +1,7 @@
 import { runAgent } from "@ezzo-low/ai";
 import type { Files, Node as GNode, Graph } from "@ezzo-low/graph";
 import { BundlerRuntime, type PreviewRuntime } from "@ezzo-low/preview";
-import type { Template } from "@ezzo-low/templates";
+import { applyLook, kitUpgrade, LOOKS, lookOf, type Template } from "@ezzo-low/templates";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorText, LiveView, pastMessages, useAgentTurn } from "./agentTurn";
 import { MessageView } from "./Chat";
@@ -14,7 +14,8 @@ type FileProposal = {
   files: Files;
   rejected: string[];
   request: string;
-  messageId: string;
+  /** The assistant message that proposed it; absent for a change made from the toolbar. */
+  messageId?: string;
   /** The proposed paths as they were when the request was sent. */
   base: Files;
 };
@@ -40,7 +41,7 @@ export function Workbench({
   onClose,
 }: {
   /** Accepting a proposal: the caller keeps a point to go back to, then writes the files. */
-  onAccept: (files: Files, base: Files, label: string, messageId: string) => Promise<boolean>;
+  onAccept: (files: Files, base: Files, label: string, messageId?: string) => Promise<boolean>;
   goBack: (messageId: string) => (() => void) | undefined;
   /** The stack's one conversation; what is said here is saved in it too, marked with this site. */
   conversation: ConversationHandle;
@@ -208,6 +209,22 @@ export function Workbench({
     }
   };
 
+  /** A change from the toolbar (a look, the kit): shown as a proposal like the assistant's, to accept or not. */
+  const proposeFiles = (changed: Files, request: string) => {
+    const paths = Object.keys(changed).filter((p) => files[p] !== changed[p]);
+    if (paths.length === 0) return;
+    setProposal({
+      files: Object.fromEntries(paths.map((p) => [p, changed[p]!])),
+      rejected: [],
+      request,
+      base: Object.fromEntries(paths.map((p) => [p, files[p] ?? ""])),
+    });
+    setOpen(paths.includes(template.kit.theme) ? template.kit.theme : paths[0]!);
+    setShowDiff(true);
+  };
+  const hasKit = template.kit.theme in files;
+  const look = lookOf(files[template.kit.theme]);
+
   const before = files[open] ?? "";
   const diff = useMemo(
     () =>
@@ -233,6 +250,40 @@ export function Workbench({
         <b>{node.name}</b>
         <span className="pill">{template.label}</span>
         <span className="pill">{String(node.props.path)}</span>
+        <span className="wb-bar-end">
+          {hasKit ? (
+            <label className="wb-look">
+              Look
+              <select
+                value={look ?? ""}
+                disabled={busy || accepting || !!proposal}
+                onChange={(e) =>
+                  proposeFiles(
+                    applyLook(template.kit, files, e.target.value),
+                    `Switch the look to ${e.target.value}`,
+                  )
+                }
+              >
+                {!look && <option value="">Custom</option>}
+                {LOOKS.map((l) => (
+                  <option key={l.id} value={l.id} title={l.description}>
+                    {l.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <button
+              type="button"
+              className="primary"
+              disabled={busy || accepting || !!proposal}
+              title="Adds a theme file (the site's look) and ready-made components, and loads them. Shown as a change to accept."
+              onClick={() => proposeFiles(kitUpgrade(template.kit, files), "Add the design kit")}
+            >
+              Add the design kit
+            </button>
+          )}
+        </span>
       </div>
 
       <nav className="wb-files" aria-label="Files">

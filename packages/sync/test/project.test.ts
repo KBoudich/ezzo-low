@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { sstVersion } from "@ezzo-low/catalog";
-import { makeEdge } from "@ezzo-low/graph";
+import { emptyGraph, makeEdge } from "@ezzo-low/graph";
 import { sample } from "@ezzo-low/graph/sample";
 import { Node, Project, SyntaxKind } from "ts-morph";
 import { INFRA_FILE, projectFiles } from "../src";
@@ -230,4 +230,31 @@ test("the generated config returns nothing when the stack has no API or website"
   const config = projectFiles(g)["sst.config.ts"]!;
   expect(config).toContain('await import("./infra/app");');
   expect(config).not.toContain("const app = await import");
+});
+
+test("a site folder is seeded once; files a newer template adds are not dropped into an existing site", () => {
+  const g = emptyGraph("t");
+  g.nodes.push({
+    id: "web",
+    kind: "aws.StaticSite",
+    name: "Web",
+    managed: true,
+    position: { x: 0, y: 0 },
+    props: { path: "packages/web", build: { command: "npm run build", output: "dist" } },
+  } as (typeof g.nodes)[number]);
+  const fresh = projectFiles(g);
+  expect(fresh["packages/web/src/theme.css"]).toBeDefined();
+  // A site being built in this session: only its edited file is known, the rest is still seeded.
+  const edited = { "packages/web/src/App.tsx": "export function App() { return null; }\n" };
+  const building = projectFiles(g, edited);
+  expect(building["packages/web/src/App.tsx"]).toBe(edited["packages/web/src/App.tsx"]);
+  expect(building["packages/web/src/main.tsx"]).toBeDefined();
+  expect(building["packages/web/src/theme.css"]).toBeDefined();
+  // A site made before the kit existed (it has its package.json) does not get kit files dropped in.
+  const older = { ...edited, "packages/web/package.json": "{}\n" };
+  const kept = projectFiles(g, older);
+  expect(kept["packages/web/src/theme.css"]).toBeUndefined();
+  expect(kept["packages/web/package.json"]).toBe("{}\n");
+  // The API client still follows the routes.
+  expect(kept["packages/web/src/api.ts"]).toContain("Generated from the routes");
 });

@@ -1,4 +1,6 @@
 import type { Files } from "@ezzo-low/graph";
+import { ASTRO_KIT_CSS, ASTRO_KIT_GUIDE } from "./astro-kit";
+import { DEFAULT_LOOK, DESIGN_RULES, fontLink, themeCss } from "./design";
 import type { Template } from "./types";
 
 const files: Files = {
@@ -21,21 +23,13 @@ export default defineConfig({ output: "server", adapter: aws() });
   "tsconfig.json": `${JSON.stringify({ extends: "astro/tsconfigs/strict" }, null, 2)}\n`,
   "src/env.d.ts": `/// <reference types="astro/client" />
 `,
-  "src/styles/global.css": `:root {
-  font-family: system-ui, sans-serif;
-  color: #1c1b18;
-  background: #f6f5f1;
-}
-body {
-  margin: 0;
-}
-main {
-  max-width: 40rem;
-  margin: 0 auto;
-  padding: 2rem;
-}
+  "src/styles/theme.css": themeCss(DEFAULT_LOOK),
+  "src/styles/kit.css": ASTRO_KIT_CSS,
+  "src/styles/global.css": `/* Your own styles. The look itself lives in theme.css; the components in kit.css. */
 `,
   "src/layouts/Layout.astro": `---
+import "../styles/theme.css";
+import "../styles/kit.css";
 import "../styles/global.css";
 
 interface Props {
@@ -50,11 +44,10 @@ const { title } = Astro.props;
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{title}</title>
+    ${fontLink(DEFAULT_LOOK)}
   </head>
   <body>
-    <main>
-      <slot />
-    </main>
+    <slot />
   </body>
 </html>
 `,
@@ -88,9 +81,16 @@ export const api = {
 import Layout from "../layouts/Layout.astro";
 ---
 
-<Layout title="App">
-  <h1>Starter</h1>
-  <p>Ask the assistant for a page.</p>
+<Layout title="Your app">
+  <div class="page">
+    <header class="page-header">
+      <div>
+        <h1 class="page-title">Your app</h1>
+        <p class="page-lead">Ask the assistant for a page, and it appears here.</p>
+      </div>
+    </header>
+    <div class="empty">Nothing here yet.</div>
+  </div>
 </Layout>
 `,
 };
@@ -105,16 +105,28 @@ export const astro: Template = {
   files,
   nodeProps: (path) => ({ path }),
   preview: "node",
+  kit: {
+    theme: "src/styles/theme.css",
+    files: { "src/styles/kit.css": ASTRO_KIT_CSS },
+    guide: ASTRO_KIT_GUIDE,
+    entry: {
+      file: "src/layouts/Layout.astro",
+      line: 'import "../styles/theme.css";\nimport "../styles/kit.css";',
+    },
+    head: "src/layouts/Layout.astro",
+  },
   ai: {
     summary:
-      "Astro 5 with server rendering, TypeScript, plain CSS in src/styles/global.css. Pages are .astro files in src/pages; src/layouts/Layout.astro wraps them.",
+      "Astro 5 with server rendering, TypeScript and plain CSS. Pages are .astro files in src/pages; src/layouts/Layout.astro wraps them and loads src/styles/theme.css (the look), kit.css (the components) and global.css (page-specific styles).",
     rules: [
       "Write .astro components and pages. Use plain HTML forms and server-side code in the frontmatter; do not add UI frameworks or npm packages.",
       "Every page must use the Layout component from src/layouts/Layout.astro.",
+      "Build pages from the classes in src/styles/kit.css; put page-specific CSS in src/styles/global.css or a scoped <style> block.",
+      ...DESIGN_RULES.map((r) => r.replace("the theme file", "src/styles/theme.css")),
     ],
     apiClient: "src/lib/api.ts",
     writable: ["src/", "public/"],
     locked: ["src/lib/api.ts", "src/env.d.ts"],
-    context: ["src/lib/api.ts", "src/layouts/Layout.astro", "src/pages/index.astro"],
+    context: ["src/lib/api.ts", "src/styles/theme.css", "src/pages/index.astro"],
   },
 };

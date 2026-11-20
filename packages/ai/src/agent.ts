@@ -93,7 +93,7 @@ ${canvasRules(WIDE)}
 ${SAFETY}`;
 }
 
-export function siteInstructions(t: Template, name: string): string {
+export function siteInstructions(t: Template, name: string, hasKit = true): string {
   return `You are the assistant of ezzo-low. Here the person is working on the web frontend "${name}".
 Project: ${t.ai.summary}
 Work like this: the file list is below, so read only the files you need with read_file (several in one reply), then write everything with one propose_file_changes call, with your short explanation in the same reply. Every extra step costs the person money. Write complete file contents, never fragments. If the tool rejects a path, fix it and call it again. After a change, if the person reports a problem, read_preview_errors shows what the preview says.
@@ -101,8 +101,16 @@ Rules:
 ${t.ai.rules.map((r) => `- ${r}`).join("\n")}
 - Call the backend only through the existing client in ${t.ai.apiClient}. Do not change it, package.json or config files.
 - You may only write files under: ${t.ai.writable.join(", ")}
-- Make it look finished: real copy, clear hierarchy, spacing, empty and loading states, and a layout that works on a phone.
-
+${
+  hasKit
+    ? `
+Design kit (already in the project; use it rather than reading it):
+${t.kit.guide}
+`
+    : `
+This site was made before the design kit existed: style it with plain CSS variables in ${t.kit.theme} (create it) and keep one consistent look.
+`
+}
 ${SAFETY}`;
 }
 
@@ -294,7 +302,9 @@ export async function runAgent(opts: {
 
   const result = streamText({
     model: opts.model,
-    instructions: site ? siteInstructions(site.template, site.name) : canvasInstructions(),
+    instructions: site
+      ? siteInstructions(site.template, site.name, site.template.kit.theme in site.files)
+      : canvasInstructions(),
     messages: [...recent(opts.history ?? []), { role: "user", content: context }],
     tools,
     temperature: 0,

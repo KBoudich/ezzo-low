@@ -321,7 +321,8 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       try {
         const snap = await api.saveSnapshot(stackId, {
           ...latest.current,
-          label,
+          // The request that led to it, shortened: a long request is fine as a label's start.
+          label: label.length > 200 ? `${label.slice(0, 199)}…` : label,
           ...(messageId ? { messageId } : {}),
         });
         setSnapshots((list) => [snap, ...list]);
@@ -448,6 +449,9 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         .map(([path, contents]) => [path.slice(siteRoot.length), contents]),
     );
   }, [project, siteRoot]);
+  // What the workbench shows now: starter files count too, not only ones the person has edited.
+  const siteFilesNow = useRef(siteFiles);
+  siteFilesNow.current = siteFiles;
 
   const palette = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -701,7 +705,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           onAccept={async (changed, base, label, messageId) => {
             // Files edited since the proposal was made would be overwritten.
             const moved = Object.keys(changed).filter(
-              (path) => (latest.current.userFiles[siteRoot + path] ?? "") !== (base[path] ?? ""),
+              (path) => (siteFilesNow.current[path] ?? "") !== (base[path] ?? ""),
             );
             if (moved.length) {
               say(`${moved[0]} changed since this was proposed. Discard it and ask again.`);
