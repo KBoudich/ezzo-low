@@ -321,3 +321,107 @@ describe("sign-in with OpenAuth", () => {
     expect(projectFiles(g, existing)["package.json"]).toBe(existing["package.json"]);
   });
 });
+
+describe("a site connected to the sign-in server", () => {
+  const n = (id: string, kind: string, name: string, props: Record<string, unknown>) => ({
+    id,
+    kind,
+    name,
+    managed: true,
+    position: { x: 0, y: 0 },
+    props,
+  });
+  const graph = (connected: boolean) => {
+    const g = emptyGraph("t");
+    g.nodes.push(
+      n("api", "aws.ApiGatewayV2", "Api", {}),
+      n("auth", "aws.Auth", "Auth", { issuer: "packages/auth/src/issuer.handler" }),
+      n("web", "aws.StaticSite", "Web", {
+        path: "packages/web",
+        build: { command: "npm run build", output: "dist" },
+      }),
+      n("blog", "aws.Astro", "Blog", { path: "packages/blog" }),
+    );
+    g.edges.push(makeEdge({ kind: "url", from: "web", to: "api", props: {} }));
+    if (connected) {
+      g.edges.push(makeEdge({ kind: "url", from: "web", to: "auth", props: {} }));
+      g.edges.push(makeEdge({ kind: "url", from: "blog", to: "auth", props: {} }));
+    }
+    return g;
+  };
+
+  test("gets a sign-in module for its framework, wired to its API client, and OpenAuth's client", () => {
+    const files = projectFiles(graph(true));
+    const react = files["packages/web/src/auth.ts"]!;
+    expect(react).toContain("import.meta.env.VITE_AUTH_URL");
+    expect(react).toContain('import { signRequestsWith } from "./api"');
+    const astro = files["packages/blog/src/lib/auth.ts"]!;
+    expect(astro).toContain("import.meta.env.PUBLIC_AUTH_URL");
+    expect(astro).toContain('import { signRequestsWith } from "./api"');
+    expect(
+      JSON.parse(files["packages/web/package.json"]!).dependencies["@openauthjs/openauth"],
+    ).toBe("0.4.3");
+    expect(files["packages/web/src/api.ts"]).toContain("Authorization");
+  });
+
+  test("a site that is not connected gets none of it", () => {
+    const files = projectFiles(graph(false));
+    expect(files["packages/web/src/auth.ts"]).toBeUndefined();
+    expect(
+      JSON.parse(files["packages/web/package.json"]!).dependencies["@openauthjs/openauth"],
+    ).toBeUndefined();
+  });
+});
+
+describe("sign-in review fixes", () => {
+  const n = (
+    id: string,
+    kind: string,
+    name: string,
+    props: Record<string, unknown>,
+    managed = true,
+  ) => ({
+    id,
+    kind,
+    name,
+    managed,
+    position: { x: 0, y: 0 },
+    props,
+  });
+
+  test("the API client follows the API even when the sign-in connection comes first", () => {
+    const g = emptyGraph("t");
+    g.nodes.push(
+      n("api", "aws.ApiGatewayV2", "Api", {}),
+      n("fn", "aws.Function", "Create", { handler: "packages/functions/src/create.handler" }),
+      n("auth", "aws.Auth", "Auth", { issuer: "packages/auth/src/issuer.handler" }),
+      n("web", "aws.StaticSite", "Web", { path: "packages/web" }),
+    );
+    g.edges.push(
+      makeEdge({ kind: "url", from: "web", to: "auth", props: {} }),
+      makeEdge({ kind: "url", from: "web", to: "api", props: {} }),
+      makeEdge({ kind: "route", from: "api", to: "fn", props: { route: "POST /links" } }),
+    );
+    expect(projectFiles(g)["packages/web/src/api.ts"]).toContain("postLinks");
+  });
+
+  test("the issuer only lets known sites start a sign-in, and refuses logged codes on production", () => {
+    const g = emptyGraph("t");
+    g.nodes.push(n("auth", "aws.Auth", "Auth", { issuer: "packages/auth/src/issuer.handler" }));
+    const issuer = projectFiles(g)["packages/auth/src/issuer.ts"]!;
+    expect(issuer).toContain('if (clientID !== "web") return false;');
+    expect(issuer).toContain("SITE_HOSTS.includes(host)");
+    expect(issuer).toContain('Resource.App.stage === "production"');
+    expect(issuer).toContain(".toLowerCase()");
+  });
+
+  test("the API accepts only tokens issued for the site", () => {
+    const g = emptyGraph("t");
+    g.nodes.push(
+      n("auth", "aws.Auth", "Auth", { issuer: "packages/auth/src/issuer.handler" }),
+      n("fn", "aws.Function", "List", { handler: "packages/functions/src/list.handler" }),
+    );
+    g.edges.push(makeEdge({ kind: "link", from: "fn", to: "auth", props: {} }));
+    expect(projectFiles(g)["packages/functions/src/auth.ts"]).toContain('verified.aud !== "web"');
+  });
+});

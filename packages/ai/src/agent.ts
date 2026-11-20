@@ -93,7 +93,12 @@ ${canvasRules(WIDE)}
 ${SAFETY}`;
 }
 
-export function siteInstructions(t: Template, name: string, hasKit = true): string {
+export function siteInstructions(
+  t: Template,
+  name: string,
+  hasKit = true,
+  hasAuth = false,
+): string {
   return `You are the assistant of ezzo-low. Here the person is working on the web frontend "${name}".
 Project: ${t.ai.summary}
 Work like this: the file list is below, so read only the files you need with read_file (several in one reply), then write everything with one propose_file_changes call, with your short explanation in the same reply. Every extra step costs the person money. Write complete file contents, never fragments. If the tool rejects a path, fix it and call it again. After a change, if the person reports a problem, read_preview_errors shows what the preview says.
@@ -110,6 +115,12 @@ ${t.kit.guide}
     : `
 This site was made before the design kit existed: style it with plain CSS variables in ${t.kit.theme} (create it) and keep one consistent look.
 `
+}${
+  hasAuth
+    ? `
+Sign-in: ${t.ai.auth} exports signIn(), signOut(), currentUser() (an { id, email } or undefined), onAuthChange(listener), signInError and fakeSignIn. The home page must import it: that is where people come back after signing in; show signInError there when it is set. API calls carry the signed-in person's token by themselves. Show a sign-in button when currentUser() is undefined and the person's email with a sign-out button otherwise; re-render on onAuthChange. When fakeSignIn is true, say "Test sign-in" next to the button: the preview signs in a test user, the deployed site uses the real sign-in server.
+`
+    : ""
 }
 ${SAFETY}`;
 }
@@ -303,7 +314,12 @@ export async function runAgent(opts: {
   const result = streamText({
     model: opts.model,
     instructions: site
-      ? siteInstructions(site.template, site.name, site.template.kit.theme in site.files)
+      ? siteInstructions(
+          site.template,
+          site.name,
+          site.template.kit.theme in site.files,
+          site.template.ai.auth in site.files,
+        )
       : canvasInstructions(),
     messages: [...recent(opts.history ?? []), { role: "user", content: context }],
     tools,

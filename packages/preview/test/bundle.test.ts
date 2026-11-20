@@ -73,3 +73,33 @@ describe("the preview cannot reach the designer", () => {
     expect(shim).toBeLessThan(html.indexOf('<script type="module">'));
   });
 });
+
+test("a site with the sign-in module bundles, with OpenAuth's client from the CDN", async () => {
+  const { authClientSource } = await import("@ezzo-low/templates");
+  const files = {
+    ...starter,
+    "src/auth.ts": authClientSource("VITE_AUTH_URL", "./api"),
+    "src/api.ts": `${starter["src/api.ts"]}\nexport function signRequestsWith(_: unknown) {}\n`,
+    "src/App.tsx":
+      'import { currentUser, signIn } from "./auth";\nexport function App() { return <button onClick={() => void signIn()}>{currentUser()?.email ?? "Sign in"}</button>; }\n',
+    "package.json": JSON.stringify({
+      dependencies: { "@openauthjs/openauth": "0.4.3", react: "^18.3.1", "react-dom": "^18.3.1" },
+    }),
+  };
+  const b = await bundle(esbuild, files);
+  expect(b.packages).toContain("@openauthjs/openauth/client");
+  expect(previewHtml(files, b)).toContain(
+    '"@openauthjs/openauth/client":"https://esm.sh/@openauthjs/openauth@0.4.3/client?external=react,react-dom"',
+  );
+});
+
+test("any import.meta.env variable the preview does not set reads as undefined, as in Vite", async () => {
+  const files = {
+    ...starter,
+    "src/App.tsx":
+      'export const flag = import.meta.env.VITE_AUTH_URL ?? "unset";\nexport function App() { return null; }\n',
+  };
+  const b = await bundle(esbuild, files);
+  expect(b.js).toContain('MODE: "preview"');
+  expect(b.js).not.toMatch(/^[^/]*\bimport\.meta\.env\./m);
+});

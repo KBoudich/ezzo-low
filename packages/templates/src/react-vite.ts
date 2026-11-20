@@ -131,6 +131,7 @@ export const reactVite: Template = {
       ...DESIGN_RULES.map((r) => r.replace("the theme file", "src/theme.css")),
     ],
     apiClient: "src/api.ts",
+    auth: "src/auth.ts",
     writable: ["src/"],
     locked: ["src/api.ts"],
     context: ["src/api.ts", "src/theme.css", "src/App.tsx"],

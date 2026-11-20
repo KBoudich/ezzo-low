@@ -135,6 +135,7 @@ export const astro: Template = {
       ...DESIGN_RULES.map((r) => r.replace("the theme file", "src/styles/theme.css")),
     ],
     apiClient: "src/lib/api.ts",
+    auth: "src/lib/auth.ts",
     writable: ["src/", "public/"],
     locked: ["src/lib/api.ts", "src/env.d.ts"],
     context: ["src/lib/api.ts", "src/styles/theme.css", "src/pages/index.astro"],

@@ -302,3 +302,82 @@ describe("more connection types", () => {
     expect(emitFile(parse(custom, g).graph)).toContain('"PagerDuty"');
   });
 });
+
+describe("a site connected to its API and to a sign-in server", () => {
+  const g = (): Graph => ({
+    version: 1,
+    app: { name: "signin", region: "eu-west-1", home: "aws" },
+    nodes: [
+      {
+        id: "api",
+        kind: "aws.ApiGatewayV2",
+        name: "Api",
+        props: {},
+        position: { x: 0, y: 0 },
+        managed: true,
+      },
+      {
+        id: "auth",
+        kind: "aws.Auth",
+        name: "Auth",
+        props: { issuer: "packages/auth/src/issuer.handler" },
+        position: { x: 0, y: 0 },
+        managed: true,
+      },
+      {
+        id: "web",
+        kind: "aws.StaticSite",
+        name: "Web",
+        props: { path: "packages/web", environment: { VITE_TITLE: "Links" } },
+        position: { x: 0, y: 0 },
+        managed: true,
+      },
+    ],
+    edges: [
+      makeEdge({ kind: "url", from: "web", to: "api", props: {} }),
+      makeEdge({ kind: "url", from: "web", to: "auth", props: {} }),
+    ],
+  });
+
+  test("both URLs are written into the site's environment, next to its own variables", () => {
+    const code = emitFile(g());
+    expect(code).toContain('VITE_TITLE: "Links"');
+    expect(code).toContain("VITE_API_URL: api.url");
+    expect(code).toContain("VITE_AUTH_URL: auth.url");
+  });
+
+  test("and read back as the same two connections", () => {
+    const code = emitFile(g());
+    expect(normalize(parse(code, g()).graph)).toEqual(normalize(g()));
+    expect(emitFile(parse(code, g()).graph)).toBe(code);
+  });
+});
+
+test("a custom-code API is written once, as the API URL, never also as the sign-in URL", () => {
+  const g: Graph = {
+    version: 1,
+    app: { name: "custom", region: "eu-west-1", home: "aws" },
+    nodes: [
+      {
+        id: "mine",
+        kind: "custom",
+        name: "Mine",
+        props: {},
+        position: { x: 0, y: 0 },
+        managed: false,
+      },
+      {
+        id: "web",
+        kind: "aws.StaticSite",
+        name: "Web",
+        props: { path: "packages/web" },
+        position: { x: 0, y: 0 },
+        managed: true,
+      },
+    ],
+    edges: [makeEdge({ kind: "url", from: "web", to: "mine", props: {} })],
+  };
+  const code = emitFile(g);
+  expect(code).toContain("VITE_API_URL: mine.url");
+  expect(code).not.toContain("VITE_AUTH_URL");
+});

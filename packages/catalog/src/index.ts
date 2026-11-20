@@ -3,7 +3,7 @@ import data from "./catalog.json";
 import { frontends } from "./frontends";
 import type { Component, ConnectionRule } from "./types";
 
-export { type Frontend, frontends, isFrontend } from "./frontends";
+export { authEnvOf, type Frontend, frontends, isFrontend } from "./frontends";
 export { type IdleCostWarning, idleCostWarnings } from "./idle-cost";
 export type { Component, ConnectionRule, Control, Prop } from "./types";
 
@@ -98,6 +98,14 @@ export function rulesFor(kind: string): ConnectionRule[] {
       env: frontend.env,
       to: HAS_URL,
     });
+    // The sign-in server's URL, in the same environment object, so the site can send people to sign in.
+    rules.push({
+      kind: "url",
+      syntax: "inline-env",
+      prop: "environment",
+      env: frontend.env.replace(/_API_URL$/, "_AUTH_URL"),
+      to: ["aws.Auth"],
+    });
   }
   rules.push(...refRules(kind));
   const hasLink = components.get(kind)?.props.some((p) => p.name === "link");
@@ -128,6 +136,34 @@ export function ruleMatches(
 ): boolean {
   if (rule.kind !== edge.kind) return false;
   return rule.syntax !== "inline-ref" || rule.prop === edge.props.prop;
+}
+
+/**
+ * The rule an edge belongs to: the first of its source's rules it fits. Two rules can share a kind and a prop
+ * (a site's API URL and its sign-in URL are both "url" in `environment`); a managed target's kind tells them
+ * apart, and a custom-code target, whose kind says nothing, belongs to the first only, so it is never
+ * written under two names.
+ */
+export function ownerRule(
+  fromKind: string,
+  edge: { kind: string; props: Record<string, unknown> },
+  target: { kind: string; managed: boolean } | undefined,
+): ConnectionRule | undefined {
+  return rulesFor(fromKind).find(
+    (rule) =>
+      ruleMatches(rule, edge) &&
+      (rule.to === "*" || !target || !target.managed || rule.to.includes(target.kind)),
+  );
+}
+
+/** Is this edge one of this rule's? See ownerRule. */
+export function ruleOwns(
+  rule: ConnectionRule,
+  fromKind: string,
+  edge: { kind: string; props: Record<string, unknown> },
+  target: { kind: string; managed: boolean } | undefined,
+): boolean {
+  return ownerRule(fromKind, edge, target) === rule;
 }
 
 type End = { kind: string; managed: boolean };

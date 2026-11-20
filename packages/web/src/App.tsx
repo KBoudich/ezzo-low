@@ -1,3 +1,4 @@
+import { withSignInCors } from "@ezzo-low/ai";
 import {
   connectionRule,
   edgeProps,
@@ -5,6 +6,7 @@ import {
   isSingle,
   label,
   namespace as ns,
+  ruleOwns,
   sstVersion,
 } from "@ezzo-low/catalog";
 import {
@@ -262,10 +264,19 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       rule && isSingle(rule)
         ? g.edges.filter(
             (e) =>
-              !(e.kind === edge.kind && e.from === edge.from && e.props.prop === edge.props.prop),
+              !(
+                e.from === edge.from &&
+                ruleOwns(
+                  rule,
+                  g.nodes.find((n) => n.id === edge.from)!.kind,
+                  e,
+                  g.nodes.find((n) => n.id === e.to),
+                ) &&
+                e.props.prop === edge.props.prop
+              ),
           )
         : g.edges;
-    applyCanvas({ ...g, edges: [...edges, edge] });
+    applyCanvas(withSignInCors({ ...g, edges: [...edges, edge] }));
   };
 
   const addNode = (kind: string, position: { x: number; y: number }) => {

@@ -1,4 +1,11 @@
-import { components, connectionRule, edgeProps, isSingle, rulesFor } from "@ezzo-low/catalog";
+import {
+  components,
+  connectionRule,
+  edgeProps,
+  isSingle,
+  ruleOwns,
+  rulesFor,
+} from "@ezzo-low/catalog";
 import { type Edge, edgeId, type Graph, nextNodeId, PASCAL_CASE, ROUTE } from "@ezzo-low/graph";
 import { templateFor } from "@ezzo-low/templates";
 import { z } from "zod";
@@ -169,7 +176,17 @@ function applyOne(graph: Graph, op: Op): string | undefined {
     // These are written as a single value in code, so a new connection replaces the old one.
     if (isSingle(syntax)) {
       graph.edges = graph.edges.filter(
-        (e) => !(e.from === from.id && e.kind === edge.kind && e.props.prop === props.prop),
+        (e) =>
+          !(
+            e.from === from.id &&
+            ruleOwns(
+              syntax,
+              from.kind,
+              e,
+              graph.nodes.find((n) => n.id === e.to),
+            ) &&
+            e.props.prop === props.prop
+          ),
       );
     }
     graph.edges.push({ id, ...edge });
@@ -187,6 +204,42 @@ function applyOne(graph: Graph, op: Op): string | undefined {
  * Applies operations one by one. A bad operation is skipped and reported, so the user
  * (and the model, on a retry) sees exactly what was wrong; the rest still apply.
  */
+/**
+ * A site that signs people in sends `Authorization` to its API, and browsers do not let a CORS wildcard cover
+ * that header. So an API called by such a site gets explicit CORS, unless the person already set its `cors`.
+ */
+export function withSignInCors(g: Graph): Graph {
+  const kindOf = (id: string) => g.nodes.find((n) => n.id === id)?.kind;
+  const signingIn = new Set(
+    g.edges.filter((e) => e.kind === "url" && kindOf(e.to) === "aws.Auth").map((e) => e.from),
+  );
+  const apis = new Set(
+    g.edges
+      .filter(
+        (e) => e.kind === "url" && signingIn.has(e.from) && kindOf(e.to) === "aws.ApiGatewayV2",
+      )
+      .map((e) => e.to),
+  );
+  if (apis.size === 0) return g;
+  let changed = false;
+  const nodes = g.nodes.map((n) => {
+    if (!apis.has(n.id) || n.props.cors !== undefined) return n;
+    changed = true;
+    return {
+      ...n,
+      props: {
+        ...n.props,
+        cors: {
+          allowHeaders: ["authorization", "content-type"],
+          allowMethods: ["*"],
+          allowOrigins: ["*"],
+        },
+      },
+    };
+  });
+  return changed ? { ...g, nodes } : g;
+}
+
 export function applyOps(start: Graph, ops: unknown): Applied {
   const errors: string[] = [];
   const graph: Graph = structuredClone(start);
@@ -211,7 +264,7 @@ export function applyOps(start: Graph, ops: unknown): Applied {
   // Only what this change left unfinished: components that were already incomplete are not its fault.
   const before = new Set(missingFor(start));
   const incomplete = missingFor(graph).filter((m) => !before.has(m));
-  return { graph, errors, applied, incomplete };
+  return { graph: withSignInCors(graph), errors, applied, incomplete };
 }
 
 /** Simple left-to-right layout by dependency depth, so AI-made graphs are readable at once. */

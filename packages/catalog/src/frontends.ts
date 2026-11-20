@@ -37,3 +37,7 @@ export const frontends: Readonly<Record<string, Frontend>> = {
 };
 
 export const isFrontend = (kind: string) => kind in frontends;
+
+/** The variable a frontend reads the sign-in server's URL from: its API variable with AUTH for API. */
+export const authEnvOf = (kind: string): string | undefined =>
+  frontends[kind]?.env.replace(/_API_URL$/, "_AUTH_URL");

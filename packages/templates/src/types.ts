@@ -33,6 +33,8 @@ export type Template = {
     rules: string[];
     /** The generated API client the model must call the backend through. */
     apiClient: string;
+    /** Where the sign-in module goes when the site is connected to a sign-in server. */
+    auth: string;
     /** Path prefixes the model may write under. */
     writable: string[];
     /** Files the model may read but not write, on top of everything outside `writable`. */

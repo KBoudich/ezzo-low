@@ -1,4 +1,4 @@
-import { components, frontends, ruleMatches, rulesFor } from "@ezzo-low/catalog";
+import { components, frontends, ruleMatches, ruleOwns, rulesFor } from "@ezzo-low/catalog";
 import { type Edge, type Graph, type Node, varOf } from "@ezzo-low/graph";
 
 export const NODE_TAG = "// @low:node ";
@@ -73,7 +73,7 @@ function emitNode(n: Node, g: Graph): string {
   for (const syntax of rulesFor(n.kind)) {
     if (syntax.syntax === "call") continue;
     const targets = g.edges
-      .filter((e) => e.from === n.id && ruleMatches(syntax, e))
+      .filter((e) => e.from === n.id && ruleOwns(syntax, n.kind, e, byId.get(e.to)))
       .map((e) => byId.get(e.to))
       .filter((t): t is Node => !!t);
     if (targets.length === 0) continue;
@@ -86,8 +86,9 @@ function emitNode(n: Node, g: Graph): string {
     } else if (syntax.syntax === "inline-handler") {
       args[syntax.prop] = new Raw(inlineWorker(targets[0]!, n, g, syntax.kind));
     } else {
-      // One variable per frontend: the first connected API wins.
-      const literal = (n.props[syntax.prop] ?? {}) as Record<string, unknown>;
+      // One variable per rule (the API's URL, the sign-in server's URL): the first connected one wins.
+      // Earlier rules for the same prop have already written their variable into args.
+      const literal = (args[syntax.prop] ?? n.props[syntax.prop] ?? {}) as Record<string, unknown>;
       args[syntax.prop] = { ...literal, [syntax.env]: new Raw(`${varOf(targets[0]!)}.url`) };
     }
   }

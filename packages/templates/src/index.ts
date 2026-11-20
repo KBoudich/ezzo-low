@@ -4,7 +4,12 @@ import { astro } from "./astro";
 import { reactVite } from "./react-vite";
 import type { Template } from "./types";
 
-export { apiClientSource, type ClientFunction, clientFunctions } from "./api-client";
+export {
+  apiClientSource,
+  authClientSource,
+  type ClientFunction,
+  clientFunctions,
+} from "./api-client";
 export { astro } from "./astro";
 export {
   applyLook,

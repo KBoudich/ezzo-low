@@ -163,7 +163,16 @@ This is the feature people will judge ezzo-low by.
 - Fill the sample stacks' sites as the acceptance test.
 - Astro gets the same kit after React-Vite proves it.
 
-### P4. Sign-in with OpenAuth (AWS first)
+### P4. Sign-in with OpenAuth (AWS first) — built 2026-11-20, not yet deployed
+
+Built as below with OpenAuth 0.4.3 (the latest; checked against its type definitions): `sst.aws.Auth`
+provides the DynamoDB storage itself; the issuer signs people in with an email code (logged until an email
+service is connected); a Function connected to Auth gets `requireUser`; a site connected to Auth gets a
+second environment variable (`VITE_AUTH_URL` / `PUBLIC_AUTH_URL`, next to its API URL, through the two-way sync)
+and a sign-in module (PKCE redirect, token refresh, API calls signed automatically). With no sign-in URL, the
+module signs in a labelled test user, so the preview works without deploying. Checked: the generated server and
+site code type-check under strict tsc against the real packages; in the sandboxed preview, sign-in and sign-out
+of the test user work. Not checked: a real deploy and sign-in on the dev stage.
 
 A catalog recipe, not free-form generation. Adding **Auth** to a stack and connecting it to an API and a site produces:
 

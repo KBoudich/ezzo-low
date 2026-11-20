@@ -230,6 +230,13 @@ export function parse(code: string, previous: Pick<Graph, "app" | "nodes">): Par
               continue;
             }
             if (syntax?.syntax === "inline-env") {
+              // Several variables can be connections here (the API's URL, the sign-in server's URL).
+              const envRules = rulesFor(kind).filter(
+                (s) => s.syntax === "inline-env" && s.prop === key,
+              );
+              const envNames = new Set(
+                envRules.flatMap((s) => (s.syntax === "inline-env" ? [s.env] : [])),
+              );
               // `environment: { VITE_API_URL: api.url, OTHER: "literal" }`
               if (!N.isObjectLiteralExpression(value)) throw new NotLiteral();
               const rest: Record<string, unknown> = {};
@@ -239,7 +246,7 @@ export function parse(code: string, previous: Pick<Graph, "app" | "nodes">): Par
                 if (!N.isIdentifier(name) && !N.isStringLiteral(name)) throw new NotLiteral();
                 const envName = N.isIdentifier(name) ? name.getText() : name.getLiteralValue();
                 const ref = memberRef(entry.getInitializerOrThrow(), "url");
-                if (ref && envName === syntax.env) {
+                if (ref && envNames.has(envName)) {
                   edges.push({ kind: syntax.kind, fromVar: varName, toVar: ref, props: {} });
                 } else rest[envName] = literal(entry.getInitializerOrThrow());
               }

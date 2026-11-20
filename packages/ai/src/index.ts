@@ -29,5 +29,6 @@ export {
   Ops,
   opsJsonSchema,
   placeNew,
+  withSignInCors,
 } from "./ops";
 export { canvasRules, OFFERED, systemPrompt, type Turn, userPrompt, WIDE } from "./prompt";

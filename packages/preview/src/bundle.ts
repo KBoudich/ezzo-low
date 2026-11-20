@@ -57,6 +57,9 @@ export async function bundle(
     jsx: "automatic",
     target: "es2022",
     define: {
+      // As in Vite: import.meta.env is an object, and a variable that is not set reads as undefined. The
+      // preview sets none, so the API client uses its stand-in and sign-in is faked.
+      "import.meta.env": JSON.stringify({ DEV: true, PROD: false, MODE: "preview", BASE_URL: "/" }),
       "import.meta.env.VITE_API_URL": "undefined",
       "import.meta.env.DEV": "true",
       "import.meta.env.MODE": '"preview"',

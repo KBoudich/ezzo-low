@@ -258,3 +258,48 @@ describe("required props and conversation", () => {
     );
   });
 });
+
+test("connecting a site to a sign-in server keeps its API connection", () => {
+  const g = emptyGraph("t");
+  const r = applyOps(g, [
+    { op: "addNode", kind: "aws.ApiGatewayV2", name: "Api" },
+    {
+      op: "addNode",
+      kind: "aws.Auth",
+      name: "Auth",
+      props: { issuer: "packages/auth/src/issuer.handler" },
+    },
+    { op: "addNode", kind: "aws.StaticSite", name: "Web", props: { path: "packages/web" } },
+    { op: "connect", from: "Web", to: "Api" },
+    { op: "connect", from: "Web", to: "Auth" },
+  ]);
+  expect(r.errors).toEqual([]);
+  const targets = r.graph.edges
+    .filter((e) => e.kind === "url")
+    .map((e) => r.graph.nodes.find((n) => n.id === e.to)?.name);
+  expect(targets.sort()).toEqual(["Api", "Auth"]);
+});
+
+test("an API called by a site that signs in gets explicit CORS for the Authorization header, once", () => {
+  const ops = [
+    { op: "addNode", kind: "aws.ApiGatewayV2", name: "Api" },
+    {
+      op: "addNode",
+      kind: "aws.Auth",
+      name: "Auth",
+      props: { issuer: "packages/auth/src/issuer.handler" },
+    },
+    { op: "addNode", kind: "aws.StaticSite", name: "Web", props: { path: "packages/web" } },
+    { op: "connect", from: "Web", to: "Api" },
+    { op: "connect", from: "Web", to: "Auth" },
+  ];
+  const r = applyOps(emptyGraph("t"), ops);
+  const api = r.graph.nodes.find((x) => x.name === "Api")!;
+  expect((api.props.cors as { allowHeaders: string[] }).allowHeaders).toContain("authorization");
+  // CORS the person set is left alone.
+  const own = applyOps(emptyGraph("t"), [
+    { op: "addNode", kind: "aws.ApiGatewayV2", name: "Api", props: { cors: false } },
+    ...ops.slice(1),
+  ]);
+  expect(own.graph.nodes.find((x) => x.name === "Api")!.props.cors).toBe(false);
+});

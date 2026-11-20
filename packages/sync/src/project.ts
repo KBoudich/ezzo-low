@@ -1,6 +1,6 @@
-import { frontends, sstVersion } from "@ezzo-low/catalog";
+import { authEnvOf, frontends, sstVersion } from "@ezzo-low/catalog";
 import type { Files, Graph } from "@ezzo-low/graph";
-import { apiClientSource, filesAt, templateFor } from "@ezzo-low/templates";
+import { apiClientSource, authClientSource, filesAt, templateFor } from "@ezzo-low/templates";
 import { emitConfig, emitFile } from "./emit";
 
 export const INFRA_FILE = "infra/app.ts";
@@ -22,19 +22,32 @@ export const AUTH_PACKAGES: Readonly<Record<string, string>> = {
 function issuerSource(name: string, subjectsImport: string): string {
   return `// ${name}: the sign-in server (OpenAuth). Created by the designer once; this file is yours.
 // People sign in with a one-time code sent to their email. Until an email service is connected, the code is
-// printed in this function's logs (CloudWatch), which is enough to try it on the dev stage.
+// printed in this function's logs (CloudWatch): enough to try it on a dev stage, refused on production.
 import { issuer } from "@openauthjs/openauth";
 import { CodeProvider } from "@openauthjs/openauth/provider/code";
 import { CodeUI } from "@openauthjs/openauth/ui/code";
 import { handle } from "hono/aws-lambda";
+import { Resource } from "sst";
 import { subjects } from "${subjectsImport}";
+
+// The sites allowed to send people here to sign in, by host name; localhost is always allowed. Add each
+// deployed site's host after its first deploy (for example "d1234abcd.cloudfront.net"). Without it, OpenAuth
+// would only accept sites on this server's own domain, which a CloudFront site is not.
+const SITE_HOSTS: string[] = [];
 
 const app = issuer({
   subjects,
+  allow: async ({ clientID, redirectURI }) => {
+    if (clientID !== "web") return false;
+    const host = new URL(redirectURI).hostname;
+    return host === "localhost" || host === "127.0.0.1" || SITE_HOSTS.includes(host);
+  },
   providers: {
     code: CodeProvider(
       CodeUI({
         sendCode: async (claims, code) => {
+          if (Resource.App.stage === "production")
+            throw new Error("Connect an email service before signing people in on production.");
           console.log("Sign-in code for", claims.email, "is", code);
         },
       }),
@@ -42,8 +55,9 @@ const app = issuer({
   },
   async success(ctx, value) {
     if (value.provider === "code") {
-      // Look the person up or create them here; their email is the id for now.
-      return ctx.subject("user", { id: value.claims.email, email: value.claims.email });
+      // Look the person up or create them here; their email (in lower case) is the id for now.
+      const email = value.claims.email.trim().toLowerCase();
+      return ctx.subject("user", { id: email, email });
     }
     throw new Error("Unknown sign-in method");
   },
@@ -85,7 +99,8 @@ export async function requireUser(
   const unauthorized = { response: { statusCode: 401, body: JSON.stringify({ error: "Sign in first" }) } };
   if (!token) return unauthorized;
   const verified = await client.verify(subjects, token);
-  if (verified.err) return unauthorized;
+  // OpenAuth checks the signature and the issuer; whom the token was issued for is checked here: the site.
+  if (verified.err || verified.aud !== "web" || verified.subject.type !== "user") return unauthorized;
   return { user: verified.subject.properties as User };
 }
 `;
@@ -279,12 +294,37 @@ export default {\n${methods.join(",\n")}\n};\n`,
         once(path, contents);
     // The API client is the exception: it follows the routes of the API the frontend is
     // connected to, so it is rewritten every time.
-    const api = g.edges.find((e) => e.kind === "url" && e.from === n.id)?.to;
+    // The API among the site's URL connections (its sign-in server is one too).
+    const api = g.edges.find(
+      (e) =>
+        e.kind === "url" &&
+        e.from === n.id &&
+        g.nodes.find((m) => m.id === e.to)?.kind === "aws.ApiGatewayV2",
+    )?.to;
     const routes = g.edges
       .filter((e) => e.kind === "route" && e.from === api)
       .map((e) => String(e.props.route));
     const client = filesAt({ ...template, files: { [template.ai.apiClient]: "" } }, n.props.path);
     files[Object.keys(client)[0]!] = apiClientSource(routes, frontends[n.kind]!.env);
+    // Connected to a sign-in server: the site gets its sign-in module once, and OpenAuth's client.
+    const signsIn = g.edges.some(
+      (e) =>
+        e.kind === "url" &&
+        e.from === n.id &&
+        g.nodes.find((m) => m.id === e.to)?.kind === "aws.Auth",
+    );
+    const authEnv = authEnvOf(n.kind);
+    if (signsIn && authEnv) {
+      once(
+        `${prefix}${template.ai.auth}`,
+        authClientSource(authEnv, importPath(template.ai.auth, template.ai.apiClient)),
+      );
+      const sitePackage = files[`${prefix}package.json`];
+      if (sitePackage !== undefined)
+        files[`${prefix}package.json`] = withDependencies(sitePackage, {
+          "@openauthjs/openauth": AUTH_PACKAGES["@openauthjs/openauth"]!,
+        });
+    }
   }
   return files;
 }
