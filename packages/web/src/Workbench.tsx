@@ -4,6 +4,7 @@ import { BundlerRuntime, type PreviewRuntime } from "@ezzo-low/preview";
 import { applyLook, kitUpgrade, LOOKS, lookOf, type Template } from "@ezzo-low/templates";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorText, LiveView, pastMessages, useAgentTurn } from "./agentTurn";
+import { api } from "./api";
 import { MessageView } from "./Chat";
 import { type ConversationHandle, message } from "./conversation";
 import { diffStat, lineDiff } from "./diff";
@@ -25,7 +26,7 @@ async function createRuntime(template: Template): Promise<PreviewRuntime> {
   if (template.preview === "bundler") return new BundlerRuntime();
   // Loaded only when a project needs a real dev server, so nobody else downloads it.
   const { WebContainerRuntime } = await import("@ezzo-low/preview/webcontainer");
-  return new WebContainerRuntime();
+  return new WebContainerRuntime((packageJson) => api.previewLockfile(packageJson));
 }
 
 export function Workbench({
@@ -370,7 +371,8 @@ export function Workbench({
             <div className="wb-note">
               {template.label} needs a dev server. Starting the preview runs one inside this browser
               tab with WebContainers (a StackBlitz runtime, not open source). The first start
-              installs the project's packages and can take a minute.
+              installs the project's packages, usually in under a minute; later starts in this tab
+              take seconds.
             </div>
           )}
           <iframe ref={frame} title="Preview" className={preview === "idle" ? "hidden" : ""} />

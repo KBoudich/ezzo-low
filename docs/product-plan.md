@@ -135,8 +135,14 @@ tokens in, 4.7k out): hero, a form that calls `api.postLinks` through the genera
 a how-it-works row, and field-level errors. Checked in a local Astro dev server against the client's stand-in
 backend. Found and fixed on the way: kit classes overrode the `hidden` attribute.
 
-Not done: the in-browser Astro preview (WebContainer) stalls at `npm install`, and a second boot in the same page
-hangs at "booting"; React sites preview instantly. Shared Astro components (beyond CSS classes) and more looks.
+Astro preview (WebContainer), fixed after the first pass: npm there must first download each package's registry
+metadata, and Astro's is 4.6 MB; that request stalled for minutes or for good. The local server now works out a
+package-lock.json (`npm install --package-lock-only --ignore-scripts`, cached per package.json) and the preview
+installs with it: 283 packages in 8 s, the url-shortening site running in about 80 s from a cold tab. The
+container is booted once per tab and kept (a second boot after teardown hung), so Restart takes about 26 s;
+installs show progress and stop with a plain message after 90 s without output.
+
+Not done: shared Astro components (beyond CSS classes) and more looks.
 
 This is the feature people will judge ezzo-low by.
 

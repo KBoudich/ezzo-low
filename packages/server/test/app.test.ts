@@ -694,3 +694,34 @@ describe("points to go back to", () => {
     expect((await s.call(`/api/stacks/${id}/snapshots/1700000000000-deadbeef`)).status).toBe(404);
   });
 });
+
+describe("the preview's lockfile", () => {
+  test("is worked out once per package.json with npm, resolution only, and then served from the cache", async () => {
+    const { writeFileSync } = await import("node:fs");
+    const commands: string[][] = [];
+    const runner: Runner = {
+      start(cmd, options, _onLine) {
+        commands.push(cmd);
+        writeFileSync(join(options.cwd!, "package-lock.json"), '{"lockfileVersion":3}');
+        return { exited: Promise.resolve(0), kill() {} };
+      },
+    };
+    const { app } = createServer({ homeDir: home, port: 5190, webPort: 5199 }, runner);
+    const ask = (packageJson: unknown) =>
+      app.request("http://127.0.0.1:5190/api/preview/lockfile", {
+        method: "POST",
+        headers: { host: "127.0.0.1:5190", "x-ezzo-low": "1", "content-type": "application/json" },
+        body: JSON.stringify({ packageJson }),
+      });
+    const pkg = '{"dependencies":{"astro":"5.18.2"}}';
+    const first = await ask(pkg);
+    expect(first.status).toBe(200);
+    expect(((await first.json()) as { lockfile: string }).lockfile).toBe('{"lockfileVersion":3}');
+    expect((await ask(pkg)).status).toBe(200);
+    expect(commands).toHaveLength(1);
+    expect(commands[0]).toContain("--package-lock-only");
+    expect(commands[0]).toContain("--ignore-scripts");
+    expect((await ask("not json")).status).toBe(400);
+    expect((await ask(42)).status).toBe(400);
+  });
+});

@@ -210,6 +210,10 @@ export const api = {
     ),
   readSnapshot: (id: string, snapshotId: string) =>
     request<Saved & SnapshotSummary>(`/api/stacks/${id}/snapshots/${snapshotId}`),
+  previewLockfile: (packageJson: string) =>
+    request<{ lockfile: string }>("/api/preview/lockfile", post({ packageJson })).then(
+      (r) => r.lockfile,
+    ),
   devView: (id: string) => request<DevView>(`/api/stacks/${id}/dev`),
 };
 

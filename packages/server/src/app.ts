@@ -21,6 +21,7 @@ import {
 } from "./devstate";
 import { deleteToken, loadSavedToken, saveToken, TOKEN_SHAPE } from "./github-token";
 import { guard } from "./guard";
+import { createLockService } from "./locks";
 import { createPreviewService, loadPreview, type PreviewGitHub, previewView } from "./preview";
 import { bunRunner, type Runner } from "./runner";
 import { createRunManager, RUN_ID, type RunKind } from "./runs";
@@ -76,6 +77,7 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
   const store = createStackStore(config.homeDir);
   const chats = createChatStore(config.homeDir);
   const snapshots = createSnapshotStore(config.homeDir);
+  const locks = createLockService({ homeDir: config.homeDir, runner });
   const app = new Hono();
 
   const runs = createRunManager({
@@ -341,6 +343,13 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     await store.read(id);
     await chats.remove(id, c.req.param("chatId"));
     return c.json({ ok: true });
+  });
+
+  // ---- the in-browser preview's lockfile (see locks.ts)
+  app.post("/api/preview/lockfile", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { packageJson?: unknown } | null;
+    if (typeof body?.packageJson !== "string") throw new StackError("Send packageJson");
+    return c.json({ lockfile: await locks.lockFor(body.packageJson) });
   });
 
   // ---- points to go back to: the stack just before each accepted assistant change
