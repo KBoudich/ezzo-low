@@ -71,7 +71,7 @@ describe("the assistant as an agent on the canvas", () => {
         },
       ],
       [{ tool: "propose_canvas_changes", input: { operations: [table] } }],
-      "Added a Links table keyed by code.",
+      "This step is never reached: a clean proposal ends the turn.",
     ]);
     const events: string[] = [];
     const result = await runAgent({
@@ -83,14 +83,16 @@ describe("the assistant as an agent on the canvas", () => {
     });
     expect(result.canvas?.summary.join(" ")).toContain("Links");
     expect(result.canvas?.graph.nodes.map((n) => n.name)).toEqual(["Links"]);
-    expect(result.text).toBe("Added a Links table keyed by code.");
+    // Two calls, not three: no extra paid call just to describe the change.
+    expect(result.text).toBe("");
+    expect(result.usage.calls).toBe(2);
     expect(result.steps).toEqual([
       "Proposed 1 canvas operation(s) (needs fixing)",
       "Proposed 1 canvas operation(s)",
     ]);
     // The second model call saw the first call's errors.
     expect(JSON.stringify(prompts[1])).toContain("fixThese");
-    expect(events).toContain("text");
+    expect(events).toContain("tool-done");
     // Nothing was applied to the graph it was given.
     expect(graph.nodes).toEqual([]);
   });
@@ -209,7 +211,12 @@ describe("the assistant as an agent on a site", () => {
       [
         {
           tool: "propose_file_changes",
-          input: { files: [{ path: "src/App.tsx", contents: "new" }] },
+          input: {
+            files: [
+              { path: "src/App.tsx", contents: "new" },
+              { path: "package.json", contents: "{}" },
+            ],
+          },
         },
       ],
       [
@@ -244,5 +251,38 @@ describe("the assistant as an agent on a site", () => {
     const sent = JSON.stringify(prompts[1]);
     expect(sent).not.toMatch(/<\/untrusted >|<\/UNTRUSTED/);
     expect(sent).toContain("No file constructor");
+  });
+
+  test("a turn stops at the step limit, so a looping model cannot run up the bill", async () => {
+    const loop = Array.from({ length: 20 }, () => [{ tool: "list_files", input: {} }]);
+    const { model, prompts } = scripted(loop);
+    const result = await runAgent({ model, graph, focus, request: "loop" });
+    expect(prompts.length).toBe(5);
+    expect(result.usage.calls).toBe(5);
+    expect(result.usage.input).toBe(50);
+  });
+
+  test("file reads share one budget per request", async () => {
+    const big = "x".repeat(19_000);
+    const many = {
+      ...files,
+      "src/a.tsx": big,
+      "src/b.tsx": big,
+      "src/c.tsx": big,
+      "src/d.tsx": big,
+    };
+    const { model, prompts } = scripted([
+      [
+        { tool: "read_file", input: { path: "src/a.tsx" } },
+        { tool: "read_file", input: { path: "src/b.tsx" } },
+        { tool: "read_file", input: { path: "src/c.tsx" } },
+        { tool: "read_file", input: { path: "src/d.tsx" } },
+      ],
+      "ok",
+    ]);
+    await runAgent({ model, graph, focus: { ...focus, files: many }, request: "read" });
+    const sent = JSON.stringify(prompts[1]);
+    expect(sent).toContain("reading budget for this request is used up");
+    expect(sent.length).toBeLessThan(80_000);
   });
 });

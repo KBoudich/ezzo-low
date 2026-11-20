@@ -189,6 +189,7 @@ export function Workbench({
             ...(proposed?.rejected.length ? [`Left out: ${proposed.rejected.join("; ")}`] : []),
           ],
           focus,
+          usage: result.usage,
         },
       );
       if (proposed && changed.length > 0) {

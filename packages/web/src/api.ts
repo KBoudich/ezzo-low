@@ -14,7 +14,12 @@ export type ChatMessage = {
   id: string;
   role: "user" | "assistant";
   parts: ChatPart[];
-  metadata?: { at?: string; error?: boolean; focus?: string };
+  metadata?: {
+    at?: string;
+    error?: boolean;
+    focus?: string;
+    usage?: { calls: number; input?: number; output?: number };
+  };
 };
 export type ChatTurn = { request: string; summary: string[] };
 export type Conversation = {

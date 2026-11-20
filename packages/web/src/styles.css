@@ -217,3 +217,4 @@ header .pill.save.error { color: var(--err); border-color: var(--err); }
 .diff-stat { font-variant-numeric: tabular-nums; color: var(--muted); }
 button.link { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .msg-back { display: block; margin-top: 6px; font-size: 12px; }
+.msg-cost { margin-top: 6px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }

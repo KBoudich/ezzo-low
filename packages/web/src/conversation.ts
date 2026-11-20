@@ -26,7 +26,13 @@ const newId = () =>
 export function message(
   role: "user" | "assistant",
   text: string,
-  options: { list?: string[]; steps?: string[]; error?: boolean; focus?: string } = {},
+  options: {
+    list?: string[];
+    steps?: string[];
+    error?: boolean;
+    focus?: string;
+    usage?: { calls: number; input?: number; output?: number };
+  } = {},
 ): ChatMessage {
   const parts: ChatPart[] = [];
   if (options.steps?.length) parts.push({ type: "data-steps", data: { items: options.steps } });
@@ -40,6 +46,7 @@ export function message(
       at: new Date().toISOString(),
       ...(options.error ? { error: true } : {}),
       ...(options.focus ? { focus: options.focus } : {}),
+      ...(options.usage ? { usage: options.usage } : {}),
     },
   };
 }

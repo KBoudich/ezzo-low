@@ -106,6 +106,7 @@ export function Chat({
         {
           ...(canvas ? { list: canvas.summary } : {}),
           steps: result.steps,
+          usage: result.usage,
         },
       );
       if (canvas) {
@@ -245,6 +246,7 @@ export function MessageView({
           ))}
         </ul>
       )}
+      {m.metadata?.usage && <div className="msg-cost">{costLine(m.metadata.usage)}</div>}
       {goBack && (
         <button
           type="button"
@@ -340,4 +342,13 @@ export function ConversationBar({
       {problem && <div className="sub chat-problem">{problem}</div>}
     </>
   );
+}
+
+const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+/** "2 model calls · 3.1k tokens sent · 220 received": what an answer cost on the person's key. */
+export function costLine(u: { calls: number; input?: number; output?: number }): string {
+  const parts = [`${u.calls} model call${u.calls === 1 ? "" : "s"}`];
+  if (u.input !== undefined) parts.push(`${k(u.input)} tokens sent`);
+  if (u.output !== undefined) parts.push(`${k(u.output)} received`);
+  return parts.join(" · ");
 }
