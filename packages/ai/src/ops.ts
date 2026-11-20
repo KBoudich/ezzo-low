@@ -1,5 +1,6 @@
 import {
   components,
+  connectionHint,
   connectionRule,
   edgeProps,
   isSingle,
@@ -162,10 +163,7 @@ function applyOne(graph: Graph, op: Op): string | undefined {
     if (!to) return `no component named "${op.to}"`;
     if (!from.managed) return `"${op.from}" is custom code`;
     const syntax = connectionRule(from, to);
-    if (!syntax) {
-      const hint = connectionRule(to, from) ? ` Did you mean ${op.to} -> ${op.from}?` : "";
-      return `${from.kind} cannot connect to ${to.kind}.${hint}`;
-    }
+    if (!syntax) return connectionHint(from, to);
     if (syntax.kind === "route" && (!op.route || !ROUTE.test(op.route))) {
       return `an Api -> Function connection needs a route like "GET /orders"`;
     }

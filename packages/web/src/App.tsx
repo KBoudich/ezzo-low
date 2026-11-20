@@ -1,5 +1,6 @@
 import { withSignInCors } from "@ezzo-low/ai";
 import {
+  connectionHint,
   connectionRule,
   edgeProps,
   components as entries,
@@ -75,7 +76,7 @@ function edgeFor(g: Graph, fromId: string, toId: string): Omit<GEdge, "id"> | st
     const props = edgeProps(rule, `GET /${kebab(to.name)}`);
     return { kind: rule.kind, from: from.id, to: to.id, props };
   }
-  return `${label(from.kind)} cannot connect to ${to.managed ? label(to.kind) : "this code"}.`;
+  return connectionHint(from, to);
 }
 
 /** The canvas without positions: moving components around does not make a proposal stale. */
@@ -102,7 +103,9 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
 
   const say = useCallback((msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast((t) => (t === msg ? undefined : t)), 2600);
+    // Long enough to read: about a second per eight words, at least 2.6 s.
+    const ms = Math.max(2600, msg.split(" ").length * 130 + 1500);
+    window.setTimeout(() => setToast((t) => (t === msg ? undefined : t)), ms);
   }, []);
 
   /** A canvas edit: the graph changes and the code is patched to match. */
@@ -293,7 +296,16 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           : kind === "aws.Auth"
             ? { issuer: `packages/${kebab(name)}/src/issuer.handler` }
             : (templateFor(kind)?.nodeProps(`packages/${kebab(name)}`) ?? {});
-    applyCanvas({ ...g, nodes: [...g.nodes, { id, kind, name, props, position, managed: true }] });
+    // Never on top of another component (adding by double-click always aims at the same spot): a covered
+    // component's connection handles cannot be reached.
+    const free = (p: { x: number; y: number }) =>
+      !g.nodes.some((n) => Math.abs(n.position.x - p.x) < 260 && Math.abs(n.position.y - p.y) < 90);
+    let at = position;
+    for (let i = 0; i < 50 && !free(at); i++) at = { x: position.x, y: position.y + 110 * (i + 1) };
+    applyCanvas({
+      ...g,
+      nodes: [...g.nodes, { id, kind, name, props, position: at, managed: true }],
+    });
     selectNext.current = id;
     setSelected({ type: "node", id });
   };

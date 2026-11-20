@@ -97,7 +97,7 @@ describe("applying model operations", () => {
     expect(r.errors[0]).toContain('unknown kind "aws.Lambda"');
     expect(r.errors[2]).toContain("already exists");
     expect(r.errors[3]).toContain('no prop "colour"');
-    expect(r.errors[4]).toContain("cannot connect");
+    expect(r.errors[4]).toContain("through a function");
     expect(r.errors[5]).toContain("needs a route");
   });
 
@@ -302,4 +302,22 @@ test("an API called by a site that signs in gets explicit CORS for the Authoriza
     ...ops.slice(1),
   ]);
   expect(own.graph.nodes.find((x) => x.name === "Api")!.props.cors).toBe(false);
+});
+
+test("a refused connection says what to do instead", () => {
+  const r = applyOps(emptyGraph("t"), [
+    { op: "addNode", kind: "aws.ApiGatewayV2", name: "Api" },
+    { op: "addNode", kind: "aws.Bucket", name: "Files" },
+    {
+      op: "addNode",
+      kind: "aws.Function",
+      name: "Up",
+      props: { handler: "packages/functions/src/up.handler" },
+    },
+    { op: "connect", from: "Api", to: "Files" },
+    { op: "connect", from: "Files", to: "Api" },
+  ]);
+  expect(r.errors[0]).toContain("ApiGatewayV2 reaches Bucket through a function");
+  // Nothing sensible leads from a bucket to an API: just say no.
+  expect(r.errors[1]).toContain("Bucket cannot connect to ApiGatewayV2.");
 });

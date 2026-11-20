@@ -80,8 +80,23 @@ export function makeEdge(e: Omit<Edge, "id">): Edge {
 }
 
 /** The variable a component is assigned to in code. */
+/**
+ * Words a variable cannot be called (JavaScript's reserved words, strict mode's, and `sst`, which would hide
+ * SST's own global). A component named "Function" or "Delete" is fine; its variable gets a suffix.
+ */
+const RESERVED = new Set(
+  (
+    "break case catch class const continue debugger default delete do else enum export extends false finally " +
+    "for function if import in instanceof new null return super switch this throw true try typeof var void " +
+    "while with yield let static implements interface package private protected public await arguments eval " +
+    "sst"
+  ).split(" "),
+);
+
 export function varOf(n: Pick<Node, "name" | "varName">): string {
-  return n.varName ?? n.name.charAt(0).toLowerCase() + n.name.slice(1);
+  if (n.varName) return n.varName;
+  const name = n.name.charAt(0).toLowerCase() + n.name.slice(1);
+  return RESERVED.has(name) ? `${name}Resource` : name;
 }
 
 /** The next free node id of the form n1, n2, ... */

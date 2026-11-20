@@ -381,3 +381,51 @@ test("a custom-code API is written once, as the API URL, never also as the sign-
   expect(code).toContain("VITE_API_URL: mine.url");
   expect(code).not.toContain("VITE_AUTH_URL");
 });
+
+test("components named like reserved words (Function, Delete, Sst) get valid variables and round-trip", () => {
+  const g: Graph = {
+    version: 1,
+    app: { name: "reserved", region: "eu-west-1", home: "aws" },
+    nodes: [
+      {
+        id: "n1",
+        kind: "aws.Function",
+        name: "Function",
+        props: { handler: "packages/functions/src/function.handler" },
+        position: { x: 0, y: 0 },
+        managed: true,
+      },
+      {
+        id: "n2",
+        kind: "aws.Bucket",
+        name: "Delete",
+        props: {},
+        position: { x: 0, y: 0 },
+        managed: true,
+      },
+      {
+        id: "n3",
+        kind: "aws.Bucket",
+        name: "Sst",
+        props: {},
+        position: { x: 0, y: 0 },
+        managed: true,
+      },
+    ],
+    edges: [makeEdge({ kind: "link", from: "n1", to: "n2", props: {} })],
+  };
+  const code = emitFile(g);
+  expect(code).toContain('export const functionResource = new sst.aws.Function("Function"');
+  expect(code).toContain('export const deleteResource = new sst.aws.Bucket("Delete")');
+  expect(code).toContain('export const sstResource = new sst.aws.Bucket("Sst")');
+  expect(code).toContain("link: [deleteResource]");
+  expect(normalize(parse(code, g).graph)).toEqual(normalize(g));
+  // Patching in a new connection keeps the code valid.
+  const linked = {
+    ...g,
+    edges: [...g.edges, makeEdge({ kind: "link", from: "n1", to: "n3", props: {} })],
+  };
+  const patched = patch(code, linked);
+  expect(patched).toContain("link: [deleteResource, sstResource]");
+  expect(normalize(parse(patched, linked).graph)).toEqual(normalize(linked));
+});

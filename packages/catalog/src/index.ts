@@ -1,6 +1,6 @@
 import { CUSTOM_KIND } from "@ezzo-low/graph";
 import data from "./catalog.json";
-import { frontends } from "./frontends";
+import { frontends, isFrontend } from "./frontends";
 import type { Component, ConnectionRule } from "./types";
 
 export { authEnvOf, type Frontend, frontends, isFrontend } from "./frontends";
@@ -181,3 +181,19 @@ export function connectionRule(from: End, to: End): ConnectionRule | undefined {
 
 export const label = (kind: string) => kind.split(".")[1] ?? kind;
 export const namespace = (kind: string) => kind.split(".")[0] ?? CUSTOM_KIND;
+
+/**
+ * Why a connection is not possible and what to do instead, in one sentence. An API, a queue or a cron reaches
+ * a table or a bucket through a function; some connections only go the other way.
+ */
+export function connectionHint(from: End, to: End): string {
+  const name = (e: End) => (e.managed ? label(e.kind) : "this code");
+  if (connectionRule(to, from))
+    return `${name(from)} cannot connect to ${name(to)}, but the other way works: drag from ${name(to)} to ${name(from)}.`;
+  const fn: End = { kind: "aws.Function", managed: true };
+  // Only towards something a function uses (a table, a bucket, a queue), never an API or a site.
+  const usable = to.managed && !HAS_URL.includes(to.kind) && !isFrontend(to.kind);
+  if (usable && from.kind !== fn.kind && connectionRule(from, fn) && connectionRule(fn, to))
+    return `${name(from)} reaches ${name(to)} through a function: connect ${name(from)} to a Function, then that Function to ${name(to)}.`;
+  return `${name(from)} cannot connect to ${name(to)}.`;
+}
