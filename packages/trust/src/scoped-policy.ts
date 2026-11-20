@@ -351,6 +351,8 @@ const LINKED_ROLE: Record<string, string> = {
   es: "opensearchservice.amazonaws.com",
   elasticache: "elasticache.amazonaws.com",
   cloudfront: "replicator.lambda.amazonaws.com",
+  // The first API Gateway API in an account makes AWSServiceRoleForAPIGateway. The first real deploy was denied this.
+  apigateway: "ops.apigateway.amazonaws.com",
 };
 /** Services a role created for the app may be handed to. */
 const PASS_TO: Record<string, string> = {
@@ -367,6 +369,17 @@ const REGION = /^[a-z]{2}(?:-[a-z]+)+-\d$/;
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 const unique = <T>(list: T[]): T[] => [...new Set(list)];
+
+/**
+ * Drops resource patterns another pattern in the list already covers. A star in an ARN also matches a slash,
+ * so a pattern ending in a star covers the same pattern with "/<star>" added, and "<star>x-<star>" covers
+ * "<star>-x-<star>". A pattern R is covered by Q when Q matches R's own text: each star in R is then swallowed
+ * by a wildcard in Q, so Q matches everything R matches.
+ */
+const pruneCovered = (patterns: string[]): string[] => {
+  const flat = unique(patterns.map((r) => r.replace(/\*{2,}/g, "*")));
+  return flat.filter((r) => !flat.some((q) => q !== r && globMatch(q, r)));
+};
 
 /** Whether an IAM-style wildcard pattern (`*` only) matches a name. */
 const globMatch = (pattern: string, value: string): boolean =>
@@ -584,6 +597,15 @@ export function scopedDeployPolicies(input: ScopedPolicyInput): ScopedPolicies {
         "s3:GetObject",
         "s3:ListBucket",
         "s3:PutObject",
+        // SST tags everything it creates, and the AWS provider uploads each code archive with those tags. S3 then
+        // needs the tagging actions on top of PutObject (the first real deploy got a 403 here), and large archives
+        // are uploaded in parts.
+        "s3:GetObjectTagging",
+        "s3:PutObjectTagging",
+        "s3:DeleteObjectTagging",
+        "s3:AbortMultipartUpload",
+        "s3:ListBucketMultipartUploads",
+        "s3:ListMultipartUploadParts",
       ],
       Resource: ["arn:aws:s3:::sst-asset-*"],
     },
@@ -884,8 +906,13 @@ export function scopedDeployPolicies(input: ScopedPolicyInput): ScopedPolicies {
         : { Condition: { StringEquals: { "aws:RequestedRegion": [input.region] } } }),
     });
   }
-  const boundaryPolicy: PolicyDocument = { Version: "2012-10-17", Statement: boundaryStatements };
-  const deployPolicy: PolicyDocument = { Version: "2012-10-17", Statement: statements };
+  const pruned = (list: PolicyStatement[]): PolicyStatement[] =>
+    list.map((st) => ({ ...st, Resource: pruneCovered(st.Resource) }));
+  const boundaryPolicy: PolicyDocument = {
+    Version: "2012-10-17",
+    Statement: pruned(boundaryStatements),
+  };
+  const deployPolicy: PolicyDocument = { Version: "2012-10-17", Statement: pruned(statements) };
   // What IAM would refuse is caught here, not by CloudFormation halfway through a role change.
   assertAcceptableToIam(deployPolicy, "deploy policy", INLINE_POLICY_LIMIT);
   assertAcceptableToIam(boundaryPolicy, "permissions boundary", MANAGED_POLICY_LIMIT);

@@ -689,10 +689,33 @@ describe("what IAM itself refuses (the first real run failed on a statement id)"
     expect(() => assertAcceptableToIam(doc(ok), "p", 20)).toThrow("IAM allows 20");
   });
 
-  test("a stack too big for one inline policy is refused with a clear message instead of failing in AWS", () => {
-    expect(() =>
-      scopedDeployPolicies({ ...stack, kinds: SUPPORTED_KINDS, customDomain: true }),
-    ).toThrow(/deploy policy is \d+ characters; IAM allows 10240/);
+  test("even every component at once, first deploy, with a custom domain, fits IAM's size limits", () => {
+    const p = scopedDeployPolicies({ ...stack, kinds: SUPPORTED_KINDS, customDomain: true });
+    const size = (doc: PolicyDocument) => JSON.stringify(doc).replace(/\s/g, "").length;
+    expect(size(p.deployPolicy)).toBeLessThan(10_240);
+    expect(size(p.boundaryPolicy)).toBeLessThan(6_144);
+  });
+
+  test("resource patterns another pattern already covers are dropped, and access is unchanged", () => {
+    const p = scopedDeployPolicies({
+      ...stack,
+      kinds: ["aws.Dynamo", "aws.Function"],
+      bootstrapped: true,
+    });
+    const text = JSON.stringify(p.deployPolicy);
+    expect(text).not.toContain("table/*-preview-kboudich-*/*"); // covered by table/*-preview-kboudich-*
+    expect(text).not.toContain("**");
+    const table = "arn:aws:dynamodb:eu-west-1:567686919184:table/url-sh-preview-kboudich-Links";
+    for (const doc of [p.deployPolicy, p.boundaryPolicy]) {
+      expect(allows(doc, "dynamodb:Query", `${table}/index/byCode`)).toBe(true);
+      expect(
+        allows(
+          doc,
+          "dynamodb:Query",
+          "arn:aws:dynamodb:eu-west-1:567686919184:table/orders-production-Links",
+        ),
+      ).toBe(false);
+    }
   });
 });
 
@@ -703,5 +726,49 @@ describe("action names IAM does not know", () => {
     const text = JSON.stringify(scopedDeployPolicies({ ...base, kinds: ["aws.Dynamo"] }));
     expect(text).not.toContain("dynamodb:Transact");
     expect(text).toContain("dynamodb:PutItem"); // what a transaction write actually needs
+  });
+});
+
+describe("what the first real deploy was refused", () => {
+  const stack = {
+    account: "567686919184",
+    region: "eu-west-1",
+    app: "url-shortening-78a0",
+    stage: "preview-kboudich",
+  };
+
+  test("API Gateway's first-use service-linked role may be created, and only when the stack has an API", () => {
+    const withApi = scopedDeployPolicies({
+      ...stack,
+      kinds: ["aws.ApiGatewayV2", "aws.Function"],
+      bootstrapped: true,
+    });
+    const slr = withApi.deployPolicy.Statement.find((x) => x.Sid === "ServiceLinkedRoles");
+    expect(slr?.Action).toEqual(["iam:CreateServiceLinkedRole"]);
+    expect(slr?.Condition).toEqual({
+      StringEquals: { "iam:AWSServiceName": ["ops.apigateway.amazonaws.com"] },
+    });
+    const noApi = scopedDeployPolicies({
+      ...stack,
+      kinds: ["aws.Function", "aws.Dynamo"],
+      bootstrapped: true,
+    });
+    expect(
+      noApi.deployPolicy.Statement.find((x) => x.Sid === "ServiceLinkedRoles"),
+    ).toBeUndefined();
+  });
+
+  test("code archives can be uploaded to SST's asset bucket with their tags, in one piece or in parts", () => {
+    const p = scopedDeployPolicies({ ...stack, kinds: ["aws.Function"], bootstrapped: true });
+    const asset = p.deployPolicy.Statement.find((x) => x.Sid === "ManageBootstrapAssetBucket");
+    for (const action of [
+      "s3:PutObject",
+      "s3:PutObjectTagging",
+      "s3:GetObjectTagging",
+      "s3:AbortMultipartUpload",
+      "s3:ListMultipartUploadParts",
+    ])
+      expect(asset?.Action).toContain(action);
+    expect(asset?.Resource).toEqual(["arn:aws:s3:::sst-asset-*"]);
   });
 });
