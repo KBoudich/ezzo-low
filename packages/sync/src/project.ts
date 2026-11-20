@@ -10,6 +10,137 @@ export const GRAPH_FILE = "lowcode/app.graph.json";
 export const isManagedFile = (path: string) =>
   path === INFRA_FILE || path === GRAPH_FILE || path === "sst.config.ts";
 
+/** Packages the generated sign-in code needs, pinned. OpenAuth wants arctic 2 (3 is not compatible). */
+export const AUTH_PACKAGES: Readonly<Record<string, string>> = {
+  "@openauthjs/openauth": "0.4.3",
+  arctic: "^2.2.2",
+  hono: "4.13.16",
+  valibot: "1.5.0",
+};
+
+/** The issuer: OpenAuth's sign-in server, run by sst.aws.Auth (which provides its DynamoDB storage). */
+function issuerSource(name: string, subjectsImport: string): string {
+  return `// ${name}: the sign-in server (OpenAuth). Created by the designer once; this file is yours.
+// People sign in with a one-time code sent to their email. Until an email service is connected, the code is
+// printed in this function's logs (CloudWatch), which is enough to try it on the dev stage.
+import { issuer } from "@openauthjs/openauth";
+import { CodeProvider } from "@openauthjs/openauth/provider/code";
+import { CodeUI } from "@openauthjs/openauth/ui/code";
+import { handle } from "hono/aws-lambda";
+import { subjects } from "${subjectsImport}";
+
+const app = issuer({
+  subjects,
+  providers: {
+    code: CodeProvider(
+      CodeUI({
+        sendCode: async (claims, code) => {
+          console.log("Sign-in code for", claims.email, "is", code);
+        },
+      }),
+    ),
+  },
+  async success(ctx, value) {
+    if (value.provider === "code") {
+      // Look the person up or create them here; their email is the id for now.
+      return ctx.subject("user", { id: value.claims.email, email: value.claims.email });
+    }
+    throw new Error("Unknown sign-in method");
+  },
+});
+
+export const handler = handle(app);
+`;
+}
+
+const SUBJECTS_SOURCE = `// Who a signed-in token says the person is. Shared by the sign-in server, the API and the site.
+import { createSubjects } from "@openauthjs/openauth/subject";
+import { object, string } from "valibot";
+
+export const subjects = createSubjects({
+  user: object({
+    id: string(),
+    email: string(),
+  }),
+});
+`;
+
+/** The API's check: is there a valid sign-in token on this request, and whose is it. */
+function requireUserSource(authName: string, subjectsImport: string): string {
+  return `// Checks the sign-in token on an API request. Created by the designer once; this file is yours.
+import { createClient } from "@openauthjs/openauth/client";
+import type { APIGatewayProxyEventV2 } from "aws-lambda";
+import { Resource } from "sst";
+import { subjects } from "${subjectsImport}";
+
+const client = createClient({ clientID: "api", issuer: Resource.${authName}.url });
+
+export type User = { id: string; email: string };
+
+/** The signed-in person, or a 401 response to return as is. */
+export async function requireUser(
+  event: APIGatewayProxyEventV2,
+): Promise<{ user: User } | { response: { statusCode: number; body: string } }> {
+  const token = event.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
+  const unauthorized = { response: { statusCode: 401, body: JSON.stringify({ error: "Sign in first" }) } };
+  if (!token) return unauthorized;
+  const verified = await client.verify(subjects, token);
+  if (verified.err) return unauthorized;
+  return { user: verified.subject.properties as User };
+}
+`;
+}
+
+/** A handler for a function that is connected to Auth: it checks who is calling before anything else. */
+function signedInHandlerStub(name: string, exportName: string, authImport: string): string {
+  return `// ${name}: created by the designer once. This file is yours; it is never regenerated.
+import type { APIGatewayProxyEventV2 } from "aws-lambda";
+import { requireUser } from "${authImport}";
+
+export async function ${exportName}(event: APIGatewayProxyEventV2) {
+  const signedIn = await requireUser(event);
+  if ("response" in signedIn) return signedIn.response;
+  return {
+    statusCode: 200,
+    body: JSON.stringify({ ok: true, fn: ${JSON.stringify(name)}, user: signedIn.user.email }),
+  };
+}
+`;
+}
+
+/** A relative import path from one project file to another, without the extension. */
+function importPath(from: string, to: string): string {
+  const a = from.split("/").slice(0, -1);
+  const b = to.replace(/\.ts$/, "").split("/");
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  const up = a.slice(i).map(() => "..");
+  const rel = [...up, ...b.slice(i)].join("/");
+  return rel.startsWith(".") ? rel : `./${rel}`;
+}
+
+/** package.json with these dependencies added if missing; nothing it already has is changed. */
+function withDependencies(packageJson: string, deps: Readonly<Record<string, string>>): string {
+  try {
+    const pkg = JSON.parse(packageJson) as { dependencies?: Record<string, string> };
+    const have = pkg.dependencies ?? {};
+    const missing = Object.entries(deps).filter(([name]) => !(name in have));
+    if (missing.length === 0) return packageJson;
+    pkg.dependencies = Object.fromEntries(
+      [...Object.entries(have), ...missing].sort(([a], [b]) => a.localeCompare(b)),
+    );
+    return `${JSON.stringify(pkg, null, 2)}\n`;
+  } catch {
+    return packageJson; // not JSON: the person's to fix
+  }
+}
+
+/** The subjects file sits next to the issuer. */
+function subjectsFileOf(auth: { props: Record<string, unknown> }): string {
+  const issuer = String(auth.props.issuer);
+  return `${issuer.split("/").slice(0, -1).join("/")}/subjects.ts`;
+}
+
 function handlerStub(name: string, exportName: string): string {
   return `// ${name}: created by the designer once. This file is yours; it is never regenerated.
 export async function ${exportName}(event: unknown) {
@@ -110,8 +241,31 @@ export default {\n${methods.join(",\n")}\n};\n`,
     if (n.kind !== "aws.Function" || typeof handler !== "string" || !handler.includes("."))
       continue;
     const dot = handler.lastIndexOf(".");
-    once(`${handler.slice(0, dot)}.ts`, handlerStub(n.name, handler.slice(dot + 1)));
+    const file = `${handler.slice(0, dot)}.ts`;
+    const auth = g.edges
+      .filter((e) => e.kind === "link" && e.from === n.id)
+      .map((e) => g.nodes.find((m) => m.id === e.to))
+      .find((m) => m?.kind === "aws.Auth" && typeof m.props.issuer === "string");
+    if (auth) {
+      // Next to the handler, so it can be imported without knowing the project's layout.
+      const helper = `${file.split("/").slice(0, -1).join("/")}/auth.ts`;
+      once(helper, requireUserSource(auth.name, importPath(helper, subjectsFileOf(auth))));
+      once(file, signedInHandlerStub(n.name, handler.slice(dot + 1), importPath(file, helper)));
+    } else once(file, handlerStub(n.name, handler.slice(dot + 1)));
   }
+
+  // A sign-in server gets its issuer and the shared subjects, once, and the project gets OpenAuth's packages.
+  const auths = g.nodes.filter((n) => n.kind === "aws.Auth" && typeof n.props.issuer === "string");
+  for (const n of auths) {
+    const issuer = String(n.props.issuer);
+    const dot = issuer.lastIndexOf(".");
+    if (dot <= 0) continue;
+    const file = `${issuer.slice(0, dot)}.ts`;
+    once(subjectsFileOf(n), SUBJECTS_SOURCE);
+    once(file, issuerSource(n.name, importPath(file, subjectsFileOf(n))));
+  }
+  if (auths.length && files["package.json"] !== undefined)
+    files["package.json"] = withDependencies(files["package.json"], AUTH_PACKAGES);
   // A frontend with a starter gets its project folder, once. After that it belongs to the user.
   for (const n of g.nodes) {
     const template = templateFor(n.kind);

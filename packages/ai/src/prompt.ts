@@ -81,6 +81,7 @@ Rules:
 - Every aws.Function needs a "handler" like "packages/functions/src/create-order.handler" (kebab-case file).
 - aws.Dynamo needs "fields" (e.g. {"orderId": "string"}) and "primaryIndex" (e.g. {"hashKey": "orderId"}).
 - aws.Cron needs "schedule", e.g. "rate(1 day)" or "cron(0 3 * * ? *)".
+- Sign-in is aws.Auth (OpenAuth) with "issuer" like "packages/auth/src/issuer.handler". A function that must know who is calling is Function -> Auth; its handler then checks the caller before doing anything.
 - Sizes look like "512 MB", durations like "30 seconds".
 - Props must be literal JSON values. Only use props listed above.
 - Add components before connecting them. Change only what the request needs; leave the rest of the canvas alone.`;

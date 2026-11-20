@@ -279,7 +279,9 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         ? { handler: `packages/functions/src/${kebab(name)}.handler` }
         : kind === "aws.Cron"
           ? { schedule: "rate(1 day)" }
-          : (templateFor(kind)?.nodeProps(`packages/${kebab(name)}`) ?? {});
+          : kind === "aws.Auth"
+            ? { issuer: `packages/${kebab(name)}/src/issuer.handler` }
+            : (templateFor(kind)?.nodeProps(`packages/${kebab(name)}`) ?? {});
     applyCanvas({ ...g, nodes: [...g.nodes, { id, kind, name, props, position, managed: true }] });
     selectNext.current = id;
     setSelected({ type: "node", id });

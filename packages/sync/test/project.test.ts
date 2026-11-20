@@ -258,3 +258,66 @@ test("a site folder is seeded once; files a newer template adds are not dropped 
   // The API client still follows the routes.
   expect(kept["packages/web/src/api.ts"]).toContain("Generated from the routes");
 });
+
+describe("sign-in with OpenAuth", () => {
+  const node = (id: string, kind: string, name: string, props: Record<string, unknown>) => ({
+    id,
+    kind,
+    name,
+    managed: true,
+    position: { x: 0, y: 0 },
+    props,
+  });
+  const graph = () => {
+    const g = emptyGraph("t");
+    g.nodes.push(
+      node("auth", "aws.Auth", "Auth", { issuer: "packages/auth/src/issuer.handler" }),
+      node("fn", "aws.Function", "ListLinks", {
+        handler: "packages/functions/src/list-links.handler",
+      }),
+      node("open", "aws.Function", "Health", { handler: "packages/functions/src/health.handler" }),
+    );
+    g.edges.push(makeEdge({ kind: "link", from: "fn", to: "auth", props: {} }));
+    return g;
+  };
+
+  test("adding Auth creates the issuer, the shared subjects and OpenAuth's packages", () => {
+    const files = projectFiles(graph());
+    const issuer = files["packages/auth/src/issuer.ts"]!;
+    expect(issuer).toContain('import { issuer } from "@openauthjs/openauth"');
+    expect(issuer).toContain('import { subjects } from "./subjects"');
+    expect(issuer).toContain("export const handler = handle(app)");
+    expect(files["packages/auth/src/subjects.ts"]).toContain("createSubjects");
+    const deps = JSON.parse(files["package.json"]!).dependencies;
+    expect(deps["@openauthjs/openauth"]).toBe("0.4.3");
+    expect(deps.hono).toBe("4.13.16");
+    expect(deps.valibot).toBe("1.5.0");
+    expect(deps.sst).toBeDefined();
+  });
+
+  test("a function connected to Auth checks the caller first; one that is not stays open", () => {
+    const files = projectFiles(graph());
+    const helper = files["packages/functions/src/auth.ts"]!;
+    expect(helper).toContain("Resource.Auth.url");
+    expect(helper).toContain('import { subjects } from "../../auth/src/subjects"');
+    const signedIn = files["packages/functions/src/list-links.ts"]!;
+    expect(signedIn).toContain('import { requireUser } from "./auth"');
+    expect(signedIn).toContain('if ("response" in signedIn) return signedIn.response;');
+    expect(files["packages/functions/src/health.ts"]).not.toContain("requireUser");
+  });
+
+  test("the person's own files and package.json entries are never overwritten", () => {
+    const existing = {
+      "package.json": '{"name":"t","dependencies":{"hono":"^4.0.0","sst":"4.17.2"}}',
+      "packages/auth/src/issuer.ts": "// mine\n",
+    };
+    const files = projectFiles(graph(), existing);
+    expect(files["packages/auth/src/issuer.ts"]).toBe("// mine\n");
+    const deps = JSON.parse(files["package.json"]!).dependencies;
+    expect(deps.hono).toBe("^4.0.0");
+    expect(deps["@openauthjs/openauth"]).toBe("0.4.3");
+    // Without Auth, package.json is left exactly as it was.
+    const g = emptyGraph("t");
+    expect(projectFiles(g, existing)["package.json"]).toBe(existing["package.json"]);
+  });
+});
