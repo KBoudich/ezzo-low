@@ -168,6 +168,9 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
         region: graph.app.region,
         app: graph.app.name,
         kinds: graph.nodes.filter((node) => node.managed).map((node) => node.kind),
+        components: graph.nodes
+          .filter((node) => node.managed)
+          .map((node) => ({ name: node.name, kind: node.kind })),
         customDomain: graph.nodes.some((node) => node.managed && node.props.domain !== undefined),
       };
     },

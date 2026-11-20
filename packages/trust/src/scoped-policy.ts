@@ -16,6 +16,7 @@
  * first real deploy may find an action or a name it did not predict; the panel reports the exact denied
  * action. It is still far narrower than AdministratorAccess.
  */
+import { namesThatLoseTheStage, StageLostInNamesError } from "./sst-naming";
 
 export type PolicyStatement = {
   Sid: string;
@@ -36,6 +37,11 @@ export type ScopedPolicyInput = {
   stage: string;
   /** Component kinds in the stack, such as `aws.Function`. Kinds of other providers are ignored. */
   kinds: readonly string[];
+  /**
+   * The components' names and kinds. When given, a stack whose resource names SST would shorten until the stage is
+   * gone is refused (see `sst-naming.ts`), because the policy finds a stage's resources by the stage in their names.
+   */
+  components?: readonly { name: string; kind: string }[];
   /** True when any component has a custom domain, which needs certificates and DNS. Off for a preview. */
   customDomain?: boolean;
   /**
@@ -540,6 +546,10 @@ export function scopedDeployPolicies(input: ScopedPolicyInput): ScopedPolicies {
   const awsKinds = input.kinds.filter((kind) => kind.startsWith("aws."));
   const unknown = unique(awsKinds.filter((kind) => !(kind in KIND_SERVICES)));
   if (unknown.length > 0) throw new UnsupportedKindError(unknown);
+  if (input.components) {
+    const lost = namesThatLoseTheStage(input.stage, input.region, [...input.components]);
+    if (lost.length > 0) throw new StageLostInNamesError(input.stage, lost);
+  }
 
   const prefixes = [`*-${input.stage}-`, `${input.stage}-`];
   const ctx: Ctx = { region: input.region, account: input.account, stage: input.stage, prefixes };

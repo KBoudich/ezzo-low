@@ -561,9 +561,25 @@ from the stack. Two independent security reviews shaped it; the second also read
   shortens the app part, or drops it, when a name is too long (`platform/src/components/naming.ts`).
   For the first real stack a Lambda is `url-shorten-preview-kboudich-CreateLinkFunctionFunction-…`; a
   policy keyed to the whole app name would have refused it. Resources are matched by `*-<stage>-*` and
-  `<stage>-*`, which SST always keeps. The cost: another app in the same account using the same stage
-  name is in reach, and a stage that is a hyphen-prefix of another (`preview-karim` and
-  `preview-karim-dev`) overlaps. Regional services are also limited to the stack's region.
+  `<stage>-*`. The cost: another app in the same account using the same stage name is in reach, and a
+  stage that is a hyphen-prefix of another (`preview-karim` and `preview-karim-dev`) overlaps. Regional
+  services are also limited to the stack's region.
+- **SST does not always keep the stage (found by the three-seat review of the first version).** It
+  shortens a name to the service's limit (64 for a Lambda or an IAM role, 63 for an S3 bucket, 80 for a
+  queue or state machine): `room = limit - 9`; when `len(name) + len(stage) + 2 >= room` the app is
+  dropped, and once `len(name) + len(stage) + 1 > room` the stage is cut; at `len(name) + 1 >= room`
+  both are gone. `name` is the child's Pulumi name, the component's name plus a suffix SST adds
+  (`CreateLinkFunction` + `Function`). A name that lost its stage is refused by the policy, and a cut
+  stage can match a shorter stage's patterns. So `packages/trust/src/sst-naming.ts` models the rule
+  (tested against a copy of SST's own function for every stage length, name length and limit) and
+  the generator refuses a stack with a component whose names would lose the stage, saying which and
+  the longest name that works (for stage `preview-kboudich`: a Function at most 30 characters). The
+  panel shows the same and disables the scoped option; full access is never blocked by names.
+  Limits: the child suffixes are a table for the common kinds (Function, Dynamo, Bucket, Queue,
+  SnsTopic, the API Gateways, Cron, StepFunctions, StaticSite and the site components, checked against
+  SST 4.17.2's real names and SST 3.17's source); other kinds use a generous estimate and say so;
+  resources made by nested components (a table's subscribers, a bus's subscribers) are not modelled.
+  Another stack's roles made without this check (full access) can still carry cut stage names.
 - **Stage isolation for secrets:** SSM access is limited to `/sst/passphrase/<app>/<stage>` and
   `/sst/<app>/<stage>/*`, so a preview role cannot read production's secrets. The shared bootstrap record
   is read-only after SST has bootstrapped.

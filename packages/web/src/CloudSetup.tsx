@@ -198,7 +198,7 @@ export function AwsAccess({
           type="radio"
           name="role-mode"
           checked={mode === "scoped"}
-          disabled={!!plan && plan.unsupported.length > 0}
+          disabled={!!plan && (plan.unsupported.length > 0 || plan.tooLong.length > 0)}
           onChange={() => setMode("scoped")}
         />
         <span>
@@ -206,7 +206,9 @@ export function AwsAccess({
           <span className="sub">
             {plan && plan.unsupported.length > 0
               ? `Not available yet: ${plan.unsupported.join(", ")} has no scoped permissions defined. Remove it from the stack, or choose full access.`
-              : `Limited to the stage ${plan?.stage ?? "of this stack"} and to the services this stack uses${plan ? `: ${plan.services.join(", ")}` : ""}, plus what SST itself needs. Everything it creates is capped by a permissions boundary. It cannot use other services, billing, other stages or other apps.`}
+              : plan && plan.tooLong.length > 0
+                ? `Not available for these names: AWS would shorten them until the stage is lost, so a role limited to the stage could not deploy them. Shorten ${plan.tooLong.map((p) => `${p.component} to at most ${p.maxNameLength} characters`).join(", ")}, or choose full access.`
+                : `Limited to the stage ${plan?.stage ?? "of this stack"} and to the services this stack uses${plan ? `: ${plan.services.join(", ")}` : ""}, plus what SST itself needs. Everything it creates is capped by a permissions boundary. It cannot use other services, billing, other stages or other apps.`}
           </span>
         </span>
       </label>

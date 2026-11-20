@@ -741,4 +741,88 @@ describe("creating the AWS deploy role", () => {
       expect(s.gh.variables).toHaveLength(0);
     }
   });
+
+  describe("names SST would shorten until the stage is lost", () => {
+    const longName = "A".repeat(40);
+    const service = async (s: Awaited<ReturnType<typeof setup>>, id: string, name: string) => {
+      const { createAwsRoleService } = await import("../src/aws-role");
+      return createAwsRoleService({
+        homeDir: home,
+        runner: s.runner,
+        github: () => s.gh.github,
+        previews: s.previews,
+        stack: async () => ({
+          region: "eu-west-1",
+          app: id,
+          kinds: ["aws.Function", "aws.Dynamo"],
+          components: [
+            { name, kind: "aws.Function" },
+            { name: "LinksTable", kind: "aws.Dynamo" },
+          ],
+        }),
+      });
+    };
+
+    test("the plan names the component and the longest name that works", async () => {
+      const s = await setup();
+      const id = await s.stack();
+      const plan = await (await service(s, id, longName)).plan(id);
+      expect(plan.unsupported).toEqual([]);
+      expect(plan.tooLong).toEqual([
+        { component: longName, kind: "aws.Function", maxNameLength: 30, estimated: false },
+      ]);
+    });
+
+    test("starting is refused before AWS is touched, saying what to shorten", async () => {
+      const s = await setup();
+      const id = await s.stack();
+      const svc = await service(s, id, longName);
+      await expect(svc.start(id, { profile: "work", confirmAccountId: ACCOUNT })).rejects.toThrow(
+        "at most 30 characters",
+      );
+      expect(s.cmds("cloudformation deploy")).toHaveLength(0);
+      expect(s.runner.calls.some((c) => c.cmd.join(" ").includes("sts get-caller-identity"))).toBe(
+        false,
+      );
+    });
+
+    test("a name that fits is planned and started as usual, and full access is never blocked by names", async () => {
+      const s = await setup();
+      const id = await s.stack();
+      const ok = await service(s, id, "CreateLinkFunction");
+      expect((await ok.plan(id)).tooLong).toEqual([]);
+      const long = await service(s, id, longName);
+      const res = await long.start(id, {
+        profile: "work",
+        confirmAccountId: ACCOUNT,
+        mode: "full",
+        confirmFullAccess: true,
+      });
+      expect(res).toMatchObject({ state: "running" });
+      await long.settled(id);
+    });
+
+    test("through the real server: the names in the saved graph are what the plan checks", async () => {
+      const s = await setup();
+      const id = await s.stack();
+      const got = (await (await s.call(`/api/stacks/${id}`)).json()) as {
+        graph: { nodes: { kind: string; name: string }[] };
+        code: unknown;
+        userFiles: unknown;
+      };
+      const fn = got.graph.nodes.find((node) => node.kind === "aws.Function");
+      expect(fn).toBeDefined();
+      if (fn) fn.name = longName;
+      const saved = await s.call(`/api/stacks/${id}`, "PUT", {
+        graph: got.graph,
+        code: got.code,
+        userFiles: got.userFiles,
+      });
+      expect(saved.status).toBe(200);
+      const plan = (await (await s.call(`/api/stacks/${id}/aws-role/plan`)).json()) as {
+        tooLong: { component: string }[];
+      };
+      expect(plan.tooLong.map((p) => p.component)).toEqual([longName]);
+    });
+  });
 });

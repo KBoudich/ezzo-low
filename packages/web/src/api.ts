@@ -50,7 +50,13 @@ export type AwsRoleStatus =
       services?: string[];
       stage?: string;
     };
-export type AwsRolePlan = { stage: string; services: string[]; unsupported: string[] };
+export type AwsRolePlan = {
+  stage: string;
+  services: string[];
+  unsupported: string[];
+  /** Components whose names SST would shorten until the stage is lost, with the longest name that works. */
+  tooLong: { component: string; kind: string; maxNameLength: number; estimated: boolean }[];
+};
 export type DeniedAction = { action: string; resource?: string; because?: string };
 export type PreviewPhase =
   | "ready"

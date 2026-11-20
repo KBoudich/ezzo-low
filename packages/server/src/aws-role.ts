@@ -1,8 +1,10 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  type NameProblem,
   oidcRoleTemplate,
   type ScopedPolicies,
+  StageLostInNamesError,
   scopedDeployPolicies,
   toJson,
   UnsupportedKindError,
@@ -87,6 +89,8 @@ export function createAwsRoleService(options: {
     region: string;
     app: string;
     kinds: string[];
+    /** Each component's name and kind, so names SST would shorten until the stage is lost are refused. */
+    components?: { name: string; kind: string }[];
     /** True when any component has a custom domain, which needs certificates and DNS permissions. */
     customDomain?: boolean;
   }>;
@@ -131,7 +135,7 @@ export function createAwsRoleService(options: {
       const record = await stillOurs();
       const github = options.github();
       if (!github) throw new Error("The GitHub connection is gone");
-      const { region, app, kinds, customDomain } = await options.stack(stackId);
+      const { region, app, kinds, components, customDomain } = await options.stack(stackId);
       if (!REGION.test(region)) throw new Error("The stack's AWS region is not valid");
       const env = { AWS_PAGER: "", AWS_REGION: region };
       const aws = (args: string[], timeoutMs: number) =>
@@ -201,6 +205,7 @@ export function createAwsRoleService(options: {
               app,
               stage: record.stage,
               kinds,
+              components,
               customDomain,
             })
           : undefined;
@@ -333,10 +338,12 @@ export function createAwsRoleService(options: {
       services: string[];
       /** Components scoped access cannot cover yet. Full access is then the only way to deploy them. */
       unsupported: string[];
+      /** Components whose names SST would shorten until the stage is lost, with the longest name that works. */
+      tooLong: NameProblem[];
     }> {
       const record = await loadPreview(options.homeDir, stackId);
       if (!record) throw new StackError("Create or link a repository first", 409);
-      const { region, app, kinds, customDomain } = await options.stack(stackId);
+      const { region, app, kinds, components, customDomain } = await options.stack(stackId);
       try {
         const { services } = scopedDeployPolicies({
           account: "000000000000",
@@ -344,12 +351,15 @@ export function createAwsRoleService(options: {
           app,
           stage: record.stage,
           kinds,
+          components,
           customDomain,
         });
-        return { stage: record.stage, services, unsupported: [] };
+        return { stage: record.stage, services, unsupported: [], tooLong: [] };
       } catch (error) {
         if (error instanceof UnsupportedKindError)
-          return { stage: record.stage, services: [], unsupported: error.kinds };
+          return { stage: record.stage, services: [], unsupported: error.kinds, tooLong: [] };
+        if (error instanceof StageLostInNamesError)
+          return { stage: record.stage, services: [], unsupported: [], tooLong: error.problems };
         throw error;
       }
     },
@@ -395,13 +405,14 @@ export function createAwsRoleService(options: {
         if (mode === "scoped") {
           // Refuse before touching AWS if a component has no scoped permissions yet.
           try {
-            const { region, app, kinds, customDomain } = await options.stack(stackId);
+            const { region, app, kinds, components, customDomain } = await options.stack(stackId);
             scopedDeployPolicies({
               account: "000000000000",
               region,
               app,
               stage: record.stage,
               kinds,
+              components,
               customDomain,
             });
           } catch (error) {
@@ -410,6 +421,7 @@ export function createAwsRoleService(options: {
                 `Scoped access does not cover ${error.kinds.join(", ")} yet. Remove it from the stack, or choose full access.`,
                 409,
               );
+            if (error instanceof StageLostInNamesError) throw new StackError(error.message, 409);
             throw error;
           }
         }
