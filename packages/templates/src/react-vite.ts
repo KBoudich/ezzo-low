@@ -1,5 +1,12 @@
 import type { Files } from "@ezzo-low/graph";
-import { DEFAULT_LOOK, DESIGN_RULES, fontLink, themeCss } from "./design";
+import {
+  DEFAULT_LOOK,
+  DESIGN_RULES,
+  FONT_VERSION,
+  fontImports,
+  lookById,
+  themeCss,
+} from "./design";
 import { REACT_KIT_GUIDE, reactKit } from "./react-kit";
 import type { Template } from "./types";
 
@@ -10,7 +17,12 @@ const files: Files = {
       private: true,
       type: "module",
       scripts: { dev: "vite", build: "vite build" },
-      dependencies: { "lucide-react": "1.68.0", react: "^18.3.1", "react-dom": "^18.3.1" },
+      dependencies: {
+        ...Object.fromEntries(lookById(DEFAULT_LOOK).fonts.map((f) => [f.pkg, FONT_VERSION])),
+        "lucide-react": "1.68.0",
+        react: "^18.3.1",
+        "react-dom": "^18.3.1",
+      },
       devDependencies: {
         "@vitejs/plugin-react": "^4.3.4",
         autoprefixer: "^10.4.20",
@@ -29,7 +41,6 @@ const files: Files = {
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>App</title>
-    ${fontLink(DEFAULT_LOOK)}
   </head>
   <body>
     <div id="root"></div>
@@ -49,7 +60,7 @@ export default { content: ["./index.html", "./src/**/*.{ts,tsx}"], theme: { exte
   "src/index.css": "@tailwind base;\n@tailwind components;\n@tailwind utilities;\n",
   "src/theme.css": themeCss(DEFAULT_LOOK),
   ...reactKit,
-  "src/main.tsx": `import { createRoot } from "react-dom/client";
+  "src/main.tsx": `${fontImports(DEFAULT_LOOK)}import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import "./index.css";
 import "./theme.css";

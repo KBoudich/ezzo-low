@@ -11,18 +11,21 @@ describe("bundling a generated frontend without Node in the browser", () => {
     expect(b.packages).toEqual(["lucide-react", "react-dom/client", "react/jsx-runtime"]);
     expect(b.css).toContain("@tailwind base");
     expect(b.css).toContain("--accent");
-    // The look's web font is linked in the preview page, as in the project's index.html.
-    expect(previewHtml(starter, b)).toContain(
-      'href="https://fonts.googleapis.com/css2?family=Inter+Tight',
+    // The look's font is a package: not imported as a module, and linked in the preview at its pinned version.
+    expect(b.fonts).toEqual(["@fontsource-variable/inter-tight"]);
+    const html = previewHtml(starter, b);
+    expect(html).toContain(
+      'href="https://cdn.jsdelivr.net/npm/@fontsource-variable/inter-tight@5.3.0/index.css"',
     );
-    // Only a Google Fonts href is carried over, as a fresh tag: no other attributes from the project.
-    const hostile = {
+    expect(html).not.toContain("fonts.googleapis.com");
+    // A version that is not a plain version string never reaches the page's markup.
+    const odd = {
       ...starter,
-      "index.html":
-        '<link rel="stylesheet" href="https://evil.example/x.css" data-theme-font onload="x()">',
+      "package.json": JSON.stringify({
+        dependencies: { "@fontsource-variable/inter-tight": '1"><script>x()</script>' },
+      }),
     };
-    expect(previewHtml(hostile, b)).not.toContain("evil.example");
-    expect(previewHtml(hostile, b)).not.toContain("onload");
+    expect(previewHtml(odd, b)).not.toContain("<script>x()");
     // Icons come from the CDN at the version the template pins, sharing the page's React.
     expect(previewHtml(starter, b)).toContain(
       '"lucide-react":"https://esm.sh/lucide-react@1.68.0?external=react,react-dom"',

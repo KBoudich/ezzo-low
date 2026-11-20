@@ -122,7 +122,9 @@ Not done yet: search/replace edits (whole files only), summarising older turns.
 ### P3. Frontends that look finished — first pass done 2026-11-20
 
 Built: a design brief per site as a theme file of CSS variables, chosen from four named looks (Studio, Midnight,
-Fresh, Editorial), each with a web font linked in the page head; a shadcn-style component kit in the React
+Fresh, Editorial), each with its fonts bundled into the site from Fontsource packages (OFL), so visitors'
+browsers never contact a font service (no Google Fonts, which German courts have ruled needs consent under the
+GDPR; checked: a real Astro build contains its own .woff2 files and no external font URL); a shadcn-style component kit in the React
 template (Page, Card, Button, Field/Input, Table, Badge, Alert, EmptyState, Spinner; lucide-react icons) and the
 same look as CSS classes for Astro; the agent is told what the kit offers so it does not spend calls reading it.
 The workbench has a Look picker and, for sites made before the kit, "Add the design kit". Both are shown as a

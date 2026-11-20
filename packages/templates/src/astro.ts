@@ -1,6 +1,13 @@
 import type { Files } from "@ezzo-low/graph";
 import { ASTRO_KIT_CSS, ASTRO_KIT_GUIDE } from "./astro-kit";
-import { DEFAULT_LOOK, DESIGN_RULES, fontLink, themeCss } from "./design";
+import {
+  DEFAULT_LOOK,
+  DESIGN_RULES,
+  FONT_VERSION,
+  fontImports,
+  lookById,
+  themeCss,
+} from "./design";
 import type { Template } from "./types";
 
 const files: Files = {
@@ -10,7 +17,11 @@ const files: Files = {
       private: true,
       type: "module",
       scripts: { dev: "astro dev", build: "astro build" },
-      dependencies: { astro: "^5.18.2", "astro-sst": "^3.1.4" },
+      dependencies: {
+        ...Object.fromEntries(lookById(DEFAULT_LOOK).fonts.map((f) => [f.pkg, FONT_VERSION])),
+        astro: "^5.18.2",
+        "astro-sst": "^3.1.4",
+      },
     },
     null,
     2,
@@ -28,7 +39,7 @@ export default defineConfig({ output: "server", adapter: aws() });
   "src/styles/global.css": `/* Your own styles. The look itself lives in theme.css; the components in kit.css. */
 `,
   "src/layouts/Layout.astro": `---
-import "../styles/theme.css";
+${fontImports(DEFAULT_LOOK)}import "../styles/theme.css";
 import "../styles/kit.css";
 import "../styles/global.css";
 
@@ -44,7 +55,6 @@ const { title } = Astro.props;
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{title}</title>
-    ${fontLink(DEFAULT_LOOK)}
   </head>
   <body>
     <slot />

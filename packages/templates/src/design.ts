@@ -9,8 +9,11 @@ export type Look = {
   label: string;
   /** One line a person (and the model) can choose by. */
   description: string;
-  /** A Google Fonts stylesheet, if the look uses a web font. */
-  fontHref?: string;
+  /**
+   * The web fonts the look uses, as Fontsource packages (OFL fonts on npm). The site's build bundles the font
+   * files, so the site serves them itself: visitors' browsers never contact a font service.
+   */
+  fonts: { pkg: string; family: string }[];
   vars: Record<string, string>;
 };
 
@@ -22,8 +25,7 @@ export const LOOKS: readonly Look[] = [
     id: "studio",
     label: "Studio",
     description: "Warm paper background, near-black ink, a burnt-orange accent. Calm and crafted.",
-    fontHref:
-      "https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&display=swap",
+    fonts: [{ pkg: "@fontsource-variable/inter-tight", family: "Inter Tight Variable" }],
     vars: {
       "--bg": "#f6f4ef",
       "--surface": "#ffffff",
@@ -37,8 +39,8 @@ export const LOOKS: readonly Look[] = [
       "--danger": "#b42318",
       "--ok": "#15803d",
       "--radius": "10px",
-      "--font-body": `"Inter Tight", ${SYSTEM_SANS}`,
-      "--font-heading": `"Inter Tight", ${SYSTEM_SANS}`,
+      "--font-body": `"Inter Tight Variable", ${SYSTEM_SANS}`,
+      "--font-heading": `"Inter Tight Variable", ${SYSTEM_SANS}`,
       "--shadow": "0 1px 2px rgb(27 26 23 / 0.06), 0 4px 16px rgb(27 26 23 / 0.06)",
     },
   },
@@ -46,7 +48,7 @@ export const LOOKS: readonly Look[] = [
     id: "midnight",
     label: "Midnight",
     description: "Dark slate, soft contrast, an electric indigo accent. For tools and dashboards.",
-    fontHref: "https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&display=swap",
+    fonts: [{ pkg: "@fontsource-variable/sora", family: "Sora Variable" }],
     vars: {
       "--bg": "#0d1017",
       "--surface": "#151a23",
@@ -60,8 +62,8 @@ export const LOOKS: readonly Look[] = [
       "--danger": "#f97066",
       "--ok": "#4ade80",
       "--radius": "12px",
-      "--font-body": `Sora, ${SYSTEM_SANS}`,
-      "--font-heading": `Sora, ${SYSTEM_SANS}`,
+      "--font-body": `"Sora Variable", ${SYSTEM_SANS}`,
+      "--font-heading": `"Sora Variable", ${SYSTEM_SANS}`,
       "--shadow": "0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.3)",
     },
   },
@@ -70,7 +72,7 @@ export const LOOKS: readonly Look[] = [
     label: "Fresh",
     description:
       "Bright white, generous space, an emerald accent, rounded shapes. Friendly consumer apps.",
-    fontHref: "https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap",
+    fonts: [{ pkg: "@fontsource-variable/figtree", family: "Figtree Variable" }],
     vars: {
       "--bg": "#f7faf9",
       "--surface": "#ffffff",
@@ -84,8 +86,8 @@ export const LOOKS: readonly Look[] = [
       "--danger": "#d92d20",
       "--ok": "#059669",
       "--radius": "16px",
-      "--font-body": `Figtree, ${SYSTEM_SANS}`,
-      "--font-heading": `Figtree, ${SYSTEM_SANS}`,
+      "--font-body": `"Figtree Variable", ${SYSTEM_SANS}`,
+      "--font-heading": `"Figtree Variable", ${SYSTEM_SANS}`,
       "--shadow": "0 1px 2px rgb(15 31 26 / 0.05), 0 6px 20px rgb(15 31 26 / 0.06)",
     },
   },
@@ -94,8 +96,10 @@ export const LOOKS: readonly Look[] = [
     label: "Editorial",
     description:
       "Off-white, serif headings, ink-blue accent, fine rules. Content and marketing pages.",
-    fontHref:
-      "https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,500;6..72,700&family=Public+Sans:wght@400;500;600&display=swap",
+    fonts: [
+      { pkg: "@fontsource-variable/newsreader", family: "Newsreader Variable" },
+      { pkg: "@fontsource-variable/public-sans", family: "Public Sans Variable" },
+    ],
     vars: {
       "--bg": "#fbfaf7",
       "--surface": "#ffffff",
@@ -109,8 +113,8 @@ export const LOOKS: readonly Look[] = [
       "--danger": "#b42318",
       "--ok": "#15803d",
       "--radius": "6px",
-      "--font-body": `"Public Sans", ${SYSTEM_SANS}`,
-      "--font-heading": `Newsreader, Georgia, "Times New Roman", serif`,
+      "--font-body": `"Public Sans Variable", ${SYSTEM_SANS}`,
+      "--font-heading": `"Newsreader Variable", Georgia, "Times New Roman", serif`,
       "--shadow": "0 1px 0 rgb(22 24 29 / 0.06)",
     },
   },
@@ -128,7 +132,8 @@ export function themeCss(id: string): string {
     .join("\n");
   return `/* look: ${look.id} — ${look.description}
    The site's design brief. Every page and component reads these variables: change the look here.
-   The look's web font is loaded by the <link data-theme-font> in the page head. */
+   The look's fonts are bundled with the site (the font imports marked "theme font" in the entry file),
+   so the site never loads them from a third-party server. */
 
 :root {
 ${vars}
@@ -152,24 +157,52 @@ h1, h2, h3, h4 {
 `;
 }
 
-/** The page-head line that loads a look's web font, marked so it can be found and replaced. */
-export function fontLink(id: string): string {
-  const href = lookById(id).fontHref;
-  return href ? `<link rel="stylesheet" href="${href}" data-theme-font />` : "";
-}
-const FONT_LINE = /^[ \t]*<link[^>]*data-theme-font[^>]*>[ \t]*\n?/m;
+/** The pinned version of every Fontsource package a look uses. */
+export const FONT_VERSION = "5.3.0";
+const FONT_TAG = "// theme font";
+const FONT_IMPORT = /^import "@fontsource(?:-variable)?\/[^"]+";[ \t]*\/\/ theme font[ \t]*\n/gm;
+/** An old look's font link to Google Fonts, from before fonts were bundled. */
+const GOOGLE_FONT_LINK = /^[ \t]*<link[^>]*data-theme-font[^>]*>[ \t]*\n?/m;
 
-/** A page head with the look's font link in place of any earlier one. */
-export function withFontLink(head: string, id: string): string {
-  const link = fontLink(id);
-  if (FONT_LINE.test(head)) return head.replace(FONT_LINE, link ? `    ${link}\n` : "");
-  if (!link || !head.includes("</head>")) return head;
-  return head.replace("</head>", `  ${link}\n  </head>`);
+/** The entry-file lines that bundle a look's fonts. */
+export function fontImports(id: string): string {
+  return lookById(id)
+    .fonts.map((f) => `import "${f.pkg}"; ${FONT_TAG}\n`)
+    .join("");
 }
 
-/** The font link in a page head, for the browser preview, which builds its own page. */
-export function fontLinkIn(head: string | undefined): string | undefined {
-  return head?.match(FONT_LINE)?.[0].trim();
+/**
+ * An entry file (React main.tsx, or the Astro layout) importing this look's fonts instead of any earlier ones.
+ * In an Astro file they go inside the frontmatter fence. Any old Google Fonts link is removed.
+ */
+export function withFontImports(entry: string, id: string): string {
+  const cleaned = entry.replace(FONT_IMPORT, "").replace(GOOGLE_FONT_LINK, "");
+  const lines = fontImports(id);
+  return cleaned.startsWith("---\n") ? `---\n${lines}${cleaned.slice(4)}` : `${lines}${cleaned}`;
+}
+
+/** package.json depending on exactly this look's font packages. */
+export function withFontDeps(packageJson: string, id: string): string {
+  try {
+    const pkg = JSON.parse(packageJson) as { dependencies?: Record<string, string> };
+    const deps = Object.fromEntries(
+      Object.entries(pkg.dependencies ?? {}).filter(([name]) => !name.startsWith("@fontsource")),
+    );
+    for (const f of lookById(id).fonts) deps[f.pkg] = FONT_VERSION;
+    pkg.dependencies = Object.fromEntries(
+      Object.entries(deps).sort(([a], [b]) => a.localeCompare(b)),
+    );
+    return `${JSON.stringify(pkg, null, 2)}\n`;
+  } catch {
+    return packageJson; // not JSON: leave it to the person
+  }
+}
+
+/** The Fontsource packages an entry file imports, for the browser preview. */
+export function fontPackagesIn(entry: string | undefined): string[] {
+  return [...(entry ?? "").matchAll(/^import "(@fontsource(?:-variable)?\/[^"]+)";/gm)].map(
+    (m) => m[1]!,
+  );
 }
 
 /** Which look a theme file says it is, if any. */
@@ -192,44 +225,62 @@ type KitShape = {
   theme: string;
   files: Record<string, string>;
   entry: { file: string; line: string };
+  /** A file that may still hold a Google Fonts link from an earlier version; it is removed. */
   head: string;
 };
 
-/** The files that change to switch a site to another look: the theme, and the font link in the head. */
+/** The files a change of look touches: the theme, the font imports, the font packages, any old font link. */
+function fontChanges(
+  kit: KitShape,
+  files: Record<string, string>,
+  id: string,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  const entry = files[kit.entry.file];
+  if (entry !== undefined) out[kit.entry.file] = withFontImports(entry, id);
+  if (files["package.json"] !== undefined)
+    out["package.json"] = withFontDeps(files["package.json"], id);
+  const head = kit.head !== kit.entry.file ? files[kit.head] : undefined;
+  if (head !== undefined) out[kit.head] = head.replace(GOOGLE_FONT_LINK, "");
+  return out;
+}
+
+const changedOnly = (files: Record<string, string>, out: Record<string, string>) =>
+  Object.fromEntries(Object.entries(out).filter(([path, text]) => files[path] !== text));
+
+/** The files that change to switch a site to another look. */
 export function applyLook(
   kit: KitShape,
   files: Record<string, string>,
   id: string,
 ): Record<string, string> {
-  const out: Record<string, string> = { [kit.theme]: themeCss(id) };
-  const head = files[kit.head];
-  if (head !== undefined) {
-    const next = withFontLink(head, id);
-    if (next !== head) out[kit.head] = next;
-  }
-  return out;
+  return changedOnly(files, { [kit.theme]: themeCss(id), ...fontChanges(kit, files, id) });
 }
 
+/**
+ * What an older site needs to get the design kit: the theme and kit files it lacks, the entry file loading them
+ * and the look's fonts, and the font packages. Files the site already has are otherwise left alone.
+ */
 export function kitUpgrade(
   kit: KitShape,
   files: Record<string, string>,
   look: string = DEFAULT_LOOK,
 ): Record<string, string> {
+  const id = lookOf(files[kit.theme]) ?? look;
   const out: Record<string, string> = {};
-  if (!(kit.theme in files)) out[kit.theme] = themeCss(look);
+  if (!(kit.theme in files)) out[kit.theme] = themeCss(id);
   for (const [path, text] of Object.entries(kit.files)) if (!(path in files)) out[path] = text;
-  const headFile = files[kit.head];
-  if (headFile !== undefined && !fontLinkIn(headFile)) {
-    const next = withFontLink(headFile, lookOf(files[kit.theme]) ?? look);
-    if (next !== headFile) out[kit.head] = next;
-  }
+  Object.assign(out, fontChanges(kit, files, id));
   const entry = out[kit.entry.file] ?? files[kit.entry.file];
   const first = kit.entry.line.split("\n")[0]!;
   if (entry !== undefined && !entry.includes(first)) {
-    // After an Astro frontmatter fence if there is one, otherwise at the top.
-    out[kit.entry.file] = entry.startsWith("---\n")
-      ? `---\n${kit.entry.line}\n${entry.slice(4)}`
-      : `${kit.entry.line}\n${entry}`;
+    // After an Astro frontmatter fence (and its font imports) if there is one, otherwise after the font imports.
+    const fonts = fontImports(id);
+    out[kit.entry.file] = entry.startsWith(`---\n${fonts}`)
+      ? `---\n${fonts}${kit.entry.line}\n${entry.slice(4 + fonts.length)}`
+      : entry.startsWith(fonts)
+        ? `${fonts}${kit.entry.line}\n${entry.slice(fonts.length)}`
+        : `${kit.entry.line}\n${entry}`;
   }
-  return out;
+  return changedOnly(files, out);
 }

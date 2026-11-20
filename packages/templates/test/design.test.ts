@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   applyLook,
   astro,
-  fontLinkIn,
+  fontPackagesIn,
   kitUpgrade,
   LOOKS,
   lookOf,
@@ -42,7 +42,7 @@ describe("the design brief and kit", () => {
     ]);
     expect(lookOf(add["src/styles/theme.css"])).toBe("midnight");
     expect(add["src/layouts/Layout.astro"]).toStartWith(
-      '---\nimport "../styles/theme.css";\nimport "../styles/kit.css";\nimport "../styles/global.css";',
+      '---\nimport "@fontsource-variable/sora"; // theme font\nimport "../styles/theme.css";\nimport "../styles/kit.css";\nimport "../styles/global.css";',
     );
     expect(add["src/styles/global.css"]).toBeUndefined();
   });
@@ -53,22 +53,65 @@ describe("the design brief and kit", () => {
       expect(index).toContain(name);
   });
 
-  test("switching the look rewrites the theme and the font link, and nothing else", () => {
-    const changed = applyLook(reactVite.kit, reactVite.files, "editorial");
-    expect(Object.keys(changed).sort()).toEqual(["index.html", "src/theme.css"]);
-    expect(lookOf(changed["src/theme.css"])).toBe("editorial");
-    expect(changed["index.html"]).toContain("Newsreader");
-    expect(changed["index.html"]!.match(/data-theme-font/g)).toHaveLength(1);
-    expect(fontLinkIn(changed["index.html"])).toContain("Newsreader");
+  test("no look loads anything from a third-party server: fonts are packages the site bundles", () => {
+    for (const t of [reactVite, astro])
+      for (const text of Object.values(t.files)) expect(text).not.toContain("fonts.googleapis.com");
+    const pkg = JSON.parse(reactVite.files["package.json"]!);
+    expect(pkg.dependencies["@fontsource-variable/inter-tight"]).toBe("5.3.0");
+    expect(fontPackagesIn(reactVite.files["src/main.tsx"])).toEqual([
+      "@fontsource-variable/inter-tight",
+    ]);
+    expect(fontPackagesIn(astro.files["src/layouts/Layout.astro"])).toEqual([
+      "@fontsource-variable/inter-tight",
+    ]);
   });
 
-  test("an older Astro layout also gets the font link for its look", () => {
+  test("switching the look swaps the theme, the font imports and the font packages", () => {
+    const changed = applyLook(reactVite.kit, reactVite.files, "editorial");
+    expect(Object.keys(changed).sort()).toEqual(["package.json", "src/main.tsx", "src/theme.css"]);
+    expect(lookOf(changed["src/theme.css"])).toBe("editorial");
+    expect(fontPackagesIn(changed["src/main.tsx"])).toEqual([
+      "@fontsource-variable/newsreader",
+      "@fontsource-variable/public-sans",
+    ]);
+    const deps = JSON.parse(changed["package.json"]!).dependencies;
+    expect(deps["@fontsource-variable/inter-tight"]).toBeUndefined();
+    expect(deps["@fontsource-variable/newsreader"]).toBe("5.3.0");
+    expect(deps.react).toBe("^18.3.1");
+    // Switching back restores the original files exactly.
+    const back = applyLook(reactVite.kit, { ...reactVite.files, ...changed }, "studio");
+    expect(back["src/main.tsx"]).toBe(reactVite.files["src/main.tsx"]);
+    expect(back["package.json"]).toBe(reactVite.files["package.json"]);
+  });
+
+  test("a site that got a Google Fonts link from an earlier version loses it on the next change", () => {
+    const layout = astro.files["src/layouts/Layout.astro"]!.replace(
+      "</head>",
+      '  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=X" data-theme-font />\n  </head>',
+    );
+    const changed = applyLook(
+      astro.kit,
+      { ...astro.files, "src/layouts/Layout.astro": layout },
+      "fresh",
+    );
+    expect(changed["src/layouts/Layout.astro"]).not.toContain("googleapis");
+    expect(fontPackagesIn(changed["src/layouts/Layout.astro"])).toEqual([
+      "@fontsource-variable/figtree",
+    ]);
+  });
+
+  test("an older Astro layout gets the look's font imports and package with the kit", () => {
     const old = {
+      "package.json": '{"dependencies":{"astro":"^5.18.2"}}',
       "src/layouts/Layout.astro":
         '---\nimport "../styles/global.css";\n---\n<html><head><title>x</title></head><body><slot /></body></html>\n',
     };
     const add = kitUpgrade(astro.kit, old, "fresh");
-    expect(add["src/layouts/Layout.astro"]).toContain("Figtree");
-    expect(add["src/layouts/Layout.astro"]).toContain('import "../styles/kit.css"');
+    expect(add["src/layouts/Layout.astro"]).toStartWith(
+      '---\nimport "@fontsource-variable/figtree"; // theme font\nimport "../styles/theme.css";',
+    );
+    expect(JSON.parse(add["package.json"]!).dependencies["@fontsource-variable/figtree"]).toBe(
+      "5.3.0",
+    );
   });
 });

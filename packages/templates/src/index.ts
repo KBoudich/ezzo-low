@@ -9,15 +9,17 @@ export { astro } from "./astro";
 export {
   applyLook,
   DEFAULT_LOOK,
-  fontLink,
-  fontLinkIn,
+  FONT_VERSION,
+  fontImports,
+  fontPackagesIn,
   kitUpgrade,
   LOOKS,
   type Look,
   lookById,
   lookOf,
   themeCss,
-  withFontLink,
+  withFontDeps,
+  withFontImports,
 } from "./design";
 export { ordersScreen, reactVite } from "./react-vite";
 export type { Template } from "./types";

@@ -32,7 +32,8 @@ function resolve(files: Files, from: string, spec: string): string | undefined {
   return EXT.map((e) => path + e).find((p) => p in files);
 }
 
-export type Bundle = { js: string; css: string; packages: string[] };
+/** `fonts`: Fontsource packages the project imports for their CSS (self-hosted fonts in a real build). */
+export type Bundle = { js: string; css: string; packages: string[]; fonts: string[] };
 
 /**
  * Bundles the project's own source with esbuild. npm packages are left as bare imports
@@ -44,6 +45,7 @@ export async function bundle(
   entry = "src/main.tsx",
 ): Promise<Bundle> {
   const packages = new Set<string>();
+  const fonts = new Set<string>();
   const css: string[] = [];
   const result = await esbuild.build({
     entryPoints: [entry],
@@ -76,10 +78,17 @@ export async function bundle(
                   };
                 return { path: found, namespace: "project" };
               }
+              // A font package is CSS plus font files. A real build bundles them into the site; the preview
+              // links the same package's stylesheet instead of importing it as a module.
+              if (/^@fontsource(-variable)?\/[a-z0-9-]+$/.test(args.path)) {
+                fonts.add(args.path);
+                return { path: args.path, namespace: "font" };
+              }
               packages.add(args.path);
               return { path: args.path, external: true };
             },
           );
+          build.onLoad({ filter: /.*/, namespace: "font" }, () => ({ contents: "", loader: "js" }));
           build.onLoad({ filter: /.*/, namespace: "project" }, (args: { path: string }) => {
             const contents = files[args.path]!;
             if (args.path.endsWith(".css")) {
@@ -101,7 +110,12 @@ export async function bundle(
       },
     ],
   });
-  return { js: result.outputFiles![0]!.text, css: css.join("\n"), packages: [...packages].sort() };
+  return {
+    js: result.outputFiles![0]!.text,
+    css: css.join("\n"),
+    packages: [...packages].sort(),
+    fonts: [...fonts].sort(),
+  };
 }
 
 /**
@@ -155,11 +169,14 @@ export function previewHtml(files: Files, b: Bundle): string {
   }
   const usesTailwind = /@tailwind\s/.test(b.css);
   // The look's web font, from the project's own page head (the preview builds its own page).
-  // Rebuilt from its href, and only for Google Fonts: nothing else from the project's markup reaches the page head.
-  const fontHref = files["index.html"]
-    ?.match(/<link[^>]*data-theme-font[^>]*>/)?.[0]
-    .match(/href="(https:\/\/fonts\.googleapis\.com\/css2\?[^"<>\s]+)"/)?.[1];
-  const font = fontHref ? `<link rel="stylesheet" href="${fontHref}" />` : "";
+  // The fonts' stylesheets, at the versions the project pins. This reaches only the person designing, in the
+  // preview; the deployed site serves the same fonts itself from its build.
+  const font = b.fonts
+    .map(
+      (pkg) =>
+        `<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/${pkg}@${/^[\w.-]+$/.test(version(pkg)) ? version(pkg) : "latest"}/index.css" />`,
+    )
+    .join("\n    ");
   return `<!doctype html>
 <html lang="en">
   <head>
