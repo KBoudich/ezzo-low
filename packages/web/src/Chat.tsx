@@ -15,6 +15,10 @@ export type Proposal = {
   /** Things the change leaves unfinished, such as a database with no VPC. */
   incomplete: string[];
   request: string;
+  /** The assistant message that proposed it, so the conversation can go back to before it. */
+  messageId?: string;
+  /** The canvas it was made from. */
+  base?: Graph;
 };
 
 export function Chat({
@@ -23,7 +27,16 @@ export function Chat({
   proposal,
   onPropose,
   onAccept,
+  goBack,
+  onUndo,
+  accepting,
 }: {
+  /** True while an accepted proposal is being kept and applied. */
+  accepting: boolean;
+  /** For an assistant message whose change was accepted: go back to the stack as it was before it. */
+  goBack: (messageId: string) => (() => void) | undefined;
+  /** Undo the newest accepted change, if any. */
+  onUndo: (() => void) | undefined;
   conversation: ConversationHandle;
   graph: Graph;
   proposal: Proposal | undefined;
@@ -87,16 +100,19 @@ export function Chat({
         }),
       );
       const canvas = result.canvas;
-      if (canvas) {
-        pending.current = { turn: { request, summary: canvas.summary }, graph: canvas.graph };
-        onPropose({ ...canvas, request });
-      }
-      append(
-        message("assistant", result.text || (canvas ? "Proposed change:" : "No answer."), {
+      const reply = message(
+        "assistant",
+        result.text || (canvas ? "Proposed change:" : "No answer."),
+        {
           ...(canvas ? { list: canvas.summary } : {}),
           steps: result.steps,
-        }),
+        },
       );
+      if (canvas) {
+        pending.current = { turn: { request, summary: canvas.summary }, graph: canvas.graph };
+        onPropose({ ...canvas, request, messageId: reply.id, base: graph });
+      }
+      append(reply);
     } catch (err) {
       append(message("assistant", errorText(err), { error: true }));
     }
@@ -117,7 +133,12 @@ export function Chat({
         </button>
       </div>
       {showSettings && <SettingsForm />}
-      <ConversationBar conversation={conversation} onNew={startNew} busy={busy} />
+      <ConversationBar
+        conversation={conversation}
+        onNew={startNew}
+        busy={busy || accepting}
+        onUndo={onUndo}
+      />
       <div className="chat-log">
         {messages.length === 0 && !conversation.loading && (
           <div className="sub">
@@ -127,7 +148,7 @@ export function Chat({
           </div>
         )}
         {messages.map((m) => (
-          <MessageView key={m.id} message={m} />
+          <MessageView key={m.id} message={m} goBack={goBack(m.id)} />
         ))}
         {live && <LiveView live={live} idle="Thinking…" />}
         {proposal && (
@@ -140,10 +161,10 @@ export function Chat({
                 Left out, because it was not valid: {proposal.skipped.join("; ")}
               </div>
             )}
-            <button type="button" className="primary" onClick={onAccept}>
+            <button type="button" className="primary" disabled={accepting} onClick={onAccept}>
               Accept
             </button>
-            <button type="button" onClick={() => onPropose(undefined)}>
+            <button type="button" disabled={accepting} onClick={() => onPropose(undefined)}>
               Discard
             </button>
           </div>
@@ -194,9 +215,11 @@ export function Chat({
 export function MessageView({
   message: m,
   siteName,
+  goBack,
 }: {
   message: ChatMessage;
   siteName?: (id: string) => string;
+  goBack?: (() => void) | undefined;
 }) {
   const { text, list, steps } = view(m);
   const focus = m.metadata?.focus;
@@ -222,6 +245,16 @@ export function MessageView({
           ))}
         </ul>
       )}
+      {goBack && (
+        <button
+          type="button"
+          className="link msg-back"
+          onClick={goBack}
+          title="Put the canvas and files back as they were before this change. The current state is kept, so this can be undone too."
+        >
+          Go back to before this
+        </button>
+      )}
     </div>
   );
 }
@@ -231,9 +264,11 @@ export function ConversationBar({
   conversation,
   onNew,
   busy,
+  onUndo,
 }: {
   conversation: ConversationHandle;
   onNew: () => void;
+  onUndo?: (() => void) | undefined;
   /** While the assistant is answering, the conversation stays where the answer will go. */
   busy: boolean;
 }) {
@@ -271,6 +306,16 @@ export function ConversationBar({
         >
           New
         </button>
+        {onUndo && (
+          <button
+            type="button"
+            onClick={onUndo}
+            disabled={busy}
+            title="Undo the last accepted assistant change. The current state is kept, so this can be undone too."
+          >
+            Undo
+          </button>
+        )}
         {listed &&
           (confirming ? (
             <>

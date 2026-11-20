@@ -92,7 +92,18 @@ in both the canvas chat and the workbench; "New" and switching back worked.
 - Move the stack chat off `localStorage` (migrate once), and save the workbench chat in the same conversation.
 - Never store the API key, provider secrets or AWS credentials in a chat.
 
-### P2. The assistant becomes an agent
+### P2. The assistant becomes an agent — done 2026-11-20
+
+Built with `ai` 7.0.163 and `@ai-sdk/openai-compatible` 3.0.85 (pinned; v7 names the system prompt
+`instructions`). The loop runs in the browser with the person's key, up to 8 steps, temperature 0, tool
+choice left to the model (a question gets an answer, not a forced tool call). Each turn sends the system
+prompt, the graph (canvas) or the file list and API client (site), and the recent conversation cut to
+about 12,000 characters. Proposed files show as a line diff; the preview's errors feed a "Fix N errors"
+action. A snapshot of the stack is saved on the server just before each accepted change; "Undo" and "Go
+back to before this" restore one, after saving the current state, so going back can itself be undone.
+Checked live with `anthropic/claude-sonnet-5.5` on OpenRouter: the canvas proposal was valid first time,
+and on the url-shortening site the agent read four files and proposed a working form (both discarded).
+Not done yet: search/replace edits (whole files only), summarising older turns.
 
 - Adopt AI SDK core in `packages/ai` (`streamText` with tools, a step cap, streaming) with the
   OpenRouter / OpenAI-compatible provider, replacing the two one-shot calls. Keep a forced

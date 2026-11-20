@@ -24,6 +24,7 @@ import { guard } from "./guard";
 import { createPreviewService, loadPreview, type PreviewGitHub, previewView } from "./preview";
 import { bunRunner, type Runner } from "./runner";
 import { createRunManager, RUN_ID, type RunKind } from "./runs";
+import { createSnapshotStore, SnapshotBody } from "./snapshots";
 import { createStackStore, StackError } from "./stacks";
 
 /** Kinds that use the developer's AWS credentials. They need a profile and a confirmed account. */
@@ -74,6 +75,7 @@ const TokenBody = z.object({ token: z.string().trim() });
 export function createServer(config: Config, runner: Runner = bunRunner, deps: Deps = {}) {
   const store = createStackStore(config.homeDir);
   const chats = createChatStore(config.homeDir);
+  const snapshots = createSnapshotStore(config.homeDir);
   const app = new Hono();
 
   const runs = createRunManager({
@@ -339,6 +341,25 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     await store.read(id);
     await chats.remove(id, c.req.param("chatId"));
     return c.json({ ok: true });
+  });
+
+  // ---- points to go back to: the stack just before each accepted assistant change
+  app.get("/api/stacks/:id/snapshots", async (c) => {
+    const id = c.req.param("id");
+    await store.read(id);
+    return c.json({ snapshots: await snapshots.list(id) });
+  });
+  app.post("/api/stacks/:id/snapshots", async (c) => {
+    const id = c.req.param("id");
+    await store.read(id);
+    const body = SnapshotBody.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw new StackError("Send a label, graph, code and userFiles");
+    return c.json({ snapshot: await snapshots.save(id, body.data) }, 201);
+  });
+  app.get("/api/stacks/:id/snapshots/:snapshotId", async (c) => {
+    const id = c.req.param("id");
+    await store.read(id);
+    return c.json(await snapshots.read(id, c.req.param("snapshotId")));
   });
 
   app.post("/api/stacks/:id/repo", async (c) => {

@@ -649,3 +649,46 @@ describe("conversations with the assistant", () => {
     );
   });
 });
+
+describe("points to go back to", () => {
+  test("a snapshot is saved before a change, listed newest first and read back whole", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    const stack = (await (await s.call(`/api/stacks/${id}`)).json()) as {
+      graph: unknown;
+      code: string;
+      userFiles: Record<string, string>;
+    };
+    const take = (label: string, messageId?: string) =>
+      s.json(`/api/stacks/${id}/snapshots`, "POST", {
+        label,
+        ...(messageId ? { messageId } : {}),
+        graph: stack.graph,
+        code: stack.code,
+        userFiles: { ...stack.userFiles, "web/x.txt": label },
+      });
+    expect((await take("first", "m1")).status).toBe(201);
+    expect((await take("second")).status).toBe(201);
+    const list = (
+      (await (await s.call(`/api/stacks/${id}/snapshots`)).json()) as {
+        snapshots: { id: string; label: string; messageId?: string }[];
+      }
+    ).snapshots;
+    expect(list.map((x) => x.label)).toEqual(["second", "first"]);
+    expect(list[1]?.messageId).toBe("m1");
+    const one = (await (await s.call(`/api/stacks/${id}/snapshots/${list[1]!.id}`)).json()) as {
+      code: string;
+      userFiles: Record<string, string>;
+    };
+    expect(one.code).toBe(stack.code);
+    expect(one.userFiles["web/x.txt"]).toBe("first");
+  });
+
+  test("refuses a bad body, a bad id and an unknown snapshot", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    expect((await s.json(`/api/stacks/${id}/snapshots`, "POST", { label: "x" })).status).toBe(400);
+    expect((await s.call(`/api/stacks/${id}/snapshots/..%2Fmeta`)).status).toBe(400);
+    expect((await s.call(`/api/stacks/${id}/snapshots/1700000000000-deadbeef`)).status).toBe(404);
+  });
+});

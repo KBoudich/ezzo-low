@@ -14,6 +14,7 @@ export {
 export { describeChange } from "./describe";
 export {
   askForFiles,
+  canonicalPath,
   checkWrites,
   frontendSystemPrompt,
   type Writes,

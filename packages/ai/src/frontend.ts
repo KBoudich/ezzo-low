@@ -38,6 +38,25 @@ const writeFilesTool = {
 
 export type Writes = { files: Files; rejected: string[] };
 
+/**
+ * One spelling per file: `src/./api.ts`, `src//api.ts` and `./src/api.ts` are all `src/api.ts`, so the locked
+ * and writable checks cannot be dodged. Anything that leaves the folder, is absolute, uses backslashes or
+ * control characters, or is empty is refused (undefined).
+ */
+export function canonicalPath(raw: string): string | undefined {
+  if (raw.length === 0 || raw.length > 300 || raw.includes("\\")) return undefined;
+  // No control characters (newlines, NUL and the like) in a file name.
+  if ([...raw].some((ch) => ch.charCodeAt(0) < 32)) return undefined;
+  if (raw.startsWith("/") || /^[A-Za-z]:/.test(raw)) return undefined;
+  const parts: string[] = [];
+  for (const part of raw.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") return undefined;
+    parts.push(part);
+  }
+  return parts.length ? parts.join("/") : undefined;
+}
+
 /** Keeps only writes the model is allowed to make for this template: no locked files, no path tricks. */
 export function checkWrites(raw: unknown, t: Template): Writes {
   const files: Files = {};
@@ -48,12 +67,15 @@ export function checkWrites(raw: unknown, t: Template): Writes {
       rejected.push("a file without a path or contents");
       continue;
     }
-    const path = f.path.replace(/^\.?\//, "");
+    const path = canonicalPath(f.path);
+    if (path === undefined) {
+      rejected.push(`${f.path.slice(0, 120)} is not a plain project path`);
+      continue;
+    }
     const inside = t.ai.writable.some((prefix) => path.startsWith(prefix));
     if (t.ai.locked.includes(path)) rejected.push(`${path} is locked`);
-    else if (!inside || path.split("/").includes("..")) {
-      rejected.push(`${path} is outside ${t.ai.writable.join(", ")}`);
-    } else files[path] = f.contents;
+    else if (!inside) rejected.push(`${path} is outside ${t.ai.writable.join(", ")}`);
+    else files[path] = f.contents;
   }
   return { files, rejected };
 }

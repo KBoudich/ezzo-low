@@ -10,7 +10,14 @@ import { diffStat, lineDiff } from "./diff";
 import { SettingsForm, useSettings } from "./settings";
 
 /** Files the assistant wants to write. Shown in the editor and the preview before being accepted. */
-type FileProposal = { files: Files; rejected: string[] };
+type FileProposal = {
+  files: Files;
+  rejected: string[];
+  request: string;
+  messageId: string;
+  /** The proposed paths as they were when the request was sent. */
+  base: Files;
+};
 type PreviewState = "idle" | "starting" | "running" | "failed";
 
 async function createRuntime(template: Template): Promise<PreviewRuntime> {
@@ -28,8 +35,13 @@ export function Workbench({
   conversation,
   siteName,
   onWrite,
+  onAccept,
+  goBack,
   onClose,
 }: {
+  /** Accepting a proposal: the caller keeps a point to go back to, then writes the files. */
+  onAccept: (files: Files, base: Files, label: string, messageId: string) => Promise<boolean>;
+  goBack: (messageId: string) => (() => void) | undefined;
   /** The stack's one conversation; what is said here is saved in it too, marked with this site. */
   conversation: ConversationHandle;
   siteName: (id: string) => string;
@@ -49,9 +61,11 @@ export function Workbench({
   );
   const { messages } = conversation;
   const [draft, setDraft] = useState("");
-  const { live, run, stop } = useAgentTurn();
+  const { live, run, stop } = useAgentTurn({ stopOnClose: true });
   const busy = live !== undefined;
   const [showDiff, setShowDiff] = useState(true);
+  // While an accepted proposal is being kept and written, nothing else may change it.
+  const [accepting, setAccepting] = useState(false);
   const [showSettings, setShowSettings] = useState(() => !settings.apiKey);
   const [preview, setPreview] = useState<PreviewState>("idle");
   const [log, setLog] = useState<string[]>([]);
@@ -59,7 +73,7 @@ export function Workbench({
   // What the editor and the preview show: the project plus anything proposed and not yet decided.
   const shown = useMemo(() => ({ ...files, ...proposal?.files }), [files, proposal]);
   const paths = useMemo(() => Object.keys(shown).sort(), [shown]);
-  const readOnly = open === template.ai.apiClient || !!proposal;
+  const readOnly = open === template.ai.apiClient || !!proposal || busy;
 
   // ---- preview
   const frame = useRef<HTMLIFrameElement>(null);
@@ -135,7 +149,7 @@ export function Workbench({
 
   const send = async (text?: string) => {
     const request = (text ?? draft).trim();
-    if (!request || busy) return;
+    if (!request || busy || accepting) return;
     if (!settings.apiKey) return setShowSettings(true);
     setProposal(undefined);
     setDraft("");
@@ -163,13 +177,10 @@ export function Workbench({
       );
       const proposed = result.files;
       const changed = Object.keys(proposed?.files ?? {});
-      if (proposed && changed.length > 0) {
-        setProposal(proposed);
-        setOpen(changed[0]!);
-        setShowDiff(true);
-      }
-      append(
-        message("assistant", result.text || (changed.length ? "Proposed files:" : "No answer."), {
+      const reply = message(
+        "assistant",
+        result.text || (changed.length ? "Proposed files:" : "No answer."),
+        {
           ...(changed.length
             ? { list: changed.map((p) => `${p in files ? "Change" : "Add"} ${p}`) }
             : {}),
@@ -178,8 +189,19 @@ export function Workbench({
             ...(proposed?.rejected.length ? [`Left out: ${proposed.rejected.join("; ")}`] : []),
           ],
           focus,
-        }),
+        },
       );
+      if (proposed && changed.length > 0) {
+        setProposal({
+          ...proposed,
+          request,
+          messageId: reply.id,
+          base: Object.fromEntries(changed.map((p) => [p, files[p] ?? ""])),
+        });
+        setOpen(changed[0]!);
+        setShowDiff(true);
+      }
+      append(reply);
     } catch (err) {
       append(message("assistant", errorText(err), { error: true, focus }));
     }
@@ -315,7 +337,7 @@ export function Workbench({
               </div>
             )}
             {messages.map((m) => (
-              <MessageView key={m.id} message={m} siteName={siteName} />
+              <MessageView key={m.id} message={m} siteName={siteName} goBack={goBack(m.id)} />
             ))}
             {live && <LiveView live={live} idle="Writing…" />}
             {proposal && (
@@ -326,14 +348,25 @@ export function Workbench({
                 <button
                   type="button"
                   className="primary"
+                  disabled={accepting}
                   onClick={() => {
-                    onWrite(proposal.files);
-                    setProposal(undefined);
+                    const accepted = proposal;
+                    setAccepting(true);
+                    void onAccept(
+                      accepted.files,
+                      accepted.base,
+                      accepted.request,
+                      accepted.messageId,
+                    )
+                      .then((ok) => {
+                        if (ok) setProposal((p) => (p === accepted ? undefined : p));
+                      })
+                      .finally(() => setAccepting(false));
                   }}
                 >
                   Accept
                 </button>
-                <button type="button" onClick={() => setProposal(undefined)}>
+                <button type="button" disabled={accepting} onClick={() => setProposal(undefined)}>
                   Discard
                 </button>
               </div>

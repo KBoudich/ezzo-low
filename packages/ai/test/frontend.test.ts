@@ -77,3 +77,22 @@ test("the client shows the template's context files and returns checked writes",
   expect(r.tokens).toBe(42);
   expect(sent).toContain("--- src/api.ts");
 });
+
+test("other spellings of a locked file are caught, and path tricks are refused", () => {
+  const w = checkWrites(
+    [
+      { path: "src/./api.ts", contents: "x" },
+      { path: "src//api.ts", contents: "x" },
+      { path: "./src/api.ts", contents: "x" },
+      { path: "src/../src/api.ts", contents: "x" },
+      { path: "/etc/passwd", contents: "x" },
+      { path: "src\\api.ts", contents: "x" },
+      { path: "src/a\nb.tsx", contents: "x" },
+      { path: "src/./ok.tsx", contents: "ok" },
+    ],
+    reactVite,
+  );
+  expect(w.files).toEqual({ "src/ok.tsx": "ok" });
+  expect(w.rejected.filter((r) => r === "src/api.ts is locked")).toHaveLength(3);
+  expect(w.rejected).toHaveLength(7);
+});

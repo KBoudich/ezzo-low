@@ -1,5 +1,5 @@
 import { type AgentEvent, modelFrom, type PastMessage } from "@ezzo-low/ai";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatMessage } from "./api";
 import { view } from "./conversation";
 import { useSettings } from "./settings";
@@ -21,10 +21,19 @@ export function pastMessages(messages: ChatMessage[]): PastMessage[] {
  * Runs one request through the agent with the person's own model settings, streaming into `live`, and can be
  * stopped. The caller decides what to keep from the result.
  */
-export function useAgentTurn() {
+export function useAgentTurn(options: { stopOnClose?: boolean } = {}) {
   const settings = useSettings();
   const [live, setLive] = useState<Live>();
   const controller = useRef<AbortController>(undefined);
+  // Closing the workbench stops its request, so it does not keep spending the key for files nobody will see.
+  // The canvas chat keeps going when its tab is hidden: its answer still lands in the conversation.
+  const stopOnClose = options.stopOnClose ?? false;
+  useEffect(
+    () => () => {
+      if (stopOnClose) controller.current?.abort();
+    },
+    [stopOnClose],
+  );
 
   const run = useCallback(
     async <T,>(

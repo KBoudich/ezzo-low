@@ -36,7 +36,7 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, api, type Saved, type StackContents } from "./api";
+import { ApiError, api, type Saved, type SnapshotSummary, type StackContents } from "./api";
 import { Chat, type Proposal } from "./Chat";
 import { CloudPreview } from "./CloudPreview";
 import { useConversation } from "./conversation";
@@ -75,6 +75,9 @@ function edgeFor(g: Graph, fromId: string, toId: string): Omit<GEdge, "id"> | st
   }
   return `${label(from.kind)} cannot connect to ${to.managed ? label(to.kind) : "this code"}.`;
 }
+
+/** The canvas without positions: moving components around does not make a proposal stale. */
+const shapeOf = (g: Graph) => JSON.stringify([g.nodes.map(({ position: _p, ...n }) => n), g.edges]);
 
 function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: () => void }) {
   const [graph, setGraph] = useState<Graph>(initial.graph);
@@ -303,6 +306,84 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   const dirty = useRef(false);
   const saves = useRef<Promise<void>>(Promise.resolve());
   const [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved");
+  // ---- points to go back to: the stack just before each accepted assistant change
+  const [snapshots, setSnapshots] = useState<SnapshotSummary[]>([]);
+  useEffect(() => {
+    api
+      .listSnapshots(stackId)
+      .then(setSnapshots)
+      .catch(() => {});
+  }, [stackId]);
+
+  /** Saves the stack as it is now. Resolves to false (and says so) if it could not be kept. */
+  const checkpoint = useCallback(
+    async (label: string, messageId?: string): Promise<boolean> => {
+      try {
+        const snap = await api.saveSnapshot(stackId, {
+          ...latest.current,
+          label,
+          ...(messageId ? { messageId } : {}),
+        });
+        setSnapshots((list) => [snap, ...list]);
+        return true;
+      } catch (err) {
+        say(`Could not keep a point to go back to: ${String(err).replace(/^\w*Error: /, "")}`);
+        return false;
+      }
+    },
+    [stackId, say],
+  );
+
+  /** Puts the canvas, code and files back as they were. The state left behind is kept first, so this can be undone. */
+  const restore = useCallback(
+    async (snapshotId: string) => {
+      try {
+        const snap = await api.readSnapshot(stackId, snapshotId);
+        if (!(await checkpoint(`Before going back to "${snap.label}"`))) return;
+        setProposal(undefined);
+        live.current = { graph: snap.graph, code: snap.code };
+        setGraph(snap.graph);
+        setCode(snap.code);
+        setUserFiles(snap.userFiles);
+        setOrigin("canvas");
+        say(`Went back to before "${snap.label.slice(0, 60)}"`);
+      } catch (err) {
+        say(`Could not go back: ${String(err).replace(/^\w*Error: /, "")}`);
+      }
+    },
+    [stackId, checkpoint, say],
+  );
+
+  const goBack = (messageId: string) => {
+    const snap = snapshots.find((x) => x.messageId === messageId);
+    return snap ? () => void restore(snap.id) : undefined;
+  };
+  const onUndo = snapshots[0] ? () => void restore(snapshots[0]!.id) : undefined;
+
+  /** Accepting the assistant's canvas proposal keeps a point to go back to first. */
+  const proposalNow = useRef(proposal);
+  proposalNow.current = proposal;
+  const [accepting, setAccepting] = useState(false);
+  const acceptProposal = async () => {
+    if (!proposal || accepting) return;
+    const accepted = proposal;
+    // The proposal was made from the canvas as it was then; edits since would be overwritten.
+    if (accepted.base && shapeOf(accepted.base) !== shapeOf(live.current.graph)) {
+      say("The canvas changed since this was proposed. Discard it and ask again.");
+      return;
+    }
+    setAccepting(true);
+    try {
+      if (!(await checkpoint(accepted.request, accepted.messageId))) return;
+      // Discarded, or replaced by a new request, while the snapshot was being kept.
+      if (proposalNow.current !== accepted) return;
+      applyCanvas(accepted.graph);
+      setProposal(undefined);
+    } finally {
+      setAccepting(false);
+    }
+  };
+
   const [devOpen, setDevOpen] = useState(false);
   const [cloudOpen, setCloudOpen] = useState(false);
 
@@ -493,14 +574,12 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             <button
               type="button"
               className="primary"
-              onClick={() => {
-                applyCanvas(proposal.graph);
-                setProposal(undefined);
-              }}
+              disabled={accepting}
+              onClick={() => void acceptProposal()}
             >
               Accept
             </button>
-            <button type="button" onClick={() => setProposal(undefined)}>
+            <button type="button" disabled={accepting} onClick={() => setProposal(undefined)}>
               Discard
             </button>
           </div>
@@ -534,10 +613,10 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
               graph={graph}
               proposal={proposal}
               onPropose={setProposal}
-              onAccept={() => {
-                if (proposal) applyCanvas(proposal.graph);
-                setProposal(undefined);
-              }}
+              onAccept={() => void acceptProposal()}
+              accepting={accepting}
+              goBack={goBack}
+              onUndo={onUndo}
             />
           ) : (
             <div className="inspector">
@@ -619,6 +698,25 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
               ),
             }))
           }
+          onAccept={async (changed, base, label, messageId) => {
+            // Files edited since the proposal was made would be overwritten.
+            const moved = Object.keys(changed).filter(
+              (path) => (latest.current.userFiles[siteRoot + path] ?? "") !== (base[path] ?? ""),
+            );
+            if (moved.length) {
+              say(`${moved[0]} changed since this was proposed. Discard it and ask again.`);
+              return false;
+            }
+            if (!(await checkpoint(label, messageId))) return false;
+            setUserFiles((f) => ({
+              ...f,
+              ...Object.fromEntries(
+                Object.entries(changed).map(([path, contents]) => [siteRoot + path, contents]),
+              ),
+            }));
+            return true;
+          }}
+          goBack={goBack}
           onClose={() => setWorkbench(undefined)}
         />
       )}

@@ -215,3 +215,5 @@ header .pill.save.error { color: var(--err); border-color: var(--err); }
 .wb-diff .d-del { background: color-mix(in srgb, var(--err) 18%, transparent); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--err) 50%, transparent); }
 .wb-diff .d-sign { display: inline-block; width: 1.5ch; opacity: .6; user-select: none; }
 .diff-stat { font-variant-numeric: tabular-nums; color: var(--muted); }
+button.link { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.msg-back { display: block; margin-top: 6px; font-size: 12px; }

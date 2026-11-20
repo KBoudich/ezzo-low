@@ -27,6 +27,8 @@ export type Conversation = {
 };
 export type ChatSummary = { id: string; title: string; updatedAt: string; messages: number };
 
+export type SnapshotSummary = { id: string; label: string; messageId?: string; at: string };
+
 export type RunKind = "prepare" | "diff" | "deploy" | "remove" | "state";
 export type RunStatus = "running" | "succeeded" | "failed" | "cancelled";
 export type RunSummary = {
@@ -193,6 +195,16 @@ export const api = {
     }),
   deleteChat: (id: string, chatId: string) =>
     request<{ ok: boolean }>(`/api/stacks/${id}/chats/${chatId}`, { method: "DELETE" }),
+  listSnapshots: (id: string) =>
+    request<{ snapshots: SnapshotSummary[] }>(`/api/stacks/${id}/snapshots`).then(
+      (r) => r.snapshots,
+    ),
+  saveSnapshot: (id: string, body: Saved & { label: string; messageId?: string }) =>
+    request<{ snapshot: SnapshotSummary }>(`/api/stacks/${id}/snapshots`, post(body)).then(
+      (r) => r.snapshot,
+    ),
+  readSnapshot: (id: string, snapshotId: string) =>
+    request<Saved & SnapshotSummary>(`/api/stacks/${id}/snapshots/${snapshotId}`),
   devView: (id: string) => request<DevView>(`/api/stacks/${id}/dev`),
 };
 
