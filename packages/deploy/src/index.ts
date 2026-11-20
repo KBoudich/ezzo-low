@@ -44,7 +44,6 @@ export {
   WorkflowAction,
 } from "./stage";
 export {
-  AWS_BOUNDARY_ARN,
   AWS_ROLE_ARN,
   DeployOptions,
   deployFiles,

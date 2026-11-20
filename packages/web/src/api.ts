@@ -40,23 +40,7 @@ export type AwsRoleStatus =
   | { state: "none" }
   | { state: "running"; step: string }
   | { state: "failed"; error: string }
-  | {
-      state: "done";
-      roleArn: string;
-      account: string;
-      stackName: string;
-      at: string;
-      mode: "scoped" | "full";
-      services?: string[];
-      stage?: string;
-    };
-export type AwsRolePlan = {
-  stage: string;
-  services: string[];
-  unsupported: string[];
-  /** Components whose names SST would shorten until the stage is lost, with the longest name that works. */
-  tooLong: { component: string; kind: string; maxNameLength: number; estimated: boolean }[];
-};
+  | { state: "done"; roleArn: string; account: string; stackName: string; at: string };
 export type DeniedAction = { action: string; resource?: string; because?: string };
 export type PreviewPhase =
   | "ready"
@@ -160,18 +144,8 @@ export const api = {
     request<{ preview: PreviewInfo; files: number }>(`/api/stacks/${id}/repo`, post({ name })),
   pushRepo: (id: string) => request<{ files: number }>(`/api/stacks/${id}/repo/push`, post({})),
   awsRole: (id: string) => request<AwsRoleStatus>(`/api/stacks/${id}/aws-role`),
-  awsRolePlan: (id: string) => request<AwsRolePlan>(`/api/stacks/${id}/aws-role/plan`),
-  createAwsRole: (
-    id: string,
-    profile: string,
-    confirmAccountId: string,
-    mode: "scoped" | "full" = "scoped",
-    confirmFullAccess = false,
-  ) =>
-    request<AwsRoleStatus>(
-      `/api/stacks/${id}/aws-role`,
-      post({ profile, confirmAccountId, mode, confirmFullAccess }),
-    ),
+  createAwsRole: (id: string, profile: string, confirmAccountId: string) =>
+    request<AwsRoleStatus>(`/api/stacks/${id}/aws-role`, post({ profile, confirmAccountId })),
   preview: (id: string) => request<PreviewState>(`/api/stacks/${id}/preview`),
   linkPreview: (id: string, owner: string, name: string) =>
     request<{ preview: PreviewInfo }>(`/api/stacks/${id}/preview/repo`, {

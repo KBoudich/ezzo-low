@@ -303,8 +303,6 @@ describe("workflow triggers, permissions, jobs, and concurrency", () => {
     expect(sstStep?.env).toEqual({
       STAGE: ghExpr("needs.check.outputs.stage"),
       ACTION: ghExpr("needs.check.outputs.action"),
-      // The boundary the roles SST creates must carry; "none" or empty means no boundary.
-      EZZO_PERMISSIONS_BOUNDARY: ghExpr("vars.AWS_PERMISSIONS_BOUNDARY_ARN"),
     });
 
     const reportStep = wf.jobs.deploy.steps.find((s) => s.name === "Report deploy result");

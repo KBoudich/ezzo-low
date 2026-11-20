@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { type AwsRolePlan, type AwsRoleStatus, api, type Identity } from "./api";
+import { type AwsRoleStatus, api, type Identity } from "./api";
 
 const PROFILE_KEY = "ezzo-low.awsProfile";
 const remembered = () => {
@@ -92,8 +92,9 @@ export function PushLatest({
 }
 
 /**
- * Creates the role GitHub's workflows assume to deploy, in the person's AWS account, using their own AWS profile.
- * Gated like a dev-stage deploy: the account is checked, and its id must be typed.
+ * Sets up the role GitHub's workflows assume to deploy, in the person's AWS account, using their own AWS profile. It is
+ * one role for the account and GitHub owner, as in SST's GitHub Actions guide, so a second stack finds it and just
+ * points its repository at it. Gated like a dev-stage deploy: the account is checked, and its id must be typed.
  */
 export function AwsAccess({
   stackId,
@@ -112,10 +113,6 @@ export function AwsAccess({
   const [status, setStatus] = useState<AwsRoleStatus>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const [plan, setPlan] = useState<AwsRolePlan>();
-  const [mode, setMode] = useState<"scoped" | "full">("scoped");
-  const [understood, setUnderstood] = useState(false);
-  const [changing, setChanging] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -130,14 +127,10 @@ export function AwsAccess({
   useEffect(() => {
     void load();
     void api
-      .awsRolePlan(stackId)
-      .then(setPlan)
-      .catch(() => undefined);
-    void api
       .profiles()
       .then(setProfiles)
       .catch((err) => setError(message(err)));
-  }, [load, stackId]);
+  }, [load]);
 
   const running = status?.state === "running";
   useEffect(() => {
@@ -146,33 +139,18 @@ export function AwsAccess({
     return () => clearInterval(timer);
   }, [running, load]);
 
-  if (status?.state === "done" && !changing) {
+  if (status?.state === "done") {
     return (
       <div className="identity">
-        <b>
-          {status.mode === "full" ? "AWS access is ready (full access)" : "AWS access is ready"}
-        </b>
+        <b>AWS access is ready</b>
         <span className="sub break">
-          Role {status.roleArn.split("/").pop()} in account {status.account}. Only this repository's
-          workflows on its {branch} branch can use it.
+          Role {status.roleArn.split("/").pop()} in account {status.account}. Workflows of your
+          GitHub repositories on their {branch} branch can use it.
         </span>
-        {status.mode === "scoped" ? (
-          <span className="sub">
-            Limited to {status.stage ?? "this stage"} and these services:{" "}
-            {(status.services ?? []).join(", ") || "none beyond SST's own"}. Roles your app creates
-            are capped by a permissions boundary.
-          </span>
-        ) : (
-          <span className="error" role="note">
-            This role can do anything in the account. Change it to a scoped role if you can.
-          </span>
-        )}
-        <span className="sub break">
-          To remove it, delete the CloudFormation stack {status.stackName} in that account.
+        <span className="sub">
+          It is SST's recommended setup: one role for the account, used by every stack, with the
+          permissions SST documents. Adding resources to a stack never needs a change to it.
         </span>
-        <button type="button" onClick={() => setChanging(true)}>
-          Change access
-        </button>
       </div>
     );
   }
@@ -189,54 +167,11 @@ export function AwsAccess({
   return (
     <div className="setup-form">
       <div className="sub">
-        This creates a role in your AWS account that this repository's workflows use to deploy the
-        stack. Only workflows of this repository on its {branch} branch can use it. Choose how much
-        it may do:
+        This sets up the role GitHub's workflows use to deploy, in your AWS account. It is one role
+        for the account, the way SST's guide does it: SST's documented permissions, shared by every
+        stack. Only workflows of your GitHub repositories on their {branch} branch can use it. If
+        the role already exists, it is reused and nothing changes in AWS.
       </div>
-      <label className="choice">
-        <input
-          type="radio"
-          name="role-mode"
-          checked={mode === "scoped"}
-          disabled={!!plan && (plan.unsupported.length > 0 || plan.tooLong.length > 0)}
-          onChange={() => setMode("scoped")}
-        />
-        <span>
-          <b>Only what this app needs (recommended)</b>
-          <span className="sub">
-            {plan && plan.unsupported.length > 0
-              ? `Not available yet: ${plan.unsupported.join(", ")} has no scoped permissions defined. Remove it from the stack, or choose full access.`
-              : plan && plan.tooLong.length > 0
-                ? `Not available for these names: AWS would shorten them until the stage is lost, so a role limited to the stage could not deploy them. Shorten ${plan.tooLong.map((p) => `${p.component} to at most ${p.maxNameLength} characters`).join(", ")}, or choose full access.`
-                : `Limited to the stage ${plan?.stage ?? "of this stack"} and to the services this stack uses${plan ? `: ${plan.services.join(", ")}` : ""}, plus what SST itself needs. Everything it creates is capped by a permissions boundary. It cannot use other services, billing, other stages or other apps.`}
-          </span>
-        </span>
-      </label>
-      <label className="choice">
-        <input
-          type="radio"
-          name="role-mode"
-          checked={mode === "full"}
-          onChange={() => setMode("full")}
-        />
-        <span>
-          <b>Full access to the whole AWS account</b>
-          <span className="sub">
-            AdministratorAccess. It works for anything, and it can do anything. Only for a throwaway
-            AWS account.
-          </span>
-        </span>
-      </label>
-      {mode === "full" && (
-        <label className="choice">
-          <input
-            type="checkbox"
-            checked={understood}
-            onChange={(e) => setUnderstood(e.target.checked)}
-          />
-          <span>I understand this role has full control of the AWS account.</span>
-        </label>
-      )}
       {status?.state === "failed" && (
         <div className="error" role="alert">
           {status.error}
@@ -305,15 +240,14 @@ export function AwsAccess({
       <button
         type="button"
         className="primary"
-        disabled={!confirmed || busy || (mode === "full" && !understood)}
+        disabled={!confirmed || busy}
         onClick={() => {
           if (!identity) return;
           setBusy(true);
           setError(undefined);
           api
-            .createAwsRole(stackId, profile, confirm.trim(), mode, understood)
+            .createAwsRole(stackId, profile, confirm.trim())
             .then((next) => {
-              setChanging(false);
               setStatus(next);
               onStatus(next);
             })
@@ -321,7 +255,7 @@ export function AwsAccess({
             .finally(() => setBusy(false));
         }}
       >
-        Create the role
+        Set up the role
       </button>
       {error && (
         <div className="error" role="alert">

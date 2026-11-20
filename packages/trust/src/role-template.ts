@@ -9,7 +9,13 @@ export type RoleAllowRule = { branch: string } | { environment: string } | { pul
 /** Inputs used to produce a customer-owned CloudFormation OIDC role template. */
 export type OidcRoleTemplateOptions = {
   owner: string;
-  repo: string;
+  /** The repository. Omit it with `anyRepo` to trust every repository of the owner. */
+  repo?: string;
+  /**
+   * Trust all of the owner's repositories (on the allowed branches), as SST's GitHub Actions guide does for one
+   * role shared by an account. Only branch rules are allowed with it: a wildcard must never cover pull requests.
+   */
+  anyRepo?: boolean;
   ownerId?: number;
   repoId?: number;
   subjectFormat: "immutable" | "legacy";
@@ -18,9 +24,6 @@ export type OidcRoleTemplateOptions = {
   managedPolicyArns: string[];
   /** Policies written into the role itself, for a role that should do less than a managed policy gives it. */
   inlinePolicies?: { name: string; document: object }[];
-  /** A permissions boundary policy created in the same stack, for the roles the deploy role creates. */
-  boundaryPolicy?: { name: string; document: object };
-  permissionsBoundaryArn?: string;
   maxSessionSeconds: number;
   createOidcProvider: boolean;
 };
@@ -32,6 +35,17 @@ function assertName(value: string, label: string): void {
 /** IAM allows policy names up to 128 characters. */
 function assertPolicyName(value: string, label: string): void {
   if (!/^[A-Za-z0-9_+=,.@-]{1,128}$/.test(value)) throw new Error(`Invalid ${label}`);
+}
+/** Subject prefixes that identify the repository (one) or, with `anyRepo`, every repository of the owner. */
+function repoPrefixes(options: OidcRoleTemplateOptions): string[] {
+  if (options.anyRepo) {
+    // GitHub's immutable subjects name the owner by id; repositories made before that format keep the name only.
+    return [
+      ...(options.ownerId !== undefined ? [`repo:${options.owner}@${options.ownerId}/*`] : []),
+      `repo:${options.owner}/*`,
+    ];
+  }
+  return [repoPrefix(options)];
 }
 function repoPrefix(options: OidcRoleTemplateOptions): string {
   if (options.subjectFormat === "immutable") {
@@ -45,29 +59,33 @@ function repoPrefix(options: OidcRoleTemplateOptions): string {
 /** Creates a least-subject CloudFormation trust template; throws on invalid identity or session inputs. */
 export function oidcRoleTemplate(options: OidcRoleTemplateOptions): Template {
   assertName(options.owner, "owner");
-  assertName(options.repo, "repository");
+  if (options.anyRepo) {
+    if (options.allow.some((rule) => !("branch" in rule)))
+      throw new Error("A role for every repository may only allow branches");
+  } else assertName(options.repo ?? "", "repository");
   assertName(options.roleName, "role name");
-  if (options.boundaryPolicy) assertPolicyName(options.boundaryPolicy.name, "boundary policy name");
   if (
     !Number.isInteger(options.maxSessionSeconds) ||
     options.maxSessionSeconds < 3600 ||
     options.maxSessionSeconds > 43200
   )
     throw new Error("maxSessionSeconds must be between 3600 and 43200");
-  const prefix = repoPrefix(options);
-  const subjects = options.allow.map((rule) => {
-    if ("branch" in rule) {
-      if (!rule.branch || rule.branch.includes(":") || rule.branch.includes("*"))
-        throw new Error("Invalid branch");
-      return `${prefix}:ref:refs/heads/${rule.branch}`;
-    }
-    if ("environment" in rule) {
-      if (!rule.environment || rule.environment.includes(":"))
-        throw new Error("Invalid environment");
-      return `${prefix}:environment:${rule.environment}`;
-    }
-    return `${prefix}:pull_request`;
-  });
+  const prefixes = repoPrefixes(options);
+  const subjects = prefixes.flatMap((prefix) =>
+    options.allow.map((rule) => {
+      if ("branch" in rule) {
+        if (!rule.branch || rule.branch.includes(":") || rule.branch.includes("*"))
+          throw new Error("Invalid branch");
+        return `${prefix}:ref:refs/heads/${rule.branch}`;
+      }
+      if ("environment" in rule) {
+        if (!rule.environment || rule.environment.includes(":"))
+          throw new Error("Invalid environment");
+        return `${prefix}:environment:${rule.environment}`;
+      }
+      return `${prefix}:pull_request`;
+    }),
+  );
   if (subjects.length === 0) throw new Error("At least one subject rule is required");
   const resources: Record<string, unknown> = {
     GitHubOidcProvider: {
@@ -82,28 +100,11 @@ export function oidcRoleTemplate(options: OidcRoleTemplateOptions): Template {
         ClientIdList: ["sts.amazonaws.com"],
       },
     },
-    ...(options.boundaryPolicy
-      ? {
-          BoundaryPolicy: {
-            Type: "AWS::IAM::ManagedPolicy",
-            Properties: {
-              ManagedPolicyName: options.boundaryPolicy.name,
-              Description: "Caps every role the deploy role creates",
-              PolicyDocument: options.boundaryPolicy.document,
-            },
-          },
-        }
-      : {}),
     DeployRole: {
       Type: "AWS::IAM::Role",
-      // The boundary must exist before the deploy role can be used to create anything under it.
-      ...(options.boundaryPolicy ? { DependsOn: ["BoundaryPolicy"] } : {}),
       Properties: {
         RoleName: options.roleName,
         MaxSessionDuration: options.maxSessionSeconds,
-        ...(options.permissionsBoundaryArn
-          ? { PermissionsBoundary: options.permissionsBoundaryArn }
-          : {}),
         ManagedPolicyArns: options.managedPolicyArns,
         ...(options.inlinePolicies?.length
           ? {
@@ -131,8 +132,13 @@ export function oidcRoleTemplate(options: OidcRoleTemplateOptions): Template {
               Condition: {
                 StringEquals: {
                   "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-                  "token.actions.githubusercontent.com:sub": subjects,
+                  ...(options.anyRepo
+                    ? {}
+                    : { "token.actions.githubusercontent.com:sub": subjects }),
                 },
+                ...(options.anyRepo
+                  ? { StringLike: { "token.actions.githubusercontent.com:sub": subjects } }
+                  : {}),
               },
             },
           ],
@@ -179,14 +185,6 @@ export function oidcRoleTemplate(options: OidcRoleTemplateOptions): Template {
         Description: "Role ARN for the deployment workflow",
         Value: { "Fn::GetAtt": ["DeployRole", "Arn"] },
       },
-      ...(options.boundaryPolicy
-        ? {
-            BoundaryArn: {
-              Description: "Permissions boundary the deployed app's roles must carry",
-              Value: { Ref: "BoundaryPolicy" },
-            },
-          }
-        : {}),
     },
   };
 }

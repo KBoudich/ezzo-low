@@ -398,8 +398,9 @@ export function CloudPreview({
                     </div>
                   ))}
                   <span className="sub">
-                    The role is limited to this app, so it may be missing something the stack needs.
-                    Tell us which action, or change the role to full access in step 2.
+                    The role has SST's recommended permissions, so a refusal here usually comes from
+                    something outside it, such as an organisation policy. Open the run on GitHub for
+                    the full log.
                   </span>
                 </div>
               )}

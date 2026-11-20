@@ -60,22 +60,20 @@ Open a stack and click **Test in cloud**. The panel walks you through it, and no
    `AWS_ROLE_ARN` repository variable yourself; ezzo-low never pushes to a repository it did not
    create.)
 3. **Give GitHub access to AWS.** Choose an AWS profile, check which account it is, type the account
-   id to confirm, and click **Create the role**. ezzo-low runs a CloudFormation stack in that account
-   with your own AWS profile, then stores the role's address in the repository. Only this repository's
-   workflows, on its default branch, can assume it. You choose how much it may do:
-   - **Only what this app needs** (the default). Based on SST's own IAM guide: the permissions SST needs
-     to bootstrap itself, plus the AWS services your components use, limited to resources whose names
-     contain this stage and to the stack's region where AWS allows it. IAM is limited to roles for that app
-     and stage, and only if each carries a permissions boundary that limits it to using this app's own
-     resources (no managing other things), so nothing the role creates can reach another app's data or
-     functions. It cannot use other services, billing, other stages or other apps. The panel lists the
-     services before you create it.
-   - **Full access** (AdministratorAccess), only after an explicit confirmation, for a throwaway account.
+   id to confirm, and click **Set up the role**. ezzo-low runs a CloudFormation stack in that account
+   with your own AWS profile, then stores the role's address in the repository. It is one role for the
+   account and your GitHub account, the way SST's own GitHub Actions guide does it: SST's documented
+   permissions (its bootstrap and CLI statements, and its "Deployments" template left as SST ships it,
+   so the role can deploy any app), shared by every stack. The next stack finds the role and reuses it, and
+   adding components never needs a change to it. Workflows of your GitHub repositories on their default
+   branch can assume it, never pull requests.
 
-   When a deploy is refused, the panel shows which AWS actions were denied, read from the run's log.
-   Not every component has scoped permissions yet; the panel says which, and full access is the way
-   around it for now. To remove the role, delete the CloudFormation stack `ezzo-low-<stack>-github`
-   (GitHub's identity provider in your account is kept, because other roles may use it).
+   Be aware of what this means: the role can do anything in the AWS account, as SST's template does.
+   Use an AWS account meant for this, and keep unrelated repositories out of the GitHub account that
+   uses it. When a deploy is refused, the panel shows which AWS actions were denied, read from the run's
+   log (usually an organisation policy). To remove the role, delete the CloudFormation stack
+   `ezzo-low-deploy-<your GitHub login>` (GitHub's identity provider in your account is kept, because
+   other roles may use it).
 
 After that, **Deploy preview** starts the run. (Advanced: setting `EZZO_LOW_GITHUB_TOKEN` when the
 server starts replaces step 1 and takes priority.)

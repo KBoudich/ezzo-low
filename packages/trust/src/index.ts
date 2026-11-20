@@ -2,6 +2,5 @@
 
 export * from "./oidc";
 export * from "./role-template";
-export * from "./scoped-policy";
-export * from "./sst-naming";
+export * from "./sst-policy";
 export * from "./webhook";

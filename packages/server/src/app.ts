@@ -51,12 +51,7 @@ const RepoBody = z.object({
     .regex(/^[A-Za-z0-9._/-]{1,100}$/)
     .optional(),
 });
-const AwsRoleBody = z.object({
-  profile: z.string(),
-  confirmAccountId: z.string(),
-  mode: z.enum(["scoped", "full"]).optional(),
-  confirmFullAccess: z.boolean().optional(),
-});
+const AwsRoleBody = z.object({ profile: z.string(), confirmAccountId: z.string() });
 const PreviewBody = z.object({ action: z.enum(["deploy", "remove"]) });
 const CreateRepoBody = z.object({
   name: z
@@ -162,18 +157,7 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     runner,
     github,
     previews,
-    stack: async (stackId) => {
-      const { graph } = await store.read(stackId);
-      return {
-        region: graph.app.region,
-        app: graph.app.name,
-        kinds: graph.nodes.filter((node) => node.managed).map((node) => node.kind),
-        components: graph.nodes
-          .filter((node) => node.managed)
-          .map((node) => ({ name: node.name, kind: node.kind })),
-        customDomain: graph.nodes.some((node) => node.managed && node.props.domain !== undefined),
-      };
-    },
+    stack: async (stackId) => ({ region: (await store.read(stackId)).graph.app.region }),
   });
 
   // The deploy report comes from GitHub's runners, not from the designer, so it sits outside the
@@ -238,23 +222,17 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     const previewLeft = preview
       ? previewView(preview).phase !== "removed" && preview.dispatched
       : false;
-    // The deploy role made for this stack has full access to the AWS account and outlives the stack's folder.
-    const roleLeft = (await awsRole.status(id)).state === "done";
+    // The deploy role is shared by every stack of the account, so deleting one stack leaves it alone.
     const deployedLeft = previewLeft || (await mayBeDeployed(id));
-    if (c.req.query("orphan") !== "1" && (deployedLeft || roleLeft)) {
-      const parts = [
-        ...(deployedLeft
-          ? [
-              "This stack may still be deployed (dev stage or cloud preview). Remove it first, or delete anyway and the AWS resources stay.",
-            ]
-          : []),
-        ...(roleLeft
-          ? [
-              `It also has an AWS deploy role with full access. Delete the CloudFormation stack ezzo-low-${id}-github in that AWS account first, or delete anyway and the role stays.`,
-            ]
-          : []),
-      ];
-      return c.json({ error: parts.join(" "), code: "deployed" }, 409);
+    if (c.req.query("orphan") !== "1" && deployedLeft) {
+      return c.json(
+        {
+          error:
+            "This stack may still be deployed (dev stage or cloud preview). Remove it first, or delete anyway and the AWS resources stay.",
+          code: "deployed",
+        },
+        409,
+      );
     }
     await store.remove(id);
     return c.json({ ok: true });
@@ -352,11 +330,6 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     const id = c.req.param("id");
     await store.read(id);
     return c.json(await awsRole.status(id));
-  });
-  app.get("/api/stacks/:id/aws-role/plan", async (c) => {
-    const id = c.req.param("id");
-    await store.read(id);
-    return c.json(await awsRole.plan(id));
   });
   app.post("/api/stacks/:id/aws-role", async (c) => {
     const id = c.req.param("id");
