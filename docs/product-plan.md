@@ -59,7 +59,13 @@ persistence guide, bolt.diy's design, and the AI Elements status.
 
 Each phase ships on its own and leaves the app working.
 
-### P0. Isolate the preview (small, first)
+### P0. Isolate the preview (small, first) — done 2026-11-20
+
+Checked in Chrome with the real `BundlerRuntime` and the React-Vite starter: the page rendered with React
+from esm.sh, its origin was `null`, and reading the designer's `localStorage`, DOM and cookies each threw
+`SecurityError`; the app's own `localStorage` worked through an in-memory stand-in. WebContainer previews
+drop the sandbox, since they load from WebContainer's own origin. `document.cookie` throws inside the preview.
+
 
 - `sandbox="allow-scripts allow-forms"` on the bundler iframe, **without** `allow-same-origin`, so
   generated code gets an opaque origin and cannot reach the designer's storage or key.
@@ -156,4 +162,3 @@ social providers beyond GitHub, Tailwind in the designer.
 - The AI SDK's OpenRouter provider running in the browser with a BYOK key.
 - Whether `sst.aws.Auth` creates its own storage table or needs `DynamoStorage` configured, and the exact issuer/handler shape in SST 4.17.2. Read the component docs before P4.
 - The AI Elements deprecation (secondary source).
-- That `sandbox` without `allow-same-origin` keeps the bundler's module loading working (blob/esm.sh imports); P0's test settles it.

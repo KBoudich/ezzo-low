@@ -2,7 +2,7 @@
 
 import type { Files } from "@ezzo-low/graph";
 import * as esbuild from "esbuild-wasm/esm/browser.js";
-import { bundle, previewHtml } from "./bundle";
+import { bundle, PREVIEW_SANDBOX, previewHtml } from "./bundle";
 import type { PreviewRuntime } from "./runtime";
 
 let initialized: Promise<void> | undefined;
@@ -47,14 +47,22 @@ export class BundlerRuntime implements PreviewRuntime {
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("preview did not start within 20 s")), 20000);
       const onMessage = (e: MessageEvent) => {
+        // Only the preview's own window, and only the two messages it sends. Its text is the app's, so it is
+        // shortened and shown as text, never run.
         if (e.source !== this.frame!.contentWindow) return;
-        if (e.data?.type === "preview-error") this.log(`error in preview: ${e.data.message}`);
-        if (e.data?.type !== "preview-ready") return;
+        const type = (e.data as { type?: unknown } | null)?.type;
+        if (type === "preview-error")
+          this.log(
+            `error in preview: ${String((e.data as { message?: unknown }).message).slice(0, 500)}`,
+          );
+        if (type !== "preview-ready") return;
         clearTimeout(timer);
         window.removeEventListener("message", onMessage);
         resolve();
       };
       window.addEventListener("message", onMessage);
+      // Set before every load: a sandbox change only applies to the next document.
+      this.frame!.setAttribute("sandbox", PREVIEW_SANDBOX);
       this.frame!.srcdoc = previewHtml(this.files, b);
     });
   }

@@ -104,6 +104,34 @@ export async function bundle(
   return { js: result.outputFiles![0]!.text, css: css.join("\n"), packages: [...packages].sort() };
 }
 
+/**
+ * The preview iframe's sandbox. Scripts run, but without `allow-same-origin` the page gets an opaque origin:
+ * generated code (and any package it loads from the CDN) cannot reach the designer's storage, where the
+ * model API key lives, nor its DOM or cookies. Navigating the top window is not allowed either.
+ */
+export const PREVIEW_SANDBOX = "allow-scripts allow-forms";
+
+/**
+ * Runs before the app. In an opaque origin `localStorage` and `sessionStorage` throw, so generated apps that
+ * keep state there would break; give them an in-memory stand-in that lasts until the next reload.
+ */
+const STORAGE_SHIM = `(() => {
+  const memory = () => {
+    const m = new Map();
+    return {
+      get length() { return m.size; },
+      key: (i) => [...m.keys()][i] ?? null,
+      getItem: (k) => (m.has(String(k)) ? m.get(String(k)) : null),
+      setItem: (k, v) => { m.set(String(k), String(v)); },
+      removeItem: (k) => { m.delete(String(k)); },
+      clear: () => m.clear(),
+    };
+  };
+  for (const name of ["localStorage", "sessionStorage"]) {
+    try { window[name].length; } catch { Object.defineProperty(window, name, { value: memory(), configurable: true }); }
+  }
+})();`;
+
 /** A self-contained page for the preview iframe. */
 export function previewHtml(files: Files, b: Bundle): string {
   const deps: Record<string, string> = {
@@ -137,6 +165,7 @@ export function previewHtml(files: Files, b: Bundle): string {
   </head>
   <body>
     <div id="root"></div>
+    <script>${STORAGE_SHIM}</script>
     <script>
       window.addEventListener("error", (e) => parent.postMessage({ type: "preview-error", message: String(e.message) }, "*"));
       window.addEventListener("unhandledrejection", (e) => parent.postMessage({ type: "preview-error", message: String(e.reason) }, "*"));

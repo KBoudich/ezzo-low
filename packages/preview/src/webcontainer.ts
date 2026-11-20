@@ -58,6 +58,10 @@ export class WebContainerRuntime implements PreviewRuntime {
     log(`server ready at ${url}`);
     await new Promise<void>((resolve) => {
       frame.addEventListener("load", () => resolve(), { once: true });
+      // The dev server is on WebContainer's own origin, already apart from the designer's, and it needs its
+      // origin (service worker, storage) to run, so the bundler's sandbox is taken off.
+      frame.removeAttribute("sandbox");
+      frame.removeAttribute("srcdoc");
       frame.src = url;
     });
   }

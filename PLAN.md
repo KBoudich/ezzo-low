@@ -239,9 +239,9 @@ One chat, two kinds of output:
   built around chat alone.
 - **Guardrails:** AI never deploys by itself; deploy stays a user action. Infra changes are
   always a reviewable proposal. Generated code runs only in the browser sandbox until deployed.
-  (As of 2026-11-20 the bundler preview iframe is not yet sandboxed; see P0 in
-  [docs/product-plan.md](docs/product-plan.md), which also plans the agent loop, persisted chat,
-  frontend quality and OpenAuth sign-in.)
+  The bundler preview iframe is sandboxed without `allow-same-origin` (opaque origin) since
+  2026-11-20; see [docs/product-plan.md](docs/product-plan.md) for that and for the agent loop,
+  persisted chat, frontend quality and OpenAuth sign-in.
 
 ## 7. Deploy pipeline (GitHub Actions + OIDC)
 

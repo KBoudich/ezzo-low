@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ordersScreen, reactVite } from "@ezzo-low/templates";
 import * as esbuild from "esbuild";
-import { bundle, previewHtml } from "../src/bundle";
+import { bundle, PREVIEW_SANDBOX, previewHtml } from "../src/bundle";
 
 const starter = reactVite.files;
 
@@ -33,5 +33,23 @@ describe("bundling a generated frontend without Node in the browser", () => {
     await expect(bundle(esbuild, files)).rejects.toThrow(
       /Cannot find "\.\/missing" imported from src\/App\.tsx/,
     );
+  });
+});
+
+describe("the preview cannot reach the designer", () => {
+  test("the sandbox lets scripts run but gives the page its own opaque origin", () => {
+    const flags = PREVIEW_SANDBOX.split(" ");
+    expect(flags).toContain("allow-scripts");
+    expect(flags).not.toContain("allow-same-origin");
+    expect(flags).not.toContain("allow-top-navigation");
+    expect(flags).not.toContain("allow-popups-to-escape-sandbox");
+  });
+
+  test("storage works in the page through an in-memory stand-in, set up before the app runs", async () => {
+    const b = await bundle(esbuild, starter);
+    const html = previewHtml(starter, b);
+    const shim = html.indexOf('for (const name of ["localStorage", "sessionStorage"])');
+    expect(shim).toBeGreaterThan(-1);
+    expect(shim).toBeLessThan(html.indexOf('<script type="module">'));
   });
 });
