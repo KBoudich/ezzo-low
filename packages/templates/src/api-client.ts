@@ -35,7 +35,11 @@ export function clientFunctions(routes: string[]): ClientFunction[] {
   return out;
 }
 
-export function apiClientSource(routes: string[], env: string): string {
+export function apiClientSource(
+  routes: string[],
+  env: string,
+  options: { generic?: boolean } = {},
+): string {
   const fns = clientFunctions(routes).map((f) => {
     const hasBody = ["POST", "PUT", "PATCH"].includes(f.method);
     const args = [...f.params.map((p) => `${p}: string`), ...(hasBody ? ["body: unknown"] : [])];
@@ -45,6 +49,23 @@ export function apiClientSource(routes: string[], env: string): string {
     return request<T>("${f.method}", \`${url}\`${hasBody ? ", body" : ""});
   },`;
   });
+  // A Worker routes requests itself, so there are no routes on the canvas to make functions from.
+  // Its client gets the plain calls instead: api.get("/links"), api.post("/links", { url }).
+  if (options.generic)
+    fns.push(
+      ...["get", "delete"].map(
+        (m) => `  /** ${m.toUpperCase()} <path> */
+  ${m}<T = unknown>(path: string): Promise<T> {
+    return request<T>("${m.toUpperCase()}", path);
+  },`,
+      ),
+      ...["post", "put", "patch"].map(
+        (m) => `  /** ${m.toUpperCase()} <path> */
+  ${m}<T = unknown>(path: string, body?: unknown): Promise<T> {
+    return request<T>("${m.toUpperCase()}", path, body);
+  },`,
+      ),
+    );
   return `// Generated from the routes on the canvas. Do not edit: it is rewritten when routes change.
 // Call the backend only through \`api\`.
 

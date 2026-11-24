@@ -79,3 +79,33 @@ describe("judging a connection before it is made", () => {
     expect(link.ok && link.replaces).toBe(false);
   });
 });
+
+describe("Cloudflare", () => {
+  test("a site can be pointed at a Worker, the way an AWS site is pointed at an API", () => {
+    for (const site of [
+      "cloudflare.StaticSite",
+      "cloudflare.StaticSiteV2",
+      "cloudflare.Astro",
+      "cloudflare.ReactRouter",
+    ]) {
+      const a = assessConnection(m(site), m("cloudflare.Worker"));
+      expect(a.ok && a.kind).toBe("url");
+    }
+  });
+
+  test("a Worker uses storage and queues through links, and is fed by a queue or a cron", () => {
+    for (const to of [
+      "cloudflare.Kv",
+      "cloudflare.D1",
+      "cloudflare.Bucket",
+      "cloudflare.Hyperdrive",
+    ]) {
+      const a = assessConnection(m("cloudflare.Worker"), m(to));
+      expect(a.ok && a.kind).toBe("link");
+    }
+    expect(assessConnection(m("cloudflare.Queue"), m("cloudflare.Worker")).ok).toBe(true);
+    expect(assessConnection(m("cloudflare.Cron"), m("cloudflare.Worker")).ok).toBe(true);
+    // Storage does not call anything.
+    expect(assessConnection(m("cloudflare.Kv"), m("cloudflare.Worker")).ok).toBe(false);
+  });
+});

@@ -70,6 +70,13 @@ function emitNode(n: Node, g: Graph): string {
   if (!entry) throw new Error(`unknown component kind "${n.kind}"`);
   const byId = new Map(g.nodes.map((x) => [x.id, x]));
   const args: Record<string, unknown> = { ...n.props };
+  // A Worker has no URL unless it asks for one. A site that is pointed at it needs one.
+  if (
+    n.kind === "cloudflare.Worker" &&
+    args.url === undefined &&
+    g.edges.some((e) => e.to === n.id && e.kind === "url")
+  )
+    args.url = true;
   for (const syntax of rulesFor(n.kind)) {
     if (syntax.syntax === "call") continue;
     const targets = g.edges
@@ -191,6 +198,8 @@ ${runBody(g)}
 
 /** Components whose `.url` is worth returning: an API's address or a website's. */
 const URL_KINDS = new Set([
+  "cloudflare.Worker",
+  ...Object.keys(frontends).filter((kind) => kind.startsWith("cloudflare.")),
   "aws.ApiGatewayV2",
   "aws.ApiGatewayV1",
   "aws.ApiGatewayWebSocket",

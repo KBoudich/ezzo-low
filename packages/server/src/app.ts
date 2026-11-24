@@ -32,7 +32,11 @@ import { createStackStore, StackError } from "./stacks";
 const NEEDS_AWS = new Set<RunKind>(["diff", "deploy", "remove", "state"]);
 const KINDS = ["prepare", "diff", "deploy", "remove", "state"] as const;
 
-const CreateBody = z.object({ name: z.string(), template: z.enum(["empty", "sample"]).optional() });
+const CreateBody = z.object({
+  name: z.string(),
+  template: z.enum(["empty", "sample"]).optional(),
+  home: z.enum(["aws", "cloudflare"]).optional(),
+});
 // `graph` is validated for real by the store.
 const SaveBody = z.object({
   graph: z.custom<unknown>((value) => value !== undefined),
@@ -209,7 +213,10 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
   app.post("/api/stacks", async (c) => {
     const body = CreateBody.safeParse(await c.req.json().catch(() => null));
     if (!body.success) throw new StackError("Send a name");
-    return c.json({ stack: await store.create(body.data.name, body.data.template) }, 201);
+    return c.json(
+      { stack: await store.create(body.data.name, body.data.template, body.data.home) },
+      201,
+    );
   });
   app.get("/api/stacks/:id", async (c) => c.json(await store.read(c.req.param("id"))));
   app.put("/api/stacks/:id", async (c) => {

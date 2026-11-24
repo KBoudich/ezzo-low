@@ -39,6 +39,7 @@ export function StackList({
   const [stacks, setStacks] = useState<StackMeta[]>();
   const [name, setName] = useState("");
   const [template, setTemplate] = useState<"empty" | "sample">("sample");
+  const [cloud, setCloud] = useState<"aws" | "cloudflare">("aws");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<string>();
@@ -62,7 +63,7 @@ export function StackList({
     setBusy(true);
     setError(undefined);
     try {
-      onOpen((await api.createStack(name.trim(), template)).id);
+      onOpen((await api.createStack(name.trim(), template, cloud)).id);
     } catch (err) {
       fail(err);
     } finally {
@@ -95,11 +96,24 @@ export function StackList({
             onChange={(e) => setName(e.target.value)}
           />
           <select
+            aria-label="Cloud"
+            title="Where the stack is deployed and where SST keeps its state. This cannot be changed once it is deployed."
+            value={cloud}
+            onChange={(e) => setCloud(e.target.value as "aws" | "cloudflare")}
+          >
+            <option value="aws">AWS</option>
+            <option value="cloudflare">Cloudflare</option>
+          </select>
+          <select
             aria-label="Start from"
             value={template}
             onChange={(e) => setTemplate(e.target.value as "empty" | "sample")}
           >
-            <option value="sample">Start from the orders sample</option>
+            <option value="sample">
+              {cloud === "cloudflare"
+                ? "Start from the links sample"
+                : "Start from the orders sample"}
+            </option>
             <option value="empty">Start empty</option>
           </select>
           <button type="submit" className="primary" disabled={!name.trim() || busy}>

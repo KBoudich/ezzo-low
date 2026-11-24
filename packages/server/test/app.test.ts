@@ -725,3 +725,35 @@ describe("the preview's lockfile", () => {
     expect((await ask(42)).status).toBe(400);
   });
 });
+
+describe("a stack that lives on Cloudflare", () => {
+  test("is created with its state on Cloudflare, from the links sample or empty, and needs no AWS", async () => {
+    const s = setup();
+    const made = await s.json("/api/stacks", "POST", {
+      name: "Links",
+      template: "sample",
+      home: "cloudflare",
+    });
+    expect(made.status).toBe(201);
+    const id = ((await made.json()) as { stack: { id: string } }).stack.id;
+    const stack = (await (await s.call(`/api/stacks/${id}`)).json()) as {
+      graph: { app: { home: string }; nodes: { kind: string }[] };
+    };
+    expect(stack.graph.app.home).toBe("cloudflare");
+    expect(stack.graph.nodes.map((n) => n.kind).sort()).toEqual([
+      "cloudflare.Kv",
+      "cloudflare.StaticSite",
+      "cloudflare.Worker",
+    ]);
+    const config = await readFile(join(home, "stacks", id, "project", "sst.config.ts"), "utf8");
+    expect(config).toContain('home: "cloudflare"');
+    expect(config).not.toContain("aws:");
+    const empty = await s.json("/api/stacks", "POST", { name: "Bare", home: "cloudflare" });
+    const bareId = ((await empty.json()) as { stack: { id: string } }).stack.id;
+    const bare = (await (await s.call(`/api/stacks/${bareId}`)).json()) as {
+      graph: { app: { home: string } };
+    };
+    expect(bare.graph.app.home).toBe("cloudflare");
+    expect((await s.json("/api/stacks", "POST", { name: "X", home: "gcp" })).status).toBe(400);
+  });
+});

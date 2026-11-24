@@ -1,5 +1,15 @@
 import { expect, test } from "bun:test";
-import { components, connectionRule, isSingle, kindByCtor, rulesFor, sstVersion } from "../src";
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import {
+  components,
+  connectionRule,
+  isSingle,
+  kindByCtor,
+  label,
+  rulesFor,
+  sstVersion,
+} from "../src";
 
 const end = (kind: string, managed = true) => ({ kind, managed });
 
@@ -52,3 +62,37 @@ test("frontends are in the catalog and connect to an API by URL before falling b
   expect(connectionRule(end("aws.Astro"), end("aws.Bucket"))?.kind).toBe("link");
   expect(connectionRule(end("aws.StaticSite"), end("aws.Bucket"))).toBeUndefined();
 });
+
+// Every component SST ships for Cloudflare must be in the catalog. The sources only exist where `bun run extract`
+// installed SST's platform, so this test is reported as skipped (not passed) where they are missing.
+
+const SST_CLOUDFLARE = join(
+  import.meta.dir,
+  "../sst-project/.sst/platform/src/components/cloudflare",
+);
+// Files in that folder that are not components: helpers, DNS and account plumbing, the experimental area.
+const NOT_COMPONENTS = new Set([
+  "account-id",
+  "binding",
+  "dns",
+  "experimental",
+  "helpers",
+  "index",
+  "providers",
+  "queue-worker-subscriber",
+  "ssr-site",
+]);
+test.if(existsSync(SST_CLOUDFLARE))(
+  "every Cloudflare component in SST's sources has a catalog entry",
+  () => {
+    const shipped = readdirSync(SST_CLOUDFLARE)
+      .map((f) => f.replace(/\.ts$/, ""))
+      .filter((f) => !NOT_COMPONENTS.has(f))
+      // durable-object.ts -> DurableObject, static-site-v2.ts -> StaticSiteV2
+      .map((f) => f.replace(/(^|-)(\w)/g, (_, __, c: string) => c.toUpperCase()));
+    const inCatalog = new Set(
+      [...components.keys()].filter((k) => k.startsWith("cloudflare.")).map(label),
+    );
+    expect(shipped.filter((name) => !inCatalog.has(name))).toEqual([]);
+  },
+);

@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { emptyGraph, type Files, Graph } from "@ezzo-low/graph";
-import { sample } from "@ezzo-low/graph/sample";
+import { sample, sampleCloudflare } from "@ezzo-low/graph/sample";
 import { GRAPH_FILE, INFRA_FILE, projectFiles } from "@ezzo-low/sync";
 
 /** Thrown for problems the caller can fix; `status` is the HTTP status to answer with. */
@@ -151,14 +151,26 @@ export function createStackStore(homeDir: string) {
       return metas.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     },
 
-    async create(name: string, template: "empty" | "sample" = "empty"): Promise<StackMeta> {
+    async create(
+      name: string,
+      template: "empty" | "sample" = "empty",
+      home: "aws" | "cloudflare" = "aws",
+    ): Promise<StackMeta> {
       const trimmed = name.trim();
       if (trimmed.length < 1 || trimmed.length > 60)
         throw new StackError("Name must be 1 to 60 characters");
       const id = `${slugify(trimmed)}-${randomBytes(2).toString("hex")}`;
       // The SST app name is the stack id: it is unique, and SST keys state and resources by app name.
-      const graph: Graph = structuredClone(template === "sample" ? sample : emptyGraph(id));
+      const graph: Graph = structuredClone(
+        template === "sample"
+          ? home === "cloudflare"
+            ? sampleCloudflare
+            : sample
+          : emptyGraph(id),
+      );
       graph.app.name = id;
+      // Where SST keeps the stack's state. A Cloudflare stack must not need an AWS account for it.
+      graph.app.home = home;
       const now = new Date().toISOString();
       const meta: StackMeta = { id, name: trimmed, createdAt: now, updatedAt: now };
       await mkdir(dirOf(id), { recursive: true });

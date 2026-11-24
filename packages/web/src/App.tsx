@@ -413,11 +413,13 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     const props: Record<string, unknown> =
       kind === "aws.Function"
         ? { handler: `packages/functions/src/${kebab(name)}.handler` }
-        : kind === "aws.Cron"
-          ? { schedule: "rate(1 day)" }
-          : kind === "aws.Auth"
-            ? { issuer: `packages/${kebab(name)}/src/issuer.handler` }
-            : (templateFor(kind)?.nodeProps(`packages/${kebab(name)}`) ?? {});
+        : kind === "cloudflare.Worker"
+          ? { handler: `packages/workers/src/${kebab(name)}.ts` }
+          : kind === "aws.Cron"
+            ? { schedule: "rate(1 day)" }
+            : kind === "aws.Auth"
+              ? { issuer: `packages/${kebab(name)}/src/issuer.handler` }
+              : (templateFor(kind)?.nodeProps(`packages/${kebab(name)}`) ?? {});
     // Never on top of another component (adding by double-click always aims at the same spot): a covered
     // component's connection handles cannot be reached.
     const at = freeSpot(g, position);
@@ -628,6 +630,14 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         </button>
         <b>{initial.meta.name}</b>
         <span className="pill">SST {sstVersion}</span>
+        {graph.app.home === "cloudflare" && (
+          <span
+            className="pill"
+            title="This stack is deployed to Cloudflare, and SST keeps its state there"
+          >
+            Cloudflare
+          </span>
+        )}
         <span className={`pill save ${saveState}`} role="status">
           {saveState === "saved"
             ? "Saved"

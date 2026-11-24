@@ -1,7 +1,8 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { type Graph, makeEdge, normalize } from "@ezzo-low/graph";
-import { emitFile, parse, patch } from "@ezzo-low/sync";
+import { sampleCloudflare } from "@ezzo-low/graph/sample";
+import { emitConfig, emitFile, parse, patch, projectFiles } from "@ezzo-low/sync";
 
 const node = (id: string, kind: string, name: string, props: Record<string, unknown> = {}) => ({
   id,
@@ -75,4 +76,42 @@ jobs.subscribe({ handler: handlerPath });
   const parsed = parse(code, graph).graph;
   expect(parsed.nodes.some((n) => n.kind === "custom" && n.managed === false)).toBe(true);
   expect(parsed.edges).toHaveLength(0);
+});
+
+describe("a stack that lives on Cloudflare", () => {
+  const g = () => structuredClone(sampleCloudflare);
+
+  test("its config keeps state on Cloudflare and needs no AWS provider", () => {
+    const config = emitConfig(g());
+    expect(config).toContain('home: "cloudflare"');
+    expect(config).toContain("providers: { cloudflare: {} }");
+    expect(config).not.toContain("aws:");
+  });
+
+  test("the Worker asks for a URL because a site is pointed at it, and the deploy returns the URLs", () => {
+    const code = emitFile(g());
+    expect(code).toMatch(/new sst\.cloudflare\.Worker\("Api", \{[^}]*url: true/);
+    expect(code).toContain("VITE_API_URL: api.url");
+    expect(emitConfig(g())).toContain("Api: app.api.url");
+    expect(emitConfig(g())).toContain("Web: app.web.url");
+  });
+
+  test("code and canvas agree: the sample round-trips", () => {
+    const code = emitFile(g());
+    // `url: true` is written by the emitter, not stored on the node, so the parsed graph keeps it out of props.
+    const back = parse(code, g()).graph;
+    expect(back.nodes.map((n) => n.kind).sort()).toEqual(
+      ["cloudflare.Kv", "cloudflare.StaticSite", "cloudflare.Worker"].sort(),
+    );
+    expect(emitFile(back)).toBe(code);
+  });
+
+  test("the site's API client has plain calls, and the Worker gets its handler", () => {
+    const files = projectFiles(g());
+    const client = files["packages/web/src/api.ts"]!;
+    expect(client).toContain("import.meta.env.VITE_API_URL");
+    expect(client).toContain("post<T = unknown>(path: string, body?: unknown)");
+    expect(client).toContain("get<T = unknown>(path: string)");
+    expect(files["packages/workers/src/api.ts"]).toContain("async fetch(");
+  });
 });

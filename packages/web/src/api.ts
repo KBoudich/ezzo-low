@@ -138,8 +138,10 @@ const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.strin
 export const api = {
   health: () => request<{ ok: boolean; stage: string; homeDir: string }>("/api/health"),
   listStacks: () => request<{ stacks: StackMeta[] }>("/api/stacks").then((r) => r.stacks),
-  createStack: (name: string, template: "empty" | "sample") =>
-    request<{ stack: StackMeta }>("/api/stacks", post({ name, template })).then((r) => r.stack),
+  createStack: (name: string, template: "empty" | "sample", home: "aws" | "cloudflare" = "aws") =>
+    request<{ stack: StackMeta }>("/api/stacks", post({ name, template, home })).then(
+      (r) => r.stack,
+    ),
   readStack: (id: string) => request<StackContents>(`/api/stacks/${id}`),
   saveStack: (id: string, saved: Saved) =>
     request<{ meta: StackMeta }>(`/api/stacks/${id}`, {

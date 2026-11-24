@@ -92,3 +92,39 @@ export const sample: Graph = {
     e("schedule", "n8", "n7"),
   ],
 };
+
+/**
+ * A link-saving service on Cloudflare: a Worker as the API, a KV namespace for the links and a site that calls the
+ * Worker. State lives on Cloudflare too (`home`), so nothing in it needs an AWS account.
+ */
+export const sampleCloudflare: Graph = {
+  version: 1,
+  app: { name: "links", region: "eu-west-1", home: "cloudflare" },
+  nodes: [
+    {
+      id: "n1",
+      kind: "cloudflare.Worker",
+      name: "Api",
+      props: { handler: "packages/workers/src/api.ts" },
+      position: { x: 260, y: 0 },
+      managed: true,
+    },
+    {
+      id: "n2",
+      kind: "cloudflare.Kv",
+      name: "Links",
+      props: {},
+      position: { x: 520, y: 0 },
+      managed: true,
+    },
+    {
+      id: "n3",
+      kind: "cloudflare.StaticSite",
+      name: "Web",
+      props: { path: "packages/web", build: { command: "npm run build", output: "dist" } },
+      position: { x: 0, y: 0 },
+      managed: true,
+    },
+  ],
+  edges: [e("link", "n1", "n2"), e("url", "n3", "n1")],
+};

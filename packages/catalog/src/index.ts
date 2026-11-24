@@ -60,7 +60,10 @@ const handWritten: Record<string, ConnectionRule[]> = {
 const NO_LINK = new Set(["aws.ApiGatewayV2"]);
 
 /** Things with a public URL a frontend can be pointed at. */
-const HAS_URL = ["aws.ApiGatewayV2"];
+const HAS_URL = ["aws.ApiGatewayV2", "cloudflare.Worker"];
+
+/** Is this a component a frontend can be pointed at by its URL: an API or a Worker? */
+export const hasApiUrl = (kind: string) => HAS_URL.includes(kind);
 
 /**
  * Props that take another component itself, such as `vpc: Vpc` or `cluster: Cluster`.

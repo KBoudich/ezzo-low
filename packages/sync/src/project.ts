@@ -1,4 +1,4 @@
-import { authEnvOf, frontends, sstVersion } from "@ezzo-low/catalog";
+import { authEnvOf, frontends, hasApiUrl, sstVersion } from "@ezzo-low/catalog";
 import type { Files, Graph } from "@ezzo-low/graph";
 import { apiClientSource, authClientSource, filesAt, templateFor } from "@ezzo-low/templates";
 import { emitConfig, emitFile } from "./emit";
@@ -299,13 +299,16 @@ export default {\n${methods.join(",\n")}\n};\n`,
       (e) =>
         e.kind === "url" &&
         e.from === n.id &&
-        g.nodes.find((m) => m.id === e.to)?.kind === "aws.ApiGatewayV2",
+        hasApiUrl(g.nodes.find((m) => m.id === e.to)?.kind ?? ""),
     )?.to;
     const routes = g.edges
       .filter((e) => e.kind === "route" && e.from === api)
       .map((e) => String(e.props.route));
     const client = filesAt({ ...template, files: { [template.ai.apiClient]: "" } }, n.props.path);
-    files[Object.keys(client)[0]!] = apiClientSource(routes, frontends[n.kind]!.env);
+    const apiKind = g.nodes.find((m) => m.id === api)?.kind;
+    files[Object.keys(client)[0]!] = apiClientSource(routes, frontends[n.kind]!.env, {
+      generic: apiKind !== undefined && apiKind !== "aws.ApiGatewayV2",
+    });
     // Connected to a sign-in server: the site gets its sign-in module once, and OpenAuth's client.
     const signsIn = g.edges.some(
       (e) =>
