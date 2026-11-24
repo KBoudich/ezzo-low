@@ -17,6 +17,8 @@ import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import {
   AWS_ROLE_ARN,
+  CLOUDFLARE_ENVIRONMENTS,
+  CLOUDFLARE_SECRETS,
   type DeployOptions,
   deployFiles as deployFilesWith,
   EXPIRY_SCRIPT_FILE,
@@ -640,5 +642,112 @@ describe("a workflow that only runs when someone starts it (the default)", () =>
     expect(files[WORKFLOW_FILE]).toContain("workflow_dispatch:");
     expect(files[WORKFLOW_FILE]).toContain("Target stage name");
     expect(files[EXPIRY_WORKFLOW_FILE]).toContain("schedule:");
+  });
+});
+
+describe("a workflow for a stack on Cloudflare", () => {
+  const base = { appName: "links", defaultBranch: "main", packageManager: "bun" as const };
+  const parsed = (providers: ("aws" | "cloudflare")[], extra: Partial<DeployOptions> = {}) => {
+    const text = deployFilesWith({
+      ...base,
+      providers,
+      ...(providers.includes("aws") ? { awsRegion: "eu-west-1" } : {}),
+      ...extra,
+    })[WORKFLOW_FILE]!;
+    // biome-ignore lint/suspicious/noExplicitAny: a parsed workflow is only read in these tests
+    return { text, doc: parseYaml(text) as any };
+  };
+  // biome-ignore lint/suspicious/noExplicitAny: a parsed workflow is only read in these tests
+  const stepNamed = (doc: any, job: string, name: string) =>
+    // biome-ignore lint/suspicious/noExplicitAny: a parsed workflow is only read in these tests
+    doc.jobs[job].steps.find((s: any) => s.name === name);
+
+  test("is a valid GitHub workflow, for Cloudflare alone and together with AWS", () => {
+    const validate = new Ajv({ strict: false, allErrors: true }).compile(workflowSchema);
+    for (const providers of [["cloudflare"], ["aws", "cloudflare"]] as const) {
+      const { doc } = parsed([...providers]);
+      expect(validate(doc)).toBe(true);
+    }
+  });
+
+  test("needs nothing from AWS: no role, no AWS sign-in, no OIDC probe", () => {
+    const { text, doc } = parsed(["cloudflare"]);
+    expect(text).not.toContain(AWS_ROLE_ARN);
+    expect(text).not.toContain("configure-aws-credentials");
+    // The probe is not offered, and its AWS-only steps are not there.
+    expect(
+      stepNamed(doc, "check", "Inspect OIDC claims when AWS is not connected"),
+    ).toBeUndefined();
+    expect(doc.on.workflow_dispatch.inputs.action.options).toEqual(["deploy", "remove", "diff"]);
+    // Only forks are held back (they get no secrets); there is no "AWS not connected" gate.
+    expect(doc.jobs.deploy.if).toBe(
+      "github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false",
+    );
+  });
+
+  test("runs in the production environment for the production stage and preview for any other", () => {
+    const { doc } = parsed(["cloudflare"]);
+    expect(doc.jobs.deploy.environment).toBe(
+      "${{ needs.check.outputs.stage == 'production' && 'production' || 'preview' }}",
+    );
+  });
+
+  test("hands the token only to the step that checks it and the step that runs SST", () => {
+    const { text, doc } = parsed(["cloudflare"]);
+    const holders: string[] = [];
+    for (const [jobName, job] of Object.entries(doc.jobs) as [
+      string,
+      { steps: { name: string; env?: Record<string, string> }[] },
+    ][])
+      for (const step of job.steps)
+        if (Object.values(step.env ?? {}).some((v) => String(v).includes("secrets.CLOUDFLARE")))
+          holders.push(`${jobName}: ${step.name}`);
+    expect(holders).toEqual(["deploy: Check Cloudflare credentials", "deploy: Run SST action"]);
+    // Never inside a script, where it could be echoed.
+    for (const job of Object.values(doc.jobs) as { steps: { run?: string }[] }[])
+      for (const step of job.steps) expect(step.run ?? "").not.toContain("secrets.");
+    expect(text.length).toBeGreaterThan(0);
+    // The Check job, which runs a pull request's own code, has no secrets at all.
+    expect(JSON.stringify(doc.jobs.check)).not.toContain("secrets.");
+  });
+
+  test("the missing-secret check names the secrets and never prints them", () => {
+    const { doc } = parsed(["cloudflare"]);
+    const run = stepNamed(doc, "deploy", "Check Cloudflare credentials").run as string;
+    expect(run).toContain("CLOUDFLARE_API_TOKEN");
+    expect(run).toContain("CLOUDFLARE_DEFAULT_ACCOUNT_ID");
+    expect(run).not.toContain('echo "$CLOUDFLARE');
+    expect(run).not.toMatch(/printf[^\n]*\$CLOUDFLARE_API_TOKEN/);
+  });
+
+  test("with both clouds it keeps the AWS sign-in and gate, and adds the Cloudflare ones", () => {
+    const { text, doc } = parsed(["aws", "cloudflare"]);
+    expect(text).toContain("configure-aws-credentials");
+    expect(doc.jobs.deploy.if).toContain(`vars.${AWS_ROLE_ARN} != ''`);
+    expect(doc.jobs.deploy.environment).toContain("production");
+    expect(stepNamed(doc, "deploy", "Check Cloudflare credentials")).toBeDefined();
+    expect(doc.on.workflow_dispatch.inputs.action.options).toContain("oidc-probe");
+  });
+
+  test("a stack on AWS alone is exactly as before: no Cloudflare step or environment", () => {
+    const { text, doc } = parsed(["aws"]);
+    expect(text).not.toContain("CLOUDFLARE");
+    expect(doc.jobs.deploy.environment).toBeUndefined();
+  });
+
+  test("AWS needs a region, Cloudflare does not, and an empty list is refused", () => {
+    expect(() => deployFilesWith({ ...base, providers: ["aws"] })).toThrow(/awsRegion/);
+    expect(() => deployFilesWith({ ...base, providers: ["cloudflare"] })).not.toThrow();
+    expect(() => deployFilesWith({ ...base, providers: [], awsRegion: "eu-west-1" })).toThrow(
+      /providers/,
+    );
+  });
+
+  test("the secrets are named once, for the designer's checklist", () => {
+    expect([...CLOUDFLARE_SECRETS]).toEqual([
+      "CLOUDFLARE_API_TOKEN",
+      "CLOUDFLARE_DEFAULT_ACCOUNT_ID",
+    ]);
+    expect(CLOUDFLARE_ENVIRONMENTS.production).toBe("production");
   });
 });

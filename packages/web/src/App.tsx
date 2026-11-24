@@ -23,7 +23,7 @@ import {
   ROUTE,
   renamed,
 } from "@ezzo-low/graph";
-import { INFRA_FILE, parse, patch, projectFiles } from "@ezzo-low/sync";
+import { INFRA_FILE, parse, patch, projectFiles, providersOf } from "@ezzo-low/sync";
 import { type Template, templateFor } from "@ezzo-low/templates";
 import {
   Background,
@@ -845,6 +845,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           stackId={stackId}
           stackName={initial.meta.name}
           region={graph.app.region}
+          clouds={providersOf(graph)}
           ensureSaved={flush}
           onClose={() => setCloudOpen(false)}
         />

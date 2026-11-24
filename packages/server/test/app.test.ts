@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServer } from "../src/app";
+import { createServer, repositoryFiles } from "../src/app";
 import type { Runner, Stream } from "../src/runner";
 
 type Call = { cmd: string[]; env: Record<string, string | undefined>; cwd?: string };
@@ -755,5 +755,25 @@ describe("a stack that lives on Cloudflare", () => {
     };
     expect(bare.graph.app.home).toBe("cloudflare");
     expect((await s.json("/api/stacks", "POST", { name: "X", home: "gcp" })).status).toBe(400);
+  });
+});
+
+describe("the files that go into the repository", () => {
+  test("a Cloudflare stack gets a workflow that needs no AWS role", async () => {
+    const { sampleCloudflare } = await import("@ezzo-low/graph/sample");
+    const files = repositoryFiles(structuredClone(sampleCloudflare), "// infra\n", {}, "main");
+    const workflow = files[".github/workflows/deploy.yml"]!;
+    expect(workflow).toContain("CLOUDFLARE_API_TOKEN");
+    expect(workflow).not.toContain("AWS_ROLE_ARN");
+    expect(workflow).not.toContain("configure-aws-credentials");
+  });
+
+  test("an AWS stack keeps the AWS workflow and has no Cloudflare token", async () => {
+    const { sample } = await import("@ezzo-low/graph/sample");
+    const workflow = repositoryFiles(structuredClone(sample), "// infra\n", {}, "main")[
+      ".github/workflows/deploy.yml"
+    ]!;
+    expect(workflow).toContain("AWS_ROLE_ARN");
+    expect(workflow).not.toContain("CLOUDFLARE");
   });
 });

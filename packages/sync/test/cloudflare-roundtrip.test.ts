@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { type Graph, makeEdge, normalize } from "@ezzo-low/graph";
-import { sampleCloudflare } from "@ezzo-low/graph/sample";
-import { emitConfig, emitFile, parse, patch, projectFiles } from "@ezzo-low/sync";
+import { sample, sampleCloudflare } from "@ezzo-low/graph/sample";
+import { emitConfig, emitFile, parse, patch, projectFiles, providersOf } from "@ezzo-low/sync";
 
 const node = (id: string, kind: string, name: string, props: Record<string, unknown> = {}) => ({
   id,
@@ -113,5 +113,24 @@ describe("a stack that lives on Cloudflare", () => {
     expect(client).toContain("post<T = unknown>(path: string, body?: unknown)");
     expect(client).toContain("get<T = unknown>(path: string)");
     expect(files["packages/workers/src/api.ts"]).toContain("async fetch(");
+  });
+});
+
+describe("which clouds a stack needs credentials for", () => {
+  test("an empty stack needs the cloud that holds its state", () => {
+    expect(providersOf({ ...structuredClone(sampleCloudflare), nodes: [], edges: [] })).toEqual([
+      "cloudflare",
+    ]);
+    const aws = structuredClone(sample);
+    aws.nodes = [];
+    aws.edges = [];
+    expect(providersOf(aws)).toEqual(["aws"]);
+  });
+
+  test("components on both clouds need both, and a mixed home adds its own", () => {
+    const g = structuredClone(sample);
+    g.nodes.push({ ...structuredClone(sampleCloudflare.nodes[0]!), id: "cf" });
+    expect(providersOf(g)).toEqual(["aws", "cloudflare"]);
+    expect(providersOf(structuredClone(sampleCloudflare))).toEqual(["cloudflare"]);
   });
 });

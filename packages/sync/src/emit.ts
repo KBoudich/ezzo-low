@@ -168,12 +168,19 @@ export function emitFile(g: Graph): string {
     .join("\n\n")}\n`;
 }
 
+/**
+ * The clouds a stack talks to: those of its components, and the one holding its state (`home`), since SST needs
+ * credentials for that too even when no component lives there. An empty stack on AWS still needs AWS.
+ */
+export function providersOf(g: Graph): ("aws" | "cloudflare")[] {
+  const used = new Set<string>(g.nodes.map((n) => n.kind.split(".")[0]!));
+  if (g.app.home === "aws" || g.app.home === "cloudflare") used.add(g.app.home);
+  const list = (["aws", "cloudflare"] as const).filter((p) => used.has(p));
+  return list.length ? list : ["aws"];
+}
+
 export function emitConfig(g: Graph): string {
-  const providers = new Set(
-    g.nodes
-      .map((n) => n.kind.split(".")[0])
-      .filter((provider) => provider === "aws" || provider === "cloudflare"),
-  );
+  const providers = new Set<string>(providersOf(g));
   const providerConfig = [
     ...(providers.has("aws") ? [`aws: { region: ${JSON.stringify(g.app.region)} }`] : []),
     ...(providers.has("cloudflare") ? ["cloudflare: {}"] : []),

@@ -63,13 +63,13 @@ test("config declares only used providers and old graphs default home to aws", (
   expect(nestedFiles["src/jobs/worker.ts"]).not.toContain("\\n");
 });
 
-test("home cloudflare with AWS-only nodes keeps only the AWS provider", () => {
+test("home cloudflare with AWS-only nodes configures both: the components use AWS, the state is on Cloudflare", () => {
   const graph = structuredClone(sample);
   graph.app.home = "cloudflare";
   const config = projectFiles(graph)["sst.config.ts"]!;
   expect(config).toContain('home: "cloudflare"');
   expect(config).toContain("aws: { region:");
-  expect(config).not.toContain("cloudflare:");
+  expect(config).toContain("cloudflare: {}");
 });
 
 test("Cloudflare stubs register exactly the role handlers on the default export", () => {

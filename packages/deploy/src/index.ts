@@ -45,6 +45,8 @@ export {
 } from "./stage";
 export {
   AWS_ROLE_ARN,
+  CLOUDFLARE_ENVIRONMENTS,
+  CLOUDFLARE_SECRETS,
   DeployOptions,
   deployFiles,
   deployWorkflowYaml,

@@ -96,12 +96,15 @@ export function CloudPreview({
   stackId,
   stackName,
   region,
+  clouds,
   ensureSaved,
   onClose,
 }: {
   stackId: string;
   stackName: string;
   region: string;
+  /** The clouds the stack deploys to, which decides what has to be set up first. */
+  clouds: ("aws" | "cloudflare")[];
   ensureSaved: () => Promise<void>;
   onClose: () => void;
 }) {
@@ -154,7 +157,9 @@ export function CloudPreview({
   const working = busy || (phase !== undefined && BUSY.includes(phase));
   const offline = !!state && !state.connected;
   // A repository ezzo-low created has no AWS role until step 2 is done, so a deploy could only fail.
-  const needsRole = !!preview?.createdByUs && role?.state !== "done";
+  const usesAws = clouds.includes("aws");
+  const usesCloudflare = clouds.includes("cloudflare");
+  const needsRole = usesAws && !!preview?.createdByUs && role?.state !== "done";
   const canDeploy =
     !!preview && !offline && !working && !needsRole && (warnings.length === 0 || understood);
 
@@ -167,7 +172,8 @@ export function CloudPreview({
         <b>Test in cloud</b>
         <span className="pill">{stackName}</span>
         {preview && <span className="pill">stage: {preview.stage}</span>}
-        <span className="pill">region: {region}</span>
+        {usesAws && <span className="pill">region: {region}</span>}
+        {usesCloudflare && <span className="pill">Cloudflare</span>}
       </div>
 
       <aside className="ds-side">
@@ -275,10 +281,45 @@ export function CloudPreview({
           )}
         </section>
 
-        {preview?.createdByUs && (
+        {usesAws && preview?.createdByUs && (
           <section>
             <h3>2 · Give GitHub access to AWS</h3>
             <AwsAccess stackId={stackId} branch={preview.repo.defaultBranch} onStatus={setRole} />
+          </section>
+        )}
+
+        {usesCloudflare && preview && (
+          <section>
+            <h3>{usesAws ? "2b" : "2"} · Give GitHub access to Cloudflare</h3>
+            <div className="sub">
+              Cloudflare cannot sign GitHub in without a secret, so a deploy uses an API token that
+              you create once. It is kept as a secret of the repository, in the environments{" "}
+              <b>preview</b> and <b>production</b>, and only the step that runs SST can read it.
+              This app never sees it.
+            </div>
+            <ol className="steps">
+              <li>
+                In Cloudflare, create an API token (My Profile, API Tokens) from the “Edit
+                Cloudflare Workers” template. Add the permissions for what the stack uses: D1 or R2
+                edit, and DNS edit if you use a domain. SST also keeps this stack's state in
+                Cloudflare, so the token must be allowed to use it.
+              </li>
+              <li>
+                In the repository's Settings, Environments, create <b>preview</b> and{" "}
+                <b>production</b>. Add the required reviewers to <b>production</b> so a production
+                deploy waits for an approval.
+              </li>
+              <li>
+                In each environment add the secrets <code>CLOUDFLARE_API_TOKEN</code> and{" "}
+                <code>CLOUDFLARE_DEFAULT_ACCOUNT_ID</code> (the id is on the right of your account's
+                Workers page).
+              </li>
+            </ol>
+            <div className="sub" role="note">
+              This app cannot read secrets, so it cannot tell you whether they are set. A deploy
+              without them stops at its first step and says which one is missing. Pull requests from
+              forks never get the token.
+            </div>
           </section>
         )}
 
@@ -286,8 +327,13 @@ export function CloudPreview({
           <section>
             <h3>{preview.createdByUs ? "3" : "2"} · Before you deploy</h3>
             <div className="sub">
-              This creates real resources in your AWS account and keeps them for 24 hours, then
-              removes them. You can remove them sooner below.
+              This creates real resources in your{" "}
+              {usesAws && usesCloudflare
+                ? "AWS and Cloudflare accounts"
+                : usesAws
+                  ? "AWS account"
+                  : "Cloudflare account"}{" "}
+              and keeps them for 24 hours, then removes them. You can remove them sooner below.
             </div>
             {warnings.length > 0 && (
               <div className="drift" role="note">

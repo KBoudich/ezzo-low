@@ -1,7 +1,8 @@
 import { idleCostWarnings } from "@ezzo-low/catalog";
 import { deployFiles } from "@ezzo-low/deploy";
 import { createGitHubClient, GitHubError } from "@ezzo-low/github";
-import { INFRA_FILE, projectFiles } from "@ezzo-low/sync";
+import type { Graph } from "@ezzo-low/graph";
+import { INFRA_FILE, projectFiles, providersOf } from "@ezzo-low/sync";
 import type { JwksSource } from "@ezzo-low/trust";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -31,6 +32,28 @@ import { createStackStore, StackError } from "./stacks";
 /** Kinds that use the developer's AWS credentials. They need a profile and a confirmed account. */
 const NEEDS_AWS = new Set<RunKind>(["diff", "deploy", "remove", "state"]);
 const KINDS = ["prepare", "diff", "deploy", "remove", "state"] as const;
+
+/**
+ * Everything that goes into the person's repository: the stack's project plus the deploy workflows. The workflows
+ * depend on which clouds the stack uses, so an app that is only on Cloudflare asks for no AWS role.
+ */
+export function repositoryFiles(
+  graph: Graph,
+  code: string,
+  userFiles: Record<string, string>,
+  defaultBranch: string,
+): Record<string, string> {
+  return {
+    ...projectFiles(graph, { ...userFiles, [INFRA_FILE]: code }),
+    ...deployFiles({
+      appName: graph.app.name,
+      defaultBranch,
+      packageManager: "bun",
+      providers: providersOf(graph),
+      awsRegion: graph.app.region,
+    }),
+  };
+}
 
 const CreateBody = z.object({
   name: z.string(),
@@ -150,15 +173,7 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     // The stack's project plus the deploy workflows, exactly as they should sit in the repository.
     filesFor: async (stackId, defaultBranch) => {
       const { graph, code, userFiles } = await store.read(stackId);
-      return {
-        ...projectFiles(graph, { ...userFiles, [INFRA_FILE]: code }),
-        ...deployFiles({
-          appName: graph.app.name,
-          defaultBranch,
-          packageManager: "bun",
-          awsRegion: graph.app.region,
-        }),
-      };
+      return repositoryFiles(graph, code, userFiles, defaultBranch);
     },
   });
 

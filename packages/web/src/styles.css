@@ -236,3 +236,6 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 @media (prefers-reduced-motion: reduce) { .node { transition: none; } }
 /* The selection ring would read as "valid target" while dragging: leave it off until the drop. */
 .canvas.dragging .node.sel:not(.drop-unknown) { outline-color: transparent; }
+
+.steps { margin: 6px 0; padding-left: 18px; font-size: 13px; line-height: 1.5; }
+.steps li { margin-bottom: 6px; }
