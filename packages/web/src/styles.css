@@ -46,7 +46,11 @@ header button:hover, .inspector button:hover, .chat button:hover, .banner button
 .react-flow__edge-text { font-size: 10px; fill: var(--ink); }
 .react-flow__edge-textbg { fill: var(--bg); }
 .react-flow__controls button { background: var(--panel); color: var(--ink); border-color: var(--line); fill: var(--ink); }
-.toast { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); padding: 6px 12px; border-radius: 6px; background: var(--ink); color: var(--bg); font-size: 12px; z-index: 10; }
+.toast { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 12px; max-width: min(560px, calc(100% - 32px)); padding: 8px 12px; border-radius: 6px; background: var(--ink); color: var(--bg); font-size: 12px; line-height: 1.45; z-index: 10; }
+.toast button { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 5px; cursor: pointer; }
+.toast button:focus-visible { outline: 2px solid var(--bg); outline-offset: 2px; }
+.toast-action { background: var(--bg); color: var(--ink); border: 1px solid var(--line); font-weight: 600; }
+.toast-quiet { background: transparent; color: inherit; border: 1px solid transparent; text-decoration: underline; text-underline-offset: 2px; }
 
 .side { display: grid; grid-template-rows: minmax(160px, 44%) 1fr; border-left: 1px solid var(--line); min-height: 0; }
 .top { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-bottom: 1px solid var(--line); }
@@ -221,3 +225,14 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .wb-bar-end { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 .wb-look { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .wb-look select { width: auto; }
+
+/* While a connection is dragged, each component shows what dropping on it would do (see connecting.ts). */
+.node { position: relative; transition: opacity 160ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1); }
+.node-drop { position: absolute; top: -10px; right: 8px; padding: 0 7px; border-radius: 4px; font-size: 10px; font-weight: 600; line-height: 17px; letter-spacing: 0.02em; white-space: nowrap; pointer-events: none; color: var(--ink); background: color-mix(in srgb, var(--accent) 16%, var(--panel)); border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--panel)); }
+.canvas.dragging .node.drop-can { box-shadow: 0 0 0 2px var(--accent), 0 2px 8px rgb(0 0 0 / 0.12); }
+.canvas.dragging .node.drop-unknown { outline: 2px dashed var(--accent); outline-offset: 1px; }
+.canvas.dragging .node.drop-via, .canvas.dragging .node.drop-reverse { opacity: 0.85; border-style: dashed; border-color: var(--accent); }
+.canvas.dragging .node.drop-cannot { opacity: 0.38; }
+@media (prefers-reduced-motion: reduce) { .node { transition: none; } }
+/* The selection ring would read as "valid target" while dragging: leave it off until the drop. */
+.canvas.dragging .node.sel:not(.drop-unknown) { outline-color: transparent; }

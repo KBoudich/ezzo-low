@@ -182,18 +182,87 @@ export function connectionRule(from: End, to: End): ConnectionRule | undefined {
 export const label = (kind: string) => kind.split(".")[1] ?? kind;
 export const namespace = (kind: string) => kind.split(".")[0] ?? CUSTOM_KIND;
 
+/** Only towards something a function uses (a table, a bucket, a queue), never an API or a site. */
+function usedByFunctions(to: End): boolean {
+  return to.managed && !HAS_URL.includes(to.kind) && !isFrontend(to.kind);
+}
+
+/**
+ * Can `from` reach `to` through a new Function: from -> Function, then Function -> to? True for an API, a queue
+ * or a cron and a table, a bucket or a queue. False when `from` already is a function.
+ */
+export function detourViaFunction(from: End, to: End): boolean {
+  const fn: End = { kind: "aws.Function", managed: true };
+  return (
+    from.managed &&
+    usedByFunctions(to) &&
+    from.kind !== fn.kind &&
+    !!connectionRule(from, fn) &&
+    !!connectionRule(fn, to)
+  );
+}
+
 /**
  * Why a connection is not possible and what to do instead, in one sentence. An API, a queue or a cron reaches
  * a table or a bucket through a function; some connections only go the other way.
  */
 export function connectionHint(from: End, to: End): string {
   const name = (e: End) => (e.managed ? label(e.kind) : "this code");
+  if (!from.managed) return "Custom code is locked. Edit it in the code panel.";
   if (connectionRule(to, from))
     return `${name(from)} cannot connect to ${name(to)}, but the other way works: drag from ${name(to)} to ${name(from)}.`;
-  const fn: End = { kind: "aws.Function", managed: true };
-  // Only towards something a function uses (a table, a bucket, a queue), never an API or a site.
-  const usable = to.managed && !HAS_URL.includes(to.kind) && !isFrontend(to.kind);
-  if (usable && from.kind !== fn.kind && connectionRule(from, fn) && connectionRule(fn, to))
+  if (detourViaFunction(from, to))
     return `${name(from)} reaches ${name(to)} through a function: connect ${name(from)} to a Function, then that Function to ${name(to)}.`;
   return `${name(from)} cannot connect to ${name(to)}.`;
+}
+
+/** What a drag from one component onto another would do, for showing it before the drop. */
+export type Assessment =
+  | {
+      ok: true;
+      /** The kind of connection it would make: "link", "route", "subscribe", "schedule", "url" or "ref". */
+      kind: string;
+      rule: ConnectionRule;
+      /** The target is custom code: whether it fits cannot be known. */
+      unknown: boolean;
+      /** It would take the place of a connection this component already has (it is a single value in code). */
+      replaces: boolean;
+    }
+  | {
+      ok: false;
+      hint: string;
+      /** The way is through a new Function. */
+      detour: boolean;
+      /** Dragging the other way would work. */
+      reverse: boolean;
+    };
+
+/**
+ * Judges a connection before it is made. `existing` is what `from` is already connected to, each with its
+ * target, so that a connection that would replace one can say so.
+ */
+export function assessConnection(
+  from: End,
+  to: End,
+  existing: { kind: string; props: Record<string, unknown>; target: End }[] = [],
+): Assessment {
+  const rule = connectionRule(from, to);
+  if (!rule)
+    return {
+      ok: false,
+      hint: connectionHint(from, to),
+      detour: detourViaFunction(from, to),
+      reverse: from.managed && !!connectionRule(to, from),
+    };
+  const prop = edgeProps(rule).prop;
+  const replaces =
+    isSingle(rule) &&
+    existing.some((e) => ownerRule(from.kind, e, e.target) === rule && e.props.prop === prop);
+  return {
+    ok: true,
+    kind: rule.kind,
+    rule,
+    unknown: !to.managed || to.kind === CUSTOM_KIND,
+    replaces,
+  };
 }

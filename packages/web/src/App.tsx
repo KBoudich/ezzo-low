@@ -1,5 +1,6 @@
 import { withSignInCors } from "@ezzo-low/ai";
 import {
+  assessConnection,
   connectionHint,
   connectionRule,
   edgeProps,
@@ -38,10 +39,19 @@ import {
   type Node as RFNode,
   useReactFlow,
 } from "@xyflow/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ApiError, api, type Saved, type SnapshotSummary, type StackContents } from "./api";
 import { Chat, type Proposal } from "./Chat";
 import { CloudPreview } from "./CloudPreview";
+import { badgeText, type Mark, markTargets } from "./connecting";
 import { useConversation } from "./conversation";
 import { DevStage } from "./DevStage";
 import { ServerDown, StackList } from "./Stacks";
@@ -49,10 +59,21 @@ import { Workbench } from "./Workbench";
 
 const kebab = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
 
+/** A message over the canvas, optionally with one thing to do about it. */
+type Toast = { text: string; action?: { label: string; run: () => void } };
+
+/** What each node is as a drop target while a connection is being dragged (see connecting.ts). */
+const DropMarks = createContext<Map<string, Mark> | undefined>(undefined);
+
 function LowNode({ data, selected }: NodeProps) {
   const { node: n, proposed } = data as { node: GNode; proposed?: boolean };
+  const mark = useContext(DropMarks)?.get(n.id);
+  const dropText = mark && badgeText(mark);
   return (
-    <div className={`node ${ns(n.kind)} ${selected ? "sel" : ""} ${proposed ? "proposed" : ""}`}>
+    <div
+      className={`node ${ns(n.kind)} ${selected ? "sel" : ""} ${proposed ? "proposed" : ""} ${mark ? `drop-${mark.state}` : ""}`}
+    >
+      {dropText && <div className="node-drop">{dropText}</div>}
       <Handle type="target" position={Position.Left} />
       <div className="node-kind">
         {n.managed ? `${ns(n.kind)} · ${label(n.kind)}` : "custom code"}
@@ -91,7 +112,9 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   const [rfNodes, setRfNodes] = useState<RFNode[]>([]);
   const [rfEdges, setRfEdges] = useState<RFEdge[]>([]);
   const [selected, setSelected] = useState<{ type: "node" | "edge"; id: string } | undefined>();
-  const [toast, setToast] = useState<string>();
+  const [toast, setToast] = useState<Toast>();
+  // A drag in progress: from which node, and from which side of it.
+  const [drag, setDrag] = useState<{ id: string; side: "source" | "target" }>();
   const [query, setQuery] = useState("");
   const [origin, setOrigin] = useState<"canvas" | "code">("canvas");
   const [tab, setTab] = useState<"properties" | "assistant">("properties");
@@ -101,10 +124,13 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   const selectNext = useRef<string>(undefined);
   const flow = useReactFlow();
 
-  const say = useCallback((msg: string) => {
+  const say = useCallback((text: string, action?: Toast["action"]) => {
+    const msg: Toast = { text, ...(action ? { action } : {}) };
     setToast(msg);
+    // A message with a button stays until it is used, dismissed, or the canvas changes.
+    if (action) return;
     // Long enough to read: about a second per eight words, at least 2.6 s.
-    const ms = Math.max(2600, msg.split(" ").length * 130 + 1500);
+    const ms = Math.max(2600, text.split(" ").length * 130 + 1500);
     window.setTimeout(() => setToast((t) => (t === msg ? undefined : t)), ms);
   }, []);
 
@@ -117,6 +143,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         setGraph(g);
         setCode(nextCode);
         setOrigin("canvas");
+        setToast((t) => (t?.action ? undefined : t));
       } catch (err) {
         say(String(err));
       }
@@ -251,8 +278,25 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     [],
   );
 
+  // What every node is as a drop target, worked out once when a drag starts.
+  const marks = useMemo(
+    () => (drag && !proposal ? markTargets(graph, drag.id, drag.side) : undefined),
+    [drag, graph, proposal],
+  );
+
   const onConnect = (c: Connection) => {
     const g = live.current.graph;
+    const fromNode = g.nodes.find((n) => n.id === c.source);
+    const toNode = g.nodes.find((n) => n.id === c.target);
+    if (fromNode && toNode) {
+      const verdict = assessConnection(fromNode, toNode);
+      // Not directly, but through a Function: say so, and offer to do it.
+      if (!verdict.ok && verdict.detour)
+        return say(verdict.hint, {
+          label: "Connect through a new Function",
+          run: () => void connectThroughFunction(fromNode.id, toNode.id),
+        });
+    }
     const made = edgeFor(g, c.source, c.target);
     if (typeof made === "string") return say(made);
     const edge = { id: edgeId(made), ...made };
@@ -282,6 +326,70 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     applyCanvas(withSignInCors({ ...g, edges: [...edges, edge] }));
   };
 
+  /** The free spot nearest to `position`, searched outward in a grid, so a new component never lands on another. */
+  const freeSpot = (g: Graph, position: { x: number; y: number }) => {
+    const free = (p: { x: number; y: number }) =>
+      !g.nodes.some((n) => Math.abs(n.position.x - p.x) < 260 && Math.abs(n.position.y - p.y) < 90);
+    if (free(position)) return position;
+    const steps = [-3, -2, -1, 0, 1, 2, 3];
+    const spots = steps
+      .flatMap((cx) => steps.map((cy) => ({ dx: cx * 280, dy: cy * 110 })))
+      .filter((o) => o.dx !== 0 || o.dy !== 0)
+      .sort((a, b) => Math.hypot(a.dx, a.dy) - Math.hypot(b.dx, b.dy));
+    for (const o of spots) {
+      const p = { x: position.x + o.dx, y: position.y + o.dy };
+      if (free(p)) return p;
+    }
+    return { x: position.x, y: position.y + 110 * (g.nodes.length + 1) };
+  };
+
+  /** Adds a Function between two components and connects both ways round it, as one change. */
+  const connectThroughFunction = async (fromId: string, toId: string) => {
+    const g0 = live.current.graph;
+    const from = g0.nodes.find((n) => n.id === fromId);
+    const to = g0.nodes.find((n) => n.id === toId);
+    if (!from || !to) return;
+    // A point to go back to first, so "Undo" in the assistant panel takes the whole change back.
+    if (!(await checkpoint(`Connect ${from.name} to ${to.name} through a function`))) return;
+    const g = live.current.graph;
+    if (!g.nodes.some((n) => n.id === fromId) || !g.nodes.some((n) => n.id === toId)) return;
+    const base = `${to.name}Function`;
+    let name = base;
+    for (let i = 2; g.nodes.some((n) => n.name === name); i++) name = `${base}${i}`;
+    const id = nextNodeId(g);
+    const middle = {
+      x: (from.position.x + to.position.x) / 2,
+      y: (from.position.y + to.position.y) / 2,
+    };
+    const fn: GNode = {
+      id,
+      kind: "aws.Function",
+      name,
+      props: { handler: `packages/functions/src/${kebab(name)}.handler` },
+      position: freeSpot(g, middle),
+      managed: true,
+    };
+    const first = connectionRule(from, fn);
+    const second = connectionRule(fn, to);
+    if (!first || !second) return;
+    const there = {
+      kind: first.kind,
+      from: from.id,
+      to: id,
+      props: edgeProps(first, `GET /${kebab(to.name)}`),
+    };
+    const onward = { kind: second.kind, from: id, to: to.id, props: edgeProps(second) };
+    selectNext.current = id;
+    applyCanvas(
+      withSignInCors({
+        ...g,
+        nodes: [...g.nodes, fn],
+        edges: [...g.edges, { id: edgeId(there), ...there }, { id: edgeId(onward), ...onward }],
+      }),
+    );
+    setSelected({ type: "node", id });
+  };
+
   const addNode = (kind: string, position: { x: number; y: number }) => {
     const g = live.current.graph;
     const base = label(kind);
@@ -298,10 +406,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             : (templateFor(kind)?.nodeProps(`packages/${kebab(name)}`) ?? {});
     // Never on top of another component (adding by double-click always aims at the same spot): a covered
     // component's connection handles cannot be reached.
-    const free = (p: { x: number; y: number }) =>
-      !g.nodes.some((n) => Math.abs(n.position.x - p.x) < 260 && Math.abs(n.position.y - p.y) < 90);
-    let at = position;
-    for (let i = 0; i < 50 && !free(at); i++) at = { x: position.x, y: position.y + 110 * (i + 1) };
+    const at = freeSpot(g, position);
     applyCanvas({
       ...g,
       nodes: [...g.nodes, { id, kind, name, props, position: at, managed: true }],
@@ -574,29 +679,36 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       </aside>
 
       <main
-        className="canvas"
+        className={`canvas${marks ? " dragging" : ""}`}
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           const kind = e.dataTransfer.getData("application/low-kind");
           if (kind) addNode(kind, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
         }}
       >
-        <ReactFlow
-          nodes={rfNodes}
-          edges={rfEdges}
-          nodeTypes={nodeTypes}
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
-          onConnect={onConnect}
-          onSelectionChange={onSelectionChange}
-          nodesDraggable={!proposal}
-          nodesConnectable={!proposal}
-          elementsSelectable={!proposal}
-          fitView
-        >
-          <Background gap={20} />
-          <Controls showInteractive={false} />
-        </ReactFlow>
+        <DropMarks.Provider value={marks}>
+          <ReactFlow
+            nodes={rfNodes}
+            edges={rfEdges}
+            nodeTypes={nodeTypes}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onConnect={onConnect}
+            onConnectStart={(_, { nodeId, handleType }) => {
+              setToast((t) => (t?.action ? undefined : t));
+              if (nodeId && handleType) setDrag({ id: nodeId, side: handleType });
+            }}
+            onConnectEnd={() => setDrag(undefined)}
+            onSelectionChange={onSelectionChange}
+            nodesDraggable={!proposal}
+            nodesConnectable={!proposal}
+            elementsSelectable={!proposal}
+            fitView
+          >
+            <Background gap={20} />
+            <Controls showInteractive={false} />
+          </ReactFlow>
+        </DropMarks.Provider>
         {proposal && (
           <div className="banner">
             Proposed change, not applied yet
@@ -613,7 +725,21 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             </button>
           </div>
         )}
-        {toast && <div className="toast">{toast}</div>}
+        {toast && (
+          <div className="toast" role="status">
+            <span>{toast.text}</span>
+            {toast.action && (
+              <>
+                <button type="button" className="toast-action" onClick={toast.action.run}>
+                  {toast.action.label}
+                </button>
+                <button type="button" className="toast-quiet" onClick={() => setToast(undefined)}>
+                  Dismiss
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </main>
 
       <section className={`side${tab === "assistant" ? " side-chat" : ""}`}>
