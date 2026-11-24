@@ -119,3 +119,27 @@ export type Files = Record<string, string>;
 
 export const PASCAL_CASE = /^[A-Z][A-Za-z0-9]*$/;
 export const ROUTE = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|ANY) \/\S*$|^\$default$/;
+
+/**
+ * The custom (hand-written, locked) code that uses a component's variable, with the first line that does. An
+ * identifier counts when it is not a property (`x.files`), so `files.name` matches and `bucket.files` does not.
+ * Removing or renaming a component that custom code uses would leave that code pointing at nothing.
+ */
+export function customCodeUsing(g: Graph, node: Node): { name: string; line: string }[] {
+  if (!node.managed) return [];
+  const variable = varOf(node).replace(/[$]/g, "\\$");
+  const use = new RegExp(`(?<![\\w$.])${variable}(?![\\w$])`);
+  const found: { name: string; line: string }[] = [];
+  for (const other of g.nodes) {
+    if (other.managed || other.id === node.id || !other.source) continue;
+    const line = other.source.split("\n").find((l) => use.test(l));
+    if (line !== undefined) found.push({ name: other.name, line: line.trim().slice(0, 120) });
+  }
+  return found;
+}
+
+/** A component under a new name. If custom code uses its variable, the variable stays as it was. */
+export function renamed(g: Graph, node: Node, name: string): Node {
+  const keep = customCodeUsing(g, node).length > 0 && !node.varName;
+  return { ...node, name, ...(keep ? { varName: varOf(node) } : {}) };
+}

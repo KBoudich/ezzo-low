@@ -12,6 +12,7 @@ import {
   sstVersion,
 } from "@ezzo-low/catalog";
 import {
+  customCodeUsing,
   edgeId,
   type Files,
   type Edge as GEdge,
@@ -20,6 +21,7 @@ import {
   nextNodeId,
   PASCAL_CASE,
   ROUTE,
+  renamed,
 } from "@ezzo-low/graph";
 import { INFRA_FILE, parse, patch, projectFiles } from "@ezzo-low/sync";
 import { type Template, templateFor } from "@ezzo-low/templates";
@@ -223,6 +225,18 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     const locked = g.nodes.filter((n) => removed.has(n.id) && !n.managed);
     if (locked.length) {
       say("Custom code can only be removed in the code panel.");
+      setGraph({ ...g });
+      return;
+    }
+    // A component that custom code uses cannot go: that code would point at nothing.
+    const used = g.nodes
+      .filter((n) => removed.has(n.id))
+      .flatMap((n) => customCodeUsing(g, n).map((u) => ({ node: n.name, ...u })));
+    if (used.length) {
+      const first = used[0]!;
+      say(
+        `${first.node} is used by your own code (${first.name}: ${first.line}). Change that code in the code panel first, then remove it.`,
+      );
       setGraph({ ...g });
       return;
     }
@@ -937,7 +951,7 @@ function NodeInspector({
           className={nameOk ? "" : "bad"}
           value={name}
           onChange={(e) => setName(e.target.value)}
-          onBlur={() => (nameOk ? update((n) => ({ ...n, name })) : setName(node.name))}
+          onBlur={() => (nameOk ? update((n) => renamed(graph, n, name)) : setName(node.name))}
         />
       </div>
       {simple.map((p) => {

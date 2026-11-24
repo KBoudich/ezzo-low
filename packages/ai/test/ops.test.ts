@@ -321,3 +321,30 @@ test("a refused connection says what to do instead", () => {
   // Nothing sensible leads from a bucket to an API: just say no.
   expect(r.errors[1]).toContain("Bucket cannot connect to ApiGatewayV2.");
 });
+
+test("a component that the person's own code uses cannot be removed by the assistant", () => {
+  const g = emptyGraph("t");
+  g.nodes.push(
+    {
+      id: "n1",
+      kind: "aws.Bucket",
+      name: "Files",
+      props: {},
+      position: { x: 0, y: 0 },
+      managed: true,
+    },
+    {
+      id: "custom:note",
+      kind: "custom",
+      name: "note",
+      varName: "note",
+      props: {},
+      position: { x: 0, y: 0 },
+      managed: false,
+      source: 'export const note = new aws.s3.BucketObject("Note", { bucket: files.name });',
+    },
+  );
+  const r = applyOps(g, [{ op: "removeNode", name: "Files" }]);
+  expect(r.errors[0]).toContain("used by custom code");
+  expect(r.graph.nodes.map((n) => n.name)).toEqual(["Files", "note"]);
+});

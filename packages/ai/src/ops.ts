@@ -7,7 +7,15 @@ import {
   ruleOwns,
   rulesFor,
 } from "@ezzo-low/catalog";
-import { type Edge, edgeId, type Graph, nextNodeId, PASCAL_CASE, ROUTE } from "@ezzo-low/graph";
+import {
+  customCodeUsing,
+  type Edge,
+  edgeId,
+  type Graph,
+  nextNodeId,
+  PASCAL_CASE,
+  ROUTE,
+} from "@ezzo-low/graph";
 import { templateFor } from "@ezzo-low/templates";
 import { z } from "zod";
 
@@ -154,6 +162,9 @@ function applyOne(graph: Graph, op: Op): string | undefined {
     const node = byName(op.name);
     if (!node) return `no component named "${op.name}"`;
     if (!node.managed) return `"${op.name}" is custom code and cannot be removed`;
+    const used = customCodeUsing(graph, node);
+    if (used.length)
+      return `"${op.name}" is used by custom code (${used[0]!.name}: ${used[0]!.line}), so it cannot be removed here. The person must change that code first.`;
     graph.nodes = graph.nodes.filter((n) => n.id !== node.id);
     graph.edges = graph.edges.filter((e) => e.from !== node.id && e.to !== node.id);
   } else if (op.op === "connect") {
