@@ -1,0 +1,96 @@
+# Cloudflare, non-SST components, and isolating the frontend
+
+Date: 2026-11-25. Status: debate and recommendation, nothing built. Inputs: web and GitHub research (Tavily), three
+read-only reviews (Claude, Agy `Gemini 3.8 Flash (Medium)`, Codex through `omc ask`; see the note on models at the
+end), and checks against this repo.
+
+## What we checked ourselves
+
+- The catalog has 47 `aws.*` and 17 `cloudflare.*` components, extracted from SST's own sources.
+  `home: "cloudflare"` and a Cloudflare provider block are already emitted. Connection rules exist only for
+  Cloudflare Queue and Cron. The deploy path (role, workflow, trust) is AWS only.
+- Raw Pulumi resources (`new aws.dynamodb.Table`), `sst.Linkable.wrap(...)` and classes from providers SST doesn't
+  ship (`stripe.Product`) all parse as locked "custom" nodes and round-trip byte for byte. They can't be created from
+  the canvas.
+- **A real bug today:** removing a managed node leaves custom code that referenced it pointing at a variable that no
+  longer exists (`bucket: files.name` after `files` is deleted). The code is silently broken. Found while checking a
+  point Codex raised.
+
+## What the research says
+
+- **Cloudflare has no OIDC federation for its API** (requests since 2023; a wrangler proposal in 2025). A GitHub
+  Action can only deploy with a long-lived, scoped API token in secrets, unlike the keyless AWS role here. SST needs
+  `CLOUDFLARE_API_TOKEN` (Edit Workers template, plus D1 Edit and DNS Edit if used) and
+  `CLOUDFLARE_DEFAULT_ACCOUNT_ID`; other accounts need another provider instance.
+- SST supports 150+ Pulumi/Terraform providers (`sst add <name>`; versions pinned, `sst install` after a change) and
+  `Linkable.wrap` makes any raw Pulumi resource linkable. SST's pace has slowed (secondary source).
+- **Prior art.** bolt.diy (WebContainer, no infra story), Dyad (desktop, React only), Open Lovable and Fragments
+  (hosted sandboxes), none generates the backend. Cloudflare VibeSDK is the strongest isolation reference: one
+  workspace and agent per project, **bash disabled for the agent**, signed branch-scoped preview URLs, git restore
+  points, apps deployed as isolated Workers. On the infra side, cloudwright, Brainboard and TerraVision generate
+  Terraform or Pulumi; none does a two-way SST canvas.
+- A bolt.diy issue shows the warning Chrome gives for `sandbox` with both `allow-scripts` and `allow-same-origin`;
+  our React preview deliberately leaves out `allow-same-origin`.
+
+## Where the three seats agreed
+
+1. **Cloudflare:** treat it as a first-class provider, not a copy of AWS. Fill the connection rules for the bindings
+   (Worker, KV, D1, Bucket, Hyperdrive, Ai, DurableObject, Workflow), keep a test that every SST Cloudflare class is in
+   the catalog, and give deploy its own credential path.
+2. **Cloudflare deploy:** the token is a secret the user provides; the designer never keeps it, it reaches only the
+   deploy job, and nothing on a pull request from a fork can use it. Codex adds protected GitHub environments with
+   required approval for production.
+3. **Frontend isolation:** the generated site becomes its own workspace with its own history, and its agent can edit
+   only that workspace, never infra, workflows, credentials or package policy.
+4. **Preview runtime** behind a swappable interface, so the SaaS licence question is one adapter.
+
+## Where they differed, and the call
+
+| Question | Claude | Agy | Codex | Call |
+| --- | --- | --- | --- | --- |
+| Which Cloudflare components first | all, via data | cut Ai, Workflow, Hyperdrive until the core is solid | coverage and deploy are separate milestones | **Core first** (Worker, StaticSite, D1, KV, Bucket, Queue, Cron), the rest by the same data-driven rules after |
+| Non-SST components | a generic editable node for `new <provider>.<Class>(name, {literal})`, from a curated allowlist | a generic node wrapped by `Linkable.wrap`, no forms | keep raw Pulumi locked and byte-preserved; add a provider manifest and audited adapters; don't make AI-generated TS editable | **Both, in order.** First the manifest (pinned providers, `sst install` in the workflow, frozen lockfile) and the reference check. Then an editable node only for the narrow, literal, allowlisted form; anything else stays locked |
+| Where the site lives | same repo, separate store and agent | isolated directory | separate repo or scoped branch | **Same repo for now** (one deploy), isolation by store, history, agent scope and contract; a separate repo later if a person asks |
+| Astro preview | adapter interface | drop WebContainer for a remote sandbox | prove containment first | Unchanged: keep WebContainer for local use, decide the SaaS runtime after the spikes in `preview-runtime-research.md` |
+
+## What isolation already exists, and what is missing
+
+Already: the site agent reads and proposes only the site's own files (writable prefixes, locked API client), has no
+shell, treats file contents as untrusted data, and nothing applies until accepted; the React preview runs in an
+opaque-origin iframe and can't reach the designer's storage or key.
+
+Missing:
+- **History is per stack, not per site.** "Go back" restores the whole stack, so undoing a page also undoes infra
+  edits made since.
+- **No typed contract** between the site and the infra it uses (the resources it may call, as types the agent sees).
+- **Egress is open** from the preview (it holds no secret, but a hostile page can still reach the network).
+- **WebContainer's frame has no sandbox attribute** (it relies on its own origin). Codex asks for an explicit browser
+  test of that boundary rather than assuming it equals the sandbox.
+
+## Build order
+
+0. **Reference check (a bug fix).** Refuse, or warn with the exact lines, when removing or renaming a managed node
+   that preserved custom code uses.
+1. **Cloudflare catalog:** a provider field on each entry driving the config emitter, a coverage test against SST's
+   classes, connection rules for the core bindings, fixtures that round-trip.
+2. **Cloudflare deploy:** a workflow with no AWS prerequisite; token and account id as secrets of a GitHub environment
+   with required approval for production, only in the deploy job; a checklist in the designer; the designer checks
+   that the secrets exist without reading them.
+3. **Provider manifest:** pinned provider versions in `sst.config`, `sst install` and a frozen lockfile in the
+   workflow, SHA-pinned actions.
+4. **Site workspace:** its own history and undo, agent scope enforced in the tools, a generated typed contract of the
+   resources the site is linked to.
+5. **Editable custom-resource node** for `new <allowlisted provider>.<Class>(name, {literal})` only.
+6. **Isolation proofs:** adversarial tests for the React and Astro previews; then the SaaS runtime decision.
+
+## Not verified
+
+A real Cloudflare deploy; the minimum token scope per component; whether SST's Cloudflare classes outnumber the 17 in
+our catalog; the GitHub environment and secret flow; WebContainer's containment end to end; Wasmer or unkernel
+running Astro.
+
+## About the reviews
+
+The Claude and Agy seats ran as `omc team` workers with the models set explicitly (Agy `Gemini 3.8 Flash (Medium)`).
+The Codex seat failed to start twice in the team runner, so it ran through `omc ask`, which ignores the model
+setting: its banner shows it ran on `gpt-5.6-sol`, not the `gpt-6-luna` requested, at an unknown cost tier.
