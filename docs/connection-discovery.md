@@ -1,6 +1,6 @@
 # Connection discovery in the canvas
 
-Date: 2026-11-24. Status: brief; steps 1 to 4 built (see below). Written with the impeccable `shape` flow, reviewed by three seats
+Date: 2026-11-24. Status: brief; steps 1 to 5 built (see below). Written with the impeccable `shape` flow, reviewed by three seats
 (Claude, Codex `gpt-6-luna`, Agy `Gemini 3.8 Flash (Medium)`) through OMC's team skill, read-only.
 
 ## The problem
@@ -83,6 +83,21 @@ list. The test stack was deleted. 660 tests pass.
 - **Not verified:** a real screen reader (the roles, `aria-activedescendant` and the live region follow the listbox pattern,
   and the live text was read from the DOM, not heard); that the section is the right length on a component with many
   possible targets (it is a plain list and grows with the canvas); keyboard selection of the node itself (a click selected it).
+
+Step 5 (2026-11-25, Ralph story S4): **a palette filter, "Compatible with selection".** A checkbox above the palette, enabled
+while a component is selected ("Select a component first" otherwise, and then the full list shows). When on, the palette lists
+only the kinds that could be connected to the selection either way round, by the same `assessConnection` a drag uses
+(`compatibleKinds` in `connecting.ts`, with tests against the real catalog and a check that every kept kind gives a direct
+connection in the drag's own marks), and says how many ("21 can connect to Api"). The Pulumi search results obey it too, so
+with a function selected the AWS resources appear and Cloudflare, random and the like do not (with a message), by the new
+Linkable rule. Checked in Chrome on a throwaway stack (deleted): with the API selected the palette went from 64 to 21
+(Function for a route, the sites for a URL, Vpc and Service; no Bucket or Dynamo); with a function selected, 56, "s3 bucket"
+showed the `aws.s3` resources and "cloudflare dns record" showed none until the filter was turned off; clearing the filter and
+the search restored all 64.
+- **Not counted:** a kind that is only reachable through a new Function (an API and a bucket) is not direct, so it is not listed
+  as compatible; the drag still offers the detour. Custom code on the canvas counts as "maybe", as in a drag.
+- **Not verified:** the filter with a selected edge or custom code (nothing selected-node specific beyond the unit tests), and
+  the wording of the count with a screen reader.
 
 ## Build order (small steps, each shippable)
 

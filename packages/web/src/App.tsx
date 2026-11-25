@@ -70,7 +70,7 @@ import { ApiError, api, type Saved, type SnapshotSummary, type StackContents } f
 import { Chat, type Proposal } from "./Chat";
 import { CloudPreview } from "./CloudPreview";
 import { ConnectSection, type Outcome } from "./ConnectSection";
-import { badgeText, connectionView, type Mark, markTargets } from "./connecting";
+import { badgeText, compatibleKinds, connectionView, type Mark, markTargets } from "./connecting";
 import { useConversation } from "./conversation";
 import { DevStage } from "./DevStage";
 import { grantsEverything, needsPermissions } from "./linking";
@@ -146,6 +146,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   // A drag in progress: from which node, and from which side of it.
   const [drag, setDrag] = useState<{ id: string; side: "source" | "target" }>();
   const [query, setQuery] = useState("");
+  const [onlyCompatible, setOnlyCompatible] = useState(false);
   const [origin, setOrigin] = useState<"canvas" | "code">("canvas");
   const [tab, setTab] = useState<"properties" | "assistant">("properties");
   const [proposal, setProposal] = useState<Proposal>();
@@ -702,17 +703,29 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   const siteFilesNow = useRef(siteFiles);
   siteFilesNow.current = siteFiles;
 
+  const selNode =
+    selected?.type === "node" ? graph.nodes.find((n) => n.id === selected.id) : undefined;
+  // "Compatible with selection": only while a component is selected; otherwise the full list shows.
+  const compatible = useMemo(
+    () =>
+      onlyCompatible && selNode ? (kinds: string[]) => compatibleKinds(selNode, kinds) : undefined,
+    [onlyCompatible, selNode],
+  );
   const palette = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = [...entries.values()].filter((e) => !q || e.kind.toLowerCase().includes(q));
+    const named = [...entries.values()].filter((e) => !q || e.kind.toLowerCase().includes(q));
+    const keep = new Set(
+      compatible ? compatible(named.map((e) => e.kind)) : named.map((e) => e.kind),
+    );
+    const list = named.filter((e) => keep.has(e.kind));
     return {
       aws: list.filter((e) => ns(e.kind) === "aws"),
       cloudflare: list.filter((e) => ns(e.kind) === "cloudflare"),
+      /** How many components of the whole palette fit the selection (all of them, whatever is typed). */
+      fitting: selNode ? compatibleKinds(selNode, [...entries.keys()]).length : 0,
     };
-  }, [query]);
+  }, [query, compatible, selNode]);
 
-  const selNode =
-    selected?.type === "node" ? graph.nodes.find((n) => n.id === selected.id) : undefined;
   const selEdge =
     selected?.type === "edge" ? graph.edges.find((e) => e.id === selected.id) : undefined;
   const lockedCount = graph.nodes.filter((n) => !n.managed).length;
@@ -776,6 +789,22 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
+        <label className={`compat${selNode ? "" : " off"}`}>
+          <input
+            type="checkbox"
+            checked={onlyCompatible}
+            disabled={!selNode}
+            onChange={(e) => setOnlyCompatible(e.target.checked)}
+          />
+          <span>
+            Compatible with selection
+            <small role="status">
+              {selNode
+                ? `${palette.fitting} can connect to ${selNode.name}`
+                : "Select a component first"}
+            </small>
+          </span>
+        </label>
         {(["aws", "cloudflare"] as const).map((group) => (
           <div key={group}>
             <h4>{group}</h4>
@@ -805,6 +834,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         ))}
         <PulumiResults
           query={query}
+          compatible={compatible}
           onAdd={(kind) =>
             addNode(
               kind,
@@ -1193,22 +1223,41 @@ function NodeInspector({
  * to add it, or drag it onto the canvas. A class that is valid but not in the index (a newer provider version) can
  * still be added by typing its name.
  */
-function PulumiResults({ query, onAdd }: { query: string; onAdd: (kind: string) => void }) {
+function PulumiResults({
+  query,
+  compatible,
+  onAdd,
+}: {
+  query: string;
+  /** Set while the palette shows only what fits the selection. */
+  compatible?: (kinds: string[]) => string[];
+  onAdd: (kind: string) => void;
+}) {
   const q = query.trim();
   const [hits, setHits] = useState<ProviderHit[]>([]);
   useEffect(() => {
     if (q.length < 2) return setHits([]);
     let current = true;
-    searchProviders(q, 12)
+    // Search wider when filtering, since some of the first matches may not fit.
+    searchProviders(q, compatible ? 60 : 12)
       .then((found) => current && setHits(found))
       .catch(() => current && setHits([]));
     return () => {
       current = false;
     };
-  }, [q]);
+  }, [q, compatible]);
+  const shown = useMemo(() => {
+    if (!compatible) return hits;
+    const keep = new Set(compatible(hits.map((h) => `pulumi:${h.ctor}`)));
+    return hits.filter((h) => keep.has(`pulumi:${h.ctor}`)).slice(0, 12);
+  }, [hits, compatible]);
   const typed = q ? checkPulumiClass(q) : undefined;
   const unlisted =
-    typed?.ok && !hits.some((h) => `pulumi:${h.ctor}` === typed.kind) ? typed.kind : undefined;
+    typed?.ok &&
+    !hits.some((h) => `pulumi:${h.ctor}` === typed.kind) &&
+    (!compatible || compatible([typed.kind]).length)
+      ? typed.kind
+      : undefined;
   return (
     <div className="pulumi-results">
       <h4>pulumi</h4>
@@ -1218,10 +1267,14 @@ function PulumiResults({ query, onAdd }: { query: string; onAdd: (kind: string) 
           "dynamodb table".
         </div>
       )}
-      {q.length >= 2 && hits.length === 0 && !unlisted && (
-        <div className="sub">No Pulumi resource matches.</div>
+      {q.length >= 2 && shown.length === 0 && !unlisted && (
+        <div className="sub">
+          {compatible
+            ? "No Pulumi resource matches that fits the selection."
+            : "No Pulumi resource matches."}
+        </div>
       )}
-      {hits.map((h) => (
+      {shown.map((h) => (
         <button
           type="button"
           key={h.ctor}

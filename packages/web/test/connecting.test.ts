@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { emptyGraph, type Graph, makeEdge } from "@ezzo-low/graph";
-import { badgeText, connectionView, markTargets } from "../src/connecting";
+import { badgeText, compatibleKinds, connectionView, markTargets } from "../src/connecting";
 
 const node = (id: string, kind: string, name: string, managed = true) => ({
   id,
@@ -161,5 +161,69 @@ describe("already-connected options", () => {
     const v = connectionView(g, "fn");
     expect(v.outgoing.find((o) => o.id === "files")?.connected).toBe(true);
     expect(v.outgoing.find((o) => o.id === "table")?.connected).toBe(false);
+  });
+});
+
+describe("the palette filter: components that could connect to the selection", () => {
+  const all = [
+    "aws.ApiGatewayV2",
+    "aws.Function",
+    "aws.Bucket",
+    "aws.Dynamo",
+    "aws.Queue",
+    "aws.Cron",
+    "aws.StaticSite",
+    "pulumi:aws.s3.BucketV2",
+    "pulumi:cloudflare.Record",
+    "pulumi:random.RandomPassword",
+  ];
+  const find = (id: string) => graph().nodes.find((n) => n.id === id)!;
+
+  test("a function takes tables, buckets, queues and AWS Pulumi resources, and is reached by an API or a cron", () => {
+    const k = compatibleKinds(find("fn"), all);
+    expect(k).toEqual(
+      expect.arrayContaining([
+        "aws.Bucket",
+        "aws.Dynamo",
+        "aws.Queue",
+        "aws.ApiGatewayV2",
+        "aws.Cron",
+        "pulumi:aws.s3.BucketV2",
+      ]),
+    );
+    // Cloudflare, random and the like have nothing to link with.
+    expect(k).not.toContain("pulumi:cloudflare.Record");
+    expect(k).not.toContain("pulumi:random.RandomPassword");
+  });
+
+  test("an API routes to a function; a bucket is only reached through one, so it is not offered", () => {
+    const k = compatibleKinds(find("api"), all);
+    expect(k).toContain("aws.Function");
+    expect(k).not.toContain("aws.Bucket");
+    expect(k).not.toContain("pulumi:aws.s3.BucketV2");
+  });
+
+  test("it agrees with the drag: every compatible kind gives a direct connection one way or the other", () => {
+    const g = graph();
+    for (const kind of compatibleKinds(find("files"), all)) {
+      const fresh = {
+        id: "new",
+        kind,
+        name: "New",
+        managed: true,
+        position: { x: 0, y: 0 },
+        props: {},
+      };
+      const withNew = { ...g, nodes: [...g.nodes, fresh] };
+      const down = words(withNew, "files", "source").new;
+      const up = words(withNew, "files", "target").new;
+      expect([down, up].some((w) => w && !["-", "via a Function", "other way"].includes(w))).toBe(
+        true,
+      );
+    }
+  });
+
+  test("nothing selected-incompatible: a kind nobody can connect to is dropped", () => {
+    expect(compatibleKinds(find("files"), ["aws.Bucket"])).toEqual([]);
   });
 });

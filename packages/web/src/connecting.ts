@@ -1,5 +1,5 @@
 import { assessConnection, connectionRule, label, rulesFor } from "@ezzo-low/catalog";
-import type { Graph } from "@ezzo-low/graph";
+import type { Node as GNode, Graph } from "@ezzo-low/graph";
 
 /**
  * What a node is, as a drop target, while a connection is being dragged. Worked out once when the drag starts,
@@ -153,4 +153,16 @@ export function connectionView(graph: Graph, id: string): ConnectionView {
     }
   }
   return { locked: !self.managed, outgoing, incoming, needs };
+}
+
+/**
+ * The kinds from `kinds` that a new component could be connected to `selected` as: either way round, by the same
+ * assessment a drag uses (so custom code counts as "maybe", as it does there). A connection that needs a Function in
+ * between is not direct and is not counted.
+ */
+export function compatibleKinds(selected: GNode, kinds: string[]): string[] {
+  return kinds.filter((kind) => {
+    const fresh = { kind, managed: true };
+    return assessConnection(selected, fresh).ok || assessConnection(fresh, selected).ok;
+  });
 }

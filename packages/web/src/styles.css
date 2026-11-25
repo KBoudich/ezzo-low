@@ -269,3 +269,9 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .connect .connect-list div[aria-selected="true"] { background: var(--accent); color: var(--bg); }
 .connect .connect-list:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .connect button:disabled { opacity: 0.5; cursor: default; }
+
+/* The palette's "Compatible with selection" switch. */
+.palette .compat { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 8px; font-size: 12px; cursor: pointer; }
+.palette .compat input { width: auto; margin: 2px 0 0; }
+.palette .compat small { display: block; color: var(--muted); font-size: 11px; }
+.palette .compat.off { cursor: default; opacity: 0.7; }
