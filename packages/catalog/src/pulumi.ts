@@ -111,3 +111,73 @@ export const linkableOutputs = (outputs: { name: string }[]): string[] =>
   outputs.map((o) => o.name).filter((name) => !looksSecret(name));
 
 export const DEFAULT_LINK_OUTPUTS = ["id"] as const;
+
+/** A line of `include` that grants everything: a wildcard action or resource. Warned about, never written by the designer. */
+export const grantsEverything = (include: string): boolean =>
+  /(["'`])\*\1|\b[a-z0-9-]+:\*(["'`])/i.test(include);
+
+/** Escapes a JavaScript identifier (which may contain `$`) for use inside a regular expression. */
+const escapeIdent = (name: string) => name.replace(/[$]/g, "\\$");
+
+/**
+ * Checks an `include` that someone else (the assistant) proposes, and returns it rebuilt from what was read.
+ * It is code that ends up in the infra file, so it is not trusted as text: only one shape is accepted,
+ *
+ *     [sst.aws.permission({ actions: ["s3:GetObject", ...], resources: [res.arn, $interpolate`${res.arn}/*`] }), ...]
+ *
+ * with exact action names (no wildcard) and, as resources, only this resource's own ARN or the objects inside it.
+ * Anything else (a comment, a call, another variable, a second statement) is refused, and what is written is the
+ * rebuilt text, never the proposed one.
+ */
+export function checkProposedInclude(
+  text: string,
+  resource: string,
+): { ok: true; include: string } | { ok: false; reason: string } {
+  const objects = `$interpolate\`\${${resource}.arn}/*\``;
+  const shape = `An include is a list of sst.aws.permission({ actions: [...], resources: [...] }), with exact action names such as "s3:GetObject" and, as resources, only this resource's ARN (${resource}.arn) or the objects inside it (${objects}).`;
+  const t = text.trim();
+  if (t.length === 0 || t.length > 2000)
+    return { ok: false, reason: `Not a usable include. ${shape}` };
+
+  const v = escapeIdent(resource);
+  const own = `${v}\\.arn`;
+  const objectsRe = `\\$interpolate\`\\$\\{${own}\\}\\/\\*\``;
+  // The one `*` allowed is "every object inside this resource"; any other is a wildcard.
+  if (t.replace(new RegExp(objectsRe, "g"), "").includes("*"))
+    return { ok: false, reason: `That grants everything with a wildcard. ${shape}` };
+
+  const action = `(?:"[a-z0-9-]+:[A-Za-z0-9]+"|'[a-z0-9-]+:[A-Za-z0-9]+')`;
+  const ref = `(?:${own}|${objectsRe})`;
+  const list = (item: string) => `\\[\\s*(${item}(?:\\s*,\\s*${item})*)\\s*,?\\s*\\]`;
+  const element = new RegExp(
+    `^sst\\.aws\\.permission\\(\\{\\s*actions:\\s*${list(action)}\\s*,\\s*resources:\\s*${list(ref)}\\s*,?\\s*\\}\\)`,
+  );
+  const inner = t.match(/^\[([\s\S]*)\]$/)?.[1];
+  if (inner === undefined)
+    return { ok: false, reason: `It must be a list in square brackets. ${shape}` };
+
+  const built: string[] = [];
+  let rest = inner.trim();
+  while (rest.length > 0) {
+    const m = rest.match(element);
+    if (!m) return { ok: false, reason: `Not a shape that can be accepted. ${shape}` };
+    const actions = [
+      ...new Set([...m[1]!.matchAll(/["']([a-z0-9-]+:[A-Za-z0-9]+)["']/g)].map((a) => a[1]!)),
+    ];
+    const resources = [
+      ...new Set(
+        m[2]!
+          .split(/\s*,\s*(?=\S)/)
+          .map((r) => r.trim())
+          .filter(Boolean)
+          .map((r) => (r.startsWith("$interpolate") ? objects : `${resource}.arn`)),
+      ),
+    ];
+    built.push(
+      `sst.aws.permission({ actions: [${actions.map((a) => JSON.stringify(a)).join(", ")}], resources: [${resources.join(", ")}] })`,
+    );
+    rest = rest.slice(m[0].length).replace(/^\s*,?\s*/, "");
+  }
+  if (built.length === 0) return { ok: false, reason: `It lists no permission. ${shape}` };
+  return { ok: true, include: `[${built.join(", ")}]` };
+}

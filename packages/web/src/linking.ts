@@ -9,6 +9,4 @@ import { isLinked } from "@ezzo-low/sync";
 export const needsPermissions = (graph: Graph, node: Node): boolean =>
   isLinked(graph, node) && !node.link?.include;
 
-/** A line of `include` that grants everything: a wildcard action or resource. Warned about, never written by the designer. */
-export const grantsEverything = (include: string): boolean =>
-  /(["'`])\*\1|\b[a-z0-9-]+:\*(["'`])/i.test(include);
+export { grantsEverything } from "@ezzo-low/catalog";

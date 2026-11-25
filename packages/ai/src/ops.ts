@@ -1,10 +1,13 @@
 import {
+  checkProposedInclude,
   components,
   connectionHint,
   connectionRule,
+  DEFAULT_LINK_OUTPUTS,
   edgeProps,
   isPulumiKind,
   isSingle,
+  pulumiProviderOf,
   ruleOwns,
   rulesFor,
 } from "@ezzo-low/catalog";
@@ -16,6 +19,7 @@ import {
   nextNodeId,
   PASCAL_CASE,
   ROUTE,
+  varOf,
 } from "@ezzo-low/graph";
 import { templateFor } from "@ezzo-low/templates";
 import { z } from "zod";
@@ -40,6 +44,15 @@ export const Op = z.discriminatedUnion("op", [
   z.object({ op: z.literal("setProp"), name: z.string(), prop: z.string(), value: z.unknown() }),
   z.object({ op: z.literal("removeNode"), name: z.string() }),
   z.object({ op: z.literal("disconnect"), from: z.string(), to: z.string() }),
+  z.object({
+    op: z.literal("setInclude"),
+    name: z.string().describe("Name of an AWS Pulumi resource a function is already linked to"),
+    include: z
+      .string()
+      .describe(
+        'The permissions the linked function gets: [sst.aws.permission({ actions: ["s3:GetObject"], resources: [<var>.arn] })], exact actions, no wildcards',
+      ),
+  }),
 ]);
 export type Op = z.infer<typeof Op>;
 export const Ops = z.array(Op);
@@ -57,7 +70,7 @@ export const opsJsonSchema = {
         properties: {
           op: {
             type: "string",
-            enum: ["addNode", "connect", "setProp", "removeNode", "disconnect"],
+            enum: ["addNode", "connect", "setProp", "removeNode", "disconnect", "setInclude"],
           },
           kind: { type: "string", description: 'addNode: catalog kind, e.g. "aws.Function"' },
           name: {
@@ -72,6 +85,11 @@ export const opsJsonSchema = {
             description: 'connect, Api -> Function only: e.g. "POST /orders"',
           },
           prop: { type: "string", description: "setProp: property name" },
+          include: {
+            type: "string",
+            description:
+              'setInclude: [sst.aws.permission({ actions: ["s3:GetObject"], resources: [<resource variable>.arn] })]. Exact actions, only the resource\'s own ARN, no wildcards. Only for an AWS Pulumi resource a function is already linked to. The person reviews it.',
+          },
           value: { description: "setProp: literal value; null removes the property" },
         },
       },
@@ -170,6 +188,27 @@ function applyOne(graph: Graph, op: Op): string | undefined {
       return `"${op.name}" is used by custom code (${used[0]!.name}: ${used[0]!.line}), so it cannot be removed here. The person must change that code first.`;
     graph.nodes = graph.nodes.filter((n) => n.id !== node.id);
     graph.edges = graph.edges.filter((e) => e.from !== node.id && e.to !== node.id);
+  } else if (op.op === "setInclude") {
+    const node = byName(op.name);
+    if (!node) return `no component named "${op.name}"`;
+    const linked =
+      isPulumiKind(node.kind) &&
+      pulumiProviderOf(node.kind) === "aws" &&
+      graph.edges.some(
+        (e) =>
+          e.kind === "link" &&
+          e.to === node.id &&
+          graph.nodes.find((x) => x.id === e.from)?.managed,
+      );
+    if (!linked)
+      return `"${op.name}" is not an AWS Pulumi resource that a function is linked to, so there are no permissions to write`;
+    // Code that goes into the infra file: accepted only in the one shape, and written as rebuilt from it.
+    const checked = checkProposedInclude(op.include, varOf(node));
+    if (!checked.ok) return checked.reason;
+    node.link = {
+      outputs: node.link?.outputs ?? [...DEFAULT_LINK_OUTPUTS],
+      include: checked.include,
+    };
   } else if (op.op === "connect") {
     const from = byName(op.from);
     const to = byName(op.to);

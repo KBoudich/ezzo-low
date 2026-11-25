@@ -305,8 +305,10 @@ export {
   searchProviders,
 } from "./providers";
 export {
+  checkProposedInclude,
   checkPulumiClass,
   DEFAULT_LINK_OUTPUTS,
+  grantsEverything,
   isPulumiKind,
   linkableOutputs,
   looksSecret,

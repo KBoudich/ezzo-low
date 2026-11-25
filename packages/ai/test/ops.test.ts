@@ -412,3 +412,77 @@ describe("the assistant and linked Pulumi resources", () => {
     expect(r.errors).toEqual([]);
   });
 });
+
+describe("proposing the permissions of a linked Pulumi resource", () => {
+  const linkedBucket = () => {
+    const g = structuredClone(sample);
+    g.nodes.push({
+      id: "p1",
+      kind: "pulumi:aws.s3.BucketV2",
+      name: "Audit",
+      props: {},
+      position: { x: 0, y: 0 },
+      managed: true,
+    });
+    g.edges.push({ id: "e-l", kind: "link", from: "n2", to: "p1", props: {} });
+    return g;
+  };
+  const include = '[sst.aws.permission({ actions: ["s3:GetObject"], resources: [audit.arn] })]';
+
+  test("sets include on a resource a function is linked to, as a change the person reviews", () => {
+    const r = applyOps(linkedBucket(), [{ op: "setInclude", name: "Audit", include }]);
+    expect(r.errors).toEqual([]);
+    expect(r.graph.nodes.find((n) => n.name === "Audit")?.link).toEqual({
+      outputs: ["id"],
+      include,
+    });
+    // The written code carries it, and the plain-words list names it.
+    expect(emitFile(r.graph)).toContain(`include: ${include},`);
+    expect(describeChange(linkedBucket(), r.graph).join(" ")).toContain(
+      "Audit: let linked functions",
+    );
+  });
+
+  test("keeps the outputs that were chosen, and writes what it rebuilt, not what it was given", () => {
+    const g = linkedBucket();
+    g.nodes.find((n) => n.name === "Audit")!.link = { outputs: ["id", "arn"] };
+    const messy =
+      "[ sst.aws.permission({ actions: ['s3:GetObject'], resources: [ audit.arn ], }) ]";
+    const r = applyOps(g, [{ op: "setInclude", name: "Audit", include: messy }]);
+    expect(r.errors).toEqual([]);
+    expect(r.graph.nodes.find((n) => n.name === "Audit")?.link).toEqual({
+      outputs: ["id", "arn"],
+      include,
+    });
+  });
+
+  test("refuses a wildcard, code in disguise, and a resource that nothing is linked to", () => {
+    for (const bad of [
+      '[sst.aws.permission({ actions: ["s3:*"], resources: [audit.arn] })]',
+      '[sst.aws.permission({ actions: ["s3:GetObject"], resources: ["*"] })]',
+      "[]); process.exit(1); ([",
+      '[sst.aws.permission({ actions: ["s3:GetObject"], resources: [other.arn] })]',
+    ]) {
+      const r = applyOps(linkedBucket(), [{ op: "setInclude", name: "Audit", include: bad }]);
+      expect(r.errors.length).toBe(1);
+      expect(r.graph.nodes.find((n) => n.name === "Audit")?.link).toBeUndefined();
+    }
+    const unlinked = linkedBucket();
+    unlinked.edges = unlinked.edges.filter((e) => e.id !== "e-l");
+    expect(
+      applyOps(unlinked, [{ op: "setInclude", name: "Audit", include }]).errors.join(" "),
+    ).toContain("not an AWS Pulumi resource that a function is linked to");
+    // Not for an SST component either.
+    expect(
+      applyOps(structuredClone(sample), [{ op: "setInclude", name: "Orders", include }]).errors
+        .length,
+    ).toBe(1);
+  });
+
+  test("is part of the tool the model is given, with its shape described", () => {
+    expect(opsJsonSchema.properties.operations.items.properties.op.enum).toContain("setInclude");
+    expect(opsJsonSchema.properties.operations.items.properties.include.description).toContain(
+      "no wildcards",
+    );
+  });
+});

@@ -109,6 +109,9 @@ export function ProviderAccess({ providers }: { providers: RegistryProvider[] })
   const secrets = credentialsFor(providers);
   if (secretProviders.length === 0) return null;
   const labels = secretProviders.map((p) => p.label);
+  // With AWS the deploy job is not in a GitHub environment: the AWS role the designer makes trusts the default
+  // branch, not environments. So the secrets are repository secrets, and a production deploy is not held for approval.
+  const environments = !providers.includes("aws");
   return (
     <section>
       <h3>
@@ -117,8 +120,13 @@ export function ProviderAccess({ providers }: { providers: RegistryProvider[] })
       <div className="sub">
         {secretProviders.length > 1 ? "These cannot" : `${labels[0]} cannot`} sign GitHub in without
         a secret, so a deploy uses credentials that you create once. They are kept as secrets of the
-        repository, in the environments <b>preview</b> and <b>production</b>, and only the step that
-        runs SST can read them. This app never sees them.
+        repository
+        {environments && (
+          <>
+            , in the environments <b>preview</b> and <b>production</b>
+          </>
+        )}
+        , and only the steps that run SST can read them. This app never sees them.
       </div>
       <ol className="steps">
         {secretProviders.flatMap((p) =>
@@ -129,13 +137,23 @@ export function ProviderAccess({ providers }: { providers: RegistryProvider[] })
             </li>
           )),
         )}
+        {environments ? (
+          <li>
+            In the repository's Settings, Environments, create <b>preview</b> and <b>production</b>.
+            Add the required reviewers to <b>production</b> so a production deploy waits for an
+            approval.
+          </li>
+        ) : (
+          <li>
+            In the repository's Settings, Secrets and variables, Actions, add them as repository
+            secrets. They are not environment secrets because the AWS role this app makes trusts the
+            main branch, not environments, so a production deploy is not held for an approval.
+            Making it do that means changing the role's trust, which is your decision.
+          </li>
+        )}
         <li>
-          In the repository's Settings, Environments, create <b>preview</b> and <b>production</b>.
-          Add the required reviewers to <b>production</b> so a production deploy waits for an
-          approval.
-        </li>
-        <li>
-          In each environment add {secrets.length > 1 ? "the secrets " : "the secret "}
+          {environments ? "In each environment add " : "Add "}
+          {secrets.length > 1 ? "the secrets " : "the secret "}
           {secrets.map((name, i) => (
             <span key={name}>
               {i > 0 && (i === secrets.length - 1 ? " and " : ", ")}

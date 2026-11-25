@@ -2,7 +2,7 @@ import { credentialsFor, idleCostWarnings } from "@ezzo-low/catalog";
 import { deployFiles } from "@ezzo-low/deploy";
 import { createGitHubClient, GitHubError } from "@ezzo-low/github";
 import type { Graph } from "@ezzo-low/graph";
-import { INFRA_FILE, projectFiles, providersOf } from "@ezzo-low/sync";
+import { INFRA_FILE, isLinked, projectFiles, providersOf } from "@ezzo-low/sync";
 import type { JwksSource } from "@ezzo-low/trust";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -52,6 +52,11 @@ export function repositoryFiles(
       providers: providersOf(graph),
       // Each provider's secrets, from the registry; AWS signs in with a role instead.
       credentials: credentialsFor(providersOf(graph)),
+      // What a deploy would change is shown before it starts when the stack links Pulumi resources (their permissions
+      // are written by hand) or deploys to a provider with credentials: the places a mistake costs the most.
+      diffGate:
+        graph.nodes.some((n) => isLinked(graph, n)) ||
+        credentialsFor(providersOf(graph)).length > 0,
       awsRegion: graph.app.region,
     }),
   };

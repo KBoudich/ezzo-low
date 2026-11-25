@@ -774,11 +774,13 @@ describe("a workflow for a stack on Cloudflare", () => {
     expect(run).not.toMatch(/printf[^\n]*\$CLOUDFLARE_API_TOKEN/);
   });
 
-  test("with both clouds it keeps the AWS sign-in and gate, and adds the Cloudflare ones", () => {
+  test("with both clouds it keeps the AWS sign-in and gate, and adds the Cloudflare ones, without an environment", () => {
     const { text, doc } = parsed(["aws", "cloudflare"]);
     expect(text).toContain("configure-aws-credentials");
     expect(doc.jobs.deploy.if).toContain(`vars.${AWS_ROLE_ARN} != ''`);
-    expect(doc.jobs.deploy.environment).toContain("production");
+    // A job in an environment presents an environment subject to AWS, and the role the designer makes trusts only the
+    // default branch, so with AWS the deploy job is not in an environment (this used to be, and could not sign in).
+    expect(doc.jobs.deploy.environment).toBeUndefined();
     expect(stepNamed(doc, "deploy", "Check provider credentials")).toBeDefined();
     expect(doc.on.workflow_dispatch.inputs.action.options).toContain("oidc-probe");
   });
@@ -899,5 +901,144 @@ describe("a workflow for any provider that needs secrets", () => {
     const none = run({});
     expect(none.status).toBe(1);
     expect(none.stdout).toMatch(/VERCEL_API_TOKEN.*OTHER_SECRET|OTHER_SECRET.*VERCEL_API_TOKEN/);
+  });
+});
+
+describe("environments and the diff gate", () => {
+  const base = { appName: "site", defaultBranch: "main", packageManager: "bun" as const };
+  const build = (options: Partial<DeployOptions>) => {
+    const text = deployFilesWith({ ...base, ...options })[WORKFLOW_FILE]!;
+    // biome-ignore lint/suspicious/noExplicitAny: a parsed workflow is only read in these tests
+    return { text, doc: parseYaml(text) as any };
+  };
+  const validate = new Ajv({ strict: false, allErrors: true }).compile(workflowSchema);
+  const mixed = {
+    providers: ["aws", "vercel"],
+    credentials: ["VERCEL_API_TOKEN"],
+    awsRegion: "eu-west-1",
+  };
+
+  test("with AWS the secrets are repository secrets and say so; without AWS they are environment secrets", () => {
+    const withAws = build(mixed);
+    expect(withAws.doc.jobs.deploy.environment).toBeUndefined();
+    // The secret is still handed to the SST step, from the repository.
+    expect(withAws.text).toContain("VERCEL_API_TOKEN: ${{ secrets.VERCEL_API_TOKEN }}");
+    expect(withAws.text).toContain("Settings, Secrets and variables, Actions");
+    const without = build({ providers: ["vercel"], credentials: ["VERCEL_API_TOKEN"] });
+    expect(without.doc.jobs.deploy.environment).toContain("'production'");
+    expect(without.text).toContain("Settings, Environments");
+  });
+
+  test("environments can be asked for explicitly, for a caller whose role trusts them", () => {
+    expect(build({ ...mixed, environments: true }).doc.jobs.deploy.environment).toContain(
+      "'production'",
+    );
+    expect(
+      build({ providers: ["vercel"], credentials: ["VERCEL_API_TOKEN"], environments: false }).doc
+        .jobs.deploy.environment,
+    ).toBeUndefined();
+  });
+
+  test("there is no diff job unless it is asked for, and the deploy job is as it was", () => {
+    const { doc } = build(mixed);
+    expect(doc.jobs.diff).toBeUndefined();
+    expect(doc.jobs.deploy.needs).toBe("check");
+  });
+
+  test("the diff job only reads: it runs sst diff before a deploy and can never deploy or remove", () => {
+    const { doc, text } = build({ ...mixed, diffGate: true });
+    const diff = doc.jobs.diff;
+    expect(diff.needs).toBe("check");
+    expect(diff.if).toContain("needs.check.outputs.action == 'deploy'");
+    expect(diff.if).toContain(`vars.${AWS_ROLE_ARN} != ''`);
+    const runs = diff.steps.map((st: { run?: string }) => st.run ?? "").join("\n");
+    expect(runs).toContain("sst diff --stage");
+    expect(runs).not.toMatch(/sst (deploy|remove)/);
+    expect(validate(doc)).toBe(true);
+    expect(text).toContain("configure-aws-credentials");
+  });
+
+  test("the deploy job waits for the diff, and still runs when there is no diff to wait for (a remove)", () => {
+    const { doc } = build({ ...mixed, diffGate: true });
+    expect(doc.jobs.deploy.needs).toEqual(["check", "diff"]);
+    const condition = doc.jobs.deploy.if as string;
+    expect(condition).toContain("!cancelled()");
+    expect(condition).toContain("needs.check.result == 'success'");
+    // A skipped diff (the action was not a deploy) does not hold the deploy job back; a failed one does.
+    expect(condition).toContain("needs.diff.result == 'success' || needs.diff.result == 'skipped'");
+    expect(condition).toContain(`vars.${AWS_ROLE_ARN} != ''`);
+  });
+
+  test("the diff job has the secrets of the deploy job and no more, in the same two steps", () => {
+    const { doc } = build({
+      providers: ["vercel"],
+      credentials: ["VERCEL_API_TOKEN"],
+      diffGate: true,
+    });
+    const holders: string[] = [];
+    // biome-ignore lint/suspicious/noExplicitAny: a parsed workflow is only read in these tests
+    for (const [jobName, job] of Object.entries(doc.jobs) as [string, any][])
+      for (const step of job.steps)
+        if (Object.values(step.env ?? {}).some((v) => String(v).includes("secrets.")))
+          holders.push(`${jobName}: ${step.name}`);
+    expect(holders).toEqual([
+      "diff: Check provider credentials",
+      "diff: Show what would change",
+      "deploy: Check provider credentials",
+      "deploy: Run SST action",
+    ]);
+    // Without AWS the diff runs in preview, which never waits for production's approval.
+    expect(doc.jobs.diff.environment).toBe("preview");
+  });
+
+  test("with AWS the diff job is not in an environment either", () => {
+    expect(build({ ...mixed, diffGate: true }).doc.jobs.diff.environment).toBeUndefined();
+  });
+
+  test("the diff step, run for real, puts the diff in the summary and fails the job when sst diff fails", () => {
+    const { doc } = build({ providers: ["random"], diffGate: true });
+    // biome-ignore lint/suspicious/noExplicitAny: a parsed workflow is only read in these tests
+    const step = doc.jobs.diff.steps.find((st: any) => st.name === "Show what would change") as {
+      run: string;
+    };
+    const dir = mkdtempSync(join(tmpdir(), "diff-"));
+    try {
+      mkdirSync(join(dir, "bin"));
+      const stub = (code: number) =>
+        writeFileSync(
+          join(dir, "bin", "bunx"),
+          `#!/bin/sh\necho "+ aws.s3.BucketV2 Files"\nexit ${code}\n`,
+        );
+      const run = (code: number) => {
+        stub(code);
+        chmodSync(join(dir, "bin", "bunx"), 0o755);
+        const summary = join(dir, "summary.md");
+        writeFileSync(summary, "");
+        const result = spawnSync("sh", ["-c", step.run], {
+          env: {
+            PATH: `${join(dir, "bin")}:/usr/bin:/bin`,
+            STAGE: "pr-7",
+            RUNNER_TEMP: dir,
+            GITHUB_STEP_SUMMARY: summary,
+          },
+          encoding: "utf8",
+        });
+        return {
+          status: result.status,
+          out: result.stdout,
+          summary: readFileSync(summary, "utf8"),
+        };
+      };
+      const ok = run(0);
+      expect(ok.status).toBe(0);
+      expect(ok.summary).toContain("What a deploy of pr-7 would change");
+      expect(ok.summary).toContain("+ aws.s3.BucketV2 Files");
+      expect(ok.out).toContain("+ aws.s3.BucketV2 Files");
+      const bad = run(3);
+      expect(bad.status).toBe(3);
+      expect(bad.summary).toContain("+ aws.s3.BucketV2 Files");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

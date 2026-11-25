@@ -844,6 +844,44 @@ describe("the files that go into the repository", () => {
     expect(files["sst.config.ts"]).toContain(`vercel: "${PROVIDER_REGISTRY.vercel.version}"`);
   });
 
+  test("a diff of what a deploy would change comes before it only for a stack that links Pulumi resources or has provider credentials", async () => {
+    const { sample } = await import("@ezzo-low/graph/sample");
+    const plain = repositoryFiles(structuredClone(sample), "// infra\n", {}, "main")[
+      ".github/workflows/deploy.yml"
+    ]!;
+    expect(plain).not.toContain("Preview changes");
+    const linked = structuredClone(sample);
+    linked.nodes.push({
+      id: "p1",
+      kind: "pulumi:aws.s3.BucketV2",
+      name: "Files",
+      props: {},
+      position: { x: 0, y: 0 },
+      managed: true,
+    });
+    linked.edges.push({ id: "e-l", kind: "link", from: "n2", to: "p1", props: {} });
+    const withLink = repositoryFiles(linked, "// infra\n", {}, "main")[
+      ".github/workflows/deploy.yml"
+    ]!;
+    expect(withLink).toContain("Preview changes");
+    expect(withLink).toContain("needs: [check, diff]");
+    const vercel = structuredClone(sample);
+    vercel.nodes.push({
+      id: "v1",
+      kind: "pulumi:vercel.Project",
+      name: "Site",
+      props: {},
+      position: { x: 0, y: 0 },
+      managed: true,
+    });
+    const withProvider = repositoryFiles(vercel, "// infra\n", {}, "main")[
+      ".github/workflows/deploy.yml"
+    ]!;
+    expect(withProvider).toContain("Preview changes");
+    // With AWS involved the deploy job is not in an environment, so the role's trust still matches.
+    expect(withProvider).not.toMatch(/\n {4}environment:/);
+  });
+
   test("an AWS stack keeps the AWS workflow and has no Cloudflare token", async () => {
     const { sample } = await import("@ezzo-low/graph/sample");
     const workflow = repositoryFiles(structuredClone(sample), "// infra\n", {}, "main")[

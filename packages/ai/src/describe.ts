@@ -15,6 +15,12 @@ export function describeChange(before: Graph, after: Graph): string[] {
       continue;
     }
     if (old.name !== n.name) lines.push(`Rename "${old.name}" to "${n.name}"`);
+    if (JSON.stringify(old.link?.include) !== JSON.stringify(n.link?.include))
+      lines.push(
+        n.link?.include
+          ? `${n.name}: let linked functions ${n.link.include.replace(/^\[|\]$/g, "")}`
+          : `${n.name}: remove the permissions linked functions had`,
+      );
     const keys = new Set([...Object.keys(old.props), ...Object.keys(n.props)]);
     for (const key of keys) {
       const a = JSON.stringify(old.props[key]);

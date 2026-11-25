@@ -132,6 +132,18 @@ export const DeployOptions = z.object({
     )
     .max(20)
     .default([]),
+  /**
+   * Whether the deploy job runs in the GitHub environments `production` and `preview`, which scope the provider secrets
+   * and let `production` wait for an approval. A job in an environment presents an environment subject to AWS, and the
+   * deploy role the designer makes trusts only the default branch, so with AWS this is off by default: the secrets are
+   * then ordinary repository secrets and a production deploy is not held for approval. Default: on without AWS.
+   */
+  environments: z.boolean().optional(),
+  /**
+   * Add a `diff` job before the deploy: `sst diff` for the stage, shown in the run's summary, so what a deploy would
+   * change can be read before it starts (and, with environments, before a production approval). It never deploys.
+   */
+  diffGate: z.boolean().default(false),
   /** Needed when the stack deploys to AWS. */
   awsRegion: z
     .string({ errorMap: () => ({ message: "Invalid awsRegion: expected a string." }) })
@@ -253,6 +265,11 @@ export function deployWorkflowYaml(options: DeployOptions): string {
     ),
   ];
   const withSecrets = secrets.length > 0;
+  const useEnvironment = withSecrets && (parsed.environments ?? !aws);
+  const diffGate = parsed.diffGate;
+  const secretsPlace = useEnvironment
+    ? "this repository environment (Settings, Environments)"
+    : "this repository (Settings, Secrets and variables, Actions)";
   if (aws && awsRegion === undefined)
     throw new Error("Invalid awsRegion: a stack that deploys to AWS needs one.");
 
@@ -279,6 +296,101 @@ export function deployWorkflowYaml(options: DeployOptions): string {
   const checkoutRefExpr = ghExpr(
     `(github.event_name == 'pull_request' && github.event.action == 'closed' && '${defaultBranch}') || ''`,
   );
+
+  const awsStep: string[] = aws
+    ? [
+        "      - name: Configure AWS credentials",
+        "        if: needs.check.outputs.action != 'oidc-probe'",
+        `        uses: ${pin("configureAwsCredentials")}`,
+        "        with:",
+        `          role-to-assume: ${ghExpr(`vars.${AWS_ROLE_ARN}`)}`,
+        `          aws-region: ${awsRegion}`,
+        `          role-session-name: ${roleSessionName}`,
+        "",
+      ]
+    : [];
+  const credentialsStep: string[] = withSecrets
+    ? [
+        "      # Fail early, and say what is missing, instead of a provider error from the middle of a deploy.",
+        "      # The values are only tested here, never printed.",
+        "      - name: Check provider credentials",
+        "        env:",
+        ...secrets.map((name) => `          ${name}: ${ghExpr(`secrets.${name}`)}`),
+        "        run: |",
+        '          missing=""',
+        ...secrets.map((name) => `          [ -n "$${name}" ] || missing="$missing ${name}"`),
+        '          if [ -n "$missing" ]; then',
+        `            printf '::error title=Provider credentials missing::Set these secrets in ${secretsPlace}, then run again:%s\\n' "$missing"`,
+        "            exit 1",
+        "          fi",
+        "",
+      ]
+    : [];
+
+  // Which runs may deploy: not a pull request from a fork (no secrets there), and with AWS only once a role is set up.
+  const mayDeploy = aws
+    ? `vars.${AWS_ROLE_ARN} != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false)`
+    : "github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false";
+
+  // The diff job: what a deploy would change, in the run's summary, before the deploy job starts. It only reads (sst
+  // diff), has the same credentials as the deploy and no more, and runs in `preview` when there are environments (so
+  // it never waits for the approval that `production` can ask for: that is the point).
+  const diffJob: string[] = diffGate
+    ? [
+        "  diff:",
+        "    name: Preview changes",
+        "    needs: check",
+        "    runs-on: ubuntu-latest",
+        "    # Only before a deploy. What the deploy would change is in this run's summary, so it can be read",
+        "    # before the deploy job starts (and before an approval, when production asks for one).",
+        `    if: needs.check.outputs.action == 'deploy' && (${mayDeploy})`,
+        ...(useEnvironment
+          ? [
+              "    # Uses the preview environment's secrets for every stage: it never waits for production's approval.",
+              "    environment: preview",
+            ]
+          : []),
+        "    concurrency:",
+        `      group: diff-${ghExpr("needs.check.outputs.stage")}`,
+        "      cancel-in-progress: false",
+        "    steps:",
+        "      - name: Checkout repository",
+        `        uses: ${pin("checkout")}`,
+        "        with:",
+        `          ref: ${checkoutRefExpr}`,
+        "",
+        "      - name: Set up Node.js",
+        `        uses: ${pin("setupNode")}`,
+        "        with:",
+        `          node-version: "${nodeVersion}"`,
+        ...(setupBunStep ? ["", setupBunStep] : []),
+        "",
+        "      - name: Install dependencies",
+        "        run: |",
+        installScript,
+        "",
+        ...awsStep.map((l) =>
+          l.replace("        if: needs.check.outputs.action != 'oidc-probe'\n", ""),
+        ),
+        ...credentialsStep,
+        "      - name: Show what would change",
+        "        env:",
+        `          STAGE: ${ghExpr("needs.check.outputs.stage")}`,
+        ...secrets.map((name) => `          ${name}: ${ghExpr(`secrets.${name}`)}`),
+        "        run: |",
+        "          status=0",
+        `          ${execPrefix} sst diff --stage "$STAGE" > "$RUNNER_TEMP/diff.txt" 2>&1 || status=$?`,
+        "          {",
+        "            printf '## What a deploy of %s would change\\n\\n' \"$STAGE\"",
+        "            printf '```\\n'",
+        '            cat "$RUNNER_TEMP/diff.txt"',
+        "            printf '\\n```\\n'",
+        '          } >> "$GITHUB_STEP_SUMMARY"',
+        '          cat "$RUNNER_TEMP/diff.txt"',
+        '          exit "$status"',
+        "",
+      ]
+    : [];
 
   const lines = [
     `# Generated by @ezzo-low/deploy for ${appName}.`,
@@ -408,21 +520,27 @@ export function deployWorkflowYaml(options: DeployOptions): string {
     "        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == true",
     "        run: printf '::notice title=Fork pull request::Deploy is skipped for pull requests from forks because secrets and OIDC tokens are not available to fork workflows.\\n'",
     "",
+    ...diffJob,
     "  deploy:",
     "    name: Deploy",
-    "    needs: check",
+    `    needs: ${diffGate ? "[check, diff]" : "check"}`,
     "    runs-on: ubuntu-latest",
-    ...(aws
+    ...(diffGate
       ? [
-          "    # Skip when AWS_ROLE_ARN is not configured yet (keeps newly created repos green)",
-          "    # and skip on pull requests from forks (where OIDC tokens and secrets are unavailable).",
-          `    if: vars.${AWS_ROLE_ARN} != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false)`,
+          "    # After the diff (or without it, when the action is not a deploy), unless it failed or was cancelled.",
+          `    if: ${ghExpr(`!cancelled() && needs.check.result == 'success' && (needs.diff.result == 'success' || needs.diff.result == 'skipped') && (${mayDeploy})`)}`,
         ]
-      : [
-          "    # Skip on pull requests from forks (where secrets are unavailable).",
-          "    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false",
-        ]),
-    ...(withSecrets
+      : aws
+        ? [
+            "    # Skip when AWS_ROLE_ARN is not configured yet (keeps newly created repos green)",
+            "    # and skip on pull requests from forks (where OIDC tokens and secrets are unavailable).",
+            `    if: ${mayDeploy}`,
+          ]
+        : [
+            "    # Skip on pull requests from forks (where secrets are unavailable).",
+            `    if: ${mayDeploy}`,
+          ]),
+    ...(useEnvironment
       ? [
           "    # The environment holds the provider secrets. Give 'production' required reviewers on GitHub and a",
           "    # deploy of the production stage waits for an approval; every other stage uses 'preview'.",
@@ -458,35 +576,8 @@ export function deployWorkflowYaml(options: DeployOptions): string {
     "        run: |",
     installScript,
     "",
-    ...(aws
-      ? [
-          "      - name: Configure AWS credentials",
-          "        if: needs.check.outputs.action != 'oidc-probe'",
-          `        uses: ${pin("configureAwsCredentials")}`,
-          "        with:",
-          `          role-to-assume: ${ghExpr(`vars.${AWS_ROLE_ARN}`)}`,
-          `          aws-region: ${awsRegion}`,
-          `          role-session-name: ${roleSessionName}`,
-          "",
-        ]
-      : []),
-    ...(withSecrets
-      ? [
-          "      # Fail early, and say what is missing, instead of a provider error from the middle of a deploy.",
-          "      # The values are only tested here, never printed.",
-          "      - name: Check provider credentials",
-          "        env:",
-          ...secrets.map((name) => `          ${name}: ${ghExpr(`secrets.${name}`)}`),
-          "        run: |",
-          '          missing=""',
-          ...secrets.map((name) => `          [ -n "$${name}" ] || missing="$missing ${name}"`),
-          '          if [ -n "$missing" ]; then',
-          "            printf '::error title=Provider credentials missing::Set these secrets in this repository environment (Settings, Environments), then run again:%s\\n' \"$missing\"",
-          "            exit 1",
-          "          fi",
-          "",
-        ]
-      : []),
+    ...awsStep,
+    ...credentialsStep,
     "      - name: Run SST action",
     "        id: sst",
     "        env:",

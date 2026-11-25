@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
   assessConnection,
+  checkProposedInclude,
   checkPulumiClass,
+  grantsEverything,
   isPulumiKind,
   label,
   looksSecret,
@@ -185,5 +187,93 @@ describe("arguments that look like secrets", () => {
     ]);
     const record = await loadProviderClass("cloudflare.Record");
     expect(record?.args.some((a) => looksSecret(a.name))).toBe(false);
+  });
+});
+
+describe("an include the assistant proposes", () => {
+  const ok = (text: string) => {
+    const r = checkProposedInclude(text, "files");
+    if (!r.ok) throw new Error(r.reason);
+    return r.include;
+  };
+  const refused = (text: string) => {
+    const r = checkProposedInclude(text, "files");
+    expect(r.ok).toBe(false);
+    return r.ok ? "" : r.reason;
+  };
+
+  test("a list of permissions on this resource, or the objects inside it, is accepted and rebuilt", () => {
+    expect(ok('[sst.aws.permission({ actions: ["s3:GetObject"], resources: [files.arn] })]')).toBe(
+      '[sst.aws.permission({ actions: ["s3:GetObject"], resources: [files.arn] })]',
+    );
+    // Layout and quote style do not matter; what is written is built from what was read.
+    expect(
+      ok(`[
+        sst.aws.permission({
+          actions: ['s3:GetObject', 's3:PutObject', 's3:GetObject'],
+          resources: [files.arn, $interpolate\`\${files.arn}/*\`],
+        }),
+      ]`),
+    ).toBe(
+      '[sst.aws.permission({ actions: ["s3:GetObject", "s3:PutObject"], resources: [files.arn, $interpolate`${files.arn}/*`] })]',
+    );
+    expect(
+      ok(
+        '[sst.aws.permission({ actions: ["s3:GetObject"], resources: [files.arn] }), sst.aws.permission({ actions: ["s3:PutObject"], resources: [files.arn] })]',
+      ),
+    ).toContain("s3:PutObject");
+  });
+
+  test("a wildcard action or resource is refused, with the reason", () => {
+    for (const text of [
+      '[sst.aws.permission({ actions: ["*"], resources: [files.arn] })]',
+      '[sst.aws.permission({ actions: ["s3:*"], resources: [files.arn] })]',
+      '[sst.aws.permission({ actions: ["s3:Get*"], resources: [files.arn] })]',
+      '[sst.aws.permission({ actions: ["s3:GetObject"], resources: ["*"] })]',
+      '[sst.aws.permission({ actions: ["s3:GetObject"], resources: [files.arn, "arn:aws:s3:::*"] })]',
+    ])
+      expect(refused(text)).toContain("wildcard");
+  });
+
+  test("code smuggled into it is refused: other statements, calls, other variables, comments, substitutions", () => {
+    for (const text of [
+      "[]); process.exit(1); ([",
+      '[sst.aws.permission({ actions: ["s3:GetObject"], resources: [files.arn] })]; evil()',
+      '[sst.aws.permission({ actions: ["s3:GetObject"], resources: [other.arn] })]',
+      '[sst.aws.permission({ actions: ["s3:GetObject"], resources: [files.arn.toString()] })]',
+      "[sst.aws.permission({ actions: [`s3:${x}`], resources: [files.arn] })]",
+      '[sst.aws.permission({ actions: ["s3:GetObject"], resources: [files.arn] /* hi */ })]',
+      '[sst.aws.permission({ actions: ["s3:GetObject"], resources: [files.arn], effect: "deny" })]',
+      '[sst.aws.permission({ actions: ["s3:GetObject"], resources: [files.arn] }), (() => 1)()]',
+      '[sst.aws.permission({ ...x, actions: ["s3:GetObject"], resources: [files.arn] })]',
+      'sst.aws.permission({ actions: ["s3:GetObject"], resources: [files.arn] })',
+      '[sst.aws.permission({ actions: ["s3:GetObject"], resources: [$interpolate`${files.arn}/${x}`] })]',
+      "[sst.aws.permission({ actions: [], resources: [files.arn] })]",
+      "[]",
+      "",
+      "x".repeat(3000),
+    ])
+      expect(checkProposedInclude(text, "files").ok).toBe(false);
+  });
+
+  test("the resource's own variable is the only one it may name, including one with a $", () => {
+    expect(
+      checkProposedInclude(
+        '[sst.aws.permission({ actions: ["s3:GetObject"], resources: [files.arn] })]',
+        "bucket$1",
+      ).ok,
+    ).toBe(false);
+    expect(
+      checkProposedInclude(
+        '[sst.aws.permission({ actions: ["s3:GetObject"], resources: [bucket$1.arn] })]',
+        "bucket$1",
+      ).ok,
+    ).toBe(true);
+  });
+
+  test("the designer's own wildcard warning agrees on what grants everything", () => {
+    expect(grantsEverything('["*"]')).toBe(true);
+    expect(grantsEverything('["s3:*"]')).toBe(true);
+    expect(grantsEverything('["s3:GetObject"]')).toBe(false);
   });
 });
