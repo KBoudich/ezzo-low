@@ -83,6 +83,16 @@ Missing:
 5. **Editable custom-resource node** for `new <allowlisted provider>.<Class>(name, {literal})` only.
 6. **Isolation proofs:** adversarial tests for the React and Astro previews; then the SaaS runtime decision.
 
+## Built so far (2026-11-25)
+
+- Step 0 (reference check), step 1 (Cloudflare catalog, Worker URL for sites, Cloudflare home and sample, coverage
+  test) and step 2 (Cloudflare deploy workflow, environments, setup checklist) are in.
+- Step 3, in part: every action in both workflows is pinned to a commit (the tag is written beside it), and the
+  install follows the lockfile (`--frozen-lockfile` / `npm ci`) when there is one. **Provider versions are not
+  pinned in `sst.config` on purpose:** SST 4.17.2 bundles `@pulumi/aws` 7.20.0 and `@pulumi/cloudflare` 6.15.0, so for
+  the built-in providers the pin is the `sst` version in the lockfile; forcing another version would only make SST
+  download it. A manifest of pinned versions is needed once a provider SST does not bundle is added (step 5).
+
 ## Not verified
 
 A real Cloudflare deploy; the minimum token scope per component; whether SST's Cloudflare classes outnumber the 17 in

@@ -36,12 +36,27 @@ export const OIDC_CLAIMS_SCRIPT_FILE = ".github/scripts/oidc-claims.mjs";
  * Exported so tests and callers can inspect the exact tags emitted.
  */
 export const PINNED_ACTIONS = {
-  checkout: "actions/checkout@v4",
-  setupNode: "actions/setup-node@v4",
-  setupBun: "oven-sh/setup-bun@v2",
-  configureAwsCredentials: "aws-actions/configure-aws-credentials@v4",
-  uploadArtifact: "actions/upload-artifact@v4",
+  checkout: "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+  setupNode: "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+  setupBun: "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6",
+  configureAwsCredentials:
+    "aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a",
+  uploadArtifact: "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
 } as const;
+
+/**
+ * The tag each commit above was the tip of when it was pinned, written beside it so a person reading the workflow
+ * can tell what it is. Tags can be moved to other code; a commit cannot, so the commit is what runs.
+ */
+const PINNED_TAGS: Record<keyof typeof PINNED_ACTIONS, string> = {
+  checkout: "v4",
+  setupNode: "v4",
+  setupBun: "v2",
+  configureAwsCredentials: "v4",
+  uploadArtifact: "v4",
+};
+const pin = (action: keyof typeof PINNED_ACTIONS) =>
+  `${PINNED_ACTIONS[action]} # ${PINNED_TAGS[action]}`;
 
 /** Where report.mjs writes the report, and what the workflow uploads. */
 export const REPORT_FILE = "ezzo-report.json";
@@ -212,11 +227,16 @@ export function deployWorkflowYaml(options: DeployOptions): string {
     throw new Error("Invalid awsRegion: a stack that deploys to AWS needs one.");
 
   const execPrefix = packageManager === "bun" ? "bunx" : "npx";
-  const installCmd = packageManager === "bun" ? "bun install" : "npm install";
+  // Install exactly what the lockfile says, so a deploy never runs a package version nobody reviewed. A project
+  // that has no lockfile yet (its first deploy) gets a plain install, which is what writes one.
+  const installCmd =
+    packageManager === "bun"
+      ? "if [ -f bun.lock ] || [ -f bun.lockb ]; then bun install --frozen-lockfile; else bun install; fi"
+      : "if [ -f package-lock.json ]; then npm ci; else npm install; fi";
   const installScript = indentBlock(installDependenciesScript(installCmd), 10);
   const setupBunStep =
     packageManager === "bun"
-      ? ["      - name: Set up Bun", `        uses: ${PINNED_ACTIONS.setupBun}`].join("\n")
+      ? ["      - name: Set up Bun", `        uses: ${pin("setupBun")}`].join("\n")
       : "";
 
   // The OIDC probe inspects the claims AWS sees; without AWS there is nothing for it to inspect.
@@ -299,7 +319,7 @@ export function deployWorkflowYaml(options: DeployOptions): string {
     "      # if that assumption is wrong is removing a stage created by a PR that itself changed",
     "      # the SST config without merging.",
     "      - name: Checkout repository",
-    `        uses: ${PINNED_ACTIONS.checkout}`,
+    `        uses: ${pin("checkout")}`,
     "        with:",
     `          ref: ${checkoutRefExpr}`,
     "",
@@ -317,7 +337,7 @@ export function deployWorkflowYaml(options: DeployOptions): string {
     checkContextRun,
     "",
     "      - name: Set up Node.js",
-    `        uses: ${PINNED_ACTIONS.setupNode}`,
+    `        uses: ${pin("setupNode")}`,
     "        with:",
     `          node-version: "${nodeVersion}"`,
     ...(setupBunStep ? ["", setupBunStep] : []),
@@ -390,7 +410,7 @@ export function deployWorkflowYaml(options: DeployOptions): string {
     "      # Same closed-PR checkout rule as in Check: use the default branch when removing",
     "      # a closed PR stage because refs/pull/<n>/merge may no longer exist.",
     "      - name: Checkout repository",
-    `        uses: ${PINNED_ACTIONS.checkout}`,
+    `        uses: ${pin("checkout")}`,
     "        with:",
     `          ref: ${checkoutRefExpr}`,
     "",
@@ -399,7 +419,7 @@ export function deployWorkflowYaml(options: DeployOptions): string {
     '        run: printf \'started_at=%s\\n\' "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" >> "$GITHUB_OUTPUT"',
     "",
     "      - name: Set up Node.js",
-    `        uses: ${PINNED_ACTIONS.setupNode}`,
+    `        uses: ${pin("setupNode")}`,
     "        with:",
     `          node-version: "${nodeVersion}"`,
     ...(setupBunStep ? ["", setupBunStep] : []),
@@ -412,7 +432,7 @@ export function deployWorkflowYaml(options: DeployOptions): string {
       ? [
           "      - name: Configure AWS credentials",
           "        if: needs.check.outputs.action != 'oidc-probe'",
-          `        uses: ${PINNED_ACTIONS.configureAwsCredentials}`,
+          `        uses: ${pin("configureAwsCredentials")}`,
           "        with:",
           `          role-to-assume: ${ghExpr(`vars.${AWS_ROLE_ARN}`)}`,
           `          aws-region: ${awsRegion}`,
@@ -462,7 +482,7 @@ export function deployWorkflowYaml(options: DeployOptions): string {
     "        if: always()",
     "        # Reporting must never turn a good deploy red (a full artifact quota, a hiccup).",
     "        continue-on-error: true",
-    `        uses: ${PINNED_ACTIONS.uploadArtifact}`,
+    `        uses: ${pin("uploadArtifact")}`,
     "        with:",
     `          name: ${REPORT_ARTIFACT_PREFIX}${ghExpr("github.run_attempt")}`,
     `          path: ${REPORT_FILE}`,
@@ -508,7 +528,7 @@ export function previewExpiryWorkflowYaml(options: DeployOptions): string {
     "    timeout-minutes: 5",
     "    steps:",
     "      - name: Check out the repository",
-    `        uses: ${PINNED_ACTIONS.checkout}`,
+    `        uses: ${pin("checkout")}`,
     "",
     "      - name: Remove previews past their time limit",
     "        env:",

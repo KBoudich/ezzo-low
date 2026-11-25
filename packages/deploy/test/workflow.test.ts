@@ -420,7 +420,7 @@ describe("workflow security and runtime compatibility", () => {
     expect(detected.length).toBeGreaterThanOrEqual(3);
   });
 
-  test("pins every third-party action to an explicit version tag", () => {
+  test("pins every third-party action to a full commit, in both workflows", () => {
     const files = deployFiles({
       appName: "orders-app",
       defaultBranch: "main",
@@ -432,12 +432,65 @@ describe("workflow security and runtime compatibility", () => {
 
     for (const step of allSteps) {
       if (step.uses) {
-        expect(step.uses).toMatch(/^[a-z0-9-]+\/[a-z0-9-]+@v\d+$/);
+        // A tag can be moved to other code; a commit cannot.
+        expect(step.uses).toMatch(/^[a-z0-9-]+\/[a-z0-9-]+@[0-9a-f]{40}$/);
         expect(Object.values(PINNED_ACTIONS)).toContain(
           step.uses as (typeof PINNED_ACTIONS)[keyof typeof PINNED_ACTIONS],
         );
       }
     }
+  });
+
+  test("every `uses:` line in both workflows is a commit, with its tag written beside it", () => {
+    const files = deployFiles({
+      appName: "orders-app",
+      defaultBranch: "main",
+      packageManager: "bun",
+      awsRegion: "eu-west-1",
+    });
+    for (const file of [WORKFLOW_FILE, EXPIRY_WORKFLOW_FILE]) {
+      const lines = (files[file] ?? "").split("\n").filter((l) => /^\s+uses: /.test(l));
+      expect(lines.length).toBeGreaterThan(0);
+      for (const line of lines) expect(line).toMatch(/uses: [\w.-]+\/[\w.-]+@[0-9a-f]{40} # v\d+$/);
+    }
+  });
+
+  describe("installing dependencies", () => {
+    // Runs the real script with a `bun` that only records how it was called.
+    const run = (withLock: boolean) => {
+      const dir = mkdtempSync(join(tmpdir(), "install-"));
+      try {
+        mkdirSync(join(dir, "bin"));
+        writeFileSync(join(dir, "bin", "bun"), '#!/bin/sh\necho "bun $*" >> "$LOG"\n');
+        chmodSync(join(dir, "bin", "bun"), 0o755);
+        if (withLock) writeFileSync(join(dir, "bun.lock"), "");
+        const script = parseYaml(
+          deployFiles({
+            appName: "a",
+            defaultBranch: "main",
+            packageManager: "bun",
+            awsRegion: "eu-west-1",
+          })[WORKFLOW_FILE] ?? "",
+        ).jobs.check.steps.find((st: { name?: string }) => st.name === "Install dependencies")
+          .run as string;
+        const log = join(dir, "log");
+        spawnSync("sh", ["-c", script], {
+          cwd: dir,
+          env: { PATH: `${join(dir, "bin")}:/usr/bin:/bin`, LOG: log },
+        });
+        return readFileSync(log, "utf8").trim();
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+
+    test("follows the lockfile exactly when there is one", () => {
+      expect(run(true)).toBe("bun install --frozen-lockfile");
+    });
+
+    test("writes one on a first deploy, when there is none yet", () => {
+      expect(run(false)).toBe("bun install");
+    });
   });
 
   test("keeps the package source free of node: imports and Node-only globals for browser and Worker compatibility", () => {
