@@ -38,10 +38,10 @@ export function pulumiProviderOf(kind: string): PulumiProvider | undefined {
 export const pulumiClassOf = (kind: string): string | undefined =>
   pulumiCtorOf(kind)?.split(".").at(-1);
 
-/** Checks what a person typed, and says what is wrong in words. */
+/** Checks what a person typed, and says what is wrong in words. A near miss comes with the corrected name. */
 export function checkPulumiClass(
   text: string,
-): { ok: true; kind: string } | { ok: false; reason: string } {
+): { ok: true; kind: string } | { ok: false; reason: string; suggestion?: string } {
   const ctor = text.trim();
   if (ctor === "") return { ok: false, reason: "Type the class, for example aws.dynamodb.Table." };
   if (ctor.startsWith("sst."))
@@ -53,11 +53,23 @@ export function checkPulumiClass(
       reason: `Only ${PULUMI_PROVIDERS.join(" and ")} resources can be added here: they are the providers SST ships.`,
     };
   const kind = pulumiKindOf(ctor);
-  if (!kind)
+  if (kind) return { ok: true, kind };
+  // A class always starts with a capital letter and a module never does: `aws.s3.bucketV2` is `aws.s3.BucketV2`.
+  const parts = ctor.split(".");
+  const last = parts.at(-1) ?? "";
+  const fixed = [...parts.slice(0, -1), last.charAt(0).toUpperCase() + last.slice(1)].join(".");
+  // Only where the shape is clear: a module before the class (aws.s3.bucketV2), or any Cloudflare class
+  // (cloudflare.record). `aws.s3` alone is a module with no class, not a class named S3.
+  const clear = parts.length >= 3 || (provider === "cloudflare" && parts.length === 2);
+  if (clear && fixed !== ctor && pulumiKindOf(fixed))
     return {
       ok: false,
-      reason:
-        "Write it as provider.module.Class, for example aws.dynamodb.Table: modules in lower case, the class capitalised.",
+      reason: `The class name starts with a capital letter: ${last} should be ${fixed.split(".").at(-1)}.`,
+      suggestion: fixed,
     };
-  return { ok: true, kind };
+  return {
+    ok: false,
+    reason:
+      "Write it as provider.module.Class, for example aws.dynamodb.Table: modules in lower case, the class capitalised.",
+  };
 }

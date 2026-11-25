@@ -53,7 +53,37 @@ describe("which Pulumi resources can be added", () => {
     expect(why("")).toContain("Type the class");
     expect(why("sst.aws.Bucket")).toContain("SST component");
     expect(why("stripe.Product")).toContain("aws and cloudflare");
-    expect(why("aws.s3.bucket")).toContain("provider.module.Class");
+    expect(why("aws.s3")).toContain("provider.module.Class");
+  });
+
+  test("a lower-case class is explained, and the corrected name is offered", () => {
+    const r = checkPulumiClass("aws.s3.bucketV2");
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.reason).toContain("starts with a capital letter");
+      expect(r.reason).toContain("BucketV2");
+      expect(r.suggestion).toBe("aws.s3.BucketV2");
+      // The suggestion is itself accepted.
+      expect(checkPulumiClass(r.suggestion ?? "").ok).toBe(true);
+    }
+    expect((checkPulumiClass("cloudflare.record") as { suggestion?: string }).suggestion).toBe(
+      "cloudflare.Record",
+    );
+    // `aws.s3` is a module with no class: nothing to suggest.
+    expect((checkPulumiClass("aws.s3") as { suggestion?: string }).suggestion).toBeUndefined();
+    // Nothing is offered when capitalising would not make it valid.
+    for (const bad of [
+      "aws",
+      "aws.s3.Bucket.get",
+      "stripe.product",
+      "aws..bucket",
+      "aws.S3.bucket",
+    ]) {
+      const c = checkPulumiClass(bad);
+      expect(c.ok || (c.suggestion !== undefined && !checkPulumiClass(c.suggestion).ok)).toBe(
+        false,
+      );
+    }
   });
 });
 

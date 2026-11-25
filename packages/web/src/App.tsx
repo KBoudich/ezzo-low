@@ -1135,11 +1135,11 @@ function NodeInspector({
 /** Adds a Pulumi resource by its class, such as aws.dynamodb.Table. Says what is wrong instead of failing quietly. */
 function PulumiAdd({ onAdd }: { onAdd: (kind: string) => void }) {
   const [text, setText] = useState("");
-  const [why, setWhy] = useState<string>();
-  const submit = () => {
-    const checked = checkPulumiClass(text);
-    if (!checked.ok) return setWhy(checked.reason);
-    setWhy(undefined);
+  const [problem, setProblem] = useState<{ reason: string; suggestion?: string }>();
+  const add = (value: string) => {
+    const checked = checkPulumiClass(value);
+    if (!checked.ok) return setProblem({ reason: checked.reason, suggestion: checked.suggestion });
+    setProblem(undefined);
     setText("");
     onAdd(checked.kind);
   };
@@ -1153,22 +1153,27 @@ function PulumiAdd({ onAdd }: { onAdd: (kind: string) => void }) {
           value={text}
           onChange={(e) => {
             setText(e.target.value);
-            setWhy(undefined);
+            setProblem(undefined);
           }}
-          onKeyDown={(e) => e.key === "Enter" && submit()}
+          onKeyDown={(e) => e.key === "Enter" && add(text)}
         />
-        <button type="button" onClick={submit}>
+        <button type="button" onClick={() => add(text)}>
           Add
         </button>
       </div>
-      {why ? (
+      {problem ? (
         <div className="why" role="alert">
-          {why}
+          {problem.reason}
+          {problem.suggestion && (
+            <button type="button" className="use" onClick={() => add(problem.suggestion ?? "")}>
+              Add {problem.suggestion}
+            </button>
+          )}
         </div>
       ) : (
         <div className="sub">
-          Any resource from the aws or cloudflare provider, as plain values. It cannot be connected
-          to other components.
+          Any resource from the aws or cloudflare provider, as plain values, for example
+          aws.s3.BucketV2. It cannot be connected to other components.
         </div>
       )}
     </div>
