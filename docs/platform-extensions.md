@@ -62,7 +62,7 @@ opaque-origin iframe and can't reach the designer's storage or key.
 Missing:
 - **History is per stack, not per site.** "Go back" restores the whole stack, so undoing a page also undoes infra
   edits made since.
-- **No typed contract** between the site and the infra it uses (the resources it may call, as types the agent sees).
+- **A contract** between the site and the infra it uses: built as a names, methods and sign-in list with no shapes (see step 4).
 - **Egress is open** from the preview (it holds no secret, but a hostile page can still reach the network).
 - **WebContainer's frame has no sandbox attribute** (it relies on its own origin). Codex asks for an explicit browser
   test of that boundary rather than assuming it equals the sandbox.
@@ -99,10 +99,25 @@ Missing:
   back on the stack no longer reverts a page that exists both then and now; a page that was added after the point
   goes with its component, and one removed after it comes back. The site agent's sign-in module is locked like the
   API client (it decides where tokens go), and adversarial tests cover infra, workflows, lockfiles, `.env`, `..`,
-  absolute, backslash and control-character paths. **Not done:** the typed site-to-infra contract. A canvas route
-  carries no request or response shape, so a contract would be names and methods the generated client already
-  shows the agent; it is worth doing when routes get shapes. Also not exercised end to end in a browser: it needs
-  a model key to get the site agent to propose a change.
+  absolute, backslash and control-character paths. **Not exercised end to end in a browser:** it needs a model key to get the site agent to propose a change.
+
+- Step 4, the contract (2026-11-25, Ralph story S6): **a generated, locked `contract.ts` beside the API client** (`src/contract.ts`,
+  `src/lib/contract.ts` for Astro), rewritten whenever the canvas changes (an edited copy is overwritten), listed in
+  the template's locked files (however its path is spelled, like the client and the sign-in module) and shown to both site
+  agents as context. It lists, for the API the site is connected to, each route's client call, method, path, path
+  parameters, and `signedIn`: whether the function behind the route is linked to a sign-in server (the same fact the
+  designer uses to write a handler that checks the token). For a Worker it says `calls: "any"` (a Worker routes requests
+  itself, so there is no list); with no API connected, `"none"`; catch-all routes the client has no function for are named
+  under `other`. **It claims no request or response shapes**, says so in the file and in both prompts, and a test pins that
+  an entry has only the five fields the canvas knows. This corrects the note above: the client does not show which routes are
+  for signed-in people, so the contract is not only a copy of it. Tests (templates, sync, ai) include the locked spellings,
+  the prompts and context, rewriting, Worker and no-API cases; deleting the lock from the React template makes a test fail.
+  Checked in Chrome on a throwaway stack (deleted): connecting a StaticSite to the API (with the new keyboard list) added
+  `contract.ts` to the workbench, marked **generated** and read-only (the workbench's badge now covers it as well as the
+  client), with `api.postOrders` and `signedIn: false`.
+  **Not verified:** a model actually using it (no key), the `signedIn` value for a route whose handler was edited by hand
+  (it reports the link, which the file says), and a hot-reload artifact seen only in dev: after Vite reloaded the workbench
+  module the preview showed two "navigate away" errors; a clean load shows none, but I did not find why.
 
 - Step 6, in part (2026-11-25): **isolation proofs for both previews**, in `docs/isolation-proofs.md`. A hostile page
   in the React preview and in the real WebContainer Astro preview could not read the designer's storage, cookies or

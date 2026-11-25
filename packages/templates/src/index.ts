@@ -10,6 +10,7 @@ export {
   type ClientFunction,
   clientFunctions,
 } from "./api-client";
+export { apiContractSource, type ContractRoute } from "./api-contract";
 export { astro } from "./astro";
 export {
   applyLook,

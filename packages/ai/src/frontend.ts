@@ -11,6 +11,7 @@ Rules:
 - Write complete file contents, never fragments or diffs.
 ${t.ai.rules.map((r) => `- ${r}`).join("\n")}
 - Call the backend only through the existing client in ${t.ai.apiClient}. Do not change it, package.json or config files.
+- ${t.ai.contract} lists what the backend offers (calls, methods, paths, which need sign-in). It is generated and locked. Call only what it lists. It says nothing about request or response bodies, so do not assume their shapes.
 - You may only write files under: ${t.ai.writable.join(", ")}`;
 }
 

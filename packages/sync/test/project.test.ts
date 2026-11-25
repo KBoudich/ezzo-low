@@ -425,3 +425,67 @@ describe("sign-in review fixes", () => {
     expect(projectFiles(g)["packages/functions/src/auth.ts"]).toContain('verified.aud !== "web"');
   });
 });
+
+describe("the contract the site's assistant reads", () => {
+  const n = (id: string, kind: string, name: string, props: Record<string, unknown>) => ({
+    id,
+    kind,
+    name,
+    managed: true,
+    position: { x: 0, y: 0 },
+    props,
+  });
+  const site = (siteKind: string) => {
+    const g = emptyGraph("t");
+    g.nodes.push(
+      n("api", "aws.ApiGatewayV2", "Api", {}),
+      n("fn", "aws.Function", "Create", { handler: "packages/functions/src/create.handler" }),
+      n("pub", "aws.Function", "List", { handler: "packages/functions/src/list.handler" }),
+      n("auth", "aws.Auth", "Auth", { issuer: "packages/auth/src/issuer.handler" }),
+      n("web", siteKind, "Web", { path: "packages/web" }),
+    );
+    g.edges.push(
+      makeEdge({ kind: "url", from: "web", to: "api", props: {} }),
+      makeEdge({ kind: "route", from: "api", to: "fn", props: { route: "POST /links" } }),
+      makeEdge({ kind: "route", from: "api", to: "pub", props: { route: "GET /links" } }),
+      makeEdge({ kind: "link", from: "fn", to: "auth", props: {} }),
+    );
+    return g;
+  };
+
+  test("is written beside the API client, from the canvas, with sign-in read from the links", () => {
+    const files = projectFiles(site("aws.StaticSite"));
+    const c = files["packages/web/src/contract.ts"]!;
+    expect(c).toContain(
+      'call: "api.postLinks", method: "POST", path: "/links", params: [], signedIn: true',
+    );
+    expect(c).toContain(
+      'call: "api.getLinks", method: "GET", path: "/links", params: [], signedIn: false',
+    );
+    expect(c).toContain('calls: "routes"');
+    // Astro puts it where its client is.
+    expect(projectFiles(site("aws.Astro"))["packages/web/src/lib/contract.ts"]).toContain(
+      "api.postLinks",
+    );
+  });
+
+  test("is rewritten when the routes change, even if an old copy was edited", () => {
+    const g = site("aws.StaticSite");
+    const first = projectFiles(g);
+    g.edges = g.edges.filter((e) => e.props.route !== "GET /links");
+    const next = projectFiles(g, { ...first, "packages/web/src/contract.ts": "tampered" });
+    expect(next["packages/web/src/contract.ts"]).not.toContain("tampered");
+    expect(next["packages/web/src/contract.ts"]).not.toContain("api.getLinks");
+    expect(next["packages/web/src/contract.ts"]).toContain("api.postLinks");
+  });
+
+  test("says 'any' for a Worker and 'none' with no API", () => {
+    const g = site("aws.StaticSite");
+    g.nodes.push(n("w", "cloudflare.Worker", "Edge", { handler: "packages/workers/src/edge.ts" }));
+    g.edges = g.edges.filter((e) => e.kind !== "url");
+    g.edges.push(makeEdge({ kind: "url", from: "web", to: "w", props: {} }));
+    expect(projectFiles(g)["packages/web/src/contract.ts"]).toContain('calls: "any"');
+    g.edges = g.edges.filter((e) => e.kind !== "url");
+    expect(projectFiles(g)["packages/web/src/contract.ts"]).toContain('calls: "none"');
+  });
+});

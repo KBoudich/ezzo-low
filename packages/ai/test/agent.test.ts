@@ -177,6 +177,25 @@ describe("the assistant as an agent on a site", () => {
     expect(files["src/App.tsx"]).toBe(reactVite.files["src/App.tsx"]);
   });
 
+  test("the site's turn is given the contract, as untrusted data, and told its limit", async () => {
+    const withContract = {
+      ...files,
+      "src/contract.ts": "export const contract = { calls: 'routes' };",
+    };
+    const { model, prompts } = scripted(["Looked."]);
+    await runAgent({
+      model,
+      graph,
+      focus: { ...focus, files: withContract },
+      request: "a links page",
+    });
+    const first = JSON.stringify(prompts[0]);
+    expect(first).toContain("What the backend offers");
+    expect(first).toContain('<untrusted source=\\"src/contract.ts\\">');
+    expect(first).toContain("calls: 'routes'");
+    expect(first).toContain("request or response bodies");
+  });
+
   test("a site turn offers only file tools, never canvas, deploy or shell tools", async () => {
     let offered: string[] = [];
     const model = new MockLanguageModelV4({

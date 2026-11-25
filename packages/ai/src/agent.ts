@@ -105,6 +105,7 @@ Work like this: the file list is below, so read only the files you need with rea
 Rules:
 ${t.ai.rules.map((r) => `- ${r}`).join("\n")}
 - Call the backend only through the existing client in ${t.ai.apiClient}. Do not change it, package.json or config files.
+- ${t.ai.contract} lists what the backend offers (calls, methods, paths, which need sign-in). It is generated and locked. Call only what it lists. It says nothing about request or response bodies, so do not assume their shapes.
 - You may only write files under: ${t.ai.writable.join(", ")}
 ${
   hasKit
@@ -308,7 +309,7 @@ export async function runAgent(opts: {
   };
 
   const context = site
-    ? `Site files:\n${Object.keys(site.files).sort().join("\n")}\n\nThe generated API client:\n${untrusted(site.template.ai.apiClient, site.files[site.template.ai.apiClient] ?? "(none)")}\n\nRequest: ${opts.request}`
+    ? `Site files:\n${Object.keys(site.files).sort().join("\n")}\n\nThe generated API client:\n${untrusted(site.template.ai.apiClient, site.files[site.template.ai.apiClient] ?? "(none)")}\n\nWhat the backend offers (generated, locked):\n${untrusted(site.template.ai.contract, site.files[site.template.ai.contract] ?? "(none)")}\n\nRequest: ${opts.request}`
     : userPrompt(opts.graph, opts.request, opts.turns ?? []);
 
   const result = streamText({

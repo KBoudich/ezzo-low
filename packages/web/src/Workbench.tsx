@@ -75,7 +75,8 @@ export function Workbench({
   // What the editor and the preview show: the project plus anything proposed and not yet decided.
   const shown = useMemo(() => ({ ...files, ...proposal?.files }), [files, proposal]);
   const paths = useMemo(() => Object.keys(shown).sort(), [shown]);
-  const readOnly = open === template.ai.apiClient || !!proposal || busy;
+  const isGenerated = (p: string) => p === template.ai.apiClient || p === template.ai.contract;
+  const readOnly = isGenerated(open) || !!proposal || busy;
 
   // ---- preview
   const frame = useRef<HTMLIFrameElement>(null);
@@ -299,7 +300,7 @@ export function Workbench({
           >
             {path.split("/").at(-1)}
             {proposal && path in proposal.files && <span className="tag">proposed</span>}
-            {path === template.ai.apiClient && <span className="tag">generated</span>}
+            {isGenerated(path) && <span className="tag">generated</span>}
           </button>
         ))}
       </nav>
@@ -317,8 +318,8 @@ export function Workbench({
                   {showDiff ? "Show file" : "Show changes"}
                 </button>
               </>
-            ) : open === template.ai.apiClient ? (
-              "generated from the canvas routes · read-only"
+            ) : isGenerated(open) ? (
+              "generated from the canvas · read-only"
             ) : proposal ? (
               "proposal · accept or discard to edit"
             ) : (

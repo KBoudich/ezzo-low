@@ -1,6 +1,12 @@
 import { authEnvOf, frontends, hasApiUrl, sstVersion } from "@ezzo-low/catalog";
 import type { Files, Graph } from "@ezzo-low/graph";
-import { apiClientSource, authClientSource, filesAt, templateFor } from "@ezzo-low/templates";
+import {
+  apiClientSource,
+  apiContractSource,
+  authClientSource,
+  filesAt,
+  templateFor,
+} from "@ezzo-low/templates";
 import { emitConfig, emitFile } from "./emit";
 
 export const INFRA_FILE = "infra/app.ts";
@@ -309,6 +315,29 @@ export default {\n${methods.join(",\n")}\n};\n`,
     files[Object.keys(client)[0]!] = apiClientSource(routes, frontends[n.kind]!.env, {
       generic: apiKind !== undefined && apiKind !== "aws.ApiGatewayV2",
     });
+    // What the site may call, for the site's assistant: also rewritten every time, and locked like the client.
+    const contractFile = Object.keys(
+      filesAt({ ...template, files: { [template.ai.contract]: "" } }, n.props.path),
+    )[0]!;
+    files[contractFile] = apiContractSource(
+      g.edges
+        .filter((e) => e.kind === "route" && e.from === api)
+        .map((e) => ({
+          route: String(e.props.route),
+          // The generated handler stub checks the token when its function is linked to a sign-in server.
+          signedIn: g.edges.some(
+            (x) =>
+              x.kind === "link" &&
+              x.from === e.to &&
+              g.nodes.find((m) => m.id === x.to)?.kind === "aws.Auth" &&
+              typeof g.nodes.find((m) => m.id === x.to)?.props.issuer === "string",
+          ),
+        })),
+      {
+        connected: api !== undefined,
+        generic: apiKind !== undefined && apiKind !== "aws.ApiGatewayV2",
+      },
+    );
     // Connected to a sign-in server: the site gets its sign-in module once, and OpenAuth's client.
     const signsIn = g.edges.some(
       (e) =>

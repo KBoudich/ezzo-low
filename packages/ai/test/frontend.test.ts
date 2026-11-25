@@ -138,3 +138,52 @@ test("nothing outside the site's own folders can be written: infra, workflows, p
     expect(r.rejected.length).toBe(attempts.length);
   }
 });
+
+test("the contract is locked, however it is spelled, and the prompt names it and its limit", () => {
+  for (const [template, contract] of [
+    [reactVite, "src/contract.ts"],
+    [astro, "src/lib/contract.ts"],
+  ] as const) {
+    for (const spelling of [
+      contract,
+      `./${contract}`,
+      contract.replace("/", "//"),
+      contract.replace("/", "/./"),
+    ]) {
+      const r = checkWrites(
+        [{ path: spelling, contents: "export const contract = {};" }],
+        template,
+      );
+      expect(r.files).toEqual({});
+      expect(r.rejected.length).toBe(1);
+    }
+    const prompt = frontendSystemPrompt(template);
+    expect(prompt).toContain(contract);
+    expect(prompt).toContain("request or response bodies");
+  }
+});
+
+test("the contract is shown to the model as context", async () => {
+  let sent = "";
+  const fake = (async (_url: string, init: RequestInit) => {
+    sent = String(init.body);
+    return new Response(
+      JSON.stringify({
+        choices: [{ message: { tool_calls: [{ function: { arguments: '{"files":[]}' } }] } }],
+      }),
+    );
+  }) as unknown as typeof fetch;
+  await askForFiles({
+    apiKey: "k",
+    model: "m",
+    template: reactVite,
+    files: {
+      ...reactVite.files,
+      "src/contract.ts": "export const contract = { calls: 'routes' };",
+    },
+    request: "x",
+    fetch: fake,
+  });
+  expect(sent).toContain("--- src/contract.ts");
+  expect(sent).toContain("calls: 'routes'");
+});

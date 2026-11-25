@@ -33,6 +33,8 @@ export type Template = {
     rules: string[];
     /** The generated API client the model must call the backend through. */
     apiClient: string;
+    /** The generated, locked list of what the site may call (see `apiContractSource`). */
+    contract: string;
     /** Where the sign-in module goes when the site is connected to a sign-in server. */
     auth: string;
     /** Path prefixes the model may write under. */
