@@ -1,6 +1,6 @@
 # Connection discovery in the canvas
 
-Date: 2026-11-24. Status: brief; steps 1 to 5 built (see below). Written with the impeccable `shape` flow, reviewed by three seats
+Date: 2026-11-24. Status: brief; steps 1 to 6 built (see below). Written with the impeccable `shape` flow, reviewed by three seats
 (Claude, Codex `gpt-6-luna`, Agy `Gemini 3.8 Flash (Medium)`) through OMC's team skill, read-only.
 
 ## The problem
@@ -98,6 +98,24 @@ the search restored all 64.
   as compatible; the drag still offers the detour. Custom code on the canvas counts as "maybe", as in a drag.
 - **Not verified:** the filter with a selected edge or custom code (nothing selected-node specific beyond the unit tests), and
   the wording of the count with a screen reader.
+
+Step 6 (2026-11-25, Ralph story S5): **letting go of a connection drag on empty canvas opens a short picker.** The list is
+`connectChoices` (in `connecting.ts`, unit-tested, and checked against the drag's marks): the component kinds whose connection
+to or from the dragged handle the rules accept, directly (with the edge's word, "route", "link", "ref") or through a new Function
+("via a Function"), direct ones first. Choosing adds the component at the drop point (on a free spot) and connects it **as one
+change**: one restore point is saved first, so the assistant panel's Undo takes the whole thing back. A detour adds the component
+and the Function between and both connections. `DropPicker.tsx`: arrow keys, Home/End, Enter, Escape, or a click elsewhere
+closes it with no change. `addNode`, `onConnect` and the detour now share three small helpers (`newNode`, `withEdge`,
+`throughFunction`), so a picked connection follows the same rules as a drop, including the replacement of a single-valued one.
+Checked in Chrome on a throwaway stack (deleted): from the API's handle the picker showed Function (route), Vpc (ref) and 36
+"via a Function" kinds; Escape and a click elsewhere changed nothing (8 components, 8 connections); Enter on Function added it
+with `api.route("GET /function", ...)` (9 and 9); the keyboard choice of Bucket added the Bucket, `BucketFunction` (linking
+it) and `api.route("GET /bucket", ...)` (11 and 11); one Undo took that back (9 and 9, the earlier Function kept). 669 tests pass.
+- **Known limits:** the list is long from a handle that can reach everything through a Function (an API has 38); there is no
+  type-ahead. Pulumi resources are not in this picker (there are 1,600+; use the palette search and drag them). Placement is the
+  free spot nearest the drop, so a crowded canvas can end up with crossing lines (seen in the check).
+- **Not verified:** touch (the code reads `changedTouches`, not tried), a drag from a target handle in the browser (covered by the
+  unit tests only), a screen reader.
 
 ## Build order (small steps, each shippable)
 

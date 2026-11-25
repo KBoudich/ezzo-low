@@ -166,3 +166,53 @@ export function compatibleKinds(selected: GNode, kinds: string[]): string[] {
     return assessConnection(selected, fresh).ok || assessConnection(fresh, selected).ok;
   });
 }
+
+/** One component the picker offers after a drag ends on empty canvas. */
+export type Choice = {
+  kind: string;
+  /** What it would make: a connection of this kind, or a detour through a new Function. */
+  how: "direct" | "via";
+  /** The words a drag shows: "link", "route", ..., or "via a Function". */
+  text: string;
+};
+
+/**
+ * What to offer when a drag from `dragId`'s handle (`side` as in `markTargets`) is let go on empty canvas: the kinds of
+ * component that would take the connection, by the same assessment as a drop, directly or through a new Function.
+ * Direct ones come first.
+ */
+export function connectChoices(
+  graph: Graph,
+  dragId: string,
+  side: "source" | "target",
+  kinds: string[],
+): Choice[] {
+  const dragged = graph.nodes.find((n) => n.id === dragId);
+  if (!dragged) return [];
+  const existing = graph.edges
+    .filter((e) => e.from === dragId)
+    .flatMap((e) => {
+      const target = graph.nodes.find((n) => n.id === e.to);
+      return target ? [{ kind: e.kind, props: e.props, target }] : [];
+    });
+  const choices: Choice[] = [];
+  for (const kind of kinds) {
+    const fresh = { kind, managed: true };
+    const a =
+      side === "source"
+        ? assessConnection(dragged, fresh, existing)
+        : assessConnection(fresh, dragged);
+    if (a.ok)
+      choices.push({
+        kind,
+        how: "direct",
+        text: a.rule.syntax === "inline-ref" ? a.rule.prop : a.kind,
+      });
+    else if (a.detour) choices.push({ kind, how: "via", text: "via a Function" });
+  }
+  return choices.sort(
+    (a, b) =>
+      (a.how === b.how ? 0 : a.how === "direct" ? -1 : 1) ||
+      label(a.kind).localeCompare(label(b.kind)),
+  );
+}

@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { emptyGraph, type Graph, makeEdge } from "@ezzo-low/graph";
-import { badgeText, compatibleKinds, connectionView, markTargets } from "../src/connecting";
+import {
+  badgeText,
+  compatibleKinds,
+  connectChoices,
+  connectionView,
+  markTargets,
+} from "../src/connecting";
 
 const node = (id: string, kind: string, name: string, managed = true) => ({
   id,
@@ -225,5 +231,64 @@ describe("the palette filter: components that could connect to the selection", (
 
   test("nothing selected-incompatible: a kind nobody can connect to is dropped", () => {
     expect(compatibleKinds(find("files"), ["aws.Bucket"])).toEqual([]);
+  });
+});
+
+describe("the picker after a drag ends on empty canvas", () => {
+  const kinds = [
+    "aws.ApiGatewayV2",
+    "aws.Function",
+    "aws.Bucket",
+    "aws.Dynamo",
+    "aws.Queue",
+    "aws.Cron",
+    "aws.StaticSite",
+  ];
+  const text = (c: { kind: string; how: string; text: string }[]) =>
+    Object.fromEntries(c.map((x) => [x.kind, `${x.how}:${x.text}`]));
+
+  test("from an API: a function by a route, tables, buckets and queues through a new function", () => {
+    const c = connectChoices(graph(), "api", "source", kinds);
+    expect(text(c)).toMatchObject({
+      "aws.Function": "direct:route",
+      "aws.Bucket": "via:via a Function",
+      "aws.Dynamo": "via:via a Function",
+      "aws.Queue": "via:via a Function",
+    });
+    // Direct ones come first, and nothing impossible is offered.
+    expect(c[0]?.how).toBe("direct");
+    expect(c.map((x) => x.kind)).not.toContain("aws.StaticSite");
+    expect(c.map((x) => x.kind)).not.toContain("aws.Cron");
+  });
+
+  test("from a function: links to tables, buckets and queues directly", () => {
+    const c = text(connectChoices(graph(), "fn", "source", kinds));
+    expect(c["aws.Bucket"]).toBe("direct:link");
+    expect(c["aws.Dynamo"]).toBe("direct:link");
+    expect(Object.values(c).some((v) => v.startsWith("via"))).toBe(false);
+  });
+
+  test("from a bucket's input: a function links it; an API reaches it through a function", () => {
+    const c = text(connectChoices(graph(), "files", "target", kinds));
+    expect(c["aws.Function"]).toBe("direct:link");
+    expect(c["aws.ApiGatewayV2"]).toBe("via:via a Function");
+  });
+
+  test("every choice agrees with the drag's marks once such a component is on the canvas", () => {
+    for (const side of ["source", "target"] as const) {
+      for (const id of ["api", "fn", "files"]) {
+        for (const c of connectChoices(graph(), id, side, kinds)) {
+          const g = graph();
+          g.nodes.push(node("new", c.kind, "New"));
+          const w = words(g, id, side).new;
+          expect(w === c.text || (c.how === "via" && w === "via a Function")).toBe(true);
+        }
+      }
+    }
+  });
+
+  test("custom code and unknown ids offer nothing", () => {
+    expect(connectChoices(graph(), "mine", "source", kinds)).toEqual([]);
+    expect(connectChoices(graph(), "nope", "source", kinds)).toEqual([]);
   });
 });

@@ -275,3 +275,12 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .palette .compat input { width: auto; margin: 2px 0 0; }
 .palette .compat small { display: block; color: var(--muted); font-size: 11px; }
 .palette .compat.off { cursor: default; opacity: 0.7; }
+
+/* The list that opens where a connection drag was let go on empty canvas. */
+.drop-picker { position: fixed; z-index: 30; width: 270px; max-height: 270px; overflow: auto; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 6px 24px rgb(0 0 0 / 0.25); }
+.drop-picker:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.drop-picker-title { padding: 4px 8px; font-size: 11px; color: var(--muted); }
+.drop-picker [role="option"] { display: flex; justify-content: space-between; gap: 8px; padding: 4px 8px; border-radius: 4px; cursor: pointer; }
+.drop-picker [role="option"] small { color: var(--muted); white-space: nowrap; }
+.drop-picker [role="option"][aria-selected="true"] { background: var(--accent); color: var(--bg); }
+.drop-picker [role="option"][aria-selected="true"] small { color: inherit; }

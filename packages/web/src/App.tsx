@@ -70,9 +70,18 @@ import { ApiError, api, type Saved, type SnapshotSummary, type StackContents } f
 import { Chat, type Proposal } from "./Chat";
 import { CloudPreview } from "./CloudPreview";
 import { ConnectSection, type Outcome } from "./ConnectSection";
-import { badgeText, compatibleKinds, connectionView, type Mark, markTargets } from "./connecting";
+import {
+  badgeText,
+  type Choice,
+  compatibleKinds,
+  connectChoices,
+  connectionView,
+  type Mark,
+  markTargets,
+} from "./connecting";
 import { useConversation } from "./conversation";
 import { DevStage } from "./DevStage";
+import { DropPicker } from "./DropPicker";
 import { grantsEverything, needsPermissions } from "./linking";
 import { ServerDown, StackList } from "./Stacks";
 import { filesAfterStackRestore, filesUnder, replaceSite } from "./siteScope";
@@ -133,6 +142,105 @@ function edgeFor(g: Graph, fromId: string, toId: string): Omit<GEdge, "id"> | st
 /** The canvas without positions: moving components around does not make a proposal stale. */
 const shapeOf = (g: Graph) => JSON.stringify([g.nodes.map(({ position: _p, ...n }) => n), g.edges]);
 
+/** A new component of `kind` with a free name, the props it needs to be valid, at `position`. */
+function newNode(g: Graph, kind: string, position: { x: number; y: number }): GNode {
+  const base = label(kind);
+  let name = base;
+  for (let i = 2; g.nodes.some((n) => n.name === name); i++) name = `${base}${i}`;
+  const props: Record<string, unknown> =
+    kind === "aws.Function"
+      ? { handler: `packages/functions/src/${kebab(name)}.handler` }
+      : kind === "cloudflare.Worker"
+        ? { handler: `packages/workers/src/${kebab(name)}.ts` }
+        : kind === "aws.Cron"
+          ? { schedule: "rate(1 day)" }
+          : kind === "aws.Auth"
+            ? { issuer: `packages/${kebab(name)}/src/issuer.handler` }
+            : (templateFor(kind)?.nodeProps(`packages/${kebab(name)}`) ?? {});
+  return { id: nextNodeId(g), kind, name, props, position, managed: true };
+}
+
+/**
+ * The graph with `edge` added. Some connections are one value in code (a cron's function, a frontend's API, a VPC),
+ * so a new one replaces the old.
+ */
+function withEdge(g: Graph, edge: GEdge): Graph {
+  const from = g.nodes.find((n) => n.id === edge.from)!;
+  const rule = connectionRule(from, g.nodes.find((n) => n.id === edge.to)!);
+  const edges =
+    rule && isSingle(rule)
+      ? g.edges.filter(
+          (e) =>
+            !(
+              e.from === edge.from &&
+              ruleOwns(
+                rule,
+                from.kind,
+                e,
+                g.nodes.find((n) => n.id === e.to),
+              ) &&
+              e.props.prop === edge.props.prop
+            ),
+        )
+      : g.edges;
+  return { ...g, edges: [...edges, edge] };
+}
+
+/** The free spot nearest to `position`, searched outward in a grid, so a new component never lands on another. */
+function freeSpot(g: Graph, position: { x: number; y: number }) {
+  const free = (p: { x: number; y: number }) =>
+    !g.nodes.some((n) => Math.abs(n.position.x - p.x) < 260 && Math.abs(n.position.y - p.y) < 90);
+  if (free(position)) return position;
+  const steps = [-3, -2, -1, 0, 1, 2, 3];
+  const spots = steps
+    .flatMap((cx) => steps.map((cy) => ({ dx: cx * 280, dy: cy * 110 })))
+    .filter((o) => o.dx !== 0 || o.dy !== 0)
+    .sort((a, b) => Math.hypot(a.dx, a.dy) - Math.hypot(b.dx, b.dy));
+  for (const o of spots) {
+    const p = { x: position.x + o.dx, y: position.y + o.dy };
+    if (free(p)) return p;
+  }
+  return { x: position.x, y: position.y + 110 * (g.nodes.length + 1) };
+}
+
+/** The graph with a new Function between `fromId` and `toId`, both ways round it connected; undefined if the rules say no. */
+function throughFunction(g: Graph, fromId: string, toId: string): Graph | undefined {
+  const from = g.nodes.find((n) => n.id === fromId);
+  const to = g.nodes.find((n) => n.id === toId);
+  if (!from || !to) return undefined;
+  const base = `${to.name}Function`;
+  let name = base;
+  for (let i = 2; g.nodes.some((n) => n.name === name); i++) name = `${base}${i}`;
+  const id = nextNodeId(g);
+  const middle = {
+    x: (from.position.x + to.position.x) / 2,
+    y: (from.position.y + to.position.y) / 2,
+  };
+  const fn: GNode = {
+    id,
+    kind: "aws.Function",
+    name,
+    props: { handler: `packages/functions/src/${kebab(name)}.handler` },
+    position: freeSpot(g, middle),
+    managed: true,
+  };
+  const first = connectionRule(from, fn);
+  const second = connectionRule(fn, to);
+  if (!first || !second) return undefined;
+  const there = {
+    kind: first.kind,
+    from: from.id,
+    to: id,
+    props: edgeProps(first, `GET /${kebab(to.name)}`),
+  };
+  const onward = { kind: second.kind, from: id, to: to.id, props: edgeProps(second) };
+  return {
+    ...g,
+    nodes: [...g.nodes, fn],
+    edges: [...g.edges, { id: edgeId(there), ...there }, { id: edgeId(onward), ...onward }],
+  };
+}
+
 function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: () => void }) {
   const [graph, setGraph] = useState<Graph>(initial.graph);
   const [code, setCode] = useState(initial.code);
@@ -147,6 +255,13 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   const [drag, setDrag] = useState<{ id: string; side: "source" | "target" }>();
   const [query, setQuery] = useState("");
   const [onlyCompatible, setOnlyCompatible] = useState(false);
+  // A connection drag let go on empty canvas: where, and from which side of which component.
+  const [picker, setPicker] = useState<{
+    x: number;
+    y: number;
+    fromId: string;
+    side: "source" | "target";
+  }>();
   const [origin, setOrigin] = useState<"canvas" | "code">("canvas");
   const [tab, setTab] = useState<"properties" | "assistant">("properties");
   const [proposal, setProposal] = useState<Proposal>();
@@ -353,47 +468,8 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     }
     const edge = { id: edgeId(made), ...made };
     if (g.edges.some((e) => e.id === edge.id)) return "exists";
-    // Some connections are one value in code (a cron's function, a frontend's API, a VPC),
-    // so a new one replaces the old.
-    const rule = connectionRule(
-      g.nodes.find((n) => n.id === edge.from)!,
-      g.nodes.find((n) => n.id === edge.to)!,
-    );
-    const edges =
-      rule && isSingle(rule)
-        ? g.edges.filter(
-            (e) =>
-              !(
-                e.from === edge.from &&
-                ruleOwns(
-                  rule,
-                  g.nodes.find((n) => n.id === edge.from)!.kind,
-                  e,
-                  g.nodes.find((n) => n.id === e.to),
-                ) &&
-                e.props.prop === edge.props.prop
-              ),
-          )
-        : g.edges;
-    applyCanvas(withSignInCors({ ...g, edges: [...edges, edge] }));
+    applyCanvas(withSignInCors(withEdge(g, edge)));
     return "made";
-  };
-
-  /** The free spot nearest to `position`, searched outward in a grid, so a new component never lands on another. */
-  const freeSpot = (g: Graph, position: { x: number; y: number }) => {
-    const free = (p: { x: number; y: number }) =>
-      !g.nodes.some((n) => Math.abs(n.position.x - p.x) < 260 && Math.abs(n.position.y - p.y) < 90);
-    if (free(position)) return position;
-    const steps = [-3, -2, -1, 0, 1, 2, 3];
-    const spots = steps
-      .flatMap((cx) => steps.map((cy) => ({ dx: cx * 280, dy: cy * 110 })))
-      .filter((o) => o.dx !== 0 || o.dy !== 0)
-      .sort((a, b) => Math.hypot(a.dx, a.dy) - Math.hypot(b.dx, b.dy));
-    for (const o of spots) {
-      const p = { x: position.x + o.dx, y: position.y + o.dy };
-      if (free(p)) return p;
-    }
-    return { x: position.x, y: position.y + 110 * (g.nodes.length + 1) };
   };
 
   /** Adds a Function between two components and connects both ways round it, as one change. */
@@ -405,69 +481,46 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     // A point to go back to first, so "Undo" in the assistant panel takes the whole change back.
     if (!(await checkpoint(`Connect ${from.name} to ${to.name} through a function`))) return;
     const g = live.current.graph;
-    if (!g.nodes.some((n) => n.id === fromId) || !g.nodes.some((n) => n.id === toId)) return;
-    const base = `${to.name}Function`;
-    let name = base;
-    for (let i = 2; g.nodes.some((n) => n.name === name); i++) name = `${base}${i}`;
-    const id = nextNodeId(g);
-    const middle = {
-      x: (from.position.x + to.position.x) / 2,
-      y: (from.position.y + to.position.y) / 2,
-    };
-    const fn: GNode = {
-      id,
-      kind: "aws.Function",
-      name,
-      props: { handler: `packages/functions/src/${kebab(name)}.handler` },
-      position: freeSpot(g, middle),
-      managed: true,
-    };
-    const first = connectionRule(from, fn);
-    const second = connectionRule(fn, to);
-    if (!first || !second) return;
-    const there = {
-      kind: first.kind,
-      from: from.id,
-      to: id,
-      props: edgeProps(first, `GET /${kebab(to.name)}`),
-    };
-    const onward = { kind: second.kind, from: id, to: to.id, props: edgeProps(second) };
+    const next = throughFunction(g, fromId, toId);
+    if (!next) return;
+    const id = next.nodes.find((n) => !g.nodes.some((o) => o.id === n.id))!.id;
     selectNext.current = id;
-    applyCanvas(
-      withSignInCors({
-        ...g,
-        nodes: [...g.nodes, fn],
-        edges: [...g.edges, { id: edgeId(there), ...there }, { id: edgeId(onward), ...onward }],
-      }),
-    );
+    applyCanvas(withSignInCors(next));
     setSelected({ type: "node", id });
+  };
+
+  /** Adds a component where a drag was let go and connects it, directly or through a new Function, as one change. */
+  const addAndConnect = async (pick: NonNullable<typeof picker>, choice: Choice) => {
+    setPicker(undefined);
+    const g0 = live.current.graph;
+    const from = g0.nodes.find((n) => n.id === pick.fromId);
+    if (!from) return;
+    const at = flow.screenToFlowPosition({ x: pick.x, y: pick.y });
+    if (!(await checkpoint(`Add ${label(choice.kind)} and connect it to ${from.name}`))) return;
+    const g = live.current.graph;
+    if (!g.nodes.some((n) => n.id === pick.fromId)) return;
+    const fresh = newNode(g, choice.kind, freeSpot(g, at));
+    const withFresh = { ...g, nodes: [...g.nodes, fresh] };
+    const [a, b] = pick.side === "source" ? [pick.fromId, fresh.id] : [fresh.id, pick.fromId];
+    const made = edgeFor(withFresh, a, b);
+    let next: Graph | undefined;
+    if (typeof made !== "string") next = withEdge(withFresh, { id: edgeId(made), ...made });
+    else next = throughFunction(withFresh, a, b);
+    if (!next) return say(typeof made === "string" ? made : "That connection could not be made.");
+    selectNext.current = fresh.id;
+    applyCanvas(withSignInCors(next));
+    setSelected({ type: "node", id: fresh.id });
+    say(
+      `Added ${fresh.name} and connected it ${choice.how === "via" ? "through a new Function" : `(${choice.text})`}. Undo is in the assistant panel.`,
+    );
   };
 
   const addNode = (kind: string, position: { x: number; y: number }) => {
     const g = live.current.graph;
-    const base = label(kind);
-    let name = base;
-    for (let i = 2; g.nodes.some((n) => n.name === name); i++) name = `${base}${i}`;
-    const id = nextNodeId(g);
-    const props: Record<string, unknown> =
-      kind === "aws.Function"
-        ? { handler: `packages/functions/src/${kebab(name)}.handler` }
-        : kind === "cloudflare.Worker"
-          ? { handler: `packages/workers/src/${kebab(name)}.ts` }
-          : kind === "aws.Cron"
-            ? { schedule: "rate(1 day)" }
-            : kind === "aws.Auth"
-              ? { issuer: `packages/${kebab(name)}/src/issuer.handler` }
-              : (templateFor(kind)?.nodeProps(`packages/${kebab(name)}`) ?? {});
-    // Never on top of another component (adding by double-click always aims at the same spot): a covered
-    // component's connection handles cannot be reached.
-    const at = freeSpot(g, position);
-    applyCanvas({
-      ...g,
-      nodes: [...g.nodes, { id, kind, name, props, position: at, managed: true }],
-    });
-    selectNext.current = id;
-    setSelected({ type: "node", id });
+    const node = newNode(g, kind, freeSpot(g, position));
+    applyCanvas({ ...g, nodes: [...g.nodes, node] });
+    selectNext.current = node.id;
+    setSelected({ type: "node", id: node.id });
   };
 
   const updateNode = (id: string, change: (n: GNode) => GNode) => {
@@ -867,7 +920,19 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
               setToast((t) => (t?.action ? undefined : t));
               if (nodeId && handleType) setDrag({ id: nodeId, side: handleType });
             }}
-            onConnectEnd={() => setDrag(undefined)}
+            onConnectEnd={(ev, state) => {
+              setDrag(undefined);
+              if (state.toNode || !state.fromNode || !state.fromHandle || proposal) return;
+              const at = "changedTouches" in ev ? ev.changedTouches[0] : ev;
+              if (!at) return;
+              const fromId = state.fromNode.id;
+              const side = state.fromHandle.type;
+              const from = graph.nodes.find((n) => n.id === fromId);
+              if (!from?.managed) return say("Custom code is locked. Edit it in the code panel.");
+              if (!connectChoices(graph, fromId, side, [...entries.keys()]).length)
+                return say(`Nothing in the palette can be connected to ${from.name} this way.`);
+              setPicker({ x: at.clientX, y: at.clientY, fromId, side });
+            }}
             onSelectionChange={onSelectionChange}
             nodesDraggable={!proposal}
             nodesConnectable={!proposal}
@@ -878,6 +943,16 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             <Controls showInteractive={false} />
           </ReactFlow>
         </DropMarks.Provider>
+        {picker && (
+          <DropPicker
+            x={picker.x}
+            y={picker.y}
+            from={graph.nodes.find((n) => n.id === picker.fromId)?.name ?? ""}
+            choices={connectChoices(graph, picker.fromId, picker.side, [...entries.keys()])}
+            onPick={(choice) => void addAndConnect(picker, choice)}
+            onClose={() => setPicker(undefined)}
+          />
+        )}
         {proposal && (
           <div className="banner">
             Proposed change, not applied yet
