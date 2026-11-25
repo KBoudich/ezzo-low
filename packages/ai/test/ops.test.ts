@@ -372,3 +372,43 @@ describe("Pulumi resources are the person's to add and edit", () => {
     expect(edited.graph.nodes.find((n) => n.name === "Audit")?.props).toEqual({ hashKey: "id" });
   });
 });
+
+describe("the assistant and linked Pulumi resources", () => {
+  const withBucket = () => {
+    const g = structuredClone(sample);
+    g.nodes.push({
+      id: "p1",
+      kind: "pulumi:aws.s3.BucketV2",
+      name: "Audit",
+      props: { forceDestroy: true },
+      position: { x: 0, y: 0 },
+      managed: true,
+    });
+    return g;
+  };
+
+  test("cannot link a function to one, from either side, so it never writes an sst.Linkable", () => {
+    for (const op of [
+      { op: "connect", from: "CreateOrder", to: "Audit" },
+      { op: "connect", from: "Audit", to: "CreateOrder" },
+    ] as const) {
+      const r = applyOps(withBucket(), [op]);
+      expect(r.errors.join(" ")).toContain("Pulumi resource");
+      expect(r.graph.edges.length).toBe(sample.edges.length);
+    }
+  });
+
+  test("cannot remove one, and the link and arguments it holds stay", () => {
+    const g = withBucket();
+    g.edges.push({ id: "e-link", kind: "link", from: "n2", to: "p1", props: {} });
+    const r = applyOps(g, [{ op: "removeNode", name: "Audit" }]);
+    expect(r.errors.join(" ")).toContain("Pulumi resource");
+    expect(r.graph.nodes.some((n) => n.name === "Audit")).toBe(true);
+    expect(r.graph.edges.some((e) => e.id === "e-link")).toBe(true);
+  });
+
+  test("still removes and connects SST components as before", () => {
+    const r = applyOps(structuredClone(sample), [{ op: "removeNode", name: "Nightly" }]);
+    expect(r.errors).toEqual([]);
+  });
+});

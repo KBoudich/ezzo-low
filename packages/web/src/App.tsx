@@ -4,12 +4,15 @@ import {
   checkPulumiClass,
   connectionHint,
   connectionRule,
+  DEFAULT_LINK_OUTPUTS,
   edgeProps,
   components as entries,
   isPulumiKind,
   isSingle,
   label,
+  linkableOutputs,
   loadProviderClass,
+  looksSecret,
   namespace as ns,
   PROVIDER_ORDER,
   PROVIDER_REGISTRY,
@@ -36,7 +39,7 @@ import {
   ROUTE,
   renamed,
 } from "@ezzo-low/graph";
-import { INFRA_FILE, parse, patch, projectFiles, providersOf } from "@ezzo-low/sync";
+import { INFRA_FILE, isLinked, parse, patch, projectFiles, providersOf } from "@ezzo-low/sync";
 import { type Template, templateFor } from "@ezzo-low/templates";
 import {
   Background,
@@ -69,6 +72,7 @@ import { CloudPreview } from "./CloudPreview";
 import { badgeText, type Mark, markTargets } from "./connecting";
 import { useConversation } from "./conversation";
 import { DevStage } from "./DevStage";
+import { grantsEverything, needsPermissions } from "./linking";
 import { ServerDown, StackList } from "./Stacks";
 import { filesAfterStackRestore, filesUnder, replaceSite } from "./siteScope";
 import { Workbench } from "./Workbench";
@@ -82,7 +86,15 @@ type Toast = { text: string; action?: { label: string; run: () => void } };
 const DropMarks = createContext<Map<string, Mark> | undefined>(undefined);
 
 function LowNode({ data, selected }: NodeProps) {
-  const { node: n, proposed } = data as { node: GNode; proposed?: boolean };
+  const {
+    node: n,
+    proposed,
+    needsPermissions: warn,
+  } = data as {
+    node: GNode;
+    proposed?: boolean;
+    needsPermissions?: boolean;
+  };
   const mark = useContext(DropMarks)?.get(n.id);
   const dropText = mark && badgeText(mark);
   return (
@@ -96,6 +108,7 @@ function LowNode({ data, selected }: NodeProps) {
       </div>
       <div className="node-name">{n.name}</div>
       {!n.managed && <div className="node-lock">locked · edit in code</div>}
+      {warn && <div className="node-warn">linked · check permissions</div>}
       <Handle type="source" position={Position.Right} />
     </div>
   );
@@ -207,7 +220,11 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         id: n.id,
         type: "low",
         position: n.position,
-        data: { node: n, proposed: !!proposal && !existing.has(n.id) },
+        data: {
+          node: n,
+          proposed: !!proposal && !existing.has(n.id),
+          needsPermissions: needsPermissions(shown, n),
+        },
         ...(pick ? { selected: n.id === pick } : {}),
       }));
     });
@@ -1056,6 +1073,14 @@ function NodeInspector({
           onBlur={() => (nameOk ? update((n) => renamed(graph, n, name)) : setName(node.name))}
         />
       </div>
+      {isPulumiKind(node.kind) && isLinked(graph, node) && (
+        <LinkSettings
+          ctor={pulumiCtorOf(node.kind) ?? ""}
+          name={node.name}
+          link={node.link}
+          onChange={(link) => update((n) => ({ ...n, link }))}
+        />
+      )}
       {isPulumiKind(node.kind) && (
         <PulumiArgs
           ctor={pulumiCtorOf(node.kind) ?? ""}
@@ -1198,6 +1223,92 @@ function PulumiResults({ query, onAdd }: { query: string; onAdd: (kind: string) 
             <small>not in the index</small>
           </span>
         </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * What a function linked to a Pulumi resource can use: which outputs it reads (`Resource.<Name>.<output>`) and, in
+ * `include`, what it may do to the resource. Secret-looking outputs are not offered. Without an `include` the link
+ * exposes the outputs and grants no permission, and the notice says so.
+ */
+function LinkSettings({
+  ctor,
+  name,
+  link,
+  onChange,
+}: {
+  ctor: string;
+  name: string;
+  link: GNode["link"];
+  onChange: (link: NonNullable<GNode["link"]>) => void;
+}) {
+  const [cls, setCls] = useState<ProviderClass | null>();
+  useEffect(() => {
+    let current = true;
+    setCls(undefined);
+    loadProviderClass(ctor)
+      .then((found) => current && setCls(found ?? null))
+      .catch(() => current && setCls(null));
+    return () => {
+      current = false;
+    };
+  }, [ctor]);
+  const chosen = link?.outputs ?? [...DEFAULT_LINK_OUTPUTS];
+  // The offered outputs, and any already chosen in code that would not be offered.
+  const offered = [...new Set([...(cls ? linkableOutputs(cls.outputs) : []), ...chosen])].sort();
+  const [include, setInclude] = useState(link?.include ?? "");
+  const includeNow = link?.include ?? "";
+  useEffect(() => setInclude(includeNow), [includeNow]);
+  const set = (outputs: string[], text = includeNow) =>
+    onChange({ outputs, ...(text.trim() ? { include: text.trim() } : {}) });
+  return (
+    <div className="link-settings">
+      <h4>Linked</h4>
+      <div className="sub">
+        A function linked here reads these as <code>Resource.{name}.&lt;output&gt;</code>.
+      </div>
+      {cls === undefined && <div className="sub">Loading its outputs…</div>}
+      <fieldset className="outputs">
+        <legend className="sr-only">Outputs a linked function can read</legend>
+        {offered.map((o) => (
+          <label key={o}>
+            <input
+              type="checkbox"
+              checked={chosen.includes(o)}
+              disabled={chosen.length === 1 && chosen[0] === o}
+              onChange={(e) =>
+                set(e.target.checked ? [...chosen, o] : chosen.filter((x) => x !== o))
+              }
+            />{" "}
+            {o}
+            {looksSecret(o) && <span className="req"> looks secret</span>}
+          </label>
+        ))}
+      </fieldset>
+      <div className="field">
+        <span>include</span>
+        <textarea
+          aria-label="include"
+          className={grantsEverything(include) ? "bad" : ""}
+          placeholder={`[sst.aws.permission({ actions: ["s3:GetObject"], resources: [arn] })]`}
+          value={include}
+          spellCheck={false}
+          onChange={(e) => setInclude(e.target.value)}
+          onBlur={() => include !== includeNow && set(chosen, include)}
+        />
+      </div>
+      {grantsEverything(include) && (
+        <div className="secret-note" role="note">
+          This grants everything (a wildcard). Name the actions and the resource instead.
+        </div>
+      )}
+      {!includeNow && (
+        <div className="secret-note" role="note">
+          Properties only: check permissions. A linked function can read the outputs above but is
+          given no permission to use this resource until you write them in <code>include</code>.
+        </div>
       )}
     </div>
   );

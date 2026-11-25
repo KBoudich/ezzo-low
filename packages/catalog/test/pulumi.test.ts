@@ -107,11 +107,31 @@ describe("a Pulumi node as the canvas sees it", () => {
     expect(namespace("aws.Function")).toBe("aws");
   });
 
-  test("starts no connection and cannot be the end of one", () => {
+  test("starts no connection, and an AWS component can link an AWS one but nothing else can", () => {
     expect(rulesFor(kind)).toEqual([]);
     const node = { kind, managed: true };
+    // It cannot start a connection.
     expect(assessConnection(node, { kind: "aws.Bucket", managed: true }).ok).toBe(false);
-    expect(assessConnection({ kind: "aws.Function", managed: true }, node).ok).toBe(false);
+    // A Function links an AWS Pulumi resource (through an sst.Linkable the designer writes).
+    const link = assessConnection({ kind: "aws.Function", managed: true }, node);
+    expect(link.ok && link.kind).toBe("link");
+    // Not Cloudflare's, random's, tls's or vercel's: there is nothing to link them with.
+    for (const other of [
+      "pulumi:cloudflare.Record",
+      "pulumi:random.RandomPassword",
+      "pulumi:tls.PrivateKey",
+      "pulumi:vercel.Project",
+    ])
+      expect(
+        assessConnection({ kind: "aws.Function", managed: true }, { kind: other, managed: true })
+          .ok,
+      ).toBe(false);
+    // Not from a Worker, an API (which reaches it through a function), or a site.
+    for (const from of ["cloudflare.Worker", "aws.ApiGatewayV2", "aws.StaticSite"])
+      expect(assessConnection({ kind: from, managed: true }, node).ok).toBe(false);
+    // The API reaches it the way it reaches a bucket: through a new Function.
+    const api = assessConnection({ kind: "aws.ApiGatewayV2", managed: true }, node);
+    expect(!api.ok && api.detour).toBe(true);
   });
 });
 

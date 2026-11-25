@@ -3,6 +3,7 @@ import {
   connectionHint,
   connectionRule,
   edgeProps,
+  isPulumiKind,
   isSingle,
   ruleOwns,
   rulesFor,
@@ -162,6 +163,8 @@ function applyOne(graph: Graph, op: Op): string | undefined {
     const node = byName(op.name);
     if (!node) return `no component named "${op.name}"`;
     if (!node.managed) return `"${op.name}" is custom code and cannot be removed`;
+    if (isPulumiKind(node.kind))
+      return `"${op.name}" is a Pulumi resource, which the person removes themselves: it holds arguments and a link that are theirs.`;
     const used = customCodeUsing(graph, node);
     if (used.length)
       return `"${op.name}" is used by custom code (${used[0]!.name}: ${used[0]!.line}), so it cannot be removed here. The person must change that code first.`;
@@ -173,6 +176,9 @@ function applyOne(graph: Graph, op: Op): string | undefined {
     if (!from) return `no component named "${op.from}"`;
     if (!to) return `no component named "${op.to}"`;
     if (!from.managed) return `"${op.from}" is custom code`;
+    // Linking a Pulumi resource writes an sst.Linkable and decides what a function may read of it: the person's call.
+    if (isPulumiKind(from.kind) || isPulumiKind(to.kind))
+      return `"${isPulumiKind(to.kind) ? op.to : op.from}" is a Pulumi resource. The person links it themselves on the canvas, so it cannot be connected here.`;
     const syntax = connectionRule(from, to);
     if (!syntax) return connectionHint(from, to);
     if (syntax.kind === "route" && (!op.route || !ROUTE.test(op.route))) {

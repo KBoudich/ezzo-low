@@ -1,5 +1,6 @@
 import {
   components,
+  DEFAULT_LINK_OUTPUTS,
   frontends,
   PROVIDER_ORDER,
   PROVIDER_REGISTRY,
@@ -14,6 +15,11 @@ import { type Edge, type Graph, type Node, varOf } from "@ezzo-low/graph";
 
 export const NODE_TAG = "// @low:node ";
 export const EDGE_TAG = "// @low:edge ";
+/**
+ * Marks the `sst.Linkable` the designer writes beside a Pulumi resource that something links to. The tag carries the
+ * resource's node id; the person's `include` inside it is kept as they wrote it.
+ */
+export const LINKABLE_TAG = "// @low:linkable ";
 
 /** Inline Cloudflare workers carry node name/id and their edge id in a harmless object comment. */
 export const INLINE_WORKER_TAG = "@low:inline-worker ";
@@ -48,7 +54,12 @@ function print(value: unknown, indent: string): string {
   throw new Error(`cannot print ${typeof value}`);
 }
 
-export type Emitted = { id: string; type: "node" | "edge"; varName?: string; text: string };
+export type Emitted = {
+  id: string;
+  type: "node" | "edge" | "linkable";
+  varName?: string;
+  text: string;
+};
 
 /** Nodes in dependency order: anything referenced inline is declared first. */
 function sortNodes(g: Graph): Node[] {
@@ -96,7 +107,8 @@ function emitNode(n: Node, g: Graph): string {
       .filter((t): t is Node => !!t);
     if (targets.length === 0) continue;
     if (syntax.syntax === "inline-array") {
-      args[syntax.prop] = targets.map((t) => new Raw(varOf(t)));
+      // A Pulumi resource is linked through its sst.Linkable, not itself.
+      args[syntax.prop] = targets.map((t) => new Raw(linkRefOf(g, t)));
     } else if (syntax.syntax === "inline-arn") {
       args[syntax.prop] = new Raw(`${varOf(targets[0]!)}.arn`);
     } else if (syntax.syntax === "inline-ref") {
@@ -149,6 +161,65 @@ function emitEdge(e: Edge, g: Graph): string | undefined {
   return `${EDGE_TAG}${e.id}\n${varOf(from)}.${syntax.method}(${args.join(", ")});`;
 }
 
+/** The variable of the `sst.Linkable` written for a Pulumi resource: what a function's `link` names. */
+export const linkVarOf = (n: Node) => `${varOf(n)}Link`;
+
+/**
+ * The variable of an `sst.Linkable` for this resource that is already in the file as the person's own locked code
+ * (one the designer cannot read: written by hand, edited into another shape, or declared above its resource). SST
+ * refuses two with one name, so the designer writes none of its own and links that one.
+ */
+function lockedLinkVar(g: Graph, n: Node): string | undefined {
+  const own = new RegExp(
+    `new\\s+sst\\.Linkable\\(\\s*${JSON.stringify(n.name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
+  );
+  return g.nodes.find((x) => !x.managed && x.varName && own.test(x.source ?? ""))?.varName;
+}
+
+/** What a function's `link` names for this target: the Linkable of a Pulumi resource, else the target itself. */
+const linkRefOf = (g: Graph, t: Node): string =>
+  isLinked(g, t) ? (lockedLinkVar(g, t) ?? linkVarOf(t)) : varOf(t);
+
+/**
+ * Whether a Pulumi resource needs an `sst.Linkable`: an AWS one that a managed component links to. (Linking is only
+ * offered towards AWS resources; see catalog's connectionRule.)
+ */
+export function isLinked(g: Graph, n: Node): boolean {
+  return (
+    !!n.managed &&
+    pulumiProviderOf(n.kind) === "aws" &&
+    g.edges.some(
+      (e) => e.kind === "link" && e.to === n.id && g.nodes.find((x) => x.id === e.from)?.managed,
+    )
+  );
+}
+
+/**
+ * The `sst.Linkable` for a linked Pulumi resource, in the form the docs show for linking a value: the outputs it
+ * exposes as `properties`, built only from `<resource>.<output>`. Permissions are the person's: what they wrote in
+ * `include` is kept, and until they write any the statement says where to, with an example that is not "*".
+ */
+function linkableText(n: Node): string {
+  const link = n.link ?? { outputs: [...DEFAULT_LINK_OUTPUTS] };
+  const names = (link.outputs.length ? link.outputs : [...DEFAULT_LINK_OUTPUTS]).filter((o) =>
+    IDENT.test(o),
+  );
+  const properties = names.map((o) => `    ${o}: ${varOf(n)}.${o},`).join("\n");
+  const include = link.include
+    ? `  include: ${link.include},`
+    : [
+        "  // A linked function gets no permissions to this resource until you add them here, for example:",
+        `  // include: [sst.aws.permission({ actions: ["<service>:<Action>"], resources: [${varOf(n)}.arn] })],`,
+      ].join("\n");
+  return `${LINKABLE_TAG}${n.id}
+export const ${linkVarOf(n)} = new sst.Linkable(${JSON.stringify(n.name)}, {
+  properties: {
+${properties}
+  },
+${include}
+});`;
+}
+
 /** One entry per managed statement, in the order they must appear. Custom nodes are never emitted. */
 export function emitStatements(g: Graph): Emitted[] {
   const out: Emitted[] = [];
@@ -166,6 +237,13 @@ export function emitStatements(g: Graph): Emitted[] {
     )
       continue;
     out.push({ id: n.id, type: "node", varName: varOf(n), text: emitNode(n, g) });
+    if (isLinked(g, n) && !lockedLinkVar(g, n))
+      out.push({
+        id: `linkable:${n.id}`,
+        type: "linkable",
+        varName: linkVarOf(n),
+        text: linkableText(n),
+      });
   }
   for (const e of g.edges) {
     const text = emitEdge(e, g);

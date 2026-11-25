@@ -1,12 +1,12 @@
 import { kindByCtor, pulumiKindOf, rulesFor } from "@ezzo-low/catalog";
 import { CUSTOM_KIND, type Edge, edgeId, type Graph, type Node, varOf } from "@ezzo-low/graph";
 import { Node as N, Project, type SourceFile, type Statement, SyntaxKind } from "ts-morph";
-import { EDGE_TAG, NODE_TAG, subscriberName } from "./emit";
+import { EDGE_TAG, LINKABLE_TAG, linkVarOf, NODE_TAG, subscriberName } from "./emit";
 
 /** A top-level statement, classified. Ranges are offsets into the source text. */
 export type Segment = {
   /** "node"/"edge" are designer-managed; "other" is left byte-for-byte alone. */
-  type: "node" | "edge" | "other";
+  type: "node" | "edge" | "linkable" | "other";
   id?: string;
   /** Start of the statement's leading trivia (blank lines, comments). */
   fullStart: number;
@@ -83,6 +83,50 @@ type PendingEdge = {
 
 function sourceFile(code: string): SourceFile {
   return new Project({ useInMemoryFileSystem: true }).createSourceFile("app.ts", code);
+}
+
+/**
+ * The outputs and `include` of a generated `sst.Linkable`, or undefined when the statement is anything else: not for
+ * this resource, a different name, other arguments, or `properties` that are not `<resource>.<output>` under the output's
+ * own name. A designer-written statement that was edited into another shape is then kept as code.
+ */
+function readLinkable(init: N, target: Node): NonNullable<Node["link"]> | undefined {
+  if (!N.isNewExpression(init)) return undefined;
+  const [nameArg, argsArg, ...rest] = init.getArguments();
+  if (
+    rest.length ||
+    !nameArg ||
+    !N.isStringLiteral(nameArg) ||
+    nameArg.getLiteralValue() !== target.name
+  )
+    return undefined;
+  if (!argsArg || !N.isObjectLiteralExpression(argsArg)) return undefined;
+  const resource = varOf(target);
+  let outputs: string[] | undefined;
+  let include: string | undefined;
+  for (const p of argsArg.getProperties()) {
+    if (!N.isPropertyAssignment(p) || !N.isIdentifier(p.getNameNode())) return undefined;
+    const value = p.getInitializerOrThrow();
+    if (p.getName() === "properties" && N.isObjectLiteralExpression(value)) {
+      outputs = [];
+      for (const entry of value.getProperties()) {
+        if (!N.isPropertyAssignment(entry) || !N.isIdentifier(entry.getNameNode()))
+          return undefined;
+        const access = entry.getInitializerOrThrow();
+        const key = entry.getName();
+        if (
+          !N.isPropertyAccessExpression(access) ||
+          access.getExpression().getText() !== resource ||
+          access.getName() !== key
+        )
+          return undefined;
+        outputs.push(key);
+      }
+    } else if (p.getName() === "include") include = value.getText();
+    else return undefined;
+  }
+  if (!outputs) return undefined;
+  return { outputs, ...(include ? { include } : {}) };
 }
 
 export type Parsed = { graph: Graph; segments: Segment[] };
@@ -180,6 +224,29 @@ export function parse(code: string, previous: Pick<Graph, "app" | "nodes">): Par
       const init = decl.getInitializer();
       const varName = decl.getName();
       const ctor = init && N.isNewExpression(init) ? init.getExpression().getText() : undefined;
+      // `new sst.Linkable("Name", { properties: { id: res.id }, include: [...] })` the designer wrote for a Pulumi
+      // resource. Only exactly that shape is read; anything else is the person's own code and stays locked.
+      if (init && N.isNewExpression(init) && ctor === "sst.Linkable") {
+        const linkTag = tagOf(stmt, LINKABLE_TAG);
+        const target = linkTag && nodes.find((n) => n.id === linkTag.id);
+        const link = target ? readLinkable(init, target) : undefined;
+        if (linkTag && target && link) {
+          target.link = link;
+          // By the name the code uses; the next write uses the designer's `<resource>Link` everywhere.
+          idByVar.set(varName, target.id);
+          idByVar.set(linkVarOf(target), target.id);
+          segments.push({
+            type: "linkable",
+            id: `linkable:${target.id}`,
+            fullStart: stmt.getFullStart(),
+            start: linkTag.pos,
+            end: stmt.getEnd(),
+          });
+          continue;
+        }
+        custom(stmt, varName);
+        continue;
+      }
       // A Pulumi resource from an allowed provider is editable only when the designer wrote it (its statement
       // carries our tag). Hand-written ones stay locked and byte for byte as they are: rewriting them would
       // drop their comments and change their layout without anyone asking.

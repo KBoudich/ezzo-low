@@ -101,3 +101,13 @@ export const looksSecret = (argName: string): boolean =>
  */
 export const warnsAboutSecret = (arg: { name: string; control: string }): boolean =>
   looksSecret(arg.name) && !["switch", "select", "number"].includes(arg.control);
+
+/**
+ * The outputs of a Pulumi resource a linked function may be given: all but the ones whose names look secret. The
+ * type files cannot say which outputs are secret, so this is a guess from the name; a person can still choose
+ * one by writing it in code. `id` is on every resource, so it is what a link exposes until the person chooses.
+ */
+export const linkableOutputs = (outputs: { name: string }[]): string[] =>
+  outputs.map((o) => o.name).filter((name) => !looksSecret(name));
+
+export const DEFAULT_LINK_OUTPUTS = ["id"] as const;

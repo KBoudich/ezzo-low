@@ -33,6 +33,17 @@ export const Node = z.object({
   managed: z.boolean(),
   /** Verbatim source, only for custom nodes. */
   source: z.string().optional(),
+  /**
+   * How a Pulumi resource is linked (`sst.Linkable`): the outputs a linked function can read as
+   * `Resource.<Name>.<output>`, and the permissions it gets (`include`, written as code and kept as the person
+   * wrote it). Only used when something is linked to the resource.
+   */
+  link: z
+    .object({
+      outputs: z.array(z.string()),
+      include: z.string().optional(),
+    })
+    .optional(),
 });
 export type Node = z.infer<typeof Node>;
 

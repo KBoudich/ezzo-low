@@ -1,7 +1,7 @@
 import { CUSTOM_KIND } from "@ezzo-low/graph";
 import data from "./catalog.json";
 import { frontends, isFrontend } from "./frontends";
-import { isPulumiKind, pulumiClassOf } from "./pulumi";
+import { isPulumiKind, pulumiClassOf, pulumiProviderOf } from "./pulumi";
 import type { Component, ConnectionRule } from "./types";
 
 export { authEnvOf, type Frontend, frontends, isFrontend } from "./frontends";
@@ -174,12 +174,25 @@ type End = { kind: string; managed: boolean };
 
 /** Can `to` be the target of a link? Custom code is assumed linkable: we cannot know. */
 export function isLinkable(to: End): boolean {
-  return !to.managed || to.kind === CUSTOM_KIND || !!components.get(to.kind)?.linkable;
+  return (
+    !to.managed ||
+    to.kind === CUSTOM_KIND ||
+    // A Pulumi resource of AWS is linked through an `sst.Linkable` the designer writes next to it (see sync's emit).
+    pulumiProviderOf(to.kind) === "aws" ||
+    !!components.get(to.kind)?.linkable
+  );
 }
 
 /** The rule for a connection from one component to another, or undefined if there is none. */
 export function connectionRule(from: End, to: End): ConnectionRule | undefined {
   if (!from.managed) return undefined;
+  // An AWS Pulumi resource is for AWS components (a function). The others cannot be linked: there is nothing to link
+  // them with (Cloudflare bindings were not verified, and random, tls and vercel resources have no AWS permissions).
+  if (
+    isPulumiKind(to.kind) &&
+    (namespace(from.kind) !== "aws" || pulumiProviderOf(to.kind) !== "aws")
+  )
+    return undefined;
   return rulesFor(from.kind).find((r) => (r.to === "*" ? isLinkable(to) : r.to.includes(to.kind)));
 }
 
@@ -293,7 +306,9 @@ export {
 } from "./providers";
 export {
   checkPulumiClass,
+  DEFAULT_LINK_OUTPUTS,
   isPulumiKind,
+  linkableOutputs,
   looksSecret,
   PULUMI_PREFIX,
   PULUMI_PROVIDERS,

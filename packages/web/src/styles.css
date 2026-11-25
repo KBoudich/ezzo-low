@@ -248,3 +248,11 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .pulumi-args .req { color: var(--err); }
 .pulumi-args textarea { min-height: 140px; font: 12px/1.5 ui-monospace, monospace; resize: vertical; }
 .pulumi-args .secret-note { margin: -2px 0 8px; padding: 6px 8px; font-size: 12px; border: 1px solid color-mix(in srgb, var(--err) 35%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--err) 8%, transparent); }
+.node-warn { margin-top: 4px; font-size: 11px; color: var(--err); }
+.link-settings { margin: 8px 0 12px; }
+.link-settings h4 { margin: 0 0 4px; }
+.link-settings .outputs { display: grid; gap: 2px; margin: 6px 0; max-height: 140px; overflow: auto; }
+.link-settings textarea { min-height: 64px; font: 12px/1.5 ui-monospace, monospace; resize: vertical; }
+.link-settings .secret-note { margin: 6px 0; padding: 6px 8px; font-size: 12px; border: 1px solid color-mix(in srgb, var(--err) 35%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--err) 8%, transparent); }
+.link-settings fieldset.outputs { border: 0; padding: 0; margin: 6px 0; min-width: 0; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
