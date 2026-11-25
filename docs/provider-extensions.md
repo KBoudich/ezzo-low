@@ -132,6 +132,21 @@ chosen outputs and the `include` live on the resource node (`node.link`), so no 
   `link.ts`: SST's uniqueness set only holds `sst:` components and wrapped classes, and Pulumi names are per type); that
   the permissions written by a person actually work (their `include` is theirs).
 
+Step 4 (2026-11-25, Ralph story S2): **a reviewable `include` and an `sst diff` gate.**
+- The assistant may propose an `include` for a linked resource (`setInclude`). It is checked, not trusted: one strict
+  grammar (`sst.aws.permission({ actions: [...], resources: [...] })` over the resource's own variable), rebuilt from what
+  was read, and refused if it holds a wildcard, another variable, a comment or an extra statement. The change shows in
+  the usual review step with a line saying the permission changes; the person accepts or undoes it.
+- **The deploy workflow gets a `diff` job** when any resource is linked or a provider needs credentials: it runs
+  `sst diff`, writes the result to the run's step summary and never deploys. `deploy` needs `check` and `diff`.
+- **Found while building it:** the AWS role is one shared role per account and owner that trusts only the default branch.
+  A job inside a GitHub `environment:` presents a different subject and cannot assume it, so with AWS in the stack the
+  deploy job is no longer put in an environment (secrets are repository secrets; the checklist says production is then not
+  held for approval). Widening the trust is left to the owner.
+- **Limits:** for providers other than AWS the diff job uses the preview environment's credentials; the AWS role trust is
+  unchanged; the assistant was exercised against a local stub model, not a real one; the diff was run in tests as
+  generated YAML, not on GitHub.
+
 ## Not verified
 
 Whether Pulumi's package schema can be fetched for SST's Terraform-bridged providers without installing plugins; that a
