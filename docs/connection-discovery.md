@@ -1,6 +1,6 @@
 # Connection discovery in the canvas
 
-Date: 2026-11-24. Status: brief, not built. Written with the impeccable `shape` flow, reviewed by three seats
+Date: 2026-11-24. Status: brief; steps 1 to 4 built (see below). Written with the impeccable `shape` flow, reviewed by three seats
 (Claude, Codex `gpt-6-luna`, Agy `Gemini 3.8 Flash (Medium)`) through OMC's team skill, read-only.
 
 ## The problem
@@ -61,6 +61,28 @@ the explanation with a button, "Connect through a new Function"; one click adds 
 `GET /bucket` and the link, updates the code, and saves a restore point, so "Undo" in the assistant panel
 takes the whole change back (5 components to 4, 0 connections). 494 tests pass. Known limit: placement is
 the free spot nearest the midpoint, so in a crowded column a line can cross another component.
+
+Step 4 (2026-11-25, Ralph story S3): **the inspector says what a selected component can connect to, with a keyboard path.**
+`connectionView(graph, id)` in `packages/web/src/connecting.ts` is built on `markTargets` (so on `assessConnection`), not on
+a copy of the rules: it lists the other components a drag from this one would accept (a connection, "maybe" for custom code,
+or "via a Function"), what could connect to it, and flags a pair that is already connected. The section ("Connections") in the
+inspector, `ConnectSection.tsx`, shows those in the edges' words ("Files (Bucket, link)") and has a **Connect to…** button
+that opens a listbox: arrow keys, Home/End, Enter to choose, Escape to close, focus back on the button. Choosing calls the same
+`onConnect` a drag ends in (it now returns what happened), and a live region announces the outcome ("Connected Cleanup to
+Fulfilment: link."; for a detour, "Receipts is reached through a Function. The message offers to add one.", and the canvas's
+own message with its button appears as after a drop). Refused targets (`cannot`, `reverse`) never appear in the list.
+Checked in Chrome with the keyboard only after landing focus in the name field: the list opened, Down and End moved, Enter
+connected Cleanup to Fulfilment (connections 8 to 9, the code gained `link: [receipts, fulfilment]`, the announcement was
+exact, focus returned to the button), a choice with a detour gave the same message and button as a drop, Escape closed the
+list. The test stack was deleted. 660 tests pass.
+- **A deviation from the brief, on purpose.** The brief said "what it still needs". The connection rules say what *can*
+  connect, not what is *required*, and there is no data in the catalog that says a component needs a connection (a function
+  does not need a VPC). Listing every unmet rule as a "need" would say false things, so the section says **"Could also
+  connect, if added"**: kinds of connection the component supports that nothing on the canvas would take ("ref: Vpc. None on
+  the canvas yet."). The type is still called `needs`.
+- **Not verified:** a real screen reader (the roles, `aria-activedescendant` and the live region follow the listbox pattern,
+  and the live text was read from the DOM, not heard); that the section is the right length on a component with many
+  possible targets (it is a plain list and grows with the canvas); keyboard selection of the node itself (a click selected it).
 
 ## Build order (small steps, each shippable)
 

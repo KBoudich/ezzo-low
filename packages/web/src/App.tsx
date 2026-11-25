@@ -69,7 +69,8 @@ import {
 import { ApiError, api, type Saved, type SnapshotSummary, type StackContents } from "./api";
 import { Chat, type Proposal } from "./Chat";
 import { CloudPreview } from "./CloudPreview";
-import { badgeText, type Mark, markTargets } from "./connecting";
+import { ConnectSection, type Outcome } from "./ConnectSection";
+import { badgeText, connectionView, type Mark, markTargets } from "./connecting";
 import { useConversation } from "./conversation";
 import { DevStage } from "./DevStage";
 import { grantsEverything, needsPermissions } from "./linking";
@@ -329,23 +330,28 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     [drag, graph, proposal],
   );
 
-  const onConnect = (c: Connection) => {
+  const onConnect = (c: Connection): Outcome => {
     const g = live.current.graph;
     const fromNode = g.nodes.find((n) => n.id === c.source);
     const toNode = g.nodes.find((n) => n.id === c.target);
     if (fromNode && toNode) {
       const verdict = assessConnection(fromNode, toNode);
       // Not directly, but through a Function: say so, and offer to do it.
-      if (!verdict.ok && verdict.detour)
-        return say(verdict.hint, {
+      if (!verdict.ok && verdict.detour) {
+        say(verdict.hint, {
           label: "Connect through a new Function",
           run: () => void connectThroughFunction(fromNode.id, toNode.id),
         });
+        return "detour";
+      }
     }
     const made = edgeFor(g, c.source, c.target);
-    if (typeof made === "string") return say(made);
+    if (typeof made === "string") {
+      say(made);
+      return "refused";
+    }
     const edge = { id: edgeId(made), ...made };
-    if (g.edges.some((e) => e.id === edge.id)) return;
+    if (g.edges.some((e) => e.id === edge.id)) return "exists";
     // Some connections are one value in code (a cron's function, a frontend's API, a VPC),
     // so a new one replaces the old.
     const rule = connectionRule(
@@ -369,6 +375,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           )
         : g.edges;
     applyCanvas(withSignInCors({ ...g, edges: [...edges, edge] }));
+    return "made";
   };
 
   /** The free spot nearest to `position`, searched outward in a grid, so a new component never lands on another. */
@@ -913,6 +920,14 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                   node={selNode}
                   graph={graph}
                   update={(fn) => updateNode(selNode.id, fn)}
+                  connectTo={(targetId) =>
+                    onConnect({
+                      source: selNode.id,
+                      target: targetId,
+                      sourceHandle: null,
+                      targetHandle: null,
+                    })
+                  }
                   openWorkbench={
                     templateFor(selNode.kind) && typeof selNode.props.path === "string"
                       ? () => setWorkbench(selNode.id)
@@ -1016,11 +1031,14 @@ function NodeInspector({
   node,
   graph,
   update,
+  connectTo,
   openWorkbench,
 }: {
   node: GNode;
   graph: Graph;
   update: (fn: (n: GNode) => GNode) => void;
+  /** Makes the connection a drag from this component to `targetId` would make. */
+  connectTo: (targetId: string) => Outcome;
   /** Set when this component is a frontend we have a starter for. */
   openWorkbench?: () => void;
 }) {
@@ -1073,6 +1091,11 @@ function NodeInspector({
           onBlur={() => (nameOk ? update((n) => renamed(graph, n, name)) : setName(node.name))}
         />
       </div>
+      <ConnectSection
+        view={connectionView(graph, node.id)}
+        name={node.name}
+        connectTo={connectTo}
+      />
       {isPulumiKind(node.kind) && isLinked(graph, node) && (
         <LinkSettings
           ctor={pulumiCtorOf(node.kind) ?? ""}

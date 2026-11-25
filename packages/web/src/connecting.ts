@@ -1,4 +1,4 @@
-import { assessConnection } from "@ezzo-low/catalog";
+import { assessConnection, connectionRule, label, rulesFor } from "@ezzo-low/catalog";
 import type { Graph } from "@ezzo-low/graph";
 
 /**
@@ -73,4 +73,84 @@ export function markTargets(
     else marks.set(n.id, { state: "cannot" });
   }
   return marks;
+}
+
+/** One other component, as a connection to or from the selected one. */
+export type ConnectOption = {
+  id: string;
+  name: string;
+  /** The component's kind, as the palette names it ("Bucket", "Function"). */
+  kind: string;
+  mark: Mark;
+  /** The badge words a drag shows: "link", "route", "maybe", "via a Function". */
+  text: string;
+  /** The two are already connected (outgoing only). */
+  connected: boolean;
+};
+
+/**
+ * A kind of connection the component could make but has nothing on the canvas to make it with. The rules say what can
+ * connect, not what is required, so this is an opening, not a missing piece (a function does not need a VPC).
+ */
+export type Need = {
+  /** The edge's own word: "route", "link", "subscribe", ... */
+  kind: string;
+  /** What it would connect to: component kinds, or "anything that can be linked". */
+  accepts: string[];
+};
+
+export type ConnectionView = {
+  /** Custom code is locked: it has no connections of its own to offer. */
+  locked: boolean;
+  /** Where this component can connect to (a drag from it would be accepted, or offer a detour). */
+  outgoing: ConnectOption[];
+  /** What can connect to this component. */
+  incoming: ConnectOption[];
+  needs: Need[];
+};
+
+const shown = (m: Mark) => m.state === "can" || m.state === "unknown" || m.state === "via";
+
+/**
+ * What the inspector says about a selected component: the same verdicts a drag gives (this is `markTargets`, not a copy
+ * of the rules), so the list and a drop cannot disagree. `needs` are the kinds of connection the component can make
+ * where nothing on the canvas would take one (named `needs` in the type; shown as "could also connect").
+ */
+export function connectionView(graph: Graph, id: string): ConnectionView {
+  const self = graph.nodes.find((n) => n.id === id);
+  if (!self) return { locked: false, outgoing: [], incoming: [], needs: [] };
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+  const options = (side: "source" | "target") =>
+    [...markTargets(graph, id, side)]
+      .filter(([, m]) => shown(m))
+      .map(([otherId, mark]): ConnectOption => {
+        const other = byId.get(otherId)!;
+        return {
+          id: otherId,
+          name: other.name,
+          kind: other.managed ? label(other.kind) : "custom code",
+          mark,
+          text: badgeText(mark) ?? "",
+          connected:
+            side === "source" && graph.edges.some((e) => e.from === id && e.to === otherId),
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  const outgoing = options("source");
+  const incoming = options("target");
+  const needs: Need[] = [];
+  if (self.managed) {
+    const reachable = new Set(
+      graph.nodes.filter((n) => n.id !== id).map((n) => connectionRule(self, n)?.kind),
+    );
+    for (const rule of rulesFor(self.kind)) {
+      if (reachable.has(rule.kind) || needs.some((n) => n.kind === rule.kind)) continue;
+      const accepts =
+        rule.to === "*"
+          ? ["anything that can be linked"]
+          : [...new Set(rule.to.map((k) => label(k)))];
+      needs.push({ kind: rule.kind, accepts });
+    }
+  }
+  return { locked: !self.managed, outgoing, incoming, needs };
 }
