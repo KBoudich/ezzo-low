@@ -1,6 +1,6 @@
 # In-browser preview runtime: WebContainer and free alternatives
 
-Date: 2026-11-20. Status: research done, nothing switched yet.
+Date: 2026-11-20. Status: research done, nothing switched yet. **Superseded for the decision by `docs/preview-runtime-decision.md` (2026-11-25), which records what happened when the two MIT candidates were run.**
 
 ezzo-low previews a React-Vite site with its own bundler (esbuild-wasm, MIT): no Node, no install, instant.
 An Astro site needs a real dev server, which today runs in StackBlitz's WebContainer. This note asks whether
@@ -18,8 +18,8 @@ contract for the SaaS.
 
 | Runtime | Licence | How it runs Node | Network for npm | Fit for the SaaS |
 | --- | --- | --- | --- | --- |
-| **Wasmer SDK** (`@wasmer/sdk`, wasmerio/wasmer-sdk) | MIT ("fully open-source and MIT-licensed", Wasmer blog 2026-09-01) | Node-compatible runtime (Edge.js) on WASIX in WebAssembly | Outbound sockets over a WISP relay (Wasmer runs one; we would host our own) | Candidate. Alpha ("error codes and less common capabilities may still evolve"). Astro dev server not verified. |
-| **unkernel** (pithings/unkernel) | MIT SDK, "no closed engine or license key" | A real Linux kernel compiled to WebAssembly, running distribution Node and npm | WISP proxy in the browser | Candidate. Needs JSPI (Chrome/Edge 137+, Firefox 153+, Safari 27+). Speed for a 280-package install not known. |
+| **Wasmer SDK** (`@wasmer/sdk`, wasmerio/wasmer-sdk) | "MIT" per the Wasmer blog (2026-09-01); the package file is a **modified MIT** with an attribution condition above 1M monthly users or $1M monthly revenue (checked 2026-11-25) | Node-compatible runtime (Edge.js) on WASIX in WebAssembly | Outbound sockets over a WISP relay (Wasmer runs one; we would host our own) | Spiked: **Astro did not run** (native Rollup unsupported on wasi). See the decision doc. |
+| **unkernel** (pithings/unkernel) | MIT SDK, "no closed engine or license key" | A real Linux kernel compiled to WebAssembly, running distribution Node and npm | WISP proxy in the browser | Spiked: **Astro dev server ran**, slowly (install 131 s, cold start about 2 min), GPL-2.0 kernel component. See the decision doc. |
 | Nodepod (R1ck404/Nodepod, `@r1ck404/nodepod`) | **MIT + Commons Clause** (source-available) | Node APIs re-implemented on the browser's engine | Through its own layer | Not usable as-is: Commons Clause forbids selling a product whose value comes substantially from it. |
 | Nodebox / Sandpack (CodeSandbox) | Free for commercial use **except** the Next.js, Vite, Astro and Node templates | Node APIs re-implemented | CodeSandbox CDN | Not usable for Astro commercially. |
 | BrowserPod (Leaning Technologies) | Commercial, about $0.01 per compute hour | Node v22 compiled to WebAssembly | Built in | Paid, like WebContainer. |

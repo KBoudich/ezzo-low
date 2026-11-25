@@ -17,7 +17,8 @@
       "!**/*.css",
       "!**/*.md",
       "!packages/catalog/src/catalog.json",
-      "!packages/catalog/src/providers"
+      "!packages/catalog/src/providers",
+      "!docs/spikes"
     ]
   },
   "formatter": {

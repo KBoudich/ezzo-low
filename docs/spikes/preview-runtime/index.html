@@ -1,0 +1,23 @@
+<!doctype html><meta charset=utf-8><title>spike</title>
+<script type="module">
+import { createKernel, wispBackend, DEFAULT_WISP_SERVERS } from "/node_modules/unkernel/dist/web.mjs";
+window.__state = "booting"; window.__out = "";
+const t0 = performance.now();
+try {
+  const vm = await createKernel({ distro: "/cache/v0.2.0-261125-cec0a49/alpine.erofs", net: wispBackend(DEFAULT_WISP_SERVERS) });
+  window.__boot = Math.round(performance.now() - t0);
+  const dec = new TextDecoder();
+  vm.onOutput((b) => { window.__out += dec.decode(b); });
+  window.__vm = vm;
+  window.__run = (c) => vm.write(c + "\n");
+  window.__putFiles = async () => {
+    const files = await (await fetch("/files.json")).json();
+    for (const [p, c] of Object.entries(files)) {
+      const b64 = btoa(unescape(encodeURIComponent(c)));
+      vm.write(`mkdir -p /proj/$(dirname ${p}) && echo '${b64}' | base64 -d > /proj/${p}\n`);
+    }
+    vm.write("echo FILES_DONE\n");
+  };
+  window.__state = "ready";
+} catch (e) { window.__state = "ERR " + String(e).slice(0, 300); }
+</script>

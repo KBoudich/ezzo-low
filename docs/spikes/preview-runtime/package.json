@@ -1,0 +1,11 @@
+{
+  "name": "preview-runtime-spike",
+  "private": true,
+  "type": "module",
+  "description": "Throwaway harness for docs/preview-runtime-decision.md. Not a workspace package; not shipped.",
+  "dependencies": {
+    "@wasmer/sdk": "0.19.1",
+    "esbuild": "*",
+    "unkernel": "0.2.0-261125-cec0a49"
+  }
+}

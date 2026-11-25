@@ -1,0 +1,28 @@
+<!doctype html><meta charset=utf-8><title>wasmer spike</title>
+<script type="importmap">{"imports":{"@mercuryworkshop/wisp-js/client":"/out/wisp-client.js"}}</script>
+<script type="module">
+window.__state = "loading sdk"; window.__log = [];
+const L = (s) => window.__log.push(Math.round(performance.now()) + " " + s);
+try {
+  const t0 = performance.now();
+  const { Wasmer } = await import("/node_modules/@wasmer/sdk/dist/index.js");
+  L("sdk imported");
+  window.__Wasmer = Wasmer;
+  window.__state = "sdk ready";
+  window.__go = async (relay) => {
+    const files = await (await fetch("/files2.json")).json();
+    const t1 = performance.now();
+    const wasmer = new Wasmer();
+    window.__wasmer = wasmer;
+    const sandbox = await wasmer.sandboxes.create({
+      packages: ["wasmer/edgejs@0.2.0"],
+      network: { mode: "wisp", url: relay },
+      files,
+      onPackageProgress: (p) => { window.__pkg = p.phase + " " + (p.download?.percent ?? "?"); },
+    });
+    window.__sandbox = sandbox;
+    L("sandbox created in " + Math.round(performance.now() - t1) + " ms");
+    window.__state = "sandbox ready";
+  };
+} catch (e) { window.__state = "ERR " + String(e).slice(0, 300); }
+</script>
