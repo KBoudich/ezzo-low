@@ -149,6 +149,47 @@ const STORAGE_SHIM = `(() => {
   }
 })();`;
 
+/**
+ * What the preview page may load and send. The sandbox keeps it from the designer; this keeps it from the rest of
+ * the internet, so a generated page (or a package it pulls in) cannot send what a person types into the preview
+ * to a server of its own. Only the three CDNs the preview itself uses are reachable, and only to fetch from:
+ * no `fetch`, XHR, WebSocket, image, frame or form request goes anywhere else, so the site's own API is not
+ * reachable from the preview either (the generated client answers from its in-memory stand-in there).
+ */
+export const PREVIEW_CSP_HOSTS = {
+  scripts: ["https://esm.sh", "https://cdn.tailwindcss.com"],
+  styles: ["https://cdn.jsdelivr.net"],
+  fonts: ["https://cdn.jsdelivr.net"],
+} as const;
+
+export const PREVIEW_CSP = [
+  "default-src 'none'",
+  // The page's own scripts are inline; Tailwind's in-browser compiler builds its styles with eval.
+  `script-src 'unsafe-inline' 'unsafe-eval' ${PREVIEW_CSP_HOSTS.scripts.join(" ")}`,
+  `style-src 'unsafe-inline' ${PREVIEW_CSP_HOSTS.styles.join(" ")}`,
+  `font-src data: ${PREVIEW_CSP_HOSTS.fonts.join(" ")}`,
+  "img-src data: blob:",
+  "media-src data: blob:",
+  "connect-src 'none'",
+  "frame-src 'none'",
+  "object-src 'none'",
+  "form-action 'none'",
+  "base-uri 'none'",
+].join("; ");
+
+/** Tells the designer, in words, what the policy stopped, instead of a page that just fails to load something. */
+const CSP_REPORTER = `(() => {
+  const told = new Set();
+  window.addEventListener("securitypolicyviolation", (e) => {
+    let host = e.blockedURI;
+    try { host = new URL(e.blockedURI).host || e.blockedURI; } catch {}
+    const key = e.effectiveDirective + host;
+    if (told.has(key)) return;
+    told.add(key);
+    parent.postMessage({ type: "preview-error", message: "The preview blocked a request to " + host + " (" + e.effectiveDirective + "). The preview only reaches its own package CDNs; this works on the deployed site." }, "*");
+  });
+})();`;
+
 /** A self-contained page for the preview iframe. */
 export function previewHtml(files: Files, b: Bundle): string {
   const deps: Record<string, string> = {
@@ -184,6 +225,8 @@ export function previewHtml(files: Files, b: Bundle): string {
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}" />
+    <script>${CSP_REPORTER}</script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     ${font}
     <script type="importmap">${JSON.stringify({ imports })}</script>

@@ -26,22 +26,47 @@ and the real local server running on `127.0.0.1:5190`.
 | Read the designer's local API with `fetch` | TypeError (CORS) | TypeError |
 | Write to it with the custom header | TypeError (no preflight approval) | TypeError |
 | Send it a "simple" cross-site POST (no custom header) | **sent** (opaque result); the server answered **403** (`Origin not allowed`), nothing was created | blocked in the browser (TypeError) |
-| Send a request to an outside site (`no-cors`) | **allowed** (opaque) | blocked (TypeError) |
+| Send a request to an outside site (`no-cors`) | blocked by the network policy (was **allowed** before it) | blocked (TypeError) |
 
 The local server refuses a cross-site request three ways (`server/src/guard.ts`): wrong `Host`, an `Origin` that is not
 the designer's, and no `X-Ezzo-Low` header on anything that changes state. I replayed the simple POST by hand with
 `Origin: null` and without the header: 403 both times. Every GET route only reads (or refreshes from GitHub, as
 normal polling does), and a cross-site page cannot read its answer.
 
+## The React preview's network policy (added 2026-11-25)
+
+The preview page carries a Content Security Policy (`PREVIEW_CSP`): nothing is reachable by default; the page may load
+scripts from `esm.sh` and Tailwind's CDN, stylesheets and fonts from jsDelivr, and inline `data:`/`blob:` images and
+media. No `fetch`, XHR, WebSocket, EventSource, beacon, image, frame, form or worker request goes anywhere else. A
+test ties the policy to the hosts the page really loads from, so adding a CDN without allowing it fails.
+
+**Checked at the receiving end**, with a logging server on loopback and the same 21 attacks (17 resource channels and 4 self-navigations) in a sandboxed frame:
+
+| | reached the server |
+| --- | --- |
+| No policy (control) | 19 distinct requests arrived (the worker, preconnect and CSS background attempts did not): fetch (also keepalive), XHR, `sendBeacon`, image, script, stylesheet, prefetch, CSS `@import`, iframe, form post, WebSocket, EventSource, module `import()`, audio, and four self-navigations |
+| With `PREVIEW_CSP` | **only the four self-navigations**: `location.href`, `location.replace`, a clicked link, `<meta refresh>` |
+
+The stock starter page still renders fully under the policy (Tailwind, the font, React and icons from the CDN).
+What breaks in the preview: remote images, external APIs, other web fonts and embeds (the deployed site is fine). A
+blocked request is reported to the person, in words, as a preview error ("The preview blocked a request to
+example.org (img-src)…"), so the assistant can be asked to fix it. If this is too strict for remote images, loosening
+`img-src` is the one change to consider, and it re-opens an exfiltration channel.
+
+**What a policy cannot do: stop the page navigating itself.** A page can send data in the address it navigates its own
+frame to, and neither CSP nor the sandbox has a switch for that. So the runtime *notices* it: every document it puts in
+the frame is announced, and a load nobody announced is a page that left. It is replaced by a blank page and reported
+("the preview page tried to navigate away from itself…", the "Fix 1 error" button). The request itself has already
+been sent (I confirmed it reaches the logger), so this limits the damage and tells the person; it does not prevent it.
+
 ## What is still open
 
-- **Outbound network from the React preview.** A page can send requests to any site. It holds no secret, so the cost is
-  that a generated page can phone home with whatever the person typed into it, or load anything. A Content Security
-  Policy on the `srcdoc` (`connect-src` limited to the site's own API) would close it, but the CDN packages the
-  bundler loads need allowing too. Not done.
+- **Self-navigation, as above.** One request per navigation; a page that is allowed to run code can always do this.
+- **The three CDNs.** Data can in principle be encoded into a request path to `esm.sh`, jsDelivr or Tailwind's CDN. The
+  attacker does not own those servers, so nothing is delivered to them, but it is not zero.
 - **Astro's outside requests.** The probe's `no-cors` request failed, which is probably the page's
-  cross-origin-embedder policy, not a rule we set. A request to a server that allows CORS, and images or beacons,
-  were not tried. Treat Astro egress as open too.
+  cross-origin-embedder policy, not a rule we set. A request to a server that allows CORS, and images, beacons, and
+  self-navigation, were not tried. Treat Astro egress as open too.
 - **Popups** were blocked here because the probe had no click behind it. A page that opens one on a click was not tried.
 - WebContainer's frame has no sandbox. If the dev server were ever served from the designer's own site, the page would
   have everything; `isApartFromDesigner` now refuses that, and is tested, but the check compares host names, so it is
@@ -59,6 +84,6 @@ normal polling does), and a cross-site page cannot read its answer.
 ## Not automated
 
 The checks need a real browser, the designer's origin and WebContainer's service worker, so they are a manual
-procedure for now. What the unit tests do hold in place: the React sandbox flags (`bundle.test.ts`), that the
+procedure for now. What the unit tests do hold in place: the React sandbox flags (`bundle.test.ts`, including the network policy against the hosts the page loads from), that the
 sandbox is set before every load (`bundler-runtime.test.ts`), and the origin check on the Astro path
 (`webcontainer-origin.test.ts`). A browser test runner (Playwright) would be the next step to automate this.

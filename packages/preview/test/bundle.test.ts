@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { ordersScreen, reactVite } from "@ezzo-low/templates";
 import * as esbuild from "esbuild";
-import { bundle, PREVIEW_SANDBOX, previewHtml } from "../src/bundle";
+import {
+  bundle,
+  PREVIEW_CSP,
+  PREVIEW_CSP_HOSTS,
+  PREVIEW_SANDBOX,
+  previewHtml,
+} from "../src/bundle";
 
 const starter = reactVite.files;
 
@@ -102,4 +108,58 @@ test("any import.meta.env variable the preview does not set reads as undefined, 
   const b = await bundle(esbuild, files);
   expect(b.js).toContain('MODE: "preview"');
   expect(b.js).not.toMatch(/^[^/]*\bimport\.meta\.env\./m);
+});
+
+describe("the preview's network policy", () => {
+  const policy = Object.fromEntries(
+    PREVIEW_CSP.split("; ").map((d) => [d.split(" ")[0]!, d.split(" ").slice(1)]),
+  ) as Record<string, string[]>;
+
+  test("nothing is reachable by default, and nothing can be sent anywhere", () => {
+    expect(policy["default-src"]).toEqual(["'none'"]);
+    // These are how a page sends data out: requests, sockets, images, frames, forms, a rewritten base.
+    for (const sink of ["connect-src", "frame-src", "object-src", "form-action", "base-uri"])
+      expect(policy[sink]).toEqual(["'none'"]);
+    // An image is a request too; only inline ones.
+    expect(policy["img-src"]?.every((v) => v === "data:" || v === "blob:")).toBe(true);
+    expect(PREVIEW_CSP).not.toContain("*");
+    // A bare scheme (`https:`) would allow every site.
+    expect(PREVIEW_CSP).not.toMatch(/\s(https?|wss?):(\s|;|$)/);
+  });
+
+  test("the page asks for the policy before it runs anything", async () => {
+    const html = previewHtml(starter, await bundle(esbuild, starter));
+    const meta = html.indexOf('http-equiv="Content-Security-Policy"');
+    expect(meta).toBeGreaterThan(-1);
+    expect(html).toContain(`content="${PREVIEW_CSP}"`);
+    expect(meta).toBeLessThan(html.indexOf("<script"));
+    expect(meta).toBeLessThan(html.indexOf("<link"));
+  });
+
+  test("every host the page loads from is allowed, and nothing else is", async () => {
+    const withTailwind = { ...starter };
+    const b = await bundle(esbuild, withTailwind);
+    // Tailwind's CDN script is only added when the project uses it, so make sure this page does.
+    const html = previewHtml(withTailwind, { ...b, css: `@tailwind base;\n${b.css}` });
+    const body = html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, "");
+    const used = new Set(
+      [...body.matchAll(/https:\/\/[a-z0-9.-]+/g)]
+        .map((m) => m[0])
+        .filter((h) => h !== "https://example.org"),
+    );
+    const allowed = new Set<string>([
+      ...PREVIEW_CSP_HOSTS.scripts,
+      ...PREVIEW_CSP_HOSTS.styles,
+      ...PREVIEW_CSP_HOSTS.fonts,
+    ]);
+    expect([...used].filter((host) => !allowed.has(host))).toEqual([]);
+    expect([...used].sort()).toEqual([...allowed].sort());
+  });
+
+  test("a blocked request is reported to the designer with where it went", async () => {
+    const html = previewHtml(starter, await bundle(esbuild, starter));
+    expect(html).toContain("securitypolicyviolation");
+    expect(html).toContain("The preview blocked a request to");
+    expect(html.indexOf("securitypolicyviolation")).toBeLessThan(html.indexOf('type="module"'));
+  });
 });

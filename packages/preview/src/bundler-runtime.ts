@@ -3,6 +3,7 @@
 import type { Files } from "@ezzo-low/graph";
 import * as esbuild from "esbuild-wasm/esm/browser.js";
 import { bundle, PREVIEW_SANDBOX, previewHtml } from "./bundle";
+import { NAVIGATED_AWAY_MESSAGE, NavigationWatch } from "./navigation-watch";
 import type { PreviewRuntime } from "./runtime";
 
 let initialized: Promise<void> | undefined;
@@ -18,11 +19,23 @@ export class BundlerRuntime implements PreviewRuntime {
   private files: Files = {};
   private frame?: HTMLIFrameElement;
   private log: (line: string) => void = () => {};
+  private readonly navigation = new NavigationWatch();
+  private watching?: HTMLIFrameElement;
 
   async start(files: Files, frame: HTMLIFrameElement, log: (line: string) => void) {
     this.files = { ...files };
     this.frame = frame;
     this.log = log;
+    if (this.watching !== frame) {
+      this.watching = frame;
+      frame.addEventListener("load", () => {
+        if (!this.navigation.loaded()) return;
+        // The page went somewhere on its own. Whatever it sent is sent; put an empty page back so it stops.
+        this.log(`error in preview: ${NAVIGATED_AWAY_MESSAGE}`);
+        this.navigation.expect();
+        frame.srcdoc = "";
+      });
+    }
     log("loading esbuild");
     initialized ??= esbuild.initialize({ wasmURL: BundlerRuntime.wasmURL });
     await initialized;
@@ -35,7 +48,10 @@ export class BundlerRuntime implements PreviewRuntime {
   }
 
   async stop() {
-    if (this.frame) this.frame.srcdoc = "";
+    if (this.frame) {
+      this.navigation.expect();
+      this.frame.srcdoc = "";
+    }
   }
 
   private async render() {
@@ -63,6 +79,7 @@ export class BundlerRuntime implements PreviewRuntime {
       window.addEventListener("message", onMessage);
       // Set before every load: a sandbox change only applies to the next document.
       this.frame!.setAttribute("sandbox", PREVIEW_SANDBOX);
+      this.navigation.expect();
       this.frame!.srcdoc = previewHtml(this.files, b);
     });
   }
