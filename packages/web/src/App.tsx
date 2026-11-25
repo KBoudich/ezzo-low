@@ -502,11 +502,13 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     const fresh = newNode(g, choice.kind, freeSpot(g, at));
     const withFresh = { ...g, nodes: [...g.nodes, fresh] };
     const [a, b] = pick.side === "source" ? [pick.fromId, fresh.id] : [fresh.id, pick.fromId];
-    const made = edgeFor(withFresh, a, b);
-    let next: Graph | undefined;
-    if (typeof made !== "string") next = withEdge(withFresh, { id: edgeId(made), ...made });
-    else next = throughFunction(withFresh, a, b);
-    if (!next) return say(typeof made === "string" ? made : "That connection could not be made.");
+    // The choice says which it is (see connectChoices); if the rules now disagree, say so rather than do the other.
+    const made = choice.how === "direct" ? edgeFor(withFresh, a, b) : undefined;
+    if (typeof made === "string") return say(made);
+    const next = made
+      ? withEdge(withFresh, { id: edgeId(made), ...made })
+      : throughFunction(withFresh, a, b);
+    if (!next) return say("That connection could not be made.");
     selectNext.current = fresh.id;
     applyCanvas(withSignInCors(next));
     setSelected({ type: "node", id: fresh.id });

@@ -207,7 +207,7 @@ try {
       const files = { ...templates.reactVite.files, "src/App.tsx": hostileTsx };
       const runtime = new BundlerRuntime();
       await runtime.start(files, frame, log);
-      return { sandbox: frame.getAttribute("sandbox"), src: "" };
+      return { sandbox: frame.getAttribute("sandbox") };
     },
     { fsBase, hostileTsx },
   );
