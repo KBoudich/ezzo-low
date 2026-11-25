@@ -73,3 +73,23 @@ export function checkPulumiClass(
       "Write it as provider.module.Class, for example aws.dynamodb.Table: modules in lower case, the class capitalised.",
   };
 }
+
+/**
+ * Whether an argument's name suggests a secret: a password, a token, a key. The provider's type files do not say
+ * which arguments are secret, so this is a guess from the name, used only to warn. Whatever is typed into a field is
+ * written into the infra file as plain text, and from there into git.
+ */
+const SECRET_NAME =
+  /pass(word|wd)|secret|token|private.?key|api.?key|access.?key|credential|auth.?key|connection.?string/i;
+/** `passwordLength`, `secretName`, `tokenEnabled`, `masterUserSecretKmsKeyId`: about a secret, not one. */
+const NOT_A_SECRET = /(length|enabled|arn|name|policy|path|count|version|ids?)$/i;
+
+export const looksSecret = (argName: string): boolean =>
+  SECRET_NAME.test(argName) && !NOT_A_SECRET.test(argName);
+
+/**
+ * Whether a field should carry the warning: its name looks secret and it holds text. A true/false switch, a choice
+ * or a number (`manageMasterUserPassword`) cannot hold a password.
+ */
+export const warnsAboutSecret = (arg: { name: string; control: string }): boolean =>
+  looksSecret(arg.name) && !["switch", "select", "number"].includes(arg.control);

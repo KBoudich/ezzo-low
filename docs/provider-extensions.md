@@ -78,7 +78,12 @@ case-insensitive, any word order: "dynamodb table", `aws.s3.bucketV2`, "dns reco
 class that is not in the index can still be added. The inspector shows the required arguments as typed fields, the rest
 under "Optional", and all of them as one JSON box. Checked in a browser: search, add, typing into several fields in a row
 (which exposed a bug where committing a field rebuilt the form; fixed), a choice, a map, and the code panel editing a value
-from outside. **Not done in step 1:** a secret flag on outputs (the type files cannot carry it), SST components found by the
+from outside. **Secrets:** whatever is typed into a field is written into `infra/app.ts` as plain text and so into git, and the type files
+cannot say which arguments are secret. So a text field whose name looks secret (`password`, `token`, `secretKey`, ...;
+not `passwordLength`, not a switch or a key's `...Id`) shows a warning under it, and the form says it once at the top.
+For RDS that is exactly `password` and `passwordWo`. It is a name guess used only to warn; it does not stop anyone, and
+the JSON box and the code panel have no per-field warning. Wiring `sst.Secret` in so a secret never touches the file is
+not built. **Not done in step 1:** a secret flag on outputs (the type files cannot carry it), SST components found by the
 same search (SST's `Dynamo` does not match "dynamodb"), required arguments are only those the types mark required.
 
 ## Not verified

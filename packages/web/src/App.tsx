@@ -19,6 +19,7 @@ import {
   ruleOwns,
   searchProviders,
   sstVersion,
+  warnsAboutSecret,
 } from "@ezzo-low/catalog";
 import {
   customCodeUsing,
@@ -1252,6 +1253,29 @@ function ArgField({
   value: unknown;
   onCommit: (v: unknown) => void;
 }) {
+  const field = <ArgControl arg={arg} value={value} onCommit={onCommit} />;
+  if (!warnsAboutSecret(arg)) return field;
+  return (
+    <>
+      {field}
+      <div className="secret-note" role="note">
+        Looks like a secret. Whatever you type here is saved as plain text in your code and in git.
+        Keep secrets out of it: use <code>sst.Secret</code> in the code panel instead.
+      </div>
+    </>
+  );
+}
+
+/** One argument of a provider resource, as the kind of field its type calls for. */
+function ArgControl({
+  arg,
+  value,
+  onCommit,
+}: {
+  arg: ProviderArg;
+  value: unknown;
+  onCommit: (v: unknown) => void;
+}) {
   const title = `${arg.description}${arg.description ? "\n" : ""}${arg.type}`;
   const required = !arg.optional;
   if (arg.control === "switch" || arg.control === "select") {
@@ -1351,6 +1375,8 @@ function PulumiArgs({
         {provider === "aws" ? "AWS" : provider === "cloudflare" ? "Cloudflare" : provider}{" "}
         {provider === "aws" || provider === "cloudflare" ? "credentials" : "provider"}. To use
         another component's value in it, write it in the code panel: it then becomes locked code.
+        What you type is saved as plain text in your code and in git, so keep passwords and tokens
+        out of it.
       </div>
       {cls?.description && <div className="sub">{cls.description}</div>}
       {cls === undefined && <div className="sub">Loading its arguments…</div>}

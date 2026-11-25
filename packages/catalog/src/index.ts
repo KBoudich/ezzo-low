@@ -286,6 +286,7 @@ export {
 export {
   checkPulumiClass,
   isPulumiKind,
+  looksSecret,
   PULUMI_PREFIX,
   PULUMI_PROVIDERS,
   type PulumiProvider,
@@ -293,4 +294,5 @@ export {
   pulumiCtorOf,
   pulumiKindOf,
   pulumiProviderOf,
+  warnsAboutSecret,
 } from "./pulumi";

@@ -4,12 +4,14 @@ import {
   checkPulumiClass,
   isPulumiKind,
   label,
+  looksSecret,
   namespace,
   pulumiClassOf,
   pulumiCtorOf,
   pulumiKindOf,
   pulumiProviderOf,
   rulesFor,
+  warnsAboutSecret,
 } from "../src";
 
 describe("which Pulumi resources can be added", () => {
@@ -110,5 +112,58 @@ describe("a Pulumi node as the canvas sees it", () => {
     const node = { kind, managed: true };
     expect(assessConnection(node, { kind: "aws.Bucket", managed: true }).ok).toBe(false);
     expect(assessConnection({ kind: "aws.Function", managed: true }, node).ok).toBe(false);
+  });
+});
+
+describe("arguments that look like secrets", () => {
+  test("a password, token, key or credential is flagged", () => {
+    for (const name of [
+      "password",
+      "masterPassword",
+      "adminPassword",
+      "token",
+      "apiToken",
+      "secretKey",
+      "secret",
+      "privateKey",
+      "apiKey",
+      "accessKey",
+      "authKey",
+      "credentials",
+      "connectionString",
+      "clientSecret",
+    ])
+      expect(looksSecret(name)).toBe(true);
+  });
+
+  test("an argument that is about a secret, not one, is not", () => {
+    for (const name of [
+      "passwordLength",
+      "secretName",
+      "secretArn",
+      "tokenEnabled",
+      "passwordPolicy",
+      "masterUserSecretKmsKeyId",
+      "kmsKeyIds",
+      "hashKey",
+      "rangeKey",
+      "kmsKeyId",
+      "billingMode",
+      "tags",
+      "bucket",
+    ])
+      expect(looksSecret(name)).toBe(false);
+  });
+
+  test("the bundled providers really have such arguments, so the warning shows where it matters", async () => {
+    const { loadProviderClass } = await import("../src");
+    const db = await loadProviderClass("aws.rds.Instance");
+    // Only the fields that hold text: not the true/false `manageMasterUserPassword`, not a key's id.
+    expect(db?.args.filter(warnsAboutSecret).map((a) => a.name)).toEqual([
+      "password",
+      "passwordWo",
+    ]);
+    const record = await loadProviderClass("cloudflare.Record");
+    expect(record?.args.some((a) => looksSecret(a.name))).toBe(false);
   });
 });
