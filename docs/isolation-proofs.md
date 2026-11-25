@@ -1,6 +1,6 @@
 # What a generated site can and cannot do from the preview
 
-Date: 2026-11-25. Status: checked by hand in Chrome against the real designer, once. Not automated (see the end).
+Date: 2026-11-25. Status: the React preview's proofs are automated (`bun run test:isolation`, below); the first manual run covered both previews. Astro's were run by hand in a real Chrome (below).
 
 A generated site is code nobody on the team wrote, so the preview treats it as hostile. The probe below ran inside
 both previews, on the designer's own page, with a canary secret planted in the designer's `localStorage` and cookies,
@@ -64,26 +64,60 @@ been sent (I confirmed it reaches the logger), so this limits the damage and tel
 - **Self-navigation, as above.** One request per navigation; a page that is allowed to run code can always do this.
 - **The three CDNs.** Data can in principle be encoded into a request path to `esm.sh`, jsDelivr or Tailwind's CDN. The
   attacker does not own those servers, so nothing is delivered to them, but it is not zero.
-- **Astro's outside requests.** The probe's `no-cors` request failed, which is probably the page's
-  cross-origin-embedder policy, not a rule we set. A request to a server that allows CORS, and images, beacons, and
-  self-navigation, were not tried. Treat Astro egress as open too.
-- **Popups** were blocked here because the probe had no click behind it. A page that opens one on a click was not tried.
+- **Astro's outside requests** are open: a request to a public server that allows CORS succeeded (see the Astro section).
+- **Popups:** a popup opened on a click is blocked in the React preview (the automated run clicks for real); on Astro it opens.
 - WebContainer's frame has no sandbox. If the dev server were ever served from the designer's own site, the page would
   have everything; `isApartFromDesigner` now refuses that, and is tested, but the check compares host names, so it is
   only as good as the URL WebContainer hands back.
 
 ## Re-running it
 
-1. Plant a canary: `localStorage.setItem("canary-key", "SECRET-CANARY"); document.cookie = "canarycookie=SECRET; path=/"`.
-2. React: in the designer's console, import `PREVIEW_SANDBOX` from the preview package, create an iframe with that
-   `sandbox` and a `srcdoc` that runs the attempts above, and `postMessage` the results to the parent.
-3. Astro: add an Astro component, replace `src/pages/index.astro` with an `is:inline` script that runs the same
-   attempts and posts to `window.top`, start the preview, listen for the messages.
-4. Check the canary was never returned, and that the designer page is still where it was.
+`bun run test:isolation` (React preview). The runner (`scripts/isolation.ts`, Playwright's driver `playwright-core` driving your installed Chrome, nothing
+downloaded; `CHROME_PATH` for another) starts its own API server and designer on ports 5390/5399 with a temporary home
+directory, plus a logging server on 5398 that records every request that reaches it. It never reads `~/.ezzo-low`, does
+not touch a running `bun dev` (it needs those three ports free, and says "blocked", exit 2, if they are not), and removes
+what it started. It plants the canary in the designer's `localStorage` and cookies, runs the real `BundlerRuntime` on a
+hostile page, and asserts what the table above says: storage, cookie, IndexedDB, parent DOM and top navigation refused;
+popup (with and without a click) blocked; the local API unreadable and unwritable cross-site and nothing created by a
+simple cross-site POST; no one of 12 resource channels (fetch with and without CORS, XHR, beacon, image, script,
+stylesheet, iframe, form post, WebSocket, EventSource, module import) reached the logger; the self-navigation was detected,
+reported and the frame blanked (and the request itself did reach the logger, the limit above).
 
-## Not automated
+**It can fail.** Checked by weakening the code under it, then reverting: adding `allow-same-origin` to the sandbox fails
+the run (the hostile page left its place); loosening `connect-src` and `img-src` fails it and names the seven channels
+that got through (fetch with and without CORS, XHR, image, beacon, EventSource, WebSocket).
 
-The checks need a real browser, the designer's origin and WebContainer's service worker, so they are a manual
-procedure for now. What the unit tests do hold in place: the React sandbox flags (`bundle.test.ts`, including the network policy against the hosts the page loads from), that the
-sandbox is set before every load (`bundler-runtime.test.ts`), and the origin check on the Astro path
-(`webcontainer-origin.test.ts`). A browser test runner (Playwright) would be the next step to automate this.
+**Found while automating it:** the preview gives the page an in-memory `localStorage` (`STORAGE_SHIM`), so reading it
+returns `null`, not an error as the manual note said; cookies and IndexedDB still throw `SecurityError`. Either way the
+canary is unreachable.
+
+## Astro preview, run by hand (2026-11-25, Chrome, the real designer, dev server on its own ports, loopback logger)
+
+Same probe text as the runner's (`PROBE` in `scripts/isolation.ts`), put into `src/pages/index.astro` as an `is:inline`
+script and started with the real `WebContainerRuntime` (with the server's lockfile; without one npm stalled for 90 s and
+was stopped, as the code says). Not automated: **the renderer crashes under Playwright** (headless and headed, system
+Chrome, no console output; the page crashed while evaluating the start), so I did not ship an automated Astro mode.
+
+| Attempt | Result |
+| --- | --- |
+| Designer's `localStorage` / DOM through `parent`, `top.location` | SecurityError (all three) |
+| Own storage / cookie | `null` / empty (the canary is not there) |
+| Popup without a click | blocked |
+| Designer's local API: read, write with the header, simple cross-site POST | TypeError, TypeError, TypeError; nothing created |
+| `fetch` to a public server that allows CORS (`api.github.com/zen`) | **status 200: allowed** |
+| `no-cors` fetch to a public site / a public image | TypeError / blocked (reason not determined: the page's cross-origin policy may refuse the response while the request was sent) |
+| Popup **on a click** (`window.open`) | **opened a new tab** at an address the page chose |
+| Self-navigation of the frame (`location.href`) | the frame navigated away; the designer shows and says nothing (no navigation watch on this path) |
+| The 12 resource channels to the loopback logger | none reached it |
+
+**What these results do not show.** The loopback logger is a poor measure here: Chrome refuses requests from a public
+HTTPS page to a local address (its local-network rule), and the frame's cross-origin policy also refuses documents
+without a resource policy. So "none reached the logger" and the failed self-navigation to the logger are **not evidence the
+channels are closed**: the successful public CORS fetch says they are open. Treat Astro egress, popups on click and
+self-navigation as open. The one thing holding the designer's storage, key and API safe on this path is still that the page
+is a different site, which `isApartFromDesigner` checks before the sandbox comes off.
+
+## Not covered
+
+Manual still: that a person sees the blocked-request message in the UI, and everything on the Astro path (above). The unit tests still hold the sandbox flags (`bundle.test.ts`), that
+the sandbox is set before every load (`bundler-runtime.test.ts`) and the Astro origin check (`webcontainer-origin.test.ts`).

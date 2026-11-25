@@ -16,11 +16,13 @@
     "catalog:extract": "bun run --filter=@ezzo-low/catalog extract",
     "ai:eval": "bun run --filter=@ezzo-low/ai eval",
     "dev:web": "bun run --filter=@ezzo-low/web dev",
-    "dev:server": "bun run --filter=@ezzo-low/server dev"
+    "dev:server": "bun run --filter=@ezzo-low/server dev",
+    "test:isolation": "bun scripts/isolation.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",
     "@types/bun": "^1.4.4",
+    "playwright-core": "^1.65.1",
     "typescript": "^7.0.2"
   },
   "license": "MIT"
