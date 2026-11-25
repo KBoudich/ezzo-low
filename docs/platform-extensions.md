@@ -104,6 +104,13 @@ Missing:
   shows the agent; it is worth doing when routes get shapes. Also not exercised end to end in a browser: it needs
   a model key to get the site agent to propose a change.
 
+- Step 6, in part (2026-11-25): **isolation proofs for both previews**, in `docs/isolation-proofs.md`. A hostile page
+  in the React preview and in the real WebContainer Astro preview could not read the designer's storage, cookies or
+  DOM, navigate it away, or call its API; the local server refused a cross-site simple POST. Outbound network from
+  the React preview is open (written up with the fix). The Astro path now refuses to drop its sandbox unless the
+  dev server is on another site. **Not done:** the SaaS runtime decision (Wasmer SDK and unkernel spikes) and
+  automating the proofs with a browser test runner.
+
 ## Not verified
 
 A real Cloudflare deploy; the minimum token scope per component; whether SST's Cloudflare classes outnumber the 17 in

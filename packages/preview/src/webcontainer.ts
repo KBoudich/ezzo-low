@@ -186,6 +186,10 @@ export class WebContainerRuntime implements PreviewRuntime {
       ),
     ]).finally(() => stopListening?.());
     log(`server ready at ${url}`);
+    // The sandbox comes off below, so the only thing keeping this page from the designer's storage, key and API
+    // is that it is served from another site. Check that instead of assuming it.
+    if (!isApartFromDesigner(url, window.location.href))
+      throw new Error("The preview is not on its own address, so it was not opened.");
     await new Promise<void>((resolve) => {
       frame.addEventListener("load", () => resolve(), { once: true });
       // The dev server is on WebContainer's own origin, already apart from the designer's, and it needs its
@@ -214,5 +218,22 @@ export class WebContainerRuntime implements PreviewRuntime {
     running = false;
     channel?.postMessage({ from: me, running: false });
     this.wc = undefined;
+  }
+}
+
+/**
+ * Whether a page at `previewUrl` is a different site from the designer at `designerUrl`. A different site cannot
+ * read the designer's storage, cookies or DOM, which is all that protects it once the iframe has no sandbox. The
+ * same origin, an unparseable address, or anything that is not https or http is refused. Sites, not origins:
+ * two ports on one host share cookies, so they do not count as apart.
+ */
+export function isApartFromDesigner(previewUrl: string, designerUrl: string): boolean {
+  try {
+    const preview = new URL(previewUrl);
+    const designer = new URL(designerUrl);
+    if (preview.protocol !== "https:" && preview.protocol !== "http:") return false;
+    return preview.hostname !== designer.hostname;
+  } catch {
+    return false;
   }
 }
