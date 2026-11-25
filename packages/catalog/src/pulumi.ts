@@ -1,3 +1,5 @@
+import { PROVIDER_ORDER, type RegistryProvider } from "./provider-registry";
+
 /**
  * Pulumi resources that are not SST components: `new aws.dynamodb.Table("Orders", { ... })`. They can be added
  * and edited on the canvas, but only in the narrow form where the whole statement is a constructor call with plain
@@ -7,14 +9,16 @@
  * mistaken for a catalog kind such as `aws.Function`.
  */
 
-/** Providers SST bundles and exposes as globals in an infra file. Another provider needs a pinned version first. */
-export const PULUMI_PROVIDERS = ["aws", "cloudflare"] as const;
-export type PulumiProvider = (typeof PULUMI_PROVIDERS)[number];
+/** The providers the registry knows (see provider-registry.ts): each is a global in an infra file once it is in `providers`. */
+export const PULUMI_PROVIDERS = PROVIDER_ORDER;
+export type PulumiProvider = RegistryProvider;
 
 export const PULUMI_PREFIX = "pulumi:";
 
 /** `aws.dynamodb.Table`, `cloudflare.Record`: a provider, any lower-case modules, then a capitalised class. */
-const CONSTRUCTOR = /^(aws|cloudflare)(\.[a-z][A-Za-z0-9]*)*\.[A-Z][A-Za-z0-9]*$/;
+const CONSTRUCTOR = new RegExp(
+  `^(${PROVIDER_ORDER.join("|")})(\\.[a-z][A-Za-z0-9]*)*\\.[A-Z][A-Za-z0-9]*$`,
+);
 
 export const isPulumiKind = (kind: string) => kind.startsWith(PULUMI_PREFIX);
 
@@ -38,6 +42,10 @@ export function pulumiProviderOf(kind: string): PulumiProvider | undefined {
 export const pulumiClassOf = (kind: string): string | undefined =>
   pulumiCtorOf(kind)?.split(".").at(-1);
 
+/** `aws, cloudflare and tls`. */
+const list = (names: readonly string[]) =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
 /** Checks what a person typed, and says what is wrong in words. A near miss comes with the corrected name. */
 export function checkPulumiClass(
   text: string,
@@ -50,7 +58,7 @@ export function checkPulumiClass(
   if (!PULUMI_PROVIDERS.some((p) => p === provider))
     return {
       ok: false,
-      reason: `Only ${PULUMI_PROVIDERS.join(" and ")} resources can be added here: they are the providers SST ships.`,
+      reason: `Only ${list(PULUMI_PROVIDERS)} resources can be added here: they are the providers SST ships.`,
     };
   const kind = pulumiKindOf(ctor);
   if (kind) return { ok: true, kind };

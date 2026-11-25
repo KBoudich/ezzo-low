@@ -27,7 +27,7 @@ describe("which Pulumi resources can be added", () => {
 
   test("anything else is refused", () => {
     for (const ctor of [
-      "stripe.Product", // a provider SST does not ship
+      "stripe.Product", // a provider the registry does not list
       "sst.aws.Bucket", // an SST component
       "aws", // no class
       "aws.s3", // no class
@@ -54,7 +54,7 @@ describe("which Pulumi resources can be added", () => {
     };
     expect(why("")).toContain("Type the class");
     expect(why("sst.aws.Bucket")).toContain("SST component");
-    expect(why("stripe.Product")).toContain("aws and cloudflare");
+    expect(why("stripe.Product")).toContain("aws, cloudflare, random, tls and vercel");
     expect(why("aws.s3")).toContain("provider.module.Class");
   });
 

@@ -9,12 +9,18 @@ export const AWS_ROLE_ARN = "AWS_ROLE_ARN";
 /** Default repository variable holding the platform endpoint URL that receives deploy reports. */
 export const PLATFORM_REPORT_URL = "PLATFORM_REPORT_URL";
 
-/** The secrets a Cloudflare deploy needs, set by the person in the repository's `production` and `preview` environments. */
+/**
+ * The secrets a Cloudflare deploy needs. Kept for a caller that names only the provider: any provider's secrets can be
+ * passed as `credentials`, and these are what that defaults to for Cloudflare.
+ */
 export const CLOUDFLARE_SECRETS = [
   "CLOUDFLARE_API_TOKEN",
   "CLOUDFLARE_DEFAULT_ACCOUNT_ID",
 ] as const;
-/** The GitHub environments a Cloudflare deploy runs in: the one named production can require an approval. */
+/**
+ * The GitHub environments a deploy with secrets runs in: the one named production can require an approval, so a
+ * production deploy waits for a person, and the secrets are only available inside them.
+ */
 export const CLOUDFLARE_ENVIRONMENTS = { production: "production", other: "preview" } as const;
 
 /** Path of the generated GitHub Actions workflow inside the user's repository. */
@@ -101,15 +107,31 @@ export const DeployOptions = z.object({
     errorMap: () => ({ message: "Invalid packageManager: expected 'bun' or 'npm'." }),
   }),
   /**
-   * The clouds the stack deploys to. AWS signs in with a short-lived OIDC role; Cloudflare has no such sign-in,
-   * so it uses an API token kept as a secret (see {@link CLOUDFLARE_SECRETS}).
+   * The providers the stack deploys with, by name. AWS signs in with a short-lived OIDC role. Any other provider that
+   * needs credentials has no such sign-in, so its secrets are kept in the repository: see `credentials`.
    */
   providers: z
-    .array(z.enum(["aws", "cloudflare"]), {
-      errorMap: () => ({ message: "Invalid providers: expected aws and/or cloudflare." }),
-    })
+    .array(
+      z
+        .string()
+        .regex(/^[a-z][a-z0-9-]*$/, { message: "Invalid providers: names such as aws or vercel." }),
+      { errorMap: () => ({ message: "Invalid providers: expected a list of provider names." }) },
+    )
     .min(1, { message: "Invalid providers: at least one is needed." })
     .default(["aws"]),
+  /**
+   * The secrets the providers need, by the name of the environment variable they read (`VERCEL_API_TOKEN`). They are
+   * kept in the repository's `production` and `preview` environments and handed only to the step that runs SST.
+   * Left out, a stack on Cloudflare gets Cloudflare's two.
+   */
+  credentials: z
+    .array(
+      z.string().regex(/^[A-Z][A-Z0-9_]*$/, {
+        message: "Invalid credentials: names such as VERCEL_API_TOKEN.",
+      }),
+    )
+    .max(20)
+    .default([]),
   /** Needed when the stack deploys to AWS. */
   awsRegion: z
     .string({ errorMap: () => ({ message: "Invalid awsRegion: expected a string." }) })
@@ -222,7 +244,15 @@ export function deployWorkflowYaml(options: DeployOptions): string {
     automatic,
   } = parsed;
   const aws = providers.includes("aws");
-  const cloudflare = providers.includes("cloudflare");
+  // Without a list, a stack on Cloudflare keeps the secrets it always needed.
+  const secrets = [
+    ...new Set(
+      parsed.credentials.length === 0 && providers.includes("cloudflare")
+        ? CLOUDFLARE_SECRETS
+        : parsed.credentials,
+    ),
+  ];
+  const withSecrets = secrets.length > 0;
   if (aws && awsRegion === undefined)
     throw new Error("Invalid awsRegion: a stack that deploys to AWS needs one.");
 
@@ -258,10 +288,10 @@ export function deployWorkflowYaml(options: DeployOptions): string {
           '# To run the OIDC claim probe: open the Actions tab, select this workflow, click "Run workflow", and choose action "oidc-probe".',
         ]
       : []),
-    ...(cloudflare
+    ...(withSecrets
       ? [
-          "# Cloudflare deploys use an API token kept as a secret of the 'production' and 'preview' environments",
-          "# of this repository. It is handed only to the step that runs SST, never to the steps that install packages.",
+          "# Provider credentials are secrets of the 'production' and 'preview' environments of this repository.",
+          "# They are handed only to the step that runs SST, never to the steps that install packages.",
         ]
       : []),
     `name: Deploy ${appName}`,
@@ -392,9 +422,9 @@ export function deployWorkflowYaml(options: DeployOptions): string {
           "    # Skip on pull requests from forks (where secrets are unavailable).",
           "    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false",
         ]),
-    ...(cloudflare
+    ...(withSecrets
       ? [
-          "    # The environment holds the Cloudflare token. Give 'production' required reviewers on GitHub and a",
+          "    # The environment holds the provider secrets. Give 'production' required reviewers on GitHub and a",
           "    # deploy of the production stage waits for an approval; every other stage uses 'preview'.",
           `    environment: ${ghExpr(`needs.check.outputs.stage == '${CLOUDFLARE_ENVIRONMENTS.production}' && '${CLOUDFLARE_ENVIRONMENTS.production}' || '${CLOUDFLARE_ENVIRONMENTS.other}'`)}`,
         ]
@@ -440,16 +470,18 @@ export function deployWorkflowYaml(options: DeployOptions): string {
           "",
         ]
       : []),
-    ...(cloudflare
+    ...(withSecrets
       ? [
-          "      # Fail early, and say what is missing, instead of a Cloudflare error from the middle of a deploy.",
+          "      # Fail early, and say what is missing, instead of a provider error from the middle of a deploy.",
           "      # The values are only tested here, never printed.",
-          "      - name: Check Cloudflare credentials",
+          "      - name: Check provider credentials",
           "        env:",
-          ...CLOUDFLARE_SECRETS.map((name) => `          ${name}: ${ghExpr(`secrets.${name}`)}`),
+          ...secrets.map((name) => `          ${name}: ${ghExpr(`secrets.${name}`)}`),
           "        run: |",
-          '          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_DEFAULT_ACCOUNT_ID" ]; then',
-          "            printf '::error title=Cloudflare not connected::Set the secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_DEFAULT_ACCOUNT_ID in this repository environment (Settings, Environments), then run again.\\n'",
+          '          missing=""',
+          ...secrets.map((name) => `          [ -n "$${name}" ] || missing="$missing ${name}"`),
+          '          if [ -n "$missing" ]; then',
+          "            printf '::error title=Provider credentials missing::Set these secrets in this repository environment (Settings, Environments), then run again:%s\\n' \"$missing\"",
           "            exit 1",
           "          fi",
           "",
@@ -460,9 +492,7 @@ export function deployWorkflowYaml(options: DeployOptions): string {
     "        env:",
     `          STAGE: ${ghExpr("needs.check.outputs.stage")}`,
     `          ACTION: ${ghExpr("needs.check.outputs.action")}`,
-    ...(cloudflare
-      ? CLOUDFLARE_SECRETS.map((name) => `          ${name}: ${ghExpr(`secrets.${name}`)}`)
-      : []),
+    ...secrets.map((name) => `          ${name}: ${ghExpr(`secrets.${name}`)}`),
     "        run: |",
     sstStepRun,
     "",

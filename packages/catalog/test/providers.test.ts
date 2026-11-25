@@ -8,8 +8,8 @@ import {
 } from "../src";
 
 describe("the bundled providers", () => {
-  test("are the four SST ships, each with a pinned version and resources", async () => {
-    expect(PROVIDER_NAMES).toEqual(["aws", "cloudflare", "random", "tls"]);
+  test("are the five the registry lists, each with a pinned version and resources", async () => {
+    expect(PROVIDER_NAMES).toEqual(["aws", "cloudflare", "random", "tls", "vercel"]);
     const aws = await loadProviderIndex("aws");
     expect(aws.version).toBe("7.20.0");
     // The count the type files hold; a change means the provider moved and the index was rebuilt.

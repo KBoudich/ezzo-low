@@ -821,6 +821,29 @@ describe("the files that go into the repository", () => {
     expect(workflow).not.toContain("configure-aws-credentials");
   });
 
+  test("a stack with a Vercel resource gets its token in the workflow and a pinned version in sst.config", async () => {
+    const { sample } = await import("@ezzo-low/graph/sample");
+    const { PROVIDER_REGISTRY } = await import("@ezzo-low/catalog");
+    const { emitConfig } = await import("@ezzo-low/sync");
+    const graph = structuredClone(sample);
+    graph.nodes.push({
+      id: "v1",
+      kind: "pulumi:vercel.Project",
+      name: "Site",
+      props: { name: "site" },
+      position: { x: 0, y: 0 },
+      managed: true,
+    });
+    const files = repositoryFiles(graph, emitConfig(graph), {}, "main");
+    const workflow = files[".github/workflows/deploy.yml"]!;
+    // The token reaches the SST step; AWS still signs in with its role.
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the GitHub Actions expression is the text being checked
+    expect(workflow).toContain("VERCEL_API_TOKEN: ${{ secrets.VERCEL_API_TOKEN }}");
+    expect(workflow).toContain("AWS_ROLE_ARN");
+    expect(workflow).not.toContain("CLOUDFLARE");
+    expect(files["sst.config.ts"]).toContain(`vercel: "${PROVIDER_REGISTRY.vercel.version}"`);
+  });
+
   test("an AWS stack keeps the AWS workflow and has no Cloudflare token", async () => {
     const { sample } = await import("@ezzo-low/graph/sample");
     const workflow = repositoryFiles(structuredClone(sample), "// infra\n", {}, "main")[

@@ -1,8 +1,11 @@
 import {
   components,
   frontends,
+  PROVIDER_ORDER,
+  PROVIDER_REGISTRY,
   pulumiCtorOf,
   pulumiProviderOf,
+  type RegistryProvider,
   ruleMatches,
   ruleOwns,
   rulesFor,
@@ -107,7 +110,9 @@ function emitNode(n: Node, g: Graph): string {
       args[syntax.prop] = { ...literal, [syntax.env]: new Raw(`${varOf(targets[0]!)}.url`) };
     }
   }
-  const argText = Object.keys(args).length ? `, ${print(args, "")}` : "";
+  // A Pulumi resource always gets its argument object: for many classes it is required, and without it the error is
+  // "expected 2-3 arguments" instead of naming the property that is missing.
+  const argText = Object.keys(args).length || pulumiCtorOf(n.kind) ? `, ${print(args, "")}` : "";
   return `${NODE_TAG}${n.id}\nexport const ${varOf(n)} = new ${ctor}(${JSON.stringify(n.name)}${argText});`;
 }
 
@@ -177,25 +182,35 @@ export function emitFile(g: Graph): string {
 }
 
 /**
- * The clouds a stack talks to: those of its components, and the one holding its state (`home`), since SST needs
- * credentials for that too even when no component lives there. An empty stack on AWS still needs AWS.
+ * The providers a stack uses: those of its components and Pulumi resources, and the cloud holding its state
+ * (`home`), since SST needs credentials for that too even when no component lives there. An empty stack on AWS
+ * still needs AWS. In the registry's order, so the output does not depend on the order of the nodes.
  */
-export function providersOf(g: Graph): ("aws" | "cloudflare")[] {
-  // A Pulumi resource needs its own provider's credentials just like an SST component of that cloud.
+export function providersOf(g: Graph): RegistryProvider[] {
   const used = new Set<string>(
     g.nodes.map((n) => pulumiProviderOf(n.kind) ?? n.kind.split(".")[0]!),
   );
   if (g.app.home === "aws" || g.app.home === "cloudflare") used.add(g.app.home);
-  const list = (["aws", "cloudflare"] as const).filter((p) => used.has(p));
+  const list = PROVIDER_ORDER.filter((p) => used.has(p));
   return list.length ? list : ["aws"];
 }
 
+/**
+ * How a provider is written in `providers`. SST's own (aws, cloudflare) need no version; any other provider is
+ * refused without one ("Provider random is missing a version", seen with `sst install`), so it is pinned to the
+ * version the designer's index was built from.
+ */
+function providerEntry(name: RegistryProvider, g: Graph): string {
+  const spec = PROVIDER_REGISTRY[name];
+  if (name === "aws") return `aws: { region: ${JSON.stringify(g.app.region)} }`;
+  if (spec.builtIn) return `${name}: {}`;
+  return `${name}: ${JSON.stringify(spec.version)}`;
+}
+
 export function emitConfig(g: Graph): string {
-  const providers = new Set<string>(providersOf(g));
-  const providerConfig = [
-    ...(providers.has("aws") ? [`aws: { region: ${JSON.stringify(g.app.region)} }`] : []),
-    ...(providers.has("cloudflare") ? ["cloudflare: {}"] : []),
-  ].join(", ");
+  const providerConfig = providersOf(g)
+    .map((name) => providerEntry(name, g))
+    .join(", ");
   return `/// <reference path="./.sst/platform/config.d.ts" />
 
 export default $config({

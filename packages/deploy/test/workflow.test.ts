@@ -741,6 +741,7 @@ describe("a workflow for a stack on Cloudflare", () => {
   test("runs in the production environment for the production stage and preview for any other", () => {
     const { doc } = parsed(["cloudflare"]);
     expect(doc.jobs.deploy.environment).toBe(
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the GitHub Actions expression is the text being checked
       "${{ needs.check.outputs.stage == 'production' && 'production' || 'preview' }}",
     );
   });
@@ -755,7 +756,7 @@ describe("a workflow for a stack on Cloudflare", () => {
       for (const step of job.steps)
         if (Object.values(step.env ?? {}).some((v) => String(v).includes("secrets.CLOUDFLARE")))
           holders.push(`${jobName}: ${step.name}`);
-    expect(holders).toEqual(["deploy: Check Cloudflare credentials", "deploy: Run SST action"]);
+    expect(holders).toEqual(["deploy: Check provider credentials", "deploy: Run SST action"]);
     // Never inside a script, where it could be echoed.
     for (const job of Object.values(doc.jobs) as { steps: { run?: string }[] }[])
       for (const step of job.steps) expect(step.run ?? "").not.toContain("secrets.");
@@ -766,7 +767,7 @@ describe("a workflow for a stack on Cloudflare", () => {
 
   test("the missing-secret check names the secrets and never prints them", () => {
     const { doc } = parsed(["cloudflare"]);
-    const run = stepNamed(doc, "deploy", "Check Cloudflare credentials").run as string;
+    const run = stepNamed(doc, "deploy", "Check provider credentials").run as string;
     expect(run).toContain("CLOUDFLARE_API_TOKEN");
     expect(run).toContain("CLOUDFLARE_DEFAULT_ACCOUNT_ID");
     expect(run).not.toContain('echo "$CLOUDFLARE');
@@ -778,7 +779,7 @@ describe("a workflow for a stack on Cloudflare", () => {
     expect(text).toContain("configure-aws-credentials");
     expect(doc.jobs.deploy.if).toContain(`vars.${AWS_ROLE_ARN} != ''`);
     expect(doc.jobs.deploy.environment).toContain("production");
-    expect(stepNamed(doc, "deploy", "Check Cloudflare credentials")).toBeDefined();
+    expect(stepNamed(doc, "deploy", "Check provider credentials")).toBeDefined();
     expect(doc.on.workflow_dispatch.inputs.action.options).toContain("oidc-probe");
   });
 
@@ -802,5 +803,101 @@ describe("a workflow for a stack on Cloudflare", () => {
       "CLOUDFLARE_DEFAULT_ACCOUNT_ID",
     ]);
     expect(CLOUDFLARE_ENVIRONMENTS.production).toBe("production");
+  });
+});
+
+describe("a workflow for any provider that needs secrets", () => {
+  const base = { appName: "site", defaultBranch: "main", packageManager: "bun" as const };
+  const build = (options: Partial<DeployOptions>) => {
+    const text = deployFilesWith({ ...base, ...options })[WORKFLOW_FILE]!;
+    // biome-ignore lint/suspicious/noExplicitAny: a parsed workflow is only read in these tests
+    return { text, doc: parseYaml(text) as any };
+  };
+  // biome-ignore lint/suspicious/noExplicitAny: a parsed workflow is only read in these tests
+  const secretHolders = (doc: any): string[] => {
+    const out: string[] = [];
+    // biome-ignore lint/suspicious/noExplicitAny: a parsed workflow is only read in these tests
+    for (const [jobName, job] of Object.entries(doc.jobs) as [string, any][])
+      for (const step of job.steps)
+        if (Object.values(step.env ?? {}).some((v) => String(v).includes("secrets.")))
+          out.push(`${jobName}: ${step.name}`);
+    return out;
+  };
+
+  test("Vercel's token is handed to the check and the SST step only, in a protected environment", () => {
+    const { doc, text } = build({ providers: ["vercel"], credentials: ["VERCEL_API_TOKEN"] });
+    expect(secretHolders(doc)).toEqual([
+      "deploy: Check provider credentials",
+      "deploy: Run SST action",
+    ]);
+    expect(doc.jobs.deploy.environment).toContain("'production'");
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the GitHub Actions expression is the text being checked
+    expect(text).toContain("VERCEL_API_TOKEN: ${{ secrets.VERCEL_API_TOKEN }}");
+    // A provider with no AWS, no Cloudflare: neither's machinery is there.
+    expect(text).not.toContain("configure-aws-credentials");
+    expect(text).not.toContain("CLOUDFLARE");
+    const validate = new Ajv({ strict: false, allErrors: true }).compile(workflowSchema);
+    expect(validate(doc)).toBe(true);
+  });
+
+  test("several providers share one list, without repeats, and AWS keeps its sign-in", () => {
+    const { doc, text } = build({
+      providers: ["aws", "cloudflare", "vercel"],
+      awsRegion: "eu-west-1",
+      credentials: ["CLOUDFLARE_API_TOKEN", "VERCEL_API_TOKEN", "CLOUDFLARE_API_TOKEN"],
+    });
+    expect(text).toContain("configure-aws-credentials");
+    const env = Object.keys(
+      // biome-ignore lint/suspicious/noExplicitAny: a parsed workflow is only read in these tests
+      doc.jobs.deploy.steps.find((st: any) => st.name === "Run SST action").env,
+    );
+    expect(env.filter((k) => k === "CLOUDFLARE_API_TOKEN")).toHaveLength(1);
+    expect(env).toContain("VERCEL_API_TOKEN");
+  });
+
+  test("a provider with no secrets (random, tls) adds nothing to the workflow", () => {
+    const { doc, text } = build({ providers: ["random", "tls"] });
+    expect(secretHolders(doc)).toEqual([]);
+    expect(doc.jobs.deploy.environment).toBeUndefined();
+    expect(text).not.toContain("Check provider credentials");
+  });
+
+  test("a stack that only names Cloudflare still gets Cloudflare's two secrets", () => {
+    const { doc } = build({ providers: ["cloudflare"] });
+    // biome-ignore lint/suspicious/noExplicitAny: a parsed workflow is only read in these tests
+    const env = doc.jobs.deploy.steps.find((st: any) => st.name === "Run SST action").env;
+    expect(Object.keys(env)).toEqual(expect.arrayContaining([...CLOUDFLARE_SECRETS]));
+  });
+
+  test("a name that is not an environment variable, or a provider name that is not a name, is refused", () => {
+    for (const credentials of [["vercel_api_token"], ["VERCEL TOKEN"], ["X;rm -rf /"], ["1TOKEN"]])
+      expect(() => deployFilesWith({ ...base, providers: ["vercel"], credentials })).toThrow(
+        /credentials/,
+      );
+    for (const providers of [["Vercel"], ["a b"], ["x;y"], [""]])
+      expect(() => deployFilesWith({ ...base, providers })).toThrow(/providers/);
+  });
+
+  test("the credential check, run for real, names what is missing and never prints a value", () => {
+    const { doc } = build({
+      providers: ["vercel"],
+      credentials: ["VERCEL_API_TOKEN", "OTHER_SECRET"],
+    });
+    const steps = doc.jobs.deploy.steps as { name: string; run: string }[];
+    const script = steps.find((st) => st.name === "Check provider credentials")?.run ?? "";
+    expect(script).not.toBe("");
+    const run = (env: Record<string, string>) =>
+      spawnSync("sh", ["-c", script], { env: { PATH: "/usr/bin:/bin", ...env }, encoding: "utf8" });
+    const ok = run({ VERCEL_API_TOKEN: "tok-123", OTHER_SECRET: "sec-456" });
+    expect(ok.status).toBe(0);
+    expect(ok.stdout + ok.stderr).not.toMatch(/tok-123|sec-456/);
+    const partly = run({ VERCEL_API_TOKEN: "tok-123", OTHER_SECRET: "" });
+    expect(partly.status).toBe(1);
+    expect(partly.stdout).toContain("OTHER_SECRET");
+    expect(partly.stdout).not.toContain("VERCEL_API_TOKEN");
+    expect(partly.stdout + partly.stderr).not.toContain("tok-123");
+    const none = run({});
+    expect(none.status).toBe(1);
+    expect(none.stdout).toMatch(/VERCEL_API_TOKEN.*OTHER_SECRET|OTHER_SECRET.*VERCEL_API_TOKEN/);
   });
 });

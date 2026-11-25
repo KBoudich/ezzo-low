@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { PROVIDER_REGISTRY } from "@ezzo-low/catalog";
 import { emptyGraph, type Graph, normalize } from "@ezzo-low/graph";
 import { emitConfig, emitFile, parse, patch, providersOf } from "@ezzo-low/sync";
 
@@ -131,7 +132,13 @@ describe("what stays locked", () => {
   });
 
   test("a provider SST does not ship is never editable, even with the tag", () => {
-    for (const ctor of ["stripe.Product", "random.RandomId", "pulumi.StackReference", "Table"]) {
+    for (const ctor of [
+      "stripe.Product",
+      "github.Repository",
+      "pulumi.StackReference",
+      "awsx.Vpc",
+      "Table",
+    ]) {
       const { node } = locked(`// @low:node p1\nexport const r = new ${ctor}("R", { a: 1 });\n`);
       expect(node?.managed).toBe(false);
     }
@@ -150,5 +157,93 @@ describe("the clouds it needs credentials for", () => {
     const cf = graphWith(resource("p1", "cloudflare.Record", "Dns"));
     expect(providersOf({ ...cf, app: { ...cf.app, home: "aws" } })).toEqual(["aws", "cloudflare"]);
     expect(emitConfig({ ...cf, app: { ...cf.app, home: "aws" } })).toContain("cloudflare: {}");
+  });
+});
+
+describe("providers that need a version", () => {
+  const onRandom = (kind: string, props: Record<string, unknown> = {}) => ({
+    ...emptyGraph("x"),
+    app: { name: "x", region: "eu-west-1", home: "aws" as const },
+    nodes: [resource("p1", kind.replace("pulumi:", ""), "Thing", props)],
+  });
+
+  test("a random, tls or vercel resource is editable and round-trips (it used to turn into locked code)", () => {
+    for (const [ctor, props] of [
+      ["random.RandomPassword", { length: 16, special: false }],
+      ["tls.PrivateKey", { algorithm: "ED25519" }],
+      ["vercel.Project", { name: "site" }],
+    ] as const) {
+      const g = graphWith(resource("p1", ctor, "Thing", props));
+      const code = emitFile(g);
+      const back = parse(code, g).graph;
+      expect(back.nodes[0]).toMatchObject({ kind: `pulumi:${ctor}`, managed: true, props });
+      expect(emitFile(back)).toBe(code);
+    }
+  });
+
+  test("sst.config pins them to a version, because SST refuses one without (seen with sst install)", () => {
+    const config = emitConfig(onRandom("pulumi:random.RandomPassword"));
+    expect(config).toContain(`random: "${PROVIDER_REGISTRY.random.version}"`);
+    expect(config).not.toContain("random: {}");
+    expect(emitConfig(onRandom("pulumi:vercel.Project"))).toContain(
+      `vercel: "${PROVIDER_REGISTRY.vercel.version}"`,
+    );
+    // SST's own providers need none.
+    expect(emitConfig(onRandom("pulumi:aws.s3.BucketV2"))).toContain("aws: { region:");
+    expect(emitConfig(onRandom("pulumi:cloudflare.Record"))).toContain("cloudflare: {}");
+  });
+
+  test("the providers of a stack are listed once, in a fixed order, whatever the order of its nodes", () => {
+    const g = graphWith(
+      resource("a", "vercel.Project", "Site"),
+      resource("b", "random.RandomPassword", "Pw"),
+      resource("c", "aws.s3.BucketV2", "Files"),
+      resource("d", "random.RandomId", "Id"),
+    );
+    expect(providersOf({ ...g, app: { ...g.app, home: "aws" } })).toEqual([
+      "aws",
+      "random",
+      "vercel",
+    ]);
+  });
+});
+
+describe("a Pulumi resource with nothing set yet", () => {
+  test("is still written with its argument object, so a missing required value is named by the compiler", () => {
+    const g = graphWith(resource("p1", "random.RandomPassword", "Pw"));
+    const code = emitFile(g);
+    expect(code).toContain('new random.RandomPassword("Pw", {})');
+    // It reads back as the same node, and writing it again changes nothing.
+    const back = parse(code, g).graph;
+    expect(back.nodes[0]).toMatchObject({
+      kind: "pulumi:random.RandomPassword",
+      managed: true,
+      props: {},
+    });
+    expect(emitFile(back)).toBe(code);
+  });
+
+  test("a statement written without arguments by hand still reads, and is written with them", () => {
+    const code = '// @low:node p1\nexport const pw = new random.RandomPassword("Pw");\n';
+    const g = parse(code, emptyGraph("x")).graph;
+    expect(g.nodes[0]).toMatchObject({ managed: true, props: {} });
+    expect(emitFile(g)).toContain('new random.RandomPassword("Pw", {})');
+  });
+
+  test("an SST component with no props is written as before, without an argument object", () => {
+    const g = {
+      ...emptyGraph("x"),
+      nodes: [
+        {
+          id: "b",
+          kind: "aws.Bucket",
+          name: "Files",
+          props: {},
+          position: { x: 0, y: 0 },
+          managed: true,
+        },
+      ],
+    };
+    expect(emitFile(g)).toContain('new sst.aws.Bucket("Files");');
   });
 });

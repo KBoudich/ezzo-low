@@ -11,11 +11,14 @@ import {
   label,
   loadProviderClass,
   namespace as ns,
+  PROVIDER_ORDER,
+  PROVIDER_REGISTRY,
   type ProviderArg,
   type ProviderClass,
   type ProviderHit,
   pulumiCtorOf,
   pulumiProviderOf,
+  type RegistryProvider,
   ruleOwns,
   searchProviders,
   sstVersion,
@@ -933,7 +936,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           stackId={stackId}
           stackName={initial.meta.name}
           region={graph.app.region}
-          clouds={providersOf(graph)}
+          providers={providersOf(graph)}
           ensureSaved={flush}
           onClose={() => setCloudOpen(false)}
         />
@@ -1163,7 +1166,7 @@ function PulumiResults({ query, onAdd }: { query: string; onAdd: (kind: string) 
       <h4>pulumi</h4>
       {q.length < 2 && (
         <div className="sub">
-          Search above for any resource of the aws, cloudflare, random or tls providers, for example
+          Search above for any resource of the {PROVIDER_ORDER.join(", ")} providers, for example
           "dynamodb table".
         </div>
       )}
@@ -1334,10 +1337,11 @@ function PulumiArgs({
   onCommit,
 }: {
   ctor: string;
-  provider: string;
+  provider: RegistryProvider;
   value: Record<string, unknown>;
   onCommit: (v: Record<string, unknown>) => void;
 }) {
+  const spec = PROVIDER_REGISTRY[provider];
   // undefined while it loads, null when the index does not know this class.
   const [cls, setCls] = useState<ProviderClass | null>();
   useEffect(() => {
@@ -1365,23 +1369,31 @@ function PulumiArgs({
   const usable = (cls?.args ?? []).filter((a) => !a.deprecated || a.name in value);
   const required = usable.filter((a) => !a.optional);
   const optional = usable.filter((a) => a.optional);
+  const missing = required.filter((a) => !(a.name in value));
   const field = (a: ProviderArg) => (
     <ArgField key={a.name} arg={a} value={value[a.name]} onCommit={(v) => set(a.name, v)} />
   );
   return (
     <div className="pulumi-args">
       <div className="sub">
-        A Pulumi resource, deployed with your{" "}
-        {provider === "aws" ? "AWS" : provider === "cloudflare" ? "Cloudflare" : provider}{" "}
-        {provider === "aws" || provider === "cloudflare" ? "credentials" : "provider"}. To use
-        another component's value in it, write it in the code panel: it then becomes locked code.
-        What you type is saved as plain text in your code and in git, so keep passwords and tokens
-        out of it.
+        A Pulumi resource from the {spec.label} provider
+        {spec.auth === "none"
+          ? ", which needs no credentials"
+          : `, deployed with your ${spec.label} credentials`}
+        . To use another component's value in it, write it in the code panel: it then becomes locked
+        code. What you type is saved as plain text in your code and in git, so keep passwords and
+        tokens out of it.
       </div>
       {cls?.description && <div className="sub">{cls.description}</div>}
       {cls === undefined && <div className="sub">Loading its arguments…</div>}
       {cls === null && (
         <div className="sub">This resource is not in the index, so edit its arguments as JSON.</div>
+      )}
+      {missing.length > 0 && (
+        <div className="secret-note required-note" role="note">
+          Still needed: {missing.map((a) => a.name).join(", ")}. The code does not compile until{" "}
+          {missing.length > 1 ? "they are" : "it is"} set.
+        </div>
       )}
       {required.map(field)}
       {optional.length > 0 && (

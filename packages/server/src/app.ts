@@ -1,4 +1,4 @@
-import { idleCostWarnings } from "@ezzo-low/catalog";
+import { credentialsFor, idleCostWarnings } from "@ezzo-low/catalog";
 import { deployFiles } from "@ezzo-low/deploy";
 import { createGitHubClient, GitHubError } from "@ezzo-low/github";
 import type { Graph } from "@ezzo-low/graph";
@@ -50,6 +50,8 @@ export function repositoryFiles(
       defaultBranch,
       packageManager: "bun",
       providers: providersOf(graph),
+      // Each provider's secrets, from the registry; AWS signs in with a role instead.
+      credentials: credentialsFor(providersOf(graph)),
       awsRegion: graph.app.region,
     }),
   };

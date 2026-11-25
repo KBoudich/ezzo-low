@@ -273,6 +273,14 @@ export function assessConnection(
   };
 }
 
+export {
+  credentialsFor,
+  isRegistryProvider,
+  PROVIDER_ORDER,
+  PROVIDER_REGISTRY,
+  type ProviderSpec,
+  type RegistryProvider,
+} from "./provider-registry";
 export type { ProviderArg, ProviderClass, ProviderControl, ProviderIndex } from "./provider-types";
 export {
   loadProviderClass,

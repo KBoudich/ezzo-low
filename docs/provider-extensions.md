@@ -86,6 +86,28 @@ the JSON box and the code panel have no per-field warning. Wiring `sst.Secret` i
 not built. **Not done in step 1:** a secret flag on outputs (the type files cannot carry it), SST components found by the
 same search (SST's `Dynamo` does not match "dynamodb"), required arguments are only those the types mark required.
 
+Step 2 (2026-11-25): **a registry of providers** (`packages/catalog/src/provider-registry.ts`): aws, cloudflare, random, tls and
+vercel, each with its pinned version, whether SST ships it, how it signs in (a role, secrets, or nothing), the secrets it
+reads by environment variable name, the setup steps and a docs link. Vercel is the first credentialed provider beyond
+Cloudflare (`VERCEL_API_TOKEN`, named in the package itself). What it drives:
+- **The allowlist** for `pulumi:` resources comes from it. This fixes a flaw in step 1: a `random` or `tls` resource picked
+  from the search was written to the code but re-read as locked custom code, and its provider was not in `providers`.
+- **`sst.config`.** Found by running real `sst install` (4.17.2) on probe projects: `aws` and `cloudflare` may be written
+  `{}`, but any other provider is refused without a version (`Provider random is missing a version`), so they are emitted
+  pinned (`random: "4.16.6"`, `tls: "5.0.1"`, `vercel: "4.6.0"`). The index also stored tls as `v5.0.1`, which is now stripped.
+- **The deploy workflow** takes a list of secret names instead of knowing about Cloudflare; they go to the check step and the
+  SST step only, in the protected environment, and the check was run for real (names what is missing, never prints a value).
+  A stack that only names Cloudflare still gets its two. A provider with no secrets (random, tls) adds nothing.
+- **The setup checklist** is built from the registry (`ProviderAccess`, tested by rendering it).
+- **A resource with nothing set is now written with its argument object**: found by running the generated files through real
+  `sst install` and `tsc`, which rejected `new random.RandomPassword("Pw")` (its arguments are required), so the generated
+  workflow's Typecheck step would have failed. The inspector now says which required arguments are still needed.
+**Checked with real SST, by hand (it needs the network, so it is not in the test suite):** the generated `sst.config.ts` and
+infra file for an S3 bucket, random, tls, vercel and cloudflare resources pass `sst install` and `tsc` with no errors in them.
+**Not done:** an explicit "Add provider" screen (adding a resource already adds its provider to `providers`, so there was
+nothing for it to do); a provider outside the registry (needs a maintainer to install it and run the extractor, then list it);
+any deploy (Vercel's plugin is fetched from GitHub at deploy time, not tried); the `sst diff` gate (step 4).
+
 ## Not verified
 
 Whether Pulumi's package schema can be fetched for SST's Terraform-bridged providers without installing plugins; that a

@@ -1,3 +1,4 @@
+import { credentialsFor, PROVIDER_REGISTRY, type RegistryProvider } from "@ezzo-low/catalog";
 import { useCallback, useEffect, useState } from "react";
 import {
   type AwsRoleStatus,
@@ -92,19 +93,80 @@ function ConnectGitHub({ onConnected }: { onConnected: () => void }) {
  * deploys a `preview-<you>` stage to their own AWS account. This panel starts it, follows it, and shows
  * the default URLs AWS gives, so no domain is needed.
  */
+/** `AWS, Cloudflare and Vercel`. */
+const list = (names: string[]) =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+/**
+ * How to give the deploy the credentials of the providers that need secrets (Cloudflare, Vercel, ...): each one's own
+ * steps from the registry, then the shared ones. Nothing for a stack with only AWS (it has its own step) or providers
+ * that need no credentials.
+ */
+export function ProviderAccess({ providers }: { providers: RegistryProvider[] }) {
+  const secretProviders = providers
+    .map((p) => PROVIDER_REGISTRY[p])
+    .filter((p) => p.auth === "secrets");
+  const secrets = credentialsFor(providers);
+  if (secretProviders.length === 0) return null;
+  const labels = secretProviders.map((p) => p.label);
+  return (
+    <section>
+      <h3>
+        {providers.includes("aws") ? "2b" : "2"} · Give GitHub access to {list(labels)}
+      </h3>
+      <div className="sub">
+        {secretProviders.length > 1 ? "These cannot" : `${labels[0]} cannot`} sign GitHub in without
+        a secret, so a deploy uses credentials that you create once. They are kept as secrets of the
+        repository, in the environments <b>preview</b> and <b>production</b>, and only the step that
+        runs SST can read them. This app never sees them.
+      </div>
+      <ol className="steps">
+        {secretProviders.flatMap((p) =>
+          p.setup.map((text) => (
+            <li key={`${p.name}:${text}`}>
+              {secretProviders.length > 1 && <b>{p.label}: </b>}
+              {text}
+            </li>
+          )),
+        )}
+        <li>
+          In the repository's Settings, Environments, create <b>preview</b> and <b>production</b>.
+          Add the required reviewers to <b>production</b> so a production deploy waits for an
+          approval.
+        </li>
+        <li>
+          In each environment add {secrets.length > 1 ? "the secrets " : "the secret "}
+          {secrets.map((name, i) => (
+            <span key={name}>
+              {i > 0 && (i === secrets.length - 1 ? " and " : ", ")}
+              <code>{name}</code>
+            </span>
+          ))}
+          .
+        </li>
+      </ol>
+      <div className="sub" role="note">
+        This app cannot read secrets, so it cannot tell you whether they are set. A deploy without
+        them stops at its first step and says which ones are missing. Pull requests from forks never
+        get them.
+      </div>
+    </section>
+  );
+}
+
 export function CloudPreview({
   stackId,
   stackName,
   region,
-  clouds,
+  providers,
   ensureSaved,
   onClose,
 }: {
   stackId: string;
   stackName: string;
   region: string;
-  /** The clouds the stack deploys to, which decides what has to be set up first. */
-  clouds: ("aws" | "cloudflare")[];
+  /** The providers the stack deploys with, which decides what has to be set up first. */
+  providers: RegistryProvider[];
   ensureSaved: () => Promise<void>;
   onClose: () => void;
 }) {
@@ -157,8 +219,12 @@ export function CloudPreview({
   const working = busy || (phase !== undefined && BUSY.includes(phase));
   const offline = !!state && !state.connected;
   // A repository ezzo-low created has no AWS role until step 2 is done, so a deploy could only fail.
-  const usesAws = clouds.includes("aws");
-  const usesCloudflare = clouds.includes("cloudflare");
+  const usesAws = providers.includes("aws");
+  // The providers that sign in with secrets get a pill; those that need an account are named before a deploy.
+  const secretProviders = providers
+    .map((p) => PROVIDER_REGISTRY[p])
+    .filter((p) => p.auth === "secrets");
+  const accounts = providers.map((p) => PROVIDER_REGISTRY[p]).filter((p) => p.auth !== "none");
   const needsRole = usesAws && !!preview?.createdByUs && role?.state !== "done";
   const canDeploy =
     !!preview && !offline && !working && !needsRole && (warnings.length === 0 || understood);
@@ -173,7 +239,11 @@ export function CloudPreview({
         <span className="pill">{stackName}</span>
         {preview && <span className="pill">stage: {preview.stage}</span>}
         {usesAws && <span className="pill">region: {region}</span>}
-        {usesCloudflare && <span className="pill">Cloudflare</span>}
+        {secretProviders.map((p) => (
+          <span className="pill" key={p.name}>
+            {p.label}
+          </span>
+        ))}
       </div>
 
       <aside className="ds-side">
@@ -288,52 +358,15 @@ export function CloudPreview({
           </section>
         )}
 
-        {usesCloudflare && preview && (
-          <section>
-            <h3>{usesAws ? "2b" : "2"} · Give GitHub access to Cloudflare</h3>
-            <div className="sub">
-              Cloudflare cannot sign GitHub in without a secret, so a deploy uses an API token that
-              you create once. It is kept as a secret of the repository, in the environments{" "}
-              <b>preview</b> and <b>production</b>, and only the step that runs SST can read it.
-              This app never sees it.
-            </div>
-            <ol className="steps">
-              <li>
-                In Cloudflare, create an API token (My Profile, API Tokens) from the “Edit
-                Cloudflare Workers” template. Add the permissions for what the stack uses: D1 or R2
-                edit, and DNS edit if you use a domain. SST also keeps this stack's state in
-                Cloudflare, so the token must be allowed to use it.
-              </li>
-              <li>
-                In the repository's Settings, Environments, create <b>preview</b> and{" "}
-                <b>production</b>. Add the required reviewers to <b>production</b> so a production
-                deploy waits for an approval.
-              </li>
-              <li>
-                In each environment add the secrets <code>CLOUDFLARE_API_TOKEN</code> and{" "}
-                <code>CLOUDFLARE_DEFAULT_ACCOUNT_ID</code> (the id is on the right of your account's
-                Workers page).
-              </li>
-            </ol>
-            <div className="sub" role="note">
-              This app cannot read secrets, so it cannot tell you whether they are set. A deploy
-              without them stops at its first step and says which one is missing. Pull requests from
-              forks never get the token.
-            </div>
-          </section>
-        )}
+        {preview && <ProviderAccess providers={providers} />}
 
         {preview && (
           <section>
             <h3>{preview.createdByUs ? "3" : "2"} · Before you deploy</h3>
             <div className="sub">
-              This creates real resources in your{" "}
-              {usesAws && usesCloudflare
-                ? "AWS and Cloudflare accounts"
-                : usesAws
-                  ? "AWS account"
-                  : "Cloudflare account"}{" "}
-              and keeps them for 24 hours, then removes them. You can remove them sooner below.
+              This creates real resources in your {list(accounts.map((p) => p.label))}{" "}
+              {accounts.length > 1 ? "accounts" : "account"} and keeps them for 24 hours, then
+              removes them. You can remove them sooner below.
             </div>
             {warnings.length > 0 && (
               <div className="drift" role="note">
