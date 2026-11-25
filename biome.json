@@ -16,7 +16,8 @@
       "!**/*.d.ts",
       "!**/*.css",
       "!**/*.md",
-      "!packages/catalog/src/catalog.json"
+      "!packages/catalog/src/catalog.json",
+      "!packages/catalog/src/providers"
     ]
   },
   "formatter": {

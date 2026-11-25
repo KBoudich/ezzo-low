@@ -8,7 +8,8 @@
   },
   "scripts": {
     "typecheck": "tsc -p .",
-    "extract": "cd sst-project && bun install && bunx sst install && cd .. && bun scripts/extract.ts"
+    "extract": "cd sst-project && bun install && bunx sst install && cd .. && bun scripts/extract.ts",
+    "extract:providers": "bun scripts/extract-provider.ts"
   },
   "dependencies": {
     "@ezzo-low/graph": "workspace:*"

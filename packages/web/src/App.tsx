@@ -9,9 +9,15 @@ import {
   isPulumiKind,
   isSingle,
   label,
+  loadProviderClass,
   namespace as ns,
+  type ProviderArg,
+  type ProviderClass,
+  type ProviderHit,
+  pulumiCtorOf,
   pulumiProviderOf,
   ruleOwns,
+  searchProviders,
   sstVersion,
 } from "@ezzo-low/catalog";
 import {
@@ -769,20 +775,18 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             ))}
           </div>
         ))}
-        <div>
-          <h4>pulumi</h4>
-          <PulumiAdd
-            onAdd={(kind) =>
-              addNode(
-                kind,
-                flow.screenToFlowPosition({
-                  x: window.innerWidth / 2 - 100,
-                  y: window.innerHeight / 2,
-                }),
-              )
-            }
-          />
-        </div>
+        <PulumiResults
+          query={query}
+          onAdd={(kind) =>
+            addNode(
+              kind,
+              flow.screenToFlowPosition({
+                x: window.innerWidth / 2 - 100,
+                y: window.innerHeight / 2,
+              }),
+            )
+          }
+        />
       </aside>
 
       <main
@@ -1050,7 +1054,7 @@ function NodeInspector({
       </div>
       {isPulumiKind(node.kind) && (
         <PulumiArgs
-          key={JSON.stringify(node.props)}
+          ctor={pulumiCtorOf(node.kind) ?? ""}
           provider={pulumiProviderOf(node.kind) ?? "aws"}
           value={node.props}
           onCommit={(next) => update((n) => ({ ...n, props: next }))}
@@ -1132,99 +1136,263 @@ function NodeInspector({
   );
 }
 
-/** Adds a Pulumi resource by its class, such as aws.dynamodb.Table. Says what is wrong instead of failing quietly. */
-function PulumiAdd({ onAdd }: { onAdd: (kind: string) => void }) {
-  const [text, setText] = useState("");
-  const [problem, setProblem] = useState<{ reason: string; suggestion?: string }>();
-  const add = (value: string) => {
-    const checked = checkPulumiClass(value);
-    if (!checked.ok) return setProblem({ reason: checked.reason, suggestion: checked.suggestion });
-    setProblem(undefined);
-    setText("");
-    onAdd(checked.kind);
-  };
+/**
+ * The Pulumi resources that match what is typed in the palette's search, from every provider SST bundles. Click one
+ * to add it, or drag it onto the canvas. A class that is valid but not in the index (a newer provider version) can
+ * still be added by typing its name.
+ */
+function PulumiResults({ query, onAdd }: { query: string; onAdd: (kind: string) => void }) {
+  const q = query.trim();
+  const [hits, setHits] = useState<ProviderHit[]>([]);
+  useEffect(() => {
+    if (q.length < 2) return setHits([]);
+    let current = true;
+    searchProviders(q, 12)
+      .then((found) => current && setHits(found))
+      .catch(() => current && setHits([]));
+    return () => {
+      current = false;
+    };
+  }, [q]);
+  const typed = q ? checkPulumiClass(q) : undefined;
+  const unlisted =
+    typed?.ok && !hits.some((h) => `pulumi:${h.ctor}` === typed.kind) ? typed.kind : undefined;
   return (
-    <div className="pulumi-add">
-      <div className="row">
-        <input
-          type="text"
-          aria-label="Pulumi class"
-          placeholder="aws.dynamodb.Table"
-          value={text}
-          onChange={(e) => {
-            setText(e.target.value);
-            setProblem(undefined);
-          }}
-          onKeyDown={(e) => e.key === "Enter" && add(text)}
-        />
-        <button type="button" onClick={() => add(text)}>
-          Add
-        </button>
-      </div>
-      {problem ? (
-        <div className="why" role="alert">
-          {problem.reason}
-          {problem.suggestion && (
-            <button type="button" className="use" onClick={() => add(problem.suggestion ?? "")}>
-              Add {problem.suggestion}
-            </button>
-          )}
-        </div>
-      ) : (
+    <div className="pulumi-results">
+      <h4>pulumi</h4>
+      {q.length < 2 && (
         <div className="sub">
-          Any resource from the aws or cloudflare provider, as plain values, for example
-          aws.s3.BucketV2. It cannot be connected to other components.
+          Search above for any resource of the aws, cloudflare, random or tls providers, for example
+          "dynamodb table".
         </div>
+      )}
+      {q.length >= 2 && hits.length === 0 && !unlisted && (
+        <div className="sub">No Pulumi resource matches.</div>
+      )}
+      {hits.map((h) => (
+        <button
+          type="button"
+          key={h.ctor}
+          className="item"
+          draggable
+          title={`${h.ctor}\n${h.description}\n\nClick to add, or drag onto the canvas.`}
+          onDragStart={(ev) => ev.dataTransfer.setData("application/low-kind", `pulumi:${h.ctor}`)}
+          onClick={() => onAdd(`pulumi:${h.ctor}`)}
+        >
+          <span className="dot pulumi" />
+          <span className="hit">
+            {h.ctor.split(".").at(-1)}
+            <small>{h.ctor.split(".").slice(0, -1).join(".")}</small>
+          </span>
+        </button>
+      ))}
+      {unlisted && (
+        <button type="button" className="item" onClick={() => onAdd(unlisted)}>
+          <span className="dot pulumi" />
+          <span className="hit">
+            Add {unlisted.slice("pulumi:".length)}
+            <small>not in the index</small>
+          </span>
+        </button>
       )}
     </div>
   );
 }
 
-/** All of a Pulumi resource's arguments as one JSON object. Plain values only: that is what the code can hold. */
+/** A text or number field that is committed when the person leaves it, so the form is not rebuilt on every key. */
+function BlurInput({
+  label,
+  type,
+  value,
+  required,
+  title,
+  onCommit,
+}: {
+  label: string;
+  type: "text" | "number";
+  value: unknown;
+  required?: boolean;
+  title?: string;
+  onCommit: (v: string | number | undefined) => void;
+}) {
+  const shown = typeof value === "string" || typeof value === "number" ? String(value) : "";
+  const [text, setText] = useState(shown);
+  // The value can change from outside (the code panel); show it.
+  useEffect(() => setText(shown), [shown]);
+  return (
+    <div className="field" title={title}>
+      <span>
+        {label}
+        {required && <b className="req"> *</b>}
+      </span>
+      <input
+        aria-label={label}
+        type={type}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={() => {
+          if (text === shown) return;
+          if (text === "") return onCommit(undefined);
+          const n = Number(text);
+          if (type === "number" && Number.isNaN(n)) return setText(shown);
+          onCommit(type === "number" ? n : text);
+        }}
+      />
+    </div>
+  );
+}
+
+/** One argument of a provider resource, as the kind of field its type calls for. */
+function ArgField({
+  arg,
+  value,
+  onCommit,
+}: {
+  arg: ProviderArg;
+  value: unknown;
+  onCommit: (v: unknown) => void;
+}) {
+  const title = `${arg.description}${arg.description ? "\n" : ""}${arg.type}`;
+  const required = !arg.optional;
+  if (arg.control === "switch" || arg.control === "select") {
+    const options = arg.control === "switch" ? ["true", "false"] : (arg.options ?? []);
+    return (
+      <div className="field" title={title}>
+        <span>
+          {arg.name}
+          {required && <b className="req"> *</b>}
+        </span>
+        <select
+          aria-label={arg.name}
+          value={value === undefined ? "" : String(value)}
+          onChange={(e) =>
+            onCommit(
+              e.target.value === ""
+                ? undefined
+                : arg.control === "switch"
+                  ? e.target.value === "true"
+                  : e.target.value,
+            )
+          }
+        >
+          <option value="">not set</option>
+          {options.map((o) => (
+            <option key={o}>{o}</option>
+          ))}
+        </select>
+      </div>
+    );
+  }
+  if (arg.control === "string" || arg.control === "number")
+    return (
+      <BlurInput
+        label={arg.name}
+        type={arg.control === "number" ? "number" : "text"}
+        value={value}
+        required={required}
+        title={title}
+        onCommit={onCommit}
+      />
+    );
+  // Lists, maps and structures are written as JSON.
+  return <JsonField name={arg.name} title={title} value={value} onCommit={onCommit} />;
+}
+
+/**
+ * A Pulumi resource's arguments: the required ones first as typed fields from the provider's own types, the rest
+ * behind "optional", and all of them as one JSON object for anything the fields do not cover. Plain values only:
+ * that is what the code can hold.
+ */
 function PulumiArgs({
+  ctor,
   provider,
   value,
   onCommit,
 }: {
+  ctor: string;
   provider: string;
   value: Record<string, unknown>;
   onCommit: (v: Record<string, unknown>) => void;
 }) {
-  const [text, setText] = useState(JSON.stringify(value, null, 2));
+  // undefined while it loads, null when the index does not know this class.
+  const [cls, setCls] = useState<ProviderClass | null>();
+  useEffect(() => {
+    let current = true;
+    setCls(undefined);
+    loadProviderClass(ctor)
+      .then((found) => current && setCls(found ?? null))
+      .catch(() => current && setCls(null));
+    return () => {
+      current = false;
+    };
+  }, [ctor]);
+  const pretty = JSON.stringify(value, null, 2);
+  const [text, setText] = useState(pretty);
   const [why, setWhy] = useState<string>();
+  // The arguments can change from outside (a field above, the code panel); keep the JSON box in step.
+  useEffect(() => setText(pretty), [pretty]);
+  const set = (key: string, v: unknown) => {
+    const next = { ...value };
+    if (v === undefined || v === "") delete next[key];
+    else next[key] = v;
+    onCommit(next);
+  };
+  // A deprecated argument is only shown when the code already sets it.
+  const usable = (cls?.args ?? []).filter((a) => !a.deprecated || a.name in value);
+  const required = usable.filter((a) => !a.optional);
+  const optional = usable.filter((a) => a.optional);
+  const field = (a: ProviderArg) => (
+    <ArgField key={a.name} arg={a} value={value[a.name]} onCommit={(v) => set(a.name, v)} />
+  );
   return (
     <div className="pulumi-args">
       <div className="sub">
-        A Pulumi resource, deployed with your {provider === "aws" ? "AWS" : "Cloudflare"}{" "}
-        credentials. To use another component's value in it, write it in the code panel: it then
-        becomes locked code.
+        A Pulumi resource, deployed with your{" "}
+        {provider === "aws" ? "AWS" : provider === "cloudflare" ? "Cloudflare" : provider}{" "}
+        {provider === "aws" || provider === "cloudflare" ? "credentials" : "provider"}. To use
+        another component's value in it, write it in the code panel: it then becomes locked code.
       </div>
-      <div className="field">
-        <span>arguments</span>
-        <textarea
-          aria-label="arguments"
-          className={why ? "bad" : ""}
-          value={text}
-          spellCheck={false}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={() => {
-            try {
-              const parsed: unknown = JSON.parse(text.trim() === "" ? "{}" : text);
-              if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
-                return setWhy('The arguments must be an object, such as { "name": "x" }.');
-              setWhy(undefined);
-              onCommit(parsed as Record<string, unknown>);
-            } catch {
-              setWhy("That is not valid JSON.");
-            }
-          }}
-        />
-      </div>
-      {why && (
-        <div className="error" role="alert">
-          {why}
-        </div>
+      {cls?.description && <div className="sub">{cls.description}</div>}
+      {cls === undefined && <div className="sub">Loading its arguments…</div>}
+      {cls === null && (
+        <div className="sub">This resource is not in the index, so edit its arguments as JSON.</div>
       )}
+      {required.map(field)}
+      {optional.length > 0 && (
+        <details>
+          <summary>Optional ({optional.length})</summary>
+          {optional.map(field)}
+        </details>
+      )}
+      <details open={cls === null}>
+        <summary>All arguments · JSON</summary>
+        <div className="field">
+          <span>arguments</span>
+          <textarea
+            aria-label="arguments"
+            className={why ? "bad" : ""}
+            value={text}
+            spellCheck={false}
+            onChange={(e) => setText(e.target.value)}
+            onBlur={() => {
+              try {
+                const parsed: unknown = JSON.parse(text.trim() === "" ? "{}" : text);
+                if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+                  return setWhy('The arguments must be an object, such as { "name": "x" }.');
+                setWhy(undefined);
+                onCommit(parsed as Record<string, unknown>);
+              } catch {
+                setWhy("That is not valid JSON.");
+              }
+            }}
+          />
+        </div>
+        {why && (
+          <div className="error" role="alert">
+            {why}
+          </div>
+        )}
+      </details>
     </div>
   );
 }
@@ -1240,8 +1408,11 @@ function JsonField({
   value: unknown;
   onCommit: (v: unknown) => void;
 }) {
-  const [text, setText] = useState(value === undefined ? "" : JSON.stringify(value));
+  const shown = value === undefined ? "" : JSON.stringify(value);
+  const [text, setText] = useState(shown);
   const [bad, setBad] = useState(false);
+  // The value can change from outside (the code panel); show it.
+  useEffect(() => setText(shown), [shown]);
   return (
     <div className="field" title={title}>
       <span>{name}</span>

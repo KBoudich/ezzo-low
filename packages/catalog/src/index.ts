@@ -273,6 +273,16 @@ export function assessConnection(
   };
 }
 
+export type { ProviderArg, ProviderClass, ProviderControl, ProviderIndex } from "./provider-types";
+export {
+  loadProviderClass,
+  loadProviderIndex,
+  PROVIDER_NAMES,
+  type ProviderHit,
+  type ProviderName,
+  searchClasses,
+  searchProviders,
+} from "./providers";
 export {
   checkPulumiClass,
   isPulumiKind,

@@ -67,6 +67,20 @@ SQS with hand-written permissions) is the wrong shape. The designer should take 
 Later: reference edges, multi-resource recipes (BucketV2 + its access block; Stripe Product + Price), `Linkable.env()` for
 external compute.
 
+## Built so far
+
+Step 1 (2026-11-25): `bun run extract:providers` (packages/catalog) reads the installed provider type files and writes
+`src/providers/`: aws 7.20.0 (1,626 resources, 221 modules), cloudflare 6.15.0 (266), random 4.16.6 (8), tls 5.0.1 (4), in
+about 4 s; a small index per provider (aws 197 KB) and one file per module loaded on demand (3.9 MB in all). Each argument
+carries its type, whether it is required or deprecated, a one-line description and a control (text, number, true/false,
+choice, list, map, or JSON for structures). The palette's search box now also finds provider resources (a **pulumi** group,
+case-insensitive, any word order: "dynamodb table", `aws.s3.bucketV2`, "dns record"), click or drag to add, and a valid
+class that is not in the index can still be added. The inspector shows the required arguments as typed fields, the rest
+under "Optional", and all of them as one JSON box. Checked in a browser: search, add, typing into several fields in a row
+(which exposed a bug where committing a field rebuilt the form; fixed), a choice, a map, and the code panel editing a value
+from outside. **Not done in step 1:** a secret flag on outputs (the type files cannot carry it), SST components found by the
+same search (SST's `Dynamo` does not match "dynamodb"), required arguments are only those the types mark required.
+
 ## Not verified
 
 Whether Pulumi's package schema can be fetched for SST's Terraform-bridged providers without installing plugins; that a
