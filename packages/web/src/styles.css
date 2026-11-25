@@ -1,13 +1,13 @@
 :root {
   --bg: #f6f5f1; --panel: #ffffff; --ink: #1c1b18; --muted: #6b6a63; --line: #dedcd3;
-  --accent: #c2410c; --aws: #b45309; --cf: #1d4ed8; --lock: #6b6a63; --code-bg: #1c1b18; --code-ink: #e9e6dc;
+  --accent: #c2410c; --aws: #b45309; --cf: #1d4ed8; --lock: #6b6a63; --pulumi: #7c3aed; --code-bg: #1c1b18; --code-ink: #e9e6dc;
   --ok: #15803d; --err: #b91c1c;
   font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   color: var(--ink);
 }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #151412; --panel: #1e1d1a; --ink: #ece9df; --muted: #9b998f; --line: #34322d;
-    --accent: #fb923c; --aws: #fbbf24; --cf: #93c5fd; --code-bg: #0e0d0c; --code-ink: #e9e6dc; --ok: #4ade80; --err: #f87171; }
+    --accent: #fb923c; --aws: #fbbf24; --cf: #93c5fd; --pulumi: #c4b5fd; --code-bg: #0e0d0c; --code-ink: #e9e6dc; --ok: #4ade80; --err: #f87171; }
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; background: var(--bg); }
@@ -26,7 +26,7 @@ header button:hover, .inspector button:hover, .chat button:hover, .banner button
 .palette .item { width: 100%; font: inherit; color: inherit; text-align: left; display: flex; align-items: center; gap: 8px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 4px; cursor: grab; background: var(--bg); }
 .palette .item:hover { border-color: var(--accent); }
 .dot { width: 8px; height: 8px; border-radius: 2px; flex: none; }
-.dot.aws { background: var(--aws); } .dot.cloudflare { background: var(--cf); } .dot.custom { background: var(--lock); }
+.dot.aws { background: var(--aws); } .dot.cloudflare { background: var(--cf); } .dot.custom { background: var(--lock); } .dot.pulumi { background: var(--pulumi); }
 
 .canvas { position: relative; min-width: 0; }
 .react-flow { background: var(--bg); }
@@ -35,6 +35,7 @@ header button:hover, .inspector button:hover, .chat button:hover, .banner button
 .node-kind::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 2px; background: var(--aws); }
 .node.cloudflare .node-kind::before { background: var(--cf); }
 .node.custom .node-kind::before { background: var(--lock); }
+.node.pulumi .node-kind::before { background: var(--pulumi); }
 .node.custom { border-style: dashed; }
 .node.sel { outline: 2px solid var(--accent); outline-offset: 1px; }
 .node-kind { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
@@ -239,3 +240,9 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 
 .steps { margin: 6px 0; padding-left: 18px; font-size: 13px; line-height: 1.5; }
 .steps li { margin-bottom: 6px; }
+
+.pulumi-add { display: flex; flex-direction: column; gap: 6px; }
+.pulumi-add .row { display: flex; gap: 6px; }
+.pulumi-add .row button { flex: none; }
+.pulumi-add .why { font-size: 12px; color: var(--err); }
+.pulumi-args textarea { min-height: 140px; font: 12px/1.5 ui-monospace, monospace; resize: vertical; }

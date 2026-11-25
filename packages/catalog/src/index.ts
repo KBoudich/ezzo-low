@@ -1,6 +1,7 @@
 import { CUSTOM_KIND } from "@ezzo-low/graph";
 import data from "./catalog.json";
 import { frontends, isFrontend } from "./frontends";
+import { isPulumiKind, pulumiClassOf } from "./pulumi";
 import type { Component, ConnectionRule } from "./types";
 
 export { authEnvOf, type Frontend, frontends, isFrontend } from "./frontends";
@@ -182,8 +183,10 @@ export function connectionRule(from: End, to: End): ConnectionRule | undefined {
   return rulesFor(from.kind).find((r) => (r.to === "*" ? isLinkable(to) : r.to.includes(to.kind)));
 }
 
-export const label = (kind: string) => kind.split(".")[1] ?? kind;
-export const namespace = (kind: string) => kind.split(".")[0] ?? CUSTOM_KIND;
+export const label = (kind: string) =>
+  isPulumiKind(kind) ? (pulumiClassOf(kind) ?? kind) : (kind.split(".")[1] ?? kind);
+export const namespace = (kind: string) =>
+  isPulumiKind(kind) ? "pulumi" : (kind.split(".")[0] ?? CUSTOM_KIND);
 
 /** Only towards something a function uses (a table, a bucket, a queue), never an API or a site. */
 function usedByFunctions(to: End): boolean {
@@ -269,3 +272,15 @@ export function assessConnection(
     replaces,
   };
 }
+
+export {
+  checkPulumiClass,
+  isPulumiKind,
+  PULUMI_PREFIX,
+  PULUMI_PROVIDERS,
+  type PulumiProvider,
+  pulumiClassOf,
+  pulumiCtorOf,
+  pulumiKindOf,
+  pulumiProviderOf,
+} from "./pulumi";

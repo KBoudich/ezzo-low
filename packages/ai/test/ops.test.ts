@@ -348,3 +348,27 @@ test("a component that the person's own code uses cannot be removed by the assis
   expect(r.errors[0]).toContain("used by custom code");
   expect(r.graph.nodes.map((n) => n.name)).toEqual(["Files", "note"]);
 });
+
+describe("Pulumi resources are the person's to add and edit", () => {
+  test("the assistant cannot add one, or set arguments on one the person added", () => {
+    const withTable = structuredClone(sample);
+    withTable.nodes.push({
+      id: "p1",
+      kind: "pulumi:aws.dynamodb.Table",
+      name: "Audit",
+      props: { hashKey: "id" },
+      position: { x: 0, y: 0 },
+      managed: true,
+    });
+    const added = applyOps(sample, [
+      { op: "addNode", kind: "pulumi:aws.iam.Role", name: "Admin", props: {} },
+    ]);
+    expect(added.errors.join(" ")).toContain("unknown kind");
+    expect(added.graph.nodes.some((n) => n.name === "Admin")).toBe(false);
+    const edited = applyOps(withTable, [
+      { op: "setProp", name: "Audit", prop: "hashKey", value: "x" },
+    ]);
+    expect(edited.errors.join(" ")).toContain("no settable prop");
+    expect(edited.graph.nodes.find((n) => n.name === "Audit")?.props).toEqual({ hashKey: "id" });
+  });
+});

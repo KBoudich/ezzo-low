@@ -1,13 +1,16 @@
 import { withSignInCors } from "@ezzo-low/ai";
 import {
   assessConnection,
+  checkPulumiClass,
   connectionHint,
   connectionRule,
   edgeProps,
   components as entries,
+  isPulumiKind,
   isSingle,
   label,
   namespace as ns,
+  pulumiProviderOf,
   ruleOwns,
   sstVersion,
 } from "@ezzo-low/catalog";
@@ -766,6 +769,20 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             ))}
           </div>
         ))}
+        <div>
+          <h4>pulumi</h4>
+          <PulumiAdd
+            onAdd={(kind) =>
+              addNode(
+                kind,
+                flow.screenToFlowPosition({
+                  x: window.innerWidth / 2 - 100,
+                  y: window.innerHeight / 2,
+                }),
+              )
+            }
+          />
+        </div>
       </aside>
 
       <main
@@ -1031,6 +1048,14 @@ function NodeInspector({
           onBlur={() => (nameOk ? update((n) => renamed(graph, n, name)) : setName(node.name))}
         />
       </div>
+      {isPulumiKind(node.kind) && (
+        <PulumiArgs
+          key={JSON.stringify(node.props)}
+          provider={pulumiProviderOf(node.kind) ?? "aws"}
+          value={node.props}
+          onCommit={(next) => update((n) => ({ ...n, props: next }))}
+        />
+      )}
       {simple.map((p) => {
         const v = node.props[p.name];
         const hint = p.default ? `default ${p.default}` : "";
@@ -1104,6 +1129,98 @@ function NodeInspector({
         </details>
       )}
     </>
+  );
+}
+
+/** Adds a Pulumi resource by its class, such as aws.dynamodb.Table. Says what is wrong instead of failing quietly. */
+function PulumiAdd({ onAdd }: { onAdd: (kind: string) => void }) {
+  const [text, setText] = useState("");
+  const [why, setWhy] = useState<string>();
+  const submit = () => {
+    const checked = checkPulumiClass(text);
+    if (!checked.ok) return setWhy(checked.reason);
+    setWhy(undefined);
+    setText("");
+    onAdd(checked.kind);
+  };
+  return (
+    <div className="pulumi-add">
+      <div className="row">
+        <input
+          type="text"
+          aria-label="Pulumi class"
+          placeholder="aws.dynamodb.Table"
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            setWhy(undefined);
+          }}
+          onKeyDown={(e) => e.key === "Enter" && submit()}
+        />
+        <button type="button" onClick={submit}>
+          Add
+        </button>
+      </div>
+      {why ? (
+        <div className="why" role="alert">
+          {why}
+        </div>
+      ) : (
+        <div className="sub">
+          Any resource from the aws or cloudflare provider, as plain values. It cannot be connected
+          to other components.
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** All of a Pulumi resource's arguments as one JSON object. Plain values only: that is what the code can hold. */
+function PulumiArgs({
+  provider,
+  value,
+  onCommit,
+}: {
+  provider: string;
+  value: Record<string, unknown>;
+  onCommit: (v: Record<string, unknown>) => void;
+}) {
+  const [text, setText] = useState(JSON.stringify(value, null, 2));
+  const [why, setWhy] = useState<string>();
+  return (
+    <div className="pulumi-args">
+      <div className="sub">
+        A Pulumi resource, deployed with your {provider === "aws" ? "AWS" : "Cloudflare"}{" "}
+        credentials. To use another component's value in it, write it in the code panel: it then
+        becomes locked code.
+      </div>
+      <div className="field">
+        <span>arguments</span>
+        <textarea
+          aria-label="arguments"
+          className={why ? "bad" : ""}
+          value={text}
+          spellCheck={false}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={() => {
+            try {
+              const parsed: unknown = JSON.parse(text.trim() === "" ? "{}" : text);
+              if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+                return setWhy('The arguments must be an object, such as { "name": "x" }.');
+              setWhy(undefined);
+              onCommit(parsed as Record<string, unknown>);
+            } catch {
+              setWhy("That is not valid JSON.");
+            }
+          }}
+        />
+      </div>
+      {why && (
+        <div className="error" role="alert">
+          {why}
+        </div>
+      )}
+    </div>
   );
 }
 

@@ -1,4 +1,4 @@
-import { kindByCtor, rulesFor } from "@ezzo-low/catalog";
+import { kindByCtor, pulumiKindOf, rulesFor } from "@ezzo-low/catalog";
 import { CUSTOM_KIND, type Edge, edgeId, type Graph, type Node, varOf } from "@ezzo-low/graph";
 import { Node as N, Project, type SourceFile, type Statement, SyntaxKind } from "ts-morph";
 import { EDGE_TAG, NODE_TAG, subscriberName } from "./emit";
@@ -179,10 +179,13 @@ export function parse(code: string, previous: Pick<Graph, "app" | "nodes">): Par
       const decl = stmt.getDeclarations()[0]!;
       const init = decl.getInitializer();
       const varName = decl.getName();
+      const ctor = init && N.isNewExpression(init) ? init.getExpression().getText() : undefined;
+      // A Pulumi resource from an allowed provider is editable only when the designer wrote it (its statement
+      // carries our tag). Hand-written ones stay locked and byte for byte as they are: rewriting them would
+      // drop their comments and change their layout without anyone asking.
       const kind =
-        init && N.isNewExpression(init)
-          ? kindByCtor.get(init.getExpression().getText())
-          : undefined;
+        (ctor ? kindByCtor.get(ctor) : undefined) ??
+        (ctor && tagOf(stmt, NODE_TAG) ? pulumiKindOf(ctor) : undefined);
       if (init && N.isNewExpression(init) && kind) {
         const [nameArg, argsArg] = init.getArguments();
         try {

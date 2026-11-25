@@ -111,6 +111,20 @@ Missing:
   dev server is on another site. **Not done:** the SaaS runtime decision (Wasmer SDK and unkernel spikes) and
   automating the proofs with a browser test runner.
 
+- Step 5 (2026-11-25): **editable Pulumi resources.** A resource that is not an SST component, such as
+  `new aws.dynamodb.Table("Orders", { ... })`, can be added from the palette (type `aws.s3.BucketV2`; wrong input says
+  why) and its arguments edited as JSON in the inspector, and it round-trips with the code panel. The deliberately
+  narrow rules: (1) only `aws` and `cloudflare` classes, the providers SST bundles, so no version pinning is needed
+  yet and a provider SST does not ship (`stripe`) stays locked; (2) arguments are plain values only, so a statement
+  that uses another variable, a call, a spread or a template locks, as before; (3) only a statement carrying the
+  designer's tag becomes editable, so hand-written Pulumi is never reformatted and keeps its comments (checked: a
+  hand-written `new aws.sqs.Queue` with a comment inside stays byte for byte, and the test fails if the tag rule is
+  removed); (4) no connections: it cannot be linked or linked to; (5) the assistant cannot add or edit one (its ops
+  refuse an unknown kind, now with a test), so a model cannot write an IAM role with a wide policy through the
+  canvas; (6) a Pulumi resource brings its provider's credentials into the deploy workflow, like an SST component of
+  that cloud. **Not done:** `sst.Linkable.wrap` so a function can use one, other providers (needs the pinned
+  manifest from step 3), and form fields from the provider's schema (the editor is JSON).
+
 ## Not verified
 
 A real Cloudflare deploy; the minimum token scope per component; whether SST's Cloudflare classes outnumber the 17 in

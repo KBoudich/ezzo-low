@@ -1,4 +1,12 @@
-import { components, frontends, ruleMatches, ruleOwns, rulesFor } from "@ezzo-low/catalog";
+import {
+  components,
+  frontends,
+  pulumiCtorOf,
+  pulumiProviderOf,
+  ruleMatches,
+  ruleOwns,
+  rulesFor,
+} from "@ezzo-low/catalog";
 import { type Edge, type Graph, type Node, varOf } from "@ezzo-low/graph";
 
 export const NODE_TAG = "// @low:node ";
@@ -66,8 +74,8 @@ function sortNodes(g: Graph): Node[] {
 }
 
 function emitNode(n: Node, g: Graph): string {
-  const entry = components.get(n.kind);
-  if (!entry) throw new Error(`unknown component kind "${n.kind}"`);
+  const ctor = pulumiCtorOf(n.kind) ?? components.get(n.kind)?.ctor;
+  if (!ctor) throw new Error(`unknown component kind "${n.kind}"`);
   const byId = new Map(g.nodes.map((x) => [x.id, x]));
   const args: Record<string, unknown> = { ...n.props };
   // A Worker has no URL unless it asks for one. A site that is pointed at it needs one.
@@ -100,7 +108,7 @@ function emitNode(n: Node, g: Graph): string {
     }
   }
   const argText = Object.keys(args).length ? `, ${print(args, "")}` : "";
-  return `${NODE_TAG}${n.id}\nexport const ${varOf(n)} = new ${entry.ctor}(${JSON.stringify(n.name)}${argText});`;
+  return `${NODE_TAG}${n.id}\nexport const ${varOf(n)} = new ${ctor}(${JSON.stringify(n.name)}${argText});`;
 }
 
 function inlineWorker(worker: Node, owner: Node, g: Graph, kind: Edge["kind"]): string {
@@ -173,7 +181,10 @@ export function emitFile(g: Graph): string {
  * credentials for that too even when no component lives there. An empty stack on AWS still needs AWS.
  */
 export function providersOf(g: Graph): ("aws" | "cloudflare")[] {
-  const used = new Set<string>(g.nodes.map((n) => n.kind.split(".")[0]!));
+  // A Pulumi resource needs its own provider's credentials just like an SST component of that cloud.
+  const used = new Set<string>(
+    g.nodes.map((n) => pulumiProviderOf(n.kind) ?? n.kind.split(".")[0]!),
+  );
   if (g.app.home === "aws" || g.app.home === "cloudflare") used.add(g.app.home);
   const list = (["aws", "cloudflare"] as const).filter((p) => used.has(p));
   return list.length ? list : ["aws"];
