@@ -247,4 +247,4 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .pulumi-args details { margin: 6px 0; }
 .pulumi-args .req { color: var(--err); }
 .pulumi-args textarea { min-height: 140px; font: 12px/1.5 ui-monospace, monospace; resize: vertical; }
-.pulumi-args .secret-note { margin: -2px 0 8px; padding: 6px 8px; font-size: 12px; border-left: 3px solid var(--err); background: color-mix(in srgb, var(--err) 8%, transparent); }
+.pulumi-args .secret-note { margin: -2px 0 8px; padding: 6px 8px; font-size: 12px; border: 1px solid color-mix(in srgb, var(--err) 35%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--err) 8%, transparent); }
