@@ -378,13 +378,17 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
   app.get("/api/stacks/:id/snapshots", async (c) => {
     const id = c.req.param("id");
     await store.read(id);
-    return c.json({ snapshots: await snapshots.list(id) });
+    // `?site=packages/web/` lists that site's own history; without it, the stack's.
+    return c.json({ snapshots: await snapshots.list(id, c.req.query("site") || undefined) });
   });
   app.post("/api/stacks/:id/snapshots", async (c) => {
     const id = c.req.param("id");
     await store.read(id);
     const body = SnapshotBody.safeParse(await c.req.json().catch(() => null));
-    if (!body.success) throw new StackError("Send a label, graph, code and userFiles");
+    if (!body.success)
+      throw new StackError(
+        "Send a label and either the graph, code and userFiles, or a site and its files",
+      );
     return c.json({ snapshot: await snapshots.save(id, body.data) }, 201);
   });
   app.get("/api/stacks/:id/snapshots/:snapshotId", async (c) => {

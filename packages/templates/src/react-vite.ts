@@ -133,7 +133,8 @@ export const reactVite: Template = {
     apiClient: "src/api.ts",
     auth: "src/auth.ts",
     writable: ["src/"],
-    locked: ["src/api.ts"],
+    // The sign-in module decides where tokens go, so like the API client it is the designer's, not the model's.
+    locked: ["src/api.ts", "src/auth.ts"],
     context: ["src/api.ts", "src/theme.css", "src/App.tsx"],
   },
 };

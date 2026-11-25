@@ -695,6 +695,59 @@ describe("points to go back to", () => {
   });
 });
 
+describe("a site's own points to go back to", () => {
+  const site = "packages/web/";
+  const take = (s: ReturnType<typeof setup>, id: string, body: Record<string, unknown>) =>
+    s.json(`/api/stacks/${id}/snapshots`, "POST", body);
+  const list = async (s: ReturnType<typeof setup>, id: string, site?: string) =>
+    (
+      (await (
+        await s.call(`/api/stacks/${id}/snapshots${site ? `?site=${site}` : ""}`)
+      ).json()) as {
+        snapshots: { label: string; site?: string }[];
+      }
+    ).snapshots;
+
+  test("holds only the site's files, and each list shows only its own kind", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    const stack = (await (await s.call(`/api/stacks/${id}`)).json()) as {
+      graph: unknown;
+      code: string;
+      userFiles: Record<string, string>;
+    };
+    expect(
+      (await take(s, id, { label: "page", site, userFiles: { [`${site}src/App.tsx`]: "a" } }))
+        .status,
+    ).toBe(201);
+    expect(
+      (await take(s, id, { label: "stack", graph: stack.graph, code: stack.code, userFiles: {} }))
+        .status,
+    ).toBe(201);
+    // The stack's undo never sees a page's snapshot, and a page never sees the stack's.
+    expect((await list(s, id)).map((x) => x.label)).toEqual(["stack"]);
+    expect((await list(s, id, site)).map((x) => [x.label, x.site])).toEqual([["page", site]]);
+    expect(await list(s, id, "packages/other/")).toEqual([]);
+  });
+
+  test("refuses files outside the site's folder, and a folder that is not a plain one", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    const bad = async (body: Record<string, unknown>) =>
+      (await take(s, id, { label: "x", ...body })).status;
+    expect(await bad({ site, userFiles: { "infra/app.ts": "x" } })).toBe(400);
+    expect(await bad({ site, userFiles: { "packages/webx/a.ts": "x" } })).toBe(400);
+    expect(await bad({ site, userFiles: { [`${site}../../etc/x`]: "x" } })).toBe(400);
+    expect(await bad({ site, userFiles: { [`${site}src//a.ts`]: "x" } })).toBe(400);
+    expect(await bad({ site, userFiles: { [`${site}src\\a.ts`]: "x" } })).toBe(400);
+    expect(await bad({ site, userFiles: { [`${site}src/a.ts`]: "ok" } })).toBe(201);
+    expect(await bad({ site: "../web/", userFiles: {} })).toBe(400);
+    expect(await bad({ site: "packages/web", userFiles: {} })).toBe(400);
+    expect(await bad({ site: "/abs/", userFiles: {} })).toBe(400);
+    expect(await bad({ site: "a/./b/", userFiles: {} })).toBe(400);
+  });
+});
+
 describe("the preview's lockfile", () => {
   test("is worked out once per package.json with npm, resolution only, and then served from the cache", async () => {
     const { writeFileSync } = await import("node:fs");

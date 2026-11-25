@@ -57,6 +57,7 @@ import { badgeText, type Mark, markTargets } from "./connecting";
 import { useConversation } from "./conversation";
 import { DevStage } from "./DevStage";
 import { ServerDown, StackList } from "./Stacks";
+import { filesAfterStackRestore, filesUnder, replaceSite } from "./siteScope";
 import { Workbench } from "./Workbench";
 
 const kebab = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
@@ -491,7 +492,15 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         live.current = { graph: snap.graph, code: snap.code };
         setGraph(snap.graph);
         setCode(snap.code);
-        setUserFiles(snap.userFiles);
+        // A page has its own history (in its workbench): going back on the stack leaves existing pages as they are.
+        setUserFiles(
+          filesAfterStackRestore(
+            latest.current.userFiles,
+            snap.userFiles,
+            latest.current.graph,
+            snap.graph,
+          ),
+        );
         setOrigin("canvas");
         say(`Went back to before "${snap.label.slice(0, 60)}"`);
       } catch (err) {
@@ -595,6 +604,63 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         .map(([path, contents]) => [path.slice(siteRoot.length), contents]),
     );
   }, [project, siteRoot]);
+
+  // ---- the open site's own history: its files only, so going back on a page never undoes the infrastructure
+  const [siteSnapshots, setSiteSnapshots] = useState<SnapshotSummary[]>([]);
+  useEffect(() => {
+    setSiteSnapshots([]);
+    if (!siteRoot) return;
+    let current = true;
+    api
+      .listSnapshots(stackId, siteRoot)
+      .then((list) => current && setSiteSnapshots(list))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [stackId, siteRoot]);
+
+  /** Keeps the open site's files as they are now. Resolves to false (and says so) if they could not be kept. */
+  const siteCheckpoint = useCallback(
+    async (label: string, messageId?: string): Promise<boolean> => {
+      if (!siteRoot) return false;
+      try {
+        const snap = await api.saveSiteSnapshot(stackId, {
+          label: label.length > 200 ? `${label.slice(0, 199)}…` : label,
+          ...(messageId ? { messageId } : {}),
+          site: siteRoot,
+          userFiles: filesUnder(latest.current.userFiles, siteRoot),
+        });
+        setSiteSnapshots((list) => [snap, ...list]);
+        return true;
+      } catch (err) {
+        say(`Could not keep a point to go back to: ${String(err).replace(/^\w*Error: /, "")}`);
+        return false;
+      }
+    },
+    [stackId, siteRoot, say],
+  );
+
+  /** Puts the open site's files back as they were, and nothing else. What is left behind is kept first. */
+  const restoreSite = useCallback(
+    async (snapshotId: string) => {
+      if (!siteRoot) return;
+      try {
+        const snap = await api.readSiteSnapshot(stackId, snapshotId);
+        if (snap.site !== siteRoot) throw new Error("That point belongs to another site");
+        if (!(await siteCheckpoint(`Before going back to "${snap.label}"`))) return;
+        setUserFiles((files) => replaceSite(files, siteRoot, snap.userFiles));
+        say(`Went back to before "${snap.label.slice(0, 60)}"`);
+      } catch (err) {
+        say(`Could not go back: ${String(err).replace(/^\w*Error: /, "")}`);
+      }
+    },
+    [stackId, siteRoot, siteCheckpoint, say],
+  );
+  const goBackSite = (messageId: string) => {
+    const snap = siteSnapshots.find((x) => x.messageId === messageId);
+    return snap ? () => void restoreSite(snap.id) : undefined;
+  };
   // What the workbench shows now: starter files count too, not only ones the person has edited.
   const siteFilesNow = useRef(siteFiles);
   siteFilesNow.current = siteFiles;
@@ -887,7 +953,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
               say(`${moved[0]} changed since this was proposed. Discard it and ask again.`);
               return false;
             }
-            if (!(await checkpoint(label, messageId))) return false;
+            if (!(await siteCheckpoint(label, messageId))) return false;
             setUserFiles((f) => ({
               ...f,
               ...Object.fromEntries(
@@ -896,7 +962,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             }));
             return true;
           }}
-          goBack={goBack}
+          goBack={goBackSite}
           onClose={() => setWorkbench(undefined)}
         />
       )}

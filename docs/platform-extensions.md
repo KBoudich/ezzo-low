@@ -93,6 +93,17 @@ Missing:
   the built-in providers the pin is the `sst` version in the lockfile; forcing another version would only make SST
   download it. A manifest of pinned versions is needed once a provider SST does not bundle is added (step 5).
 
+- Step 4, in part (2026-11-25): **a site has its own history.** Restore points can be scoped to one site's folder
+  (only its files, folder and file names checked so nothing outside it or with `..` is accepted). Accepting the
+  site agent's changes keeps a site point, and "go back" in the workbench restores only that site's files. Going
+  back on the stack no longer reverts a page that exists both then and now; a page that was added after the point
+  goes with its component, and one removed after it comes back. The site agent's sign-in module is locked like the
+  API client (it decides where tokens go), and adversarial tests cover infra, workflows, lockfiles, `.env`, `..`,
+  absolute, backslash and control-character paths. **Not done:** the typed site-to-infra contract. A canvas route
+  carries no request or response shape, so a contract would be names and methods the generated client already
+  shows the agent; it is worth doing when routes get shapes. Also not exercised end to end in a browser: it needs
+  a model key to get the site agent to propose a change.
+
 ## Not verified
 
 A real Cloudflare deploy; the minimum token scope per component; whether SST's Cloudflare classes outnumber the 17 in

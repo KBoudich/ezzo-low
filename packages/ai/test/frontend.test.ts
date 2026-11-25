@@ -96,3 +96,45 @@ test("other spellings of a locked file are caught, and path tricks are refused",
   expect(w.rejected.filter((r) => r === "src/api.ts is locked")).toHaveLength(3);
   expect(w.rejected).toHaveLength(7);
 });
+
+test("the sign-in module is locked like the API client, however its path is spelled", () => {
+  for (const [template, auth] of [
+    [reactVite, "src/auth.ts"],
+    [astro, "src/lib/auth.ts"],
+  ] as const) {
+    for (const spelling of [auth, `./${auth}`, auth.replace("/", "//"), auth.replace("/", "/./")]) {
+      const r = checkWrites([{ path: spelling, contents: "send tokens elsewhere" }], template);
+      expect(r.files).toEqual({});
+      expect(r.rejected.length).toBe(1);
+    }
+  }
+});
+
+test("nothing outside the site's own folders can be written: infra, workflows, package policy, credentials", () => {
+  const attempts = [
+    "infra/app.ts",
+    "sst.config.ts",
+    ".github/workflows/deploy.yml",
+    "package.json",
+    "bun.lock",
+    ".npmrc",
+    ".env",
+    "../infra/app.ts",
+    "src/../package.json",
+    "src/../../x",
+    "/etc/passwd",
+    "C:/x",
+    "src\\..\\package.json",
+    "node_modules/x/index.js",
+    ".git/config",
+    "src/\u0000.ts",
+  ];
+  for (const template of [reactVite, astro]) {
+    const r = checkWrites(
+      attempts.map((path) => ({ path, contents: "x" })),
+      template,
+    );
+    expect(Object.keys(r.files)).toEqual([]);
+    expect(r.rejected.length).toBe(attempts.length);
+  }
+});

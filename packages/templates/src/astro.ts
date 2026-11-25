@@ -137,7 +137,8 @@ export const astro: Template = {
     apiClient: "src/lib/api.ts",
     auth: "src/lib/auth.ts",
     writable: ["src/", "public/"],
-    locked: ["src/lib/api.ts", "src/env.d.ts"],
+    // The sign-in module decides where tokens go, so like the API client it is the designer's, not the model's.
+    locked: ["src/lib/api.ts", "src/lib/auth.ts", "src/env.d.ts"],
     context: ["src/lib/api.ts", "src/styles/theme.css", "src/pages/index.astro"],
   },
 };
