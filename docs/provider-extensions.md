@@ -1,0 +1,83 @@
+# Any provider resource on the canvas, linked to the stack
+
+Date: 2026-11-25. Status: debate and recommendation, nothing built from it yet. Inputs: SST's docs (Tavily), SST's own
+`linkable.ts`/`link.ts` sources, three read-only seats run through `omc team` (Claude, Codex `gpt-6.2-sol`, Agy
+`Gemini 4 Neon (XHigh)`), and checks on disk.
+
+## The point
+
+SST is open: `sst add <provider>` installs any of 150+ Pulumi/Terraform providers, you use the provider's resources
+in the infra file, and `sst.Linkable` links them to the stack. A curated list (the first attempt linked S3, Dynamo and
+SQS with hand-written permissions) is the wrong shape. The designer should take **any** provider resource and link it.
+
+## Checked ourselves
+
+- `sst add` pins `providers: { name: "<version>" }`, installs the package and adds the provider's namespace to the
+  typed globals; no import. Versions never auto-update; `sst install` after a change.
+- After `sst install` the provider packages are on disk with full types: aws has **1,626 resource classes**.
+  **No `schema.json` ships in them**, and `.d.ts` cannot tell a secret from a public output
+  (`RandomPassword.result` is a plain `Output<string>`). There is no `pulumi` CLI here to fetch a schema.
+- Stack creation never runs `sst install`, so a SaaS cannot browse providers from an installed tree per user.
+- `Linkable.wrap` sets `cls.prototype.getSSTLink`, so it changes every instance of the class and joins SST's app-wide
+  unique-name check (`link.ts`: `sst:` components and wrapped classes). A plain `new sst.Linkable(name, {properties,
+  include?})` does neither.
+
+## Where the three seats agreed
+
+1. **Discovery is generated, not curated:** a versioned index per `provider@version`, search-first, class detail
+   loaded on demand. SST's own 47+17 components stay the primary palette.
+2. **Keep `pulumi:<ctor>`**, tagged-only editing, typed controls for required and primitive/enum fields, JSON fallback,
+   hand-written Pulumi stays locked.
+3. **Provider onboarding** is a registry manifest (pinned version, auth kind, credential names) driving
+   `sst.config`, the deploy workflow and the setup checklist; credential-free providers (`random`, `tls`) just work.
+4. **Safety:** registry-listed providers with exact pins in the UI, the AI cannot add providers, credentials or
+   Pulumi nodes, `sst install` and typecheck stay in the secret-free job, `sst diff` before production.
+   Residual risk nobody can remove: one `sst deploy` process holds every credential it was given.
+
+## Where they differed, and the call
+
+| Question | Claude | Codex | Agy | Call |
+| --- | --- | --- | --- | --- |
+| Discovery source | schema JSON, `.d.ts` fallback | TypeScript checker over installed globals + schema | shared index from schema; no per-stack install | **Shared index built by a maintainer script (like `extract.ts`) from `.d.ts`, enriched with schema where obtainable**; the SaaS ships it, never installs. Without schema, no output is public until the person ticks it |
+| Linking default | class-level `wrap`, adapter registry, id-only fallback | per-instance `sst.Linkable`, explicit public outputs; class wrap opt-in | per-instance `sst.Linkable` as a first-class node added by the drag detour | **Per-instance `sst.Linkable`** (two seats, and it needs no prototype change, fits Stripe/Vercel natively). A class `wrap` stays available as hand-written locked code. The shelved wrap draft (`git stash@{0}`) is superseded |
+| First release | 9 steps | 4 steps | 4 steps, cut IAM registry, nested forms, AI ops, unlisted providers, references | **The 4-step slice below** |
+| References (`bucket: files.name`) | canvas edges now | edges after round-trip tests | later, keep in locked code | **Later**; `patch.ts` places new statements by text match and cannot reorder |
+
+## Recommended solution
+
+- **Index:** `packages/catalog/scripts/extract-provider.ts` writes `providers/<name>@<version>.json` (class, module,
+  args with type/required/doc, outputs) from the installed `.d.ts`; a name index goes to the browser, detail per class
+  on demand. First providers: aws, cloudflare, random, tls (already installed), then one Terraform-bridged SaaS.
+- **Link:** dragging `Function -> <provider resource>` adds a `sst.Linkable` the way `connectThroughFunction` adds a
+  Function. The person ticks which non-secret outputs to expose; the designer writes
+  `new sst.Linkable("Orders", { properties: { bucket: orders.bucket } })` (only this generated `x.output` form is parsed
+  back, from tagged statements) and `link: [ordersLink]` on the function. For AWS and Cloudflare it also writes an
+  `include` stub (never `"*"`), badged "properties only: check permissions" until edited. Sub-ARNs (`${r.arn}/*`) are the
+  usual cause of AccessDenied and go in the stub's comment.
+- **Provider:** registry manifest -> `providers` in `emitConfig`, generalising `CLOUDFLARE_SECRETS` in the workflow and
+  `CloudPreview`.
+
+## Build order
+
+1. Provider index and search picker replacing the `PulumiAdd` field; required/primitive/enum controls with the JSON
+   fallback; AWS, Cloudflare, `random`, one bridged provider.
+2. Registry-backed "Add provider": pin in `sst.config`, credentials driven from the manifest, workflow and checklist.
+3. The `sst.Linkable` node, drag detour, non-secret output picker, "check permissions" badge.
+4. Reviewable AI diff for `include`, and the `sst diff` gate when providers or `include` change.
+Later: reference edges, multi-resource recipes (BucketV2 + its access block; Stripe Product + Price), `Linkable.env()` for
+external compute.
+
+## Not verified
+
+Whether Pulumi's package schema can be fetched for SST's Terraform-bridged providers without installing plugins; that a
+`sst.Linkable` may share a name with an unwrapped Pulumi resource (read in `link.ts`, not run); a real deploy of a
+bridged provider; the size of a generated index.
+
+## About the run
+
+First launch started the Claude and Codex seats but the Agy seat missed its startup window
+(`antigravity_startup_ev…`, `panes=2`); it was retried alone with both answers in its brief and answered. Models were
+set explicitly: Codex `gpt-6.2-sol` (the strongest listed on this account; effort is the account's configured `medium`,
+OMC has no switch for it; the config file's own model is `gpt-5.6-sol` and this run overrode it), Agy
+`Gemini 4 Neon (XHigh)`. The earlier note that `omc ask` ran on a model other than the configured one came from a
+stale setting (`gpt-6-luna`); the config now says `gpt-5.6-sol`.
