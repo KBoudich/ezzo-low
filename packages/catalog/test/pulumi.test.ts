@@ -3,9 +3,11 @@ import {
   assessConnection,
   checkProposedInclude,
   checkPulumiClass,
+  connectionHint,
   grantsEverything,
   isPulumiKind,
   label,
+  linkableOutputs,
   looksSecret,
   namespace,
   pulumiClassOf,
@@ -275,5 +277,40 @@ describe("an include the assistant proposes", () => {
     expect(grantsEverything('["*"]')).toBe(true);
     expect(grantsEverything('["s3:*"]')).toBe(true);
     expect(grantsEverything('["s3:GetObject"]')).toBe(false);
+  });
+});
+
+describe("what a link offers, and why a refused connection is refused", () => {
+  test("outputs offered for linking leave out secret-looking ones, for real classes", async () => {
+    const { loadProviderClass } = await import("../src");
+    const db = await loadProviderClass("aws.rds.Instance");
+    const pw = await loadProviderClass("random.RandomPassword");
+    const dbOffered = linkableOutputs(db!.outputs);
+    // `id` is on every resource but not in the index's own outputs: the inspector always adds it.
+    expect(dbOffered).toContain("endpoint");
+    expect(dbOffered.filter(looksSecret)).toEqual([]);
+    const pwOffered = linkableOutputs(pw!.outputs);
+    // The password itself (`result`, `bcryptHash`) is never offered by name when it looks secret.
+    expect(pwOffered.filter(looksSecret)).toEqual([]);
+    expect(pw!.outputs.some((o) => looksSecret(o.name))).toBe(
+      pw!.outputs.length > pwOffered.length,
+    );
+  });
+
+  const fn = { kind: "aws.Function", managed: true };
+  test("the hint says why, in words", () => {
+    expect(connectionHint(fn, { kind: "pulumi:cloudflare.Record", managed: true })).toMatch(
+      /Only AWS resources can be linked.*cloudflare/,
+    );
+    expect(
+      connectionHint(
+        { kind: "cloudflare.Kv", managed: true },
+        { kind: "pulumi:aws.s3.BucketV2", managed: true },
+      ),
+    ).toMatch(/Only AWS components/);
+    // A provider resource is only ever the target; going the other way, the hint says to drag the reverse.
+    expect(connectionHint({ kind: "pulumi:aws.s3.BucketV2", managed: true }, fn)).toMatch(
+      /drag from Function to BucketV2/,
+    );
   });
 });

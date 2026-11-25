@@ -232,7 +232,16 @@ export function connectionHint(from: End, to: End): string {
     return `${name(from)} cannot connect to ${name(to)}, but the other way works: drag from ${name(to)} to ${name(from)}.`;
   if (detourViaFunction(from, to))
     return `${name(from)} reaches ${name(to)} through a function: connect ${name(from)} to a Function, then that Function to ${name(to)}.`;
-  return `${name(from)} cannot connect to ${name(to)}.`;
+  return `${name(from)} cannot connect to ${name(to)}.${whyNot(from, to)}`;
+}
+
+/** The reason a connection has no rule, in words, when there is one to give. */
+function whyNot(from: End, to: End): string {
+  if (isPulumiKind(to.kind) && pulumiProviderOf(to.kind) !== "aws")
+    return ` Only AWS resources can be linked from a function; ${pulumiProviderOf(to.kind) ?? "this provider"} resources have nothing to link with.`;
+  if (isPulumiKind(to.kind) && namespace(from.kind) !== "aws")
+    return " Only AWS components, such as a function, can link an AWS resource.";
+  return "";
 }
 
 /** What a drag from one component onto another would do, for showing it before the drop. */
