@@ -187,3 +187,16 @@ test("the contract is shown to the model as context", async () => {
   expect(sent).toContain("--- src/contract.ts");
   expect(sent).toContain("calls: 'routes'");
 });
+
+test("locked files stay locked in another letter case, as on a case-insensitive disk", () => {
+  for (const [template, locked] of [
+    [reactVite, ["src/Contract.ts", "SRC/API.ts", "src/AUTH.ts"]],
+    [astro, ["src/lib/Contract.ts", "src/Lib/api.ts"]],
+  ] as const) {
+    for (const path of locked) {
+      const r = checkWrites([{ path, contents: "x" }], template);
+      expect(r.files).toEqual({});
+      expect(r.rejected.length).toBe(1);
+    }
+  }
+});

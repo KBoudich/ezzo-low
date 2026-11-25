@@ -217,6 +217,7 @@ describe("an include the assistant proposes", () => {
         }),
       ]`),
     ).toBe(
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the template-literal text is the output being checked
       '[sst.aws.permission({ actions: ["s3:GetObject", "s3:PutObject"], resources: [files.arn, $interpolate`${files.arn}/*`] })]',
     );
     expect(
@@ -243,12 +244,14 @@ describe("an include the assistant proposes", () => {
       '[sst.aws.permission({ actions: ["s3:GetObject"], resources: [files.arn] })]; evil()',
       '[sst.aws.permission({ actions: ["s3:GetObject"], resources: [other.arn] })]',
       '[sst.aws.permission({ actions: ["s3:GetObject"], resources: [files.arn.toString()] })]',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the template-literal text is the input being checked
       "[sst.aws.permission({ actions: [`s3:${x}`], resources: [files.arn] })]",
       '[sst.aws.permission({ actions: ["s3:GetObject"], resources: [files.arn] /* hi */ })]',
       '[sst.aws.permission({ actions: ["s3:GetObject"], resources: [files.arn], effect: "deny" })]',
       '[sst.aws.permission({ actions: ["s3:GetObject"], resources: [files.arn] }), (() => 1)()]',
       '[sst.aws.permission({ ...x, actions: ["s3:GetObject"], resources: [files.arn] })]',
       'sst.aws.permission({ actions: ["s3:GetObject"], resources: [files.arn] })',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the template-literal text is the input being checked
       '[sst.aws.permission({ actions: ["s3:GetObject"], resources: [$interpolate`${files.arn}/${x}`] })]',
       "[sst.aws.permission({ actions: [], resources: [files.arn] })]",
       "[]",

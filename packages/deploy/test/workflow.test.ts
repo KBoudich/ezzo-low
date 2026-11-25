@@ -922,6 +922,7 @@ describe("environments and the diff gate", () => {
     const withAws = build(mixed);
     expect(withAws.doc.jobs.deploy.environment).toBeUndefined();
     // The secret is still handed to the SST step, from the repository.
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the GitHub Actions expression is the text being checked
     expect(withAws.text).toContain("VERCEL_API_TOKEN: ${{ secrets.VERCEL_API_TOKEN }}");
     expect(withAws.text).toContain("Settings, Secrets and variables, Actions");
     const without = build({ providers: ["vercel"], credentials: ["VERCEL_API_TOKEN"] });

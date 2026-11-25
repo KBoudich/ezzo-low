@@ -369,9 +369,7 @@ export function deployWorkflowYaml(options: DeployOptions): string {
         "        run: |",
         installScript,
         "",
-        ...awsStep.map((l) =>
-          l.replace("        if: needs.check.outputs.action != 'oidc-probe'\n", ""),
-        ),
+        ...awsStep.filter((l) => l !== "        if: needs.check.outputs.action != 'oidc-probe'"),
         ...credentialsStep,
         "      - name: Show what would change",
         "        env:",

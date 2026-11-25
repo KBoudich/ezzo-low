@@ -10,7 +10,7 @@ import {
   tool,
 } from "ai";
 import { describeChange } from "./describe";
-import { canonicalPath, checkWrites } from "./frontend";
+import { canonicalPath, checkWrites, isLocked } from "./frontend";
 import { OPENROUTER } from "./model";
 import { applyOps, opsJsonSchema, placeNew } from "./ops";
 import { canvasRules, type Turn, userPrompt, WIDE } from "./prompt";
@@ -224,7 +224,7 @@ export async function runAgent(opts: {
             path: path.replace(/[<>\r\n]/g, "_"),
             chars: text.length,
             writable:
-              !site.template.ai.locked.includes(path) &&
+              !isLocked(site.template, path) &&
               site.template.ai.writable.some((p) => path.startsWith(p)),
           })),
     }),

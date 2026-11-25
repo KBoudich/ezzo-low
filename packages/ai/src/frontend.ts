@@ -58,6 +58,15 @@ export function canonicalPath(raw: string): string | undefined {
   return parts.length ? parts.join("/") : undefined;
 }
 
+/**
+ * Whether a path is one of the template's locked files. Case does not matter: on a case-insensitive disk (macOS,
+ * Windows) `src/Contract.ts` is the same file as `src/contract.ts`.
+ */
+export function isLocked(t: Template, path: string): boolean {
+  const lower = path.toLowerCase();
+  return t.ai.locked.some((l) => l.toLowerCase() === lower);
+}
+
 /** Keeps only writes the model is allowed to make for this template: no locked files, no path tricks. */
 export function checkWrites(raw: unknown, t: Template): Writes {
   const files: Files = {};
@@ -74,7 +83,7 @@ export function checkWrites(raw: unknown, t: Template): Writes {
       continue;
     }
     const inside = t.ai.writable.some((prefix) => path.startsWith(prefix));
-    if (t.ai.locked.includes(path)) rejected.push(`${path} is locked`);
+    if (isLocked(t, path)) rejected.push(`${path} is locked`);
     else if (!inside) rejected.push(`${path} is outside ${t.ai.writable.join(", ")}`);
     else files[path] = f.contents;
   }
