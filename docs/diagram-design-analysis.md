@@ -1,6 +1,6 @@
 # Diagram design: from a node graph to an architecture diagram
 
-Date: 2026-11-26. Status: analysis and proposals; steps 1 ("Look"), 2 ("Tidy") and 3 (containers) built, see below. Inputs: web research (Tavily and web search, sources at
+Date: 2026-11-26. Status: analysis and proposals; steps 1 ("Look"), 2 ("Tidy"), 3 (containers) and 4 (annotation, views, export) built, see below. Inputs: web research (Tavily and web search, sources at
 the end), the installed React Flow (13.x) as used in `packages/web/src/App.tsx`, and what the canvas does today.
 
 ## The target
@@ -206,6 +206,30 @@ a convention in architecture diagrams. All annotations, never emitted.
   new shape opens at the viewport centre and can land on top of components (it should look for free space); nested free groups
   (a group inside a group) are not laid out as nested; the `collab` package rebuilds graphs from its own document and does not
   carry the diagram yet.
+
+## Built: step 4, annotation and views (2026-11-26)
+
+- **Export** (written by the **Codex seat**, `gpt-6.2-sol`, reviewed and wired by the lead): an **Export** menu on the canvas gives a
+  standalone **SVG**, a **PNG** (2x) and a **draw.io file** (`.drawio`, labelled one-way). They draw the diagram as it is shown (icons
+  or cards, light or dark by the browser's scheme, the VPC and Cloud areas, free groups, notes, title, step numbers). Reviewed
+  by running them: both files parse with `xmllint`, a real SVG was rendered in Chrome, and in the running app all three downloads
+  were produced (6.9 KB SVG, 5.1 KB draw.io, 137 KB PNG, named after the stack). **Not verified:** that draw.io opens the file as
+  intended (the `aws4` icon and group style strings come from memory and third-party sources and are marked "unverified against
+  draw.io" in the code), and the PNG's pixels beyond its size and type.
+- **A title** (inspector, nothing selected; shown top-left of the canvas and in exports), **a legend** (a switch; it lists only the
+  categories and connection styles that are on this canvas) and **numbered steps** on connections (inspector field "step"; shown as
+  ①②③ in the connection's label and in exports; a route rename keeps its step). All are part of the picture only (`graph.diagram`),
+  never code.
+- **Views** ("Show: everything / request flow / network / data / security"): the same diagram showing only some of it; the
+  rest, and the connections to it, are hidden and the areas follow; nothing is changed. Custom code always shows.
+  **They are built in, not custom saved views** (a person cannot yet define and keep their own).
+- Tests: 746 pass (annotation 11). Checked in Chrome on a throwaway stack (deleted): title shown and persisted, legend content,
+  the views hiding the right components and connections, a step on a connection, the step following a route rename, everything
+  surviving a reload with the code showing the new route. **A layout bug found and fixed:** with the new controls the toolbar
+  overflowed and clipped the Icons/Cards switch; it now wraps.
+- **Not verified:** the legend over a very small canvas, custom saved views (not built), steps numbered automatically along a
+  path (they are typed by hand), and one unreproduced failure in the full test run while the Agy seat was running its own tests
+  on the same machine (three clean runs followed).
 
 ## What not to do
 

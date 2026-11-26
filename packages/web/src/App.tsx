@@ -53,6 +53,7 @@ import {
   type NodeProps,
   type OnEdgesChange,
   type OnNodesChange,
+  Panel,
   Position,
   ReactFlow,
   ReactFlowProvider,
@@ -65,10 +66,20 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
 } from "react";
+import {
+  circled,
+  nextStep,
+  setStep,
+  setTitle,
+  VIEWS,
+  type ViewId,
+  visibleNodeIds,
+} from "./annotation";
 import { ApiError, api, type Saved, type SnapshotSummary, type StackContents } from "./api";
 import { Chat, type Proposal } from "./Chat";
 import { CloudPreview } from "./CloudPreview";
@@ -92,6 +103,7 @@ import { svgToPng } from "./export/png";
 import { diagramToSvg } from "./export/svg";
 import { Glyph } from "./Glyph";
 import { addShape, assignMember, clustersOf, deriveAreas, moveGroup } from "./groups";
+import { LegendPanel, TitleField } from "./LegendPanel";
 import { grantsEverything, needsPermissions } from "./linking";
 import { AreaNode, ShapeContext, ShapeInspector, ShapeNode } from "./ShapeNodes";
 import { ServerDown, StackList } from "./Stacks";
@@ -284,6 +296,21 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       return "icons";
     }
   });
+  // Which part of the diagram is shown (a view), and whether the legend is: for this session and this browser.
+  const [viewFilter, setViewFilter] = useState<ViewId>("all");
+  const [showLegend, setShowLegendState] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("ezzo-low.legend") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const setShowLegend = (next: boolean) => {
+    setShowLegendState(next);
+    try {
+      localStorage.setItem("ezzo-low.legend", next ? "1" : "0");
+    } catch {}
+  };
   // The AWS Cloud box around everything: off until asked for (it is a lot of border on a small diagram).
   const [showCloud, setShowCloudState] = useState<boolean>(() => {
     try {
@@ -414,12 +441,13 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         id: e.id,
         source: e.from,
         target: e.to,
-        label:
+        label: `${diagramOf(shown).steps[e.id] ? `${circled(diagramOf(shown).steps[e.id]!)} ` : ""}${
           e.kind === "route"
             ? String(e.props.route)
             : e.kind === "ref"
               ? String(e.props.prop)
-              : e.kind,
+              : e.kind
+        }`,
         type: "smoothstep",
         className: edgeLook(e.kind).className,
         markerEnd: { type: MarkerType.ArrowClosed },
@@ -1071,11 +1099,12 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       : undefined;
   // The areas the code implies (a VPC around what references it, optionally the AWS Cloud), from the components as drawn
   // right now, so they follow a component while it is dragged.
+  const visible = useMemo(() => visibleNodeIds(graph, viewFilter), [graph, viewFilter]);
   const areaNodes = useMemo(() => {
     const fallback = view === "icons" ? { w: 128, h: 104 } : { w: 160, h: 56 };
     const boxes = new Map(
       rfNodes
-        .filter((n) => n.type === "low")
+        .filter((n) => n.type === "low" && visible.has(n.id))
         .map((n) => [
           n.id,
           {
@@ -1101,7 +1130,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       deletable: false,
       focusable: false,
     }));
-  }, [graph, rfNodes, showCloud, view]);
+  }, [graph, rfNodes, showCloud, view, visible]);
   // "Compatible with selection": only while a component is selected; otherwise the full list shows.
   const compatible = useMemo(
     () =>
@@ -1301,6 +1330,26 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           </button>
           <select
             className="export-menu"
+            aria-label="Show"
+            value={viewFilter}
+            onChange={(e) => setViewFilter(e.target.value as ViewId)}
+          >
+            {VIEWS.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.id === "all" ? "Show: everything" : `Show: ${v.label.toLowerCase()}`}
+              </option>
+            ))}
+          </select>
+          <label className="cloud-toggle">
+            <input
+              type="checkbox"
+              checked={showLegend}
+              onChange={(e) => setShowLegend(e.target.checked)}
+            />
+            Legend
+          </label>
+          <select
+            className="export-menu"
             aria-label="Export the diagram"
             value=""
             onChange={(e) => {
@@ -1334,11 +1383,18 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           <DiagramView.Provider value={view}>
             <DropMarks.Provider value={marks}>
               <ReactFlow
-                nodes={[...areaNodes, ...rfNodes]}
+                nodes={[
+                  ...areaNodes,
+                  ...rfNodes.map((n) =>
+                    n.type === "low" && !visible.has(n.id) ? { ...n, hidden: true } : n,
+                  ),
+                ]}
                 onNodeDragStart={(_, node) => onNodeDragStart(node)}
                 onNodeDrag={(_, node) => onNodeDrag(node)}
                 onNodeDragStop={(_, node) => onNodeDragStop(node)}
-                edges={rfEdges}
+                edges={rfEdges.map((e) =>
+                  visible.has(e.source) && visible.has(e.target) ? e : { ...e, hidden: true },
+                )}
                 nodeTypes={nodeTypes}
                 onNodesChange={onNodesChange}
                 onEdgesChange={onEdgesChange}
@@ -1368,6 +1424,16 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                 fitView
               >
                 <Background gap={20} />
+                {diagramOf(graph).title && (
+                  <Panel position="top-left" className="diagram-title">
+                    {diagramOf(graph).title}
+                  </Panel>
+                )}
+                {showLegend && (
+                  <Panel position="bottom-right" className="legend-panel">
+                    <LegendPanel graph={graph} />
+                  </Panel>
+                )}
                 <Controls showInteractive={false} />
               </ReactFlow>
             </DropMarks.Provider>
@@ -1491,6 +1557,13 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                     Drag a component from the left onto the canvas. Drag between two components to
                     connect them. Or edit the code below: the canvas follows.
                   </div>
+                  <TitleField
+                    key={diagramOf(graph).title ?? ""}
+                    title={diagramOf(graph).title ?? ""}
+                    onCommit={(t) =>
+                      applyCanvas(setTitle(live.current.graph, t), { layoutOnly: true })
+                    }
+                  />
                 </>
               )}
             </div>
@@ -2186,6 +2259,8 @@ function EdgeInspector({
   select: (id: string) => void;
 }) {
   const [route, setRoute] = useState(String(edge.props.route ?? ""));
+  const stepId = useId();
+  const step = diagramOf(graph).steps[edge.id];
   const nameOf = (id: string) => graph.nodes.find((n) => n.id === id)?.name ?? id;
   const routeOk = ROUTE.test(route);
   return (
@@ -2207,12 +2282,39 @@ function EdgeInspector({
               if (!routeOk || route === edge.props.route) return setRoute(String(edge.props.route));
               const next = { ...edge, props: { route } };
               next.id = edgeId(next);
-              apply({ ...graph, edges: graph.edges.map((e) => (e.id === edge.id ? next : e)) });
+              // The edge's id follows its route, so its step number moves with it.
+              const d = diagramOf(graph);
+              const steps = { ...d.steps };
+              if (edge.id in steps) {
+                steps[next.id] = steps[edge.id]!;
+                delete steps[edge.id];
+              }
+              apply({
+                ...graph,
+                edges: graph.edges.map((e) => (e.id === edge.id ? next : e)),
+                ...(graph.diagram ? { diagram: { ...d, steps } } : {}),
+              });
               select(next.id);
             }}
           />
         </div>
       )}
+      <div className="field">
+        <label htmlFor={stepId}>step</label>
+        <input
+          id={stepId}
+          type="number"
+          min={1}
+          step={1}
+          placeholder={`next: ${nextStep(graph)}`}
+          value={step ?? ""}
+          title="Number this connection in a request flow (1, 2, 3...). It shows on the connection and in exports; it is not code."
+          onChange={(e) => {
+            const raw = e.target.value;
+            apply(setStep(graph, edge.id, raw === "" ? undefined : Number(raw)));
+          }}
+        />
+      </div>
       <button
         type="button"
         onClick={() => apply({ ...graph, edges: graph.edges.filter((e) => e.id !== edge.id) })}
