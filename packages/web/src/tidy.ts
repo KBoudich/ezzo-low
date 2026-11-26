@@ -21,11 +21,35 @@ export function tidyPositions(
   fallback: Size,
   gap = TIDY_GAP,
 ): Map<string, Point> {
+  return tidyLayout(graph, sizes, fallback, [], gap).positions;
+}
+
+/** Components that are kept together (a free group, a VPC with what references it): laid out as one block. */
+export type Cluster = { id: string; members: string[] };
+export type TidyResult = {
+  positions: Map<string, Point>;
+  /** Where each cluster's box ended up (the members plus room around them), in the same coordinates. */
+  clusters: Map<string, { x: number; y: number; w: number; h: number }>;
+};
+
+/**
+ * Like `tidyPositions`, with clusters: the members of a cluster stay together, and each cluster's box is returned so a
+ * group can be drawn around exactly them. A component belongs to one cluster only (the first that lists it); a cluster with
+ * nothing in the graph is ignored.
+ */
+export function tidyLayout(
+  graph: Graph,
+  sizes: Map<string, Size>,
+  fallback: Size,
+  clusters: Cluster[],
+  gap = TIDY_GAP,
+): TidyResult {
   const out = new Map<string, Point>();
-  if (graph.nodes.length === 0) return out;
+  const boxes = new Map<string, { x: number; y: number; w: number; h: number }>();
+  if (graph.nodes.length === 0) return { positions: out, clusters: boxes };
   const size = (id: string) => sizes.get(id) ?? fallback;
 
-  const g = new dagre.graphlib.Graph({ multigraph: false });
+  const g = new dagre.graphlib.Graph({ multigraph: false, compound: true });
   g.setGraph({
     rankdir: "LR",
     ranksep: gap.column,
@@ -43,6 +67,17 @@ export function tidyPositions(
   const ids = new Set(ordered.map((n) => n.id));
   for (const e of [...graph.edges].sort((a, b) => a.id.localeCompare(b.id)))
     if (ids.has(e.from) && ids.has(e.to) && e.from !== e.to) g.setEdge(e.from, e.to);
+  // Each component belongs to one cluster; the cluster's own node holds the box dagre works out for it.
+  const owned = new Set<string>();
+  const live: Cluster[] = [];
+  for (const c of [...clusters].sort((a, b) => a.id.localeCompare(b.id))) {
+    const members = c.members.filter((m) => ids.has(m) && !owned.has(m)).sort();
+    if (!members.length) continue;
+    for (const m of members) owned.add(m);
+    live.push({ id: c.id, members });
+    g.setNode(c.id, {});
+    for (const m of members) g.setParent(m, c.id);
+  }
   dagre.layout(g);
 
   // dagre gives centres; the canvas wants top-left corners.
@@ -57,7 +92,16 @@ export function tidyPositions(
   const homeY = Math.min(...graph.nodes.map((n) => n.position.y));
   for (const p of laid)
     out.set(p.id, { x: Math.round(p.x - minX + homeX), y: Math.round(p.y - minY + homeY) });
-  return out;
+  for (const c of live) {
+    const n = g.node(c.id) as { x: number; y: number; width: number; height: number };
+    boxes.set(c.id, {
+      x: Math.round(n.x - n.width / 2 - minX + homeX),
+      y: Math.round(n.y - n.height / 2 - minY + homeY),
+      w: Math.round(n.width),
+      h: Math.round(n.height),
+    });
+  }
+  return { positions: out, clusters: boxes };
 }
 
 /** Whether laying out would move anything (by more than a pixel), so a button can say "already tidy". */

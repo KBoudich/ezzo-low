@@ -29,6 +29,8 @@ import {
 } from "@ezzo-low/catalog";
 import {
   customCodeUsing,
+  type DiagramShape,
+  diagramOf,
   edgeId,
   type Files,
   type Edge as GEdge,
@@ -36,6 +38,7 @@ import {
   type Graph,
   nextNodeId,
   PASCAL_CASE,
+  pruneDiagram,
   ROUTE,
   renamed,
 } from "@ezzo-low/graph";
@@ -84,10 +87,12 @@ import { DevStage } from "./DevStage";
 import { DropPicker } from "./DropPicker";
 import { categoryOf, edgeLook, glyphOf } from "./diagramStyle";
 import { Glyph } from "./Glyph";
+import { addShape, assignMember, clustersOf, deriveAreas, moveGroup } from "./groups";
 import { grantsEverything, needsPermissions } from "./linking";
+import { AreaNode, ShapeContext, ShapeInspector, ShapeNode } from "./ShapeNodes";
 import { ServerDown, StackList } from "./Stacks";
 import { filesAfterStackRestore, filesUnder, replaceSite } from "./siteScope";
-import { tidyPositions, wouldMove } from "./tidy";
+import { tidyLayout, wouldMove } from "./tidy";
 import { Workbench } from "./Workbench";
 
 const kebab = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
@@ -135,7 +140,7 @@ function LowNode({ data, selected }: NodeProps) {
     </div>
   );
 }
-const nodeTypes = { low: LowNode };
+const nodeTypes = { low: LowNode, shape: ShapeNode, area: AreaNode };
 
 /** Which edge a drag from one node to another means, if any. */
 function edgeFor(g: Graph, fromId: string, toId: string): Omit<GEdge, "id"> | string {
@@ -275,6 +280,20 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       return "icons";
     }
   });
+  // The AWS Cloud box around everything: off until asked for (it is a lot of border on a small diagram).
+  const [showCloud, setShowCloudState] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("ezzo-low.cloud") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const setShowCloud = (next: boolean) => {
+    setShowCloudState(next);
+    try {
+      localStorage.setItem("ezzo-low.cloud", next ? "1" : "0");
+    } catch {}
+  };
   const setView = (next: "icons" | "cards") => {
     setViewState(next);
     try {
@@ -308,7 +327,9 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
 
   /** A canvas edit: the graph changes and the code is patched to match. */
   const applyCanvas = useCallback(
-    (g: Graph, opts: { layoutOnly?: boolean } = {}) => {
+    (input: Graph, opts: { layoutOnly?: boolean } = {}) => {
+      // Members of something that is gone, steps on an edge that is gone: dropped.
+      const g = pruneDiagram(input);
       try {
         const nextCode = opts.layoutOnly ? live.current.code : patch(live.current.code, g);
         live.current = { graph: g, code: nextCode };
@@ -358,7 +379,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     selectNext.current = undefined;
     setRfNodes((prev) => {
       const old = new Map(prev.map((n) => [n.id, n]));
-      return shown.nodes.map((n) => ({
+      const components = shown.nodes.map((n) => ({
         ...old.get(n.id),
         id: n.id,
         type: "low",
@@ -370,6 +391,17 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         },
         ...(pick ? { selected: n.id === pick } : {}),
       }));
+      const shapes = diagramOf(shown).shapes.map((sh) => ({
+        ...old.get(sh.id),
+        id: sh.id,
+        type: "shape",
+        position: sh.position,
+        data: { shape: sh },
+        style: { width: sh.size.width, height: sh.size.height },
+        zIndex: sh.type === "group" ? -1 : 2,
+        ...(pick ? { selected: sh.id === pick } : {}),
+      }));
+      return [...shapes, ...components];
     });
     setRfEdges((prev) => {
       const old = new Map(prev.map((e) => [e.id, e]));
@@ -418,10 +450,14 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       return;
     }
     if (removed.size) {
+      const d = diagramOf(g);
       applyCanvas({
         ...g,
         nodes: g.nodes.filter((n) => !removed.has(n.id)),
         edges: g.edges.filter((e) => !removed.has(e.from) && !removed.has(e.to)),
+        ...(d.shapes.some((sh) => removed.has(sh.id))
+          ? { diagram: { ...d, shapes: d.shapes.filter((sh) => !removed.has(sh.id)) } }
+          : {}),
       });
       return;
     }
@@ -518,6 +554,141 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     setSelected({ type: "node", id });
   };
 
+  // ---- free groups, notes and text (the diagram: never code)
+  const editShape = useCallback(
+    (id: string, patch: Partial<Pick<DiagramShape, "label" | "tone">>) => {
+      const g = live.current.graph;
+      const d = diagramOf(g);
+      applyCanvas(
+        {
+          ...g,
+          diagram: { ...d, shapes: d.shapes.map((s) => (s.id === id ? { ...s, ...patch } : s)) },
+        },
+        { layoutOnly: true },
+      );
+    },
+    [applyCanvas],
+  );
+  const resizeShape = useCallback(
+    (id: string, r: { x: number; y: number; width: number; height: number }) => {
+      const g = live.current.graph;
+      const d = diagramOf(g);
+      applyCanvas(
+        {
+          ...g,
+          diagram: {
+            ...d,
+            shapes: d.shapes.map((s) =>
+              s.id === id
+                ? { ...s, position: { x: r.x, y: r.y }, size: { width: r.width, height: r.height } }
+                : s,
+            ),
+          },
+        },
+        { layoutOnly: true },
+      );
+    },
+    [applyCanvas],
+  );
+  const shapeActions = useMemo(
+    () => ({ edit: editShape, resize: resizeShape }),
+    [editShape, resizeShape],
+  );
+  const addShapeAt = (type: DiagramShape["type"], position: { x: number; y: number }) => {
+    const { graph: next, id } = addShape(live.current.graph, type, position);
+    selectNext.current = id;
+    applyCanvas(next, { layoutOnly: true });
+    setSelected({ type: "node", id });
+  };
+  const deleteShape = (id: string) => {
+    const g = live.current.graph;
+    const d = diagramOf(g);
+    applyCanvas(
+      { ...g, diagram: { ...d, shapes: d.shapes.filter((s) => s.id !== id) } },
+      { layoutOnly: true },
+    );
+    setSelected(undefined);
+  };
+
+  // A group carries what is inside it: while it is dragged its members follow, and when it is let go they are saved there.
+  const groupDrag = useRef<{
+    id: string;
+    start: { x: number; y: number };
+    members: Map<string, { x: number; y: number }>;
+  }>(undefined);
+  const onNodeDragStart = (node: RFNode) => {
+    const d = diagramOf(live.current.graph);
+    const shape = d.shapes.find((s) => s.id === node.id);
+    if (shape?.type !== "group") {
+      groupDrag.current = undefined;
+      return;
+    }
+    const held = new Set(
+      Object.entries(d.members)
+        .filter(([, grp]) => grp === shape.id)
+        .map(([n]) => n),
+    );
+    groupDrag.current = {
+      id: shape.id,
+      start: { ...node.position },
+      members: new Map(
+        flow
+          .getNodes()
+          .filter((n) => held.has(n.id))
+          .map((n) => [n.id, { ...n.position }]),
+      ),
+    };
+  };
+  const onNodeDrag = (node: RFNode) => {
+    const drag = groupDrag.current;
+    if (!drag || drag.id !== node.id) return;
+    const dx = node.position.x - drag.start.x;
+    const dy = node.position.y - drag.start.y;
+    setRfNodes((prev) =>
+      prev.map((n) => {
+        const from = drag.members.get(n.id);
+        return from ? { ...n, position: { x: from.x + dx, y: from.y + dy } } : n;
+      }),
+    );
+  };
+  const onNodeDragStop = (node: RFNode) => {
+    if (proposal) return;
+    const g = live.current.graph;
+    const d = diagramOf(g);
+    const shape = d.shapes.find((s) => s.id === node.id);
+    if (shape) {
+      groupDrag.current = undefined;
+      const next =
+        shape.type === "group"
+          ? moveGroup(
+              g,
+              shape.id,
+              node.position.x - shape.position.x,
+              node.position.y - shape.position.y,
+            )
+          : {
+              ...g,
+              diagram: {
+                ...d,
+                shapes: d.shapes.map((s) =>
+                  s.id === shape.id ? { ...s, position: node.position } : s,
+                ),
+              },
+            };
+      applyCanvas(next, { layoutOnly: true });
+      return;
+    }
+    if (!g.nodes.some((n) => n.id === node.id)) return;
+    // A component let go inside a group belongs to it; let go outside, it does not.
+    const next = assignMember(g, node.id, {
+      x: node.position.x,
+      y: node.position.y,
+      w: node.measured?.width ?? 128,
+      h: node.measured?.height ?? 104,
+    });
+    if (next !== g) applyCanvas(next, { layoutOnly: true });
+  };
+
   /**
    * Lays the components out left to right with nothing on top of anything (see tidyPositions). Positions only: the code
    * is not touched. A restore point is kept first, so "Undo" in the assistant panel takes it back in one step.
@@ -530,12 +701,43 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     const fallback = view === "icons" ? { w: 128, h: 104 } : { w: 160, h: 56 };
     const before = live.current.graph;
     if (before.nodes.length < 2) return say("Nothing to tidy yet: add a second component.");
-    if (!wouldMove(before, tidyPositions(before, sizes, fallback))) return say("Already tidy.");
+    // Groups stay around their members; a VPC stays with what references it.
+    const plan = (g: Graph) => tidyLayout(g, sizes, fallback, clustersOf(g));
+    const moves = (g: Graph, r: ReturnType<typeof plan>) =>
+      wouldMove(g, r.positions) ||
+      diagramOf(g).shapes.some((sh) => {
+        const b = r.clusters.get(sh.id);
+        return (
+          b !== undefined &&
+          (Math.abs(b.x - sh.position.x) > 1 ||
+            Math.abs(b.y - sh.position.y) > 1 ||
+            Math.abs(b.w - sh.size.width) > 1 ||
+            Math.abs(b.h - sh.size.height) > 1)
+        );
+      });
+    if (!moves(before, plan(before))) return say("Already tidy.");
     if (!(await checkpoint("Tidy the layout"))) return;
     const g = live.current.graph;
-    const next = tidyPositions(g, sizes, fallback);
+    const next = plan(g);
+    const d = diagramOf(g);
     applyCanvas(
-      { ...g, nodes: g.nodes.map((n) => ({ ...n, position: next.get(n.id) ?? n.position })) },
+      {
+        ...g,
+        nodes: g.nodes.map((n) => ({ ...n, position: next.positions.get(n.id) ?? n.position })),
+        ...(d.shapes.length
+          ? {
+              diagram: {
+                ...d,
+                shapes: d.shapes.map((sh) => {
+                  const b = next.clusters.get(sh.id);
+                  return sh.type === "group" && b
+                    ? { ...sh, position: { x: b.x, y: b.y }, size: { width: b.w, height: b.h } }
+                    : sh;
+                }),
+              },
+            }
+          : {}),
+      },
       { layoutOnly: true },
     );
     say("Tidied. Undo is in the assistant panel.");
@@ -813,6 +1015,43 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
 
   const selNode =
     selected?.type === "node" ? graph.nodes.find((n) => n.id === selected.id) : undefined;
+  const selShape =
+    selected?.type === "node"
+      ? diagramOf(graph).shapes.find((sh) => sh.id === selected.id)
+      : undefined;
+  // The areas the code implies (a VPC around what references it, optionally the AWS Cloud), from the components as drawn
+  // right now, so they follow a component while it is dragged.
+  const areaNodes = useMemo(() => {
+    const fallback = view === "icons" ? { w: 128, h: 104 } : { w: 160, h: 56 };
+    const boxes = new Map(
+      rfNodes
+        .filter((n) => n.type === "low")
+        .map((n) => [
+          n.id,
+          {
+            x: n.position.x,
+            y: n.position.y,
+            w: n.measured?.width ?? fallback.w,
+            h: n.measured?.height ?? fallback.h,
+          },
+        ]),
+    );
+    return deriveAreas(graph, boxes, { cloud: showCloud }).map((a) => ({
+      id: a.id,
+      type: "area",
+      position: { x: a.rect.x, y: a.rect.y },
+      data: { area: a },
+      // Explicit size: React Flow hides a node until it has measured it, and these are rebuilt on every move.
+      width: a.rect.w,
+      height: a.rect.h,
+      style: { width: a.rect.w, height: a.rect.h },
+      zIndex: -2,
+      draggable: false,
+      selectable: false,
+      deletable: false,
+      focusable: false,
+    }));
+  }, [graph, rfNodes, showCloud, view]);
   // "Compatible with selection": only while a component is selected; otherwise the full list shows.
   const compatible = useMemo(
     () =>
@@ -940,6 +1179,41 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             ))}
           </div>
         ))}
+        {(!query.trim() || /annot|group|note|text/i.test(query)) && (
+          <div>
+            <h4>annotation</h4>
+            {(
+              [
+                ["group", "Group", "A labelled box to keep components together"],
+                ["note", "Note", "A sticky note"],
+                ["text", "Text", "A piece of text"],
+              ] as const
+            ).map(([type, name, hint]) => (
+              <button
+                type="button"
+                key={type}
+                className="item annotation"
+                draggable
+                title={`${hint}. Part of the picture only: it never goes into your code.`}
+                onDragStart={(ev) =>
+                  ev.dataTransfer.setData("application/low-kind", `shape:${type}`)
+                }
+                onClick={() =>
+                  addShapeAt(
+                    type,
+                    flow.screenToFlowPosition({
+                      x: window.innerWidth / 2 - 100,
+                      y: window.innerHeight / 2,
+                    }),
+                  )
+                }
+              >
+                <span className="dot" />
+                {name}
+              </button>
+            ))}
+          </div>
+        )}
         <PulumiResults
           query={query}
           compatible={compatible}
@@ -960,7 +1234,9 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           const kind = e.dataTransfer.getData("application/low-kind");
-          if (kind) addNode(kind, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
+          const at = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+          if (kind.startsWith("shape:")) addShapeAt(kind.slice(6) as DiagramShape["type"], at);
+          else if (kind) addNode(kind, at);
         }}
       >
         <div className="canvas-tools">
@@ -973,6 +1249,14 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           >
             Tidy
           </button>
+          <label className="cloud-toggle" title="Draw an AWS Cloud box around every AWS component">
+            <input
+              type="checkbox"
+              checked={showCloud}
+              onChange={(e) => setShowCloud(e.target.checked)}
+            />
+            Cloud box
+          </label>
           <fieldset className="view-switch">
             <legend className="sr-only">How components are drawn</legend>
             {(["icons", "cards"] as const).map((v) => (
@@ -982,43 +1266,49 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             ))}
           </fieldset>
         </div>
-        <DiagramView.Provider value={view}>
-          <DropMarks.Provider value={marks}>
-            <ReactFlow
-              nodes={rfNodes}
-              edges={rfEdges}
-              nodeTypes={nodeTypes}
-              onNodesChange={onNodesChange}
-              onEdgesChange={onEdgesChange}
-              onConnect={onConnect}
-              onConnectStart={(_, { nodeId, handleType }) => {
-                setToast((t) => (t?.action ? undefined : t));
-                if (nodeId && handleType) setDrag({ id: nodeId, side: handleType });
-              }}
-              onConnectEnd={(ev, state) => {
-                setDrag(undefined);
-                if (state.toNode || !state.fromNode || !state.fromHandle || proposal) return;
-                const at = "changedTouches" in ev ? ev.changedTouches[0] : ev;
-                if (!at) return;
-                const fromId = state.fromNode.id;
-                const side = state.fromHandle.type;
-                const from = graph.nodes.find((n) => n.id === fromId);
-                if (!from?.managed) return say("Custom code is locked. Edit it in the code panel.");
-                if (!connectChoices(graph, fromId, side, [...entries.keys()]).length)
-                  return say(`Nothing in the palette can be connected to ${from.name} this way.`);
-                setPicker({ x: at.clientX, y: at.clientY, fromId, side });
-              }}
-              onSelectionChange={onSelectionChange}
-              nodesDraggable={!proposal}
-              nodesConnectable={!proposal}
-              elementsSelectable={!proposal}
-              fitView
-            >
-              <Background gap={20} />
-              <Controls showInteractive={false} />
-            </ReactFlow>
-          </DropMarks.Provider>
-        </DiagramView.Provider>
+        <ShapeContext.Provider value={shapeActions}>
+          <DiagramView.Provider value={view}>
+            <DropMarks.Provider value={marks}>
+              <ReactFlow
+                nodes={[...areaNodes, ...rfNodes]}
+                onNodeDragStart={(_, node) => onNodeDragStart(node)}
+                onNodeDrag={(_, node) => onNodeDrag(node)}
+                onNodeDragStop={(_, node) => onNodeDragStop(node)}
+                edges={rfEdges}
+                nodeTypes={nodeTypes}
+                onNodesChange={onNodesChange}
+                onEdgesChange={onEdgesChange}
+                onConnect={onConnect}
+                onConnectStart={(_, { nodeId, handleType }) => {
+                  setToast((t) => (t?.action ? undefined : t));
+                  if (nodeId && handleType) setDrag({ id: nodeId, side: handleType });
+                }}
+                onConnectEnd={(ev, state) => {
+                  setDrag(undefined);
+                  if (state.toNode || !state.fromNode || !state.fromHandle || proposal) return;
+                  const at = "changedTouches" in ev ? ev.changedTouches[0] : ev;
+                  if (!at) return;
+                  const fromId = state.fromNode.id;
+                  const side = state.fromHandle.type;
+                  const from = graph.nodes.find((n) => n.id === fromId);
+                  if (!from?.managed)
+                    return say("Custom code is locked. Edit it in the code panel.");
+                  if (!connectChoices(graph, fromId, side, [...entries.keys()]).length)
+                    return say(`Nothing in the palette can be connected to ${from.name} this way.`);
+                  setPicker({ x: at.clientX, y: at.clientY, fromId, side });
+                }}
+                onSelectionChange={onSelectionChange}
+                nodesDraggable={!proposal}
+                nodesConnectable={!proposal}
+                elementsSelectable={!proposal}
+                fitView
+              >
+                <Background gap={20} />
+                <Controls showInteractive={false} />
+              </ReactFlow>
+            </DropMarks.Provider>
+          </DiagramView.Provider>
+        </ShapeContext.Provider>
         {picker && (
           <DropPicker
             x={picker.x}
@@ -1114,6 +1404,13 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                       ? () => setWorkbench(selNode.id)
                       : undefined
                   }
+                />
+              ) : selShape ? (
+                <ShapeInspector
+                  key={selShape.id}
+                  shape={selShape}
+                  onEdit={(patch) => editShape(selShape.id, patch)}
+                  onDelete={() => deleteShape(selShape.id)}
                 />
               ) : selEdge ? (
                 <EdgeInspector

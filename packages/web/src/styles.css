@@ -317,3 +317,27 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .react-flow__edge.edge-url .react-flow__edge-path { stroke-width: 1; }
 .react-flow__edge.edge-ref .react-flow__edge-path { stroke-dasharray: 1 5; stroke-linecap: round; stroke-width: 1.5; }
 .react-flow__edge.selected .react-flow__edge-path { stroke: var(--accent); }
+
+/* Groups, notes and text drawn on the canvas, and the areas the code implies (VPC, AWS Cloud). Not infrastructure. */
+:root {
+  --tone-neutral: #6b6a63; --tone-public: #5f7f10; --tone-private: #0b8a8c; --tone-vpc: #7c3aed; --tone-cloud: #3a4350;
+  --note-bg: #fff6c9; --note-ink: #3b3200;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --tone-neutral: #9b998f; --tone-public: #a3c53a; --tone-private: #3cc7c9; --tone-vpc: #c4b5fd; --tone-cloud: #c3ccd9; --note-bg: #3a3413; --note-ink: #f5edc0; }
+}
+.shape { margin: 0; min-width: 0; width: 100%; height: 100%; box-sizing: border-box; font-size: 12px; color: var(--ink); }
+.shape-group { border: 1.5px dashed var(--tone, var(--tone-neutral)); border-radius: 10px; background: color-mix(in srgb, var(--tone, var(--tone-neutral)) 7%, transparent); padding: 6px 10px; }
+.tone-neutral { --tone: var(--tone-neutral); } .tone-public { --tone: var(--tone-public); } .tone-private { --tone: var(--tone-private); }
+.tone-vpc { --tone: var(--tone-vpc); } .tone-cloud { --tone: var(--tone-cloud); }
+.tone-cloud.shape-group, .tone-vpc.shape-group, .shape-area.tone-public { border-style: solid; }
+.shape-area { pointer-events: none; }
+.shape-title { font-weight: 600; color: var(--tone, var(--tone-neutral)); }
+.shape-note { background: var(--note-bg); color: var(--note-ink); border: 1px solid color-mix(in srgb, var(--note-ink) 25%, transparent); border-radius: 4px; padding: 8px 10px; box-shadow: 1px 2px 0 rgb(0 0 0 / 0.08); }
+.shape-note .shape-body, .shape-text .shape-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.shape-text { padding: 2px 4px; font-size: 14px; }
+.shape.sel { outline: 2px solid var(--accent); outline-offset: 1px; }
+.shape-edit { width: 100%; height: 100%; resize: none; font: inherit; color: inherit; background: transparent; border: 1px dashed var(--accent); border-radius: 4px; padding: 2px 4px; }
+.palette .item.annotation .dot { background: var(--tone-neutral); }
+.cloud-toggle { display: flex; align-items: center; gap: 5px; font-size: 12px; padding: 0 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--ink); cursor: pointer; }
+.cloud-toggle input { margin: 0; }

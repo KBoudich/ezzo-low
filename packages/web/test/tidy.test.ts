@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { emptyGraph, type Graph, makeEdge } from "@ezzo-low/graph";
-import { tidyPositions, wouldMove } from "../src/tidy";
+import { tidyLayout, tidyPositions, wouldMove } from "../src/tidy";
 
 const node = (id: string, kind: string, x = 0, y = 0) => ({
   id,
@@ -145,5 +145,99 @@ describe("tidy layout", () => {
         makeEdge({ kind: "link", from: `n${Math.floor(i / 3)}`, to: `n${i}`, props: {} }),
       );
     expect(overlaps(apply(g, tidyPositions(g, new Map(), fallback)))).toEqual([]);
+  });
+});
+
+describe("tidy with clusters (groups)", () => {
+  const rect = (g: Graph, p: Map<string, { x: number; y: number }>, id: string) => ({
+    x: p.get(id)!.x,
+    y: p.get(id)!.y,
+    w: fallback.w,
+    h: fallback.h,
+    id: g.nodes.find((n) => n.id === id)!.id,
+  });
+  const inside = (
+    b: { x: number; y: number; w: number; h: number },
+    r: { x: number; y: number; w: number; h: number },
+  ) => r.x >= b.x && r.y >= b.y && r.x + r.w <= b.x + b.w && r.y + r.h <= b.y + b.h;
+  const touches = (
+    a: { x: number; y: number; w: number; h: number },
+    b: { x: number; y: number; w: number; h: number },
+  ) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+  const chain = (): Graph => {
+    const g = emptyGraph("t");
+    for (const id of ["a", "b", "c", "d", "e", "f"]) g.nodes.push(node(id, "aws.Function", 3, 3));
+    for (const [x, y] of [
+      ["a", "b"],
+      ["b", "c"],
+      ["c", "d"],
+      ["d", "e"],
+      ["a", "f"],
+      ["f", "e"],
+    ])
+      g.edges.push(makeEdge({ kind: "link", from: x!, to: y!, props: {} }));
+    return g;
+  };
+  const clusters = [
+    { id: "G1", members: ["a", "b"] },
+    { id: "G2", members: ["d", "e"] },
+  ];
+
+  test("each cluster's box holds its members and no one else", () => {
+    const g = chain();
+    const { positions, clusters: boxes } = tidyLayout(g, new Map(), fallback, clusters);
+    for (const c of clusters) {
+      const box = boxes.get(c.id)!;
+      for (const id of g.nodes.map((n) => n.id)) {
+        const r = rect(g, positions, id);
+        if (c.members.includes(id)) expect(inside(box, r)).toBe(true);
+        else expect(touches(box, r)).toBe(false);
+      }
+    }
+  });
+
+  test("two cluster boxes never overlap, and no components overlap", () => {
+    const g = chain();
+    const { positions, clusters: boxes } = tidyLayout(g, new Map(), fallback, clusters);
+    expect(touches(boxes.get("G1")!, boxes.get("G2")!)).toBe(false);
+    expect(overlaps(apply(g, positions))).toEqual([]);
+  });
+
+  test("a component listed in two clusters belongs to the first; an empty or unknown cluster is ignored", () => {
+    const g = chain();
+    const { clusters: boxes } = tidyLayout(g, new Map(), fallback, [
+      { id: "A", members: ["a", "b"] },
+      { id: "B", members: ["b", "c"] },
+      { id: "Empty", members: [] },
+      { id: "Ghost", members: ["nope"] },
+    ]);
+    expect([...boxes.keys()].sort()).toEqual(["A", "B"]);
+    // b is in A only: B's box holds just c.
+    const lone = tidyLayout(g, new Map(), fallback, [
+      { id: "A", members: ["a", "b"] },
+      { id: "B", members: ["b", "c"] },
+    ]);
+    expect(lone.clusters.get("B")!.w).toBeLessThan(lone.clusters.get("A")!.w * 1.5);
+  });
+
+  test("the same graph and clusters give the same answer, whatever order they are listed in", () => {
+    const g = chain();
+    const a = tidyLayout(g, new Map(), fallback, clusters);
+    const b = tidyLayout(
+      { ...g, nodes: [...g.nodes].reverse(), edges: [...g.edges].reverse() },
+      new Map(),
+      fallback,
+      [...clusters].reverse().map((c) => ({ ...c, members: [...c.members].reverse() })),
+    );
+    for (const n of g.nodes) expect(b.positions.get(n.id)).toEqual(a.positions.get(n.id));
+    expect(b.clusters.get("G1")).toEqual(a.clusters.get("G1"));
+  });
+
+  test("no clusters gives exactly what tidyPositions gives", () => {
+    const g = chain();
+    expect(tidyLayout(g, new Map(), fallback, []).positions).toEqual(
+      tidyPositions(g, new Map(), fallback),
+    );
   });
 });

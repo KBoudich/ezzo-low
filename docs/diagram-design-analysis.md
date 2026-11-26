@@ -1,6 +1,6 @@
 # Diagram design: from a node graph to an architecture diagram
 
-Date: 2026-11-26. Status: analysis and proposals; steps 1 ("Look") and 2 ("Tidy") built, see below. Inputs: web research (Tavily and web search, sources at
+Date: 2026-11-26. Status: analysis and proposals; steps 1 ("Look"), 2 ("Tidy") and 3 (containers) built, see below. Inputs: web research (Tavily and web search, sources at
 the end), the installed React Flow (13.x) as used in `packages/web/src/App.tsx`, and what the canvas does today.
 
 ## The target
@@ -177,6 +177,35 @@ a convention in architecture diagrams. All annotations, never emitted.
   browser (tiles were), and what Tidy does to a group once groups exist (they do not yet).
 - **Still rough, as before:** edges from one source share a trunk, so their labels stack and lines overlap; that is the
   routing step.
+
+## Built: step 3, containers (2026-11-26)
+
+- **A canvas-only `diagram` on the graph** (`packages/graph`): free groups, notes and text (with size and position), which
+  component sits in which group, a title and numbered steps. Code never carries it: `parse` hands it through (pruned of what
+  the code no longer has), `emit` and `patch` never write it (tested: the code is byte-identical with or without it), and the
+  server schema keeps it. A stack that never used it is unchanged.
+- **Derived areas** (`groups.ts`, `deriveAreas`): a **VPC box** around the VPC and everything that references it (from the real
+  `vpc:` references), and an optional **AWS Cloud · region box** around every AWS component (a "Cloud box" switch, remembered).
+  They are computed from the components as drawn *now*, so they follow a component while it is dragged, and are not stored.
+- **Free groups, notes and text**: palette group "annotation" (click or drag onto the canvas), draggable, resizable (handles),
+  double-click to edit the text, an inspector (text, a group's look: plain, public subnet, private subnet, VPC, Cloud, delete).
+  A component let go inside a group becomes its member; dragging the group carries its members live; deleting the group keeps
+  the components.
+- **Tidy is group-aware**: members of a free group, and a VPC with what references it, are laid out as blocks (dagre's compound
+  layout; the group's box is resized to the block), still one undoable step.
+- Tests: 705 to 724 pass (groups: 14, tidy clusters: 5, diagram schema and sync: 7). Checked in Chrome on a throwaway stack
+  (deleted), **in both light and dark mode** (the browser switched to dark during the session, which also confirmed the dark
+  colour set): VPC area appears when a function references a VPC, the Cloud box, adding a group and a note, membership by
+  dragging, group drag carrying its member (the same delta, nothing else moving), reload keeping everything (same positions,
+  cloud choice remembered, no mention in the code), a hand edit of the code keeping the diagram, deleting a group keeping its
+  members, Tidy with a group and a VPC, and Undo restoring the group's size and position.
+- **Found and fixed on the way:** React Flow hides a node until it has measured it, and the derived areas are rebuilt on every
+  move, so they stayed `visibility: hidden` until given an explicit width and height.
+- **Not verified / limits:** a component in two clusters (a VPC member that is also in a free group) stays with its free group
+  only, so its VPC box may then wrap it from afar; **Tidy does not move notes or text**, so one can end up over a component; a
+  new shape opens at the viewport centre and can land on top of components (it should look for free space); nested free groups
+  (a group inside a group) are not laid out as nested; the `collab` package rebuilds graphs from its own document and does not
+  carry the diagram yet.
 
 ## What not to do
 
