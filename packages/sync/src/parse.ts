@@ -1,5 +1,13 @@
 import { kindByCtor, pulumiKindOf, rulesFor } from "@ezzo-low/catalog";
-import { CUSTOM_KIND, type Edge, edgeId, type Graph, type Node, varOf } from "@ezzo-low/graph";
+import {
+  CUSTOM_KIND,
+  type Edge,
+  edgeId,
+  type Graph,
+  type Node,
+  pruneDiagram,
+  varOf,
+} from "@ezzo-low/graph";
 import { Node as N, Project, type SourceFile, type Statement, SyntaxKind } from "ts-morph";
 import { EDGE_TAG, LINKABLE_TAG, linkVarOf, NODE_TAG, subscriberName } from "./emit";
 
@@ -135,7 +143,10 @@ export type Parsed = { graph: Graph; segments: Segment[] };
  * Reads an infra file into a graph.
  * `previous` supplies what code cannot carry: app settings and canvas positions.
  */
-export function parse(code: string, previous: Pick<Graph, "app" | "nodes">): Parsed {
+export function parse(
+  code: string,
+  previous: Pick<Graph, "app" | "nodes"> & Pick<Partial<Graph>, "diagram">,
+): Parsed {
   const file = sourceFile(code);
   const prevById = new Map(previous.nodes.map((n) => [n.id, n]));
   const nodes: Node[] = [];
@@ -441,5 +452,10 @@ export function parse(code: string, previous: Pick<Graph, "app" | "nodes">): Par
     if (s.type === "edge" && s.id) s.id = resolve(JSON.parse(s.id) as PendingEdge)?.id;
   }
 
-  return { graph: { version: 1, app: previous.app, nodes, edges }, segments };
+  // The diagram is canvas-only: code cannot carry it, so it passes through untouched (pruned of what the code no longer has).
+  const graph: Graph = { version: 1, app: previous.app, nodes, edges };
+  return {
+    graph: previous.diagram ? pruneDiagram({ ...graph, diagram: previous.diagram }) : graph,
+    segments,
+  };
 }

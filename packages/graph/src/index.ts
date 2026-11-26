@@ -56,6 +56,38 @@ export const Edge = z.object({
 });
 export type Edge = z.infer<typeof Edge>;
 
+/**
+ * A shape drawn on the canvas that is not infrastructure: a labelled box that components can sit in, a note, a piece of
+ * text. It never reaches the code: it lives in the graph file only (see `Graph.diagram`).
+ */
+export const DiagramShape = z.object({
+  id: z.string(),
+  type: z.enum(["group", "note", "text"]),
+  /** A group's title, or a note's or text's body. */
+  label: z.string(),
+  position: z.object({ x: z.number(), y: z.number() }),
+  size: z.object({ width: z.number().positive(), height: z.number().positive() }),
+  /** A group's colour family, in the look of the AWS group shapes. */
+  tone: z.enum(["neutral", "public", "private", "vpc", "cloud"]).optional(),
+});
+export type DiagramShape = z.infer<typeof DiagramShape>;
+
+/**
+ * What the picture carries that code cannot: free groups, notes and text, which component sits in which free group, a
+ * title, and numbered steps along a request path. Code edits never touch it (`parse` hands it through unchanged), and
+ * `emit` never writes it. Groups that follow from the code (a VPC around what references it) are not stored here: they
+ * are drawn from the graph.
+ */
+export const Diagram = z.object({
+  shapes: z.array(DiagramShape).default([]),
+  /** Component id -> id of the free group it is drawn inside. */
+  members: z.record(z.string(), z.string()).default({}),
+  title: z.string().optional(),
+  /** Edge id -> its number in a request flow (1, 2, 3...). */
+  steps: z.record(z.string(), z.number().int().positive()).default({}),
+});
+export type Diagram = z.infer<typeof Diagram>;
+
 export const Graph = z.object({
   version: z.literal(1),
   app: z.object({
@@ -65,8 +97,41 @@ export const Graph = z.object({
   }),
   nodes: z.array(Node),
   edges: z.array(Edge),
+  /** Canvas-only drawing: see `Diagram`. Absent in a stack that has none. */
+  diagram: Diagram.optional(),
 });
 export type Graph = z.infer<typeof Graph>;
+
+export const emptyDiagram = (): Diagram => ({ shapes: [], members: {}, steps: {} });
+
+/** The graph's diagram, or an empty one: callers need not check for absence. */
+export const diagramOf = (g: Pick<Graph, "diagram">): Diagram => g.diagram ?? emptyDiagram();
+
+/**
+ * Drops what points at something that is gone: members of a deleted component or group, steps on a deleted edge, and
+ * the whole section when nothing is left (so a stack that never used it stays as it was).
+ */
+export function pruneDiagram(g: Graph): Graph {
+  if (!g.diagram) return g;
+  const nodes = new Set(g.nodes.map((n) => n.id));
+  const groups = new Set(g.diagram.shapes.filter((s) => s.type === "group").map((s) => s.id));
+  const edges = new Set(g.edges.map((e) => e.id));
+  const members = Object.fromEntries(
+    Object.entries(g.diagram.members).filter(([n, grp]) => nodes.has(n) && groups.has(grp)),
+  );
+  const steps = Object.fromEntries(Object.entries(g.diagram.steps).filter(([e]) => edges.has(e)));
+  const next = { ...g.diagram, members, steps };
+  const empty =
+    next.shapes.length === 0 &&
+    Object.keys(members).length === 0 &&
+    Object.keys(steps).length === 0 &&
+    !next.title;
+  if (empty) {
+    const { diagram: _drop, ...rest } = g;
+    return rest;
+  }
+  return { ...g, diagram: next };
+}
 
 export function emptyGraph(name = "my-app", region = "eu-west-1"): Graph {
   return { version: 1, app: { name, region, home: "aws" }, nodes: [], edges: [] };

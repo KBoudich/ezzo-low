@@ -429,3 +429,56 @@ test("components named like reserved words (Function, Delete, Sst) get valid var
   expect(patched).toContain("link: [deleteResource, sstResource]");
   expect(normalize(parse(patched, linked).graph)).toEqual(normalize(linked));
 });
+
+describe("the diagram is canvas-only", () => {
+  const withDiagram = (g: Graph): Graph => ({
+    ...g,
+    diagram: {
+      shapes: [
+        {
+          id: "s1",
+          type: "note",
+          label: "Ask Karim before changing",
+          position: { x: 5, y: 5 },
+          size: { width: 200, height: 80 },
+        },
+      ],
+      members: {},
+      steps: {},
+      title: "Orders system",
+    },
+  });
+
+  test("emit and patch never write it: the code is the same with or without", () => {
+    const code = emitFile(sample);
+    expect(emitFile(withDiagram(sample))).toBe(code);
+    expect(patch(code, withDiagram(sample))).toBe(patch(code, sample));
+    expect(code).not.toContain("Orders system");
+  });
+
+  test("parse hands it through untouched, so a code edit does not lose it", () => {
+    const g = withDiagram(sample);
+    const { graph } = parse(emitFile(g), g);
+    expect(graph.diagram).toEqual(g.diagram);
+  });
+
+  test("parse drops members of a component the code no longer has", () => {
+    const g = withDiagram(sample);
+    g.diagram = {
+      ...g.diagram!,
+      shapes: [
+        ...g.diagram!.shapes,
+        {
+          id: "g1",
+          type: "group",
+          label: "Tier",
+          position: { x: 0, y: 0 },
+          size: { width: 100, height: 100 },
+        },
+      ],
+      members: { [sample.nodes[0]!.id]: "g1", gone: "g1" },
+    };
+    const { graph } = parse(emitFile(g), g);
+    expect(graph.diagram?.members).toEqual({ [sample.nodes[0]!.id]: "g1" });
+  });
+});
