@@ -1,6 +1,6 @@
 # Diagram design: from a node graph to an architecture diagram
 
-Date: 2026-11-26. Status: analysis and proposals, nothing built. Inputs: web research (Tavily and web search, sources at
+Date: 2026-11-26. Status: analysis and proposals; step 1 ("Look") built, see below. Inputs: web research (Tavily and web search, sources at
 the end), the installed React Flow (13.x) as used in `packages/web/src/App.tsx`, and what the canvas does today.
 
 ## The target
@@ -133,6 +133,28 @@ a convention in architecture diagrams. All annotations, never emitted.
   *Import* from draw.io is a different, much larger problem; do not promise it.
 - **Views**: a saved filter over the same model ("network view": VPC and what is in it; "data flow": functions, tables,
   queues), because one diagram for everything is hard to read ([diagrams.so](https://diagrams.so/blog/aws-architecture-diagram-best-practices)).
+
+## Built: step 1, "Look" (2026-11-26)
+
+- **Icon tiles** replace the text cards by default: an icon, the name, the kind in small text. A switch in the canvas corner
+  ("Icons" / "Cards", remembered in this browser, storage failures tolerated) brings back the compact cards.
+- **Category colour and icon**: `categoryOf` and `glyphOf` (`packages/web/src/diagramStyle.ts`, tested) map every one of the
+  64 catalog components to a category (compute, storage, database, network, API, messaging, security, website; custom code and
+  anything unknown get their own), and a Pulumi resource by its provider module (`aws.rds` is a database). A test fails if a catalog
+  component ever falls into the "other" fallback. Colours are tokens with a dark-mode set; the tile is a tint of the category
+  colour with the icon in the full colour, so no text sits on a coloured fill.
+- **The icons are our own line drawings** (`Glyph.tsx`), so there is no third-party artwork and no licence question; the
+  official AWS icons stay off until their terms are read.
+- **Connections** are right-angled (`smoothstep`) with an arrowhead and the same words, and one line style per kind: route solid
+  and heavier, link dashed, subscribe dotted, schedule dash-dot, url thin, ref fine dots. Each edge carries an accessible
+  description of what its kind means.
+- Checked in Chrome on a throwaway stack (deleted): the orders sample in both views, the choice surviving a reload, a Pulumi RDS
+  instance drawn as a database, the selection ring, and the connection picker on tiles. 689 tests pass.
+- **Seen, not fixed (it belongs to the routing step):** edges from one source share a trunk line, so their labels stack
+  ("link" three times in a column) and two lines can run on top of each other.
+- **Not verified:** the dark colour set (the browser was in light mode and could not be switched), the "can / via" badges
+  during a live drag (the classes are unchanged but I did not see them on a tile mid-drag), a screen reader on the new labels,
+  and crowded canvases (more than 11 components).
 
 ## What not to do
 

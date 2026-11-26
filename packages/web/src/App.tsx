@@ -82,6 +82,8 @@ import {
 import { useConversation } from "./conversation";
 import { DevStage } from "./DevStage";
 import { DropPicker } from "./DropPicker";
+import { categoryOf, edgeLook, glyphOf } from "./diagramStyle";
+import { Glyph } from "./Glyph";
 import { grantsEverything, needsPermissions } from "./linking";
 import { ServerDown, StackList } from "./Stacks";
 import { filesAfterStackRestore, filesUnder, replaceSite } from "./siteScope";
@@ -94,6 +96,8 @@ type Toast = { text: string; action?: { label: string; run: () => void } };
 
 /** What each node is as a drop target while a connection is being dragged (see connecting.ts). */
 const DropMarks = createContext<Map<string, Mark> | undefined>(undefined);
+/** How components are drawn: as icon tiles, or as the compact text cards. */
+const DiagramView = createContext<"icons" | "cards">("icons");
 
 function LowNode({ data, selected }: NodeProps) {
   const {
@@ -106,20 +110,27 @@ function LowNode({ data, selected }: NodeProps) {
     needsPermissions?: boolean;
   };
   const mark = useContext(DropMarks)?.get(n.id);
+  const view = useContext(DiagramView);
   const dropText = mark && badgeText(mark);
+  const category = categoryOf(n.kind, n.managed);
+  const tile = view === "icons";
+  const kindText = n.managed ? `${ns(n.kind)} · ${label(n.kind)}` : "custom code";
   return (
     <div
-      className={`node ${ns(n.kind)} ${selected ? "sel" : ""} ${proposed ? "proposed" : ""} ${mark ? `drop-${mark.state}` : ""}`}
+      className={`node ${tile ? "tile" : ""} ${ns(n.kind)} cat-${category} ${selected ? "sel" : ""} ${proposed ? "proposed" : ""} ${mark ? `drop-${mark.state}` : ""}`}
     >
       {dropText && <div className="node-drop">{dropText}</div>}
-      <Handle type="target" position={Position.Left} />
-      <div className="node-kind">
-        {n.managed ? `${ns(n.kind)} · ${label(n.kind)}` : "custom code"}
-      </div>
+      <Handle type="target" position={Position.Left} style={tile ? { top: 28 } : undefined} />
+      {tile && (
+        <div className="tile-icon">
+          <Glyph name={glyphOf(n.kind, n.managed)} />
+        </div>
+      )}
+      <div className="node-kind">{kindText}</div>
       <div className="node-name">{n.name}</div>
       {!n.managed && <div className="node-lock">locked · edit in code</div>}
       {warn && <div className="node-warn">linked · check permissions</div>}
-      <Handle type="source" position={Position.Right} />
+      <Handle type="source" position={Position.Right} style={tile ? { top: 28 } : undefined} />
     </div>
   );
 }
@@ -255,6 +266,20 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   const [drag, setDrag] = useState<{ id: string; side: "source" | "target" }>();
   const [query, setQuery] = useState("");
   const [onlyCompatible, setOnlyCompatible] = useState(false);
+  // Icon tiles or compact cards; remembered in this browser (storage can be unavailable, then it is just this session).
+  const [view, setViewState] = useState<"icons" | "cards">(() => {
+    try {
+      return localStorage.getItem("ezzo-low.view") === "cards" ? "cards" : "icons";
+    } catch {
+      return "icons";
+    }
+  });
+  const setView = (next: "icons" | "cards") => {
+    setViewState(next);
+    try {
+      localStorage.setItem("ezzo-low.view", next);
+    } catch {}
+  };
   // A connection drag let go on empty canvas: where, and from which side of which component.
   const [picker, setPicker] = useState<{
     x: number;
@@ -358,7 +383,10 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             : e.kind === "ref"
               ? String(e.props.prop)
               : e.kind,
+        type: "smoothstep",
+        className: edgeLook(e.kind).className,
         markerEnd: { type: MarkerType.ArrowClosed },
+        ariaLabel: edgeLook(e.kind).meaning,
       }));
     });
   }, [graph, proposal]);
@@ -910,41 +938,51 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           if (kind) addNode(kind, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
         }}
       >
-        <DropMarks.Provider value={marks}>
-          <ReactFlow
-            nodes={rfNodes}
-            edges={rfEdges}
-            nodeTypes={nodeTypes}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onConnect={onConnect}
-            onConnectStart={(_, { nodeId, handleType }) => {
-              setToast((t) => (t?.action ? undefined : t));
-              if (nodeId && handleType) setDrag({ id: nodeId, side: handleType });
-            }}
-            onConnectEnd={(ev, state) => {
-              setDrag(undefined);
-              if (state.toNode || !state.fromNode || !state.fromHandle || proposal) return;
-              const at = "changedTouches" in ev ? ev.changedTouches[0] : ev;
-              if (!at) return;
-              const fromId = state.fromNode.id;
-              const side = state.fromHandle.type;
-              const from = graph.nodes.find((n) => n.id === fromId);
-              if (!from?.managed) return say("Custom code is locked. Edit it in the code panel.");
-              if (!connectChoices(graph, fromId, side, [...entries.keys()]).length)
-                return say(`Nothing in the palette can be connected to ${from.name} this way.`);
-              setPicker({ x: at.clientX, y: at.clientY, fromId, side });
-            }}
-            onSelectionChange={onSelectionChange}
-            nodesDraggable={!proposal}
-            nodesConnectable={!proposal}
-            elementsSelectable={!proposal}
-            fitView
-          >
-            <Background gap={20} />
-            <Controls showInteractive={false} />
-          </ReactFlow>
-        </DropMarks.Provider>
+        <fieldset className="view-switch">
+          <legend className="sr-only">How components are drawn</legend>
+          {(["icons", "cards"] as const).map((v) => (
+            <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}>
+              {v === "icons" ? "Icons" : "Cards"}
+            </button>
+          ))}
+        </fieldset>
+        <DiagramView.Provider value={view}>
+          <DropMarks.Provider value={marks}>
+            <ReactFlow
+              nodes={rfNodes}
+              edges={rfEdges}
+              nodeTypes={nodeTypes}
+              onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              onConnect={onConnect}
+              onConnectStart={(_, { nodeId, handleType }) => {
+                setToast((t) => (t?.action ? undefined : t));
+                if (nodeId && handleType) setDrag({ id: nodeId, side: handleType });
+              }}
+              onConnectEnd={(ev, state) => {
+                setDrag(undefined);
+                if (state.toNode || !state.fromNode || !state.fromHandle || proposal) return;
+                const at = "changedTouches" in ev ? ev.changedTouches[0] : ev;
+                if (!at) return;
+                const fromId = state.fromNode.id;
+                const side = state.fromHandle.type;
+                const from = graph.nodes.find((n) => n.id === fromId);
+                if (!from?.managed) return say("Custom code is locked. Edit it in the code panel.");
+                if (!connectChoices(graph, fromId, side, [...entries.keys()]).length)
+                  return say(`Nothing in the palette can be connected to ${from.name} this way.`);
+                setPicker({ x: at.clientX, y: at.clientY, fromId, side });
+              }}
+              onSelectionChange={onSelectionChange}
+              nodesDraggable={!proposal}
+              nodesConnectable={!proposal}
+              elementsSelectable={!proposal}
+              fitView
+            >
+              <Background gap={20} />
+              <Controls showInteractive={false} />
+            </ReactFlow>
+          </DropMarks.Provider>
+        </DiagramView.Provider>
         {picker && (
           <DropPicker
             x={picker.x}
