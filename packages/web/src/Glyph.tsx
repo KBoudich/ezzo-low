@@ -4,7 +4,7 @@ import type { GlyphName } from "./diagramStyle";
  * The icons: plain line drawings on a 24 by 24 grid, drawn for this project (no third-party artwork), in the colour of
  * the text around them. They are decoration: the name and kind are always written beside them.
  */
-const DRAWINGS: Record<GlyphName, string> = {
+export const DRAWINGS: Record<GlyphName, string> = {
   function: "M7 5h4l6 14M11.5 11.2L6 19",
   clock: "M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16zM12 8v4.5l3 2",
   chip: "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4",

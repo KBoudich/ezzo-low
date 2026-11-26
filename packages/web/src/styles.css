@@ -341,3 +341,4 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .palette .item.annotation .dot { background: var(--tone-neutral); }
 .cloud-toggle { display: flex; align-items: center; gap: 5px; font-size: 12px; padding: 0 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--ink); cursor: pointer; }
 .cloud-toggle input { margin: 0; }
+.export-menu { font: inherit; font-size: 12px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--ink); cursor: pointer; }

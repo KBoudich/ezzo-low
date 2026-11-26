@@ -86,6 +86,10 @@ import { useConversation } from "./conversation";
 import { DevStage } from "./DevStage";
 import { DropPicker } from "./DropPicker";
 import { categoryOf, edgeLook, glyphOf } from "./diagramStyle";
+import { downloadBlob, downloadText } from "./export/download";
+import { diagramToDrawio } from "./export/drawio";
+import { svgToPng } from "./export/png";
+import { diagramToSvg } from "./export/svg";
 import { Glyph } from "./Glyph";
 import { addShape, assignMember, clustersOf, deriveAreas, moveGroup } from "./groups";
 import { grantsEverything, needsPermissions } from "./linking";
@@ -744,6 +748,52 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     window.setTimeout(() => void flow.fitView({ duration: 300 }), 350);
   };
 
+  /** The diagram as an image or a draw.io file, as it looks now (icons or cards, light or dark, areas and groups). */
+  const exportAs = async (format: "svg" | "png" | "drawio") => {
+    const g = live.current.graph;
+    if (!g.nodes.length) return say("Nothing to export yet.");
+    const nodes = flow.getNodes().filter((n) => n.type === "low");
+    const sizes = new Map(
+      nodes
+        .filter((n) => n.measured?.width && n.measured?.height)
+        .map((n) => [n.id, { w: n.measured!.width!, h: n.measured!.height! }]),
+    );
+    const fallback = view === "icons" ? { w: 128, h: 104 } : { w: 160, h: 56 };
+    const boxes = new Map(
+      nodes.map((n) => {
+        const s = sizes.get(n.id) ?? fallback;
+        return [n.id, { x: n.position.x, y: n.position.y, w: s.w, h: s.h }] as const;
+      }),
+    );
+    const opts = {
+      sizes,
+      fallback,
+      view,
+      theme: window.matchMedia?.("(prefers-color-scheme: dark)").matches
+        ? ("dark" as const)
+        : ("light" as const),
+      groups: deriveAreas(g, boxes, { cloud: showCloud }).map((a) => ({
+        id: a.id,
+        label: a.label,
+        tone: a.tone,
+        rect: a.rect,
+      })),
+    };
+    const base = g.app.name.replace(/[^\w.-]+/g, "-") || "diagram";
+    try {
+      if (format === "svg")
+        downloadText(`${base}.svg`, diagramToSvg(g, opts), "image/svg+xml;charset=utf-8");
+      else if (format === "drawio")
+        downloadText(`${base}.drawio`, diagramToDrawio(g, opts), "application/xml;charset=utf-8");
+      else downloadBlob(`${base}.png`, await svgToPng(diagramToSvg(g, opts), 2));
+      say(
+        `Exported ${base}.${format}.${format === "drawio" ? " It is a one-way export: edits in draw.io do not come back." : ""}`,
+      );
+    } catch (err) {
+      say(`Could not export: ${String(err).replace(/^\w*Error: /, "")}`);
+    }
+  };
+
   /** Adds a component where a drag was let go and connects it, directly or through a new Function, as one change. */
   const addAndConnect = async (pick: NonNullable<typeof picker>, choice: Choice) => {
     setPicker(undefined);
@@ -1249,6 +1299,20 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           >
             Tidy
           </button>
+          <select
+            className="export-menu"
+            aria-label="Export the diagram"
+            value=""
+            onChange={(e) => {
+              const v = e.target.value as "svg" | "png" | "drawio" | "";
+              if (v) void exportAs(v);
+            }}
+          >
+            <option value="">Export…</option>
+            <option value="svg">SVG image</option>
+            <option value="png">PNG image</option>
+            <option value="drawio">draw.io file (one way)</option>
+          </select>
           <label className="cloud-toggle" title="Draw an AWS Cloud box around every AWS component">
             <input
               type="checkbox"
