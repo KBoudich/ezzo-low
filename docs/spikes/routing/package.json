@@ -1,0 +1,7 @@
+{
+  "name": "routing-spike",
+  "private": true,
+  "type": "module",
+  "description": "Throwaway harness for docs/diagram-routing-decision.md. Not a workspace package; not shipped.",
+  "dependencies": { "libavoid-js": "0.5.0" }
+}

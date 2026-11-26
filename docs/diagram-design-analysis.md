@@ -231,6 +231,13 @@ a convention in architecture diagrams. All annotations, never emitted.
   path (they are typed by hand), and one unreproduced failure in the full test run while the Agy seat was running its own tests
   on the same machine (three clean runs followed).
 
+## Spiked: connector routing (2026-11-26)
+
+Measured, not shipped: see `docs/diagram-routing-decision.md`. libavoid (WebAssembly, orthogonal) removes every node crossing on
+our sample (2 to 0) and cuts shared-trunk overlaps, but it is LGPL-2.1-or-later, takes about 570 ms to route 40 components on the
+main thread, and needs a custom edge and a Worker. The cheap alternative (staggering the trunks) did not help the real sample.
+Decision: keep the right-angle connector plus Tidy until the licence is read and the Worker and incremental cost are measured.
+
 ## What not to do
 
 - Do not try to be draw.io. Free-form drawing of arbitrary shapes is a 15-year product; our edge is that the picture is the code.
