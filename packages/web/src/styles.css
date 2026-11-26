@@ -354,3 +354,4 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .legend-swatch { width: 12px; height: 12px; border-radius: 3px; flex: none; border: 1px solid var(--cat, var(--line)); background: color-mix(in srgb, var(--cat, var(--muted)) 30%, var(--panel)); }
 .legend-line { flex: none; overflow: visible; }
 .legend-line .react-flow__edge-path { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.guide { position: absolute; pointer-events: none; z-index: 1000; }

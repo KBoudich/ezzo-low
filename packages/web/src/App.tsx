@@ -60,6 +60,7 @@ import {
   type Edge as RFEdge,
   type Node as RFNode,
   useReactFlow,
+  ViewportPortal,
 } from "@xyflow/react";
 import {
   createContext,
@@ -97,6 +98,16 @@ import { useConversation } from "./conversation";
 import { DevStage } from "./DevStage";
 import { DropPicker } from "./DropPicker";
 import { categoryOf, edgeLook, glyphOf } from "./diagramStyle";
+import {
+  type AlignMode,
+  alignBoxes,
+  type Box,
+  type DistributeAxis,
+  distributeBoxes,
+} from "./editing/align";
+import { type Clipboard, copySelection, pasteSelection } from "./editing/clipboard";
+import { actionFor, isTypingTarget, type ShortcutAction } from "./editing/shortcuts";
+import { alignmentGuides, type GuideLine, snapToGrid } from "./editing/snap";
 import { downloadBlob, downloadText } from "./export/download";
 import { diagramToDrawio } from "./export/drawio";
 import { svgToPng } from "./export/png";
@@ -296,6 +307,26 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       return "icons";
     }
   });
+  // Several things selected at once (shift-drag a box, or ctrl/cmd-click), for aligning and copying.
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // Snap: components line up with their neighbours (guides are drawn) and with a 20 px grid.
+  const [snapOn, setSnapState] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("ezzo-low.snap") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const setSnapOn = (next: boolean) => {
+    setSnapState(next);
+    try {
+      localStorage.setItem("ezzo-low.snap", next ? "1" : "0");
+    } catch {}
+  };
+  const [guides, setGuides] = useState<GuideLine[]>([]);
+  const snapTarget = useRef<{ id: string; x: number; y: number }>(undefined);
+  const copied = useRef<Clipboard>(undefined);
+  const pastes = useRef(0);
   // Which part of the diagram is shown (a view), and whether the legend is: for this session and this browser.
   const [viewFilter, setViewFilter] = useState<ViewId>("all");
   const [showLegend, setShowLegendState] = useState<boolean>(() => {
@@ -533,6 +564,8 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           ? ({ type: "edge", id: edges[0].id } as const)
           : undefined;
       setSelected((prev) => (prev?.type === next?.type && prev?.id === next?.id ? prev : next));
+      const ids = nodes.map((n) => n.id);
+      setSelectedIds((prev) => (prev.join("\u0000") === ids.join("\u0000") ? prev : ids));
     },
     [],
   );
@@ -672,6 +705,26 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     };
   };
   const onNodeDrag = (node: RFNode) => {
+    if (snapOn && node.type === "low") {
+      const fb = view === "icons" ? { w: 128, h: 104 } : { w: 160, h: 56 };
+      const box = (n: RFNode): Box => ({
+        id: n.id,
+        x: n.position.x,
+        y: n.position.y,
+        w: n.measured?.width ?? fb.w,
+        h: n.measured?.height ?? fb.h,
+      });
+      const r = alignmentGuides(
+        box(node),
+        flow
+          .getNodes()
+          .filter((n) => n.type === "low" && n.id !== node.id)
+          .map(box),
+        6,
+      );
+      setGuides(r.lines);
+      snapTarget.current = r.lines.length ? { id: node.id, ...r.snapped } : undefined;
+    }
     const drag = groupDrag.current;
     if (!drag || drag.id !== node.id) return;
     const dx = node.position.x - drag.start.x;
@@ -684,7 +737,26 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     );
   };
   const onNodeDragStop = (node: RFNode) => {
+    setGuides([]);
+    const snapped = snapTarget.current;
+    snapTarget.current = undefined;
     if (proposal) return;
+    // Snap: lined up with a neighbour if one is within reach (the guides showed it), otherwise onto the 20 px grid. The grid
+    // is applied on release, not while dragging, so it cannot pull a component away from an alignment before it is seen.
+    if (snapOn && live.current.graph.nodes.some((n) => n.id === node.id)) {
+      const g0 = live.current.graph;
+      const target =
+        snapped && snapped.id === node.id
+          ? { x: snapped.x, y: snapped.y }
+          : snapToGrid(node.position, 20);
+      applyCanvas(
+        {
+          ...g0,
+          nodes: g0.nodes.map((n) => (n.id === node.id ? { ...n, position: target } : n)),
+        },
+        { layoutOnly: true },
+      );
+    }
     const g = live.current.graph;
     const d = diagramOf(g);
     const shape = d.shapes.find((s) => s.id === node.id);
@@ -775,6 +847,118 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     say("Tidied. Undo is in the assistant panel.");
     window.setTimeout(() => void flow.fitView({ duration: 300 }), 350);
   };
+
+  // ---- several at once: align, distribute, copy, paste
+  const selectedBoxes = (): Box[] => {
+    const fb = view === "icons" ? { w: 128, h: 104 } : { w: 160, h: 56 };
+    return flow
+      .getNodes()
+      .filter((n) => selectedIds.includes(n.id) && n.type !== "area")
+      .map((n) => ({
+        id: n.id,
+        x: n.position.x,
+        y: n.position.y,
+        w: n.measured?.width ?? (typeof n.style?.width === "number" ? n.style.width : fb.w),
+        h: n.measured?.height ?? (typeof n.style?.height === "number" ? n.style.height : fb.h),
+      }));
+  };
+  const arrange = async (op: string) => {
+    const boxes = selectedBoxes();
+    const [kind, arg] = op.split(":");
+    if (boxes.length < (kind === "distribute" ? 3 : 2))
+      return say(
+        kind === "distribute"
+          ? "Select three or more components to distribute them."
+          : "Select two or more components first (shift-drag a box around them).",
+      );
+    const moved =
+      kind === "align"
+        ? alignBoxes(boxes, arg as AlignMode)
+        : distributeBoxes(boxes, arg as DistributeAxis);
+    if (!moved.size) return say("Already lined up.");
+    if (!(await checkpoint(kind === "align" ? "Align components" : "Distribute components")))
+      return;
+    const g = live.current.graph;
+    const d = diagramOf(g);
+    applyCanvas(
+      {
+        ...g,
+        nodes: g.nodes.map((n) => (moved.has(n.id) ? { ...n, position: moved.get(n.id)! } : n)),
+        ...(d.shapes.length
+          ? {
+              diagram: {
+                ...d,
+                shapes: d.shapes.map((sh) =>
+                  moved.has(sh.id) ? { ...sh, position: moved.get(sh.id)! } : sh,
+                ),
+              },
+            }
+          : {}),
+      },
+      { layoutOnly: true },
+    );
+    say(
+      `${kind === "align" ? "Aligned" : "Distributed"} ${moved.size} components. Undo is in the assistant panel.`,
+    );
+  };
+  const copyNow = () => {
+    if (!selectedIds.length) return say("Select something to copy first.");
+    const clip = copySelection(live.current.graph, selectedIds);
+    if (!clip.nodes.length && !clip.shapes.length)
+      return say("Custom code cannot be copied: it is locked. Copy it in the code panel.");
+    copied.current = clip;
+    pastes.current = 0;
+    say(
+      `Copied ${clip.nodes.length + clip.shapes.length}.${clip.skipped.length ? " Custom code was left out: it is locked." : ""}`,
+    );
+  };
+  const pasteNow = async () => {
+    const clip = copied.current;
+    if (!clip) return say("Nothing copied yet.");
+    if (!(await checkpoint("Paste"))) return;
+    pastes.current += 1;
+    const step = 40 * pastes.current;
+    const r = pasteSelection(live.current.graph, clip, { x: step, y: step });
+    applyCanvas(r.graph);
+    window.setTimeout(
+      () => flow.setNodes((ns) => ns.map((n) => ({ ...n, selected: r.newIds.includes(n.id) }))),
+      80,
+    );
+    say(
+      r.warnings.length
+        ? `Pasted. ${r.warnings.join(" ")}`
+        : `Pasted ${r.newIds.length}. Undo is in the assistant panel.`,
+    );
+  };
+  // The latest handlers, for the one keyboard listener below.
+  const shortcut = useRef<(a: ShortcutAction) => void>(() => {});
+  shortcut.current = (a) => {
+    if (proposal) return;
+    if (a === "copy") copyNow();
+    else if (a === "paste") void pasteNow();
+    else if (a === "duplicate") {
+      copyNow();
+      if (copied.current) void pasteNow();
+    } else if (a === "selectAll")
+      flow.setNodes((ns) => ns.map((n) => (n.type === "area" ? n : { ...n, selected: true })));
+    else if (a === "tidy") void tidy();
+    else if (a === "fit") void flow.fitView({ duration: 300 });
+    else if (a === "escape")
+      flow.setNodes((ns) => ns.map((n) => (n.selected ? { ...n, selected: false } : n)));
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = document.activeElement as HTMLElement | null;
+      if (isTypingTarget(el?.tagName ?? "", !!el?.isContentEditable)) return;
+      const action = actionFor(e, /Mac|iPhone|iPad/.test(navigator.platform));
+      if (!action) return;
+      // Escape is also how menus close: let it through untouched.
+      if (action !== "escape") e.preventDefault();
+      shortcut.current(action);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   /** The diagram as an image or a draw.io file, as it looks now (icons or cards, light or dark, areas and groups). */
   const exportAs = async (format: "svg" | "png" | "drawio") => {
@@ -1330,6 +1514,33 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           </button>
           <select
             className="export-menu"
+            aria-label="Arrange the selection"
+            value=""
+            disabled={selectedIds.length < 2 || !!proposal}
+            title="Select two or more components (shift-drag a box) to line them up"
+            onChange={(e) => {
+              if (e.target.value) void arrange(e.target.value);
+            }}
+          >
+            <option value="">Arrange…</option>
+            <option value="align:left">Align left</option>
+            <option value="align:centerX">Align centre</option>
+            <option value="align:right">Align right</option>
+            <option value="align:top">Align top</option>
+            <option value="align:middleY">Align middle</option>
+            <option value="align:bottom">Align bottom</option>
+            <option value="distribute:horizontal">Distribute horizontally</option>
+            <option value="distribute:vertical">Distribute vertically</option>
+          </select>
+          <label
+            className="cloud-toggle"
+            title="Line components up with their neighbours and a grid while dragging"
+          >
+            <input type="checkbox" checked={snapOn} onChange={(e) => setSnapOn(e.target.checked)} />
+            Snap
+          </label>
+          <select
+            className="export-menu"
             aria-label="Show"
             value={viewFilter}
             onChange={(e) => setViewFilter(e.target.value as ViewId)}
@@ -1424,6 +1635,31 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                 fitView
               >
                 <Background gap={20} />
+                <ViewportPortal>
+                  {guides.map((l) => (
+                    <div
+                      key={`${l.axis}-${l.at}`}
+                      className="guide"
+                      style={
+                        l.axis === "x"
+                          ? {
+                              left: l.at,
+                              top: l.from,
+                              width: 0,
+                              height: l.to - l.from,
+                              borderLeft: "1px dashed var(--accent)",
+                            }
+                          : {
+                              top: l.at,
+                              left: l.from,
+                              height: 0,
+                              width: l.to - l.from,
+                              borderTop: "1px dashed var(--accent)",
+                            }
+                      }
+                    />
+                  ))}
+                </ViewportPortal>
                 {diagramOf(graph).title && (
                   <Panel position="top-left" className="diagram-title">
                     {diagramOf(graph).title}

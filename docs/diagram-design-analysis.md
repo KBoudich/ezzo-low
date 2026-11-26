@@ -231,6 +231,25 @@ a convention in architecture diagrams. All annotations, never emitted.
   path (they are typed by hand), and one unreproduced failure in the full test run while the Agy seat was running its own tests
   on the same machine (three clean runs followed).
 
+## Built: step 5, editing feel (2026-11-26)
+
+- **Written by the Agy seat** (`Gemini 4 Neon (XHigh)`) as pure functions with 33 tests, **reviewed and wired by the lead**:
+  `packages/web/src/editing/` has align/distribute, snap and alignment guides, copy/paste and keyboard shortcuts.
+- **Arrange menu** (two or more selected; shift-drag a box, or ctrl/cmd-click): align left, centre, right, top, middle, bottom;
+  distribute horizontally or vertically (three or more). One checkpoint, so it can be undone from the assistant panel.
+- **Snap** switch (remembered in the browser): dashed guides appear while dragging when an edge or centre lines up with a
+  neighbour within 6 px, and on release the component lands on that line, otherwise on a 20 px grid.
+- **Shortcuts**, ignored while typing in a field: copy, paste, duplicate, select all, Tidy, fit view, Escape to clear. Paste
+  keeps the links between the copied components, gives copies new names and ids, **drops route connections** (a route string must
+  stay unique; the toast says so), leaves custom code out (locked), and gives a copied website its own project folder
+  (`packages/web2`); the lead added that last rule after finding two sites would otherwise share one folder.
+- Tests: 780 pass. Checked in Chrome on a throwaway stack (deleted): selecting three components, Align left moved the two that
+  were not already on the line, copy then paste made `Orders2`, `Fulfil2`, `Nightly2` (in the code, 11 components), select all,
+  Escape, and the guides with a landing exactly on a neighbour's x and y.
+- **Not verified in a browser:** the 20 px grid fallback (every drag test ended aligned to a neighbour), distribute, duplicate
+  and fit-view shortcuts, pasting groups and notes, and Windows or Linux key mapping. The cmd-click multi-select needed the
+  Meta key held by script in the test harness; a real keyboard was not tried.
+
 ## Spiked: connector routing (2026-11-26)
 
 Measured, not shipped: see `docs/diagram-routing-decision.md`. libavoid (WebAssembly, orthogonal) removes every node crossing on
