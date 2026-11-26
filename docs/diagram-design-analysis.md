@@ -1,0 +1,182 @@
+# Diagram design: from a node graph to an architecture diagram
+
+Date: 2026-11-26. Status: analysis and proposals, nothing built. Inputs: web research (Tavily and web search, sources at
+the end), the installed React Flow (13.x) as used in `packages/web/src/App.tsx`, and what the canvas does today.
+
+## The target
+
+The owner wants the canvas to read like an **architecture diagram** and to tend toward **draw.io**: icons, grouping
+boundaries (cloud, region, VPC, subnet), tidy right-angle connectors, labels, alignment, a diagram one would put in a
+design review. We have a *graph editor*. That is a different thing, and the gap is mostly visual language and layout, not
+data.
+
+## What the canvas is today (read from the code)
+
+| Aspect | Today |
+| --- | --- |
+| Node | A text card: a small coloured square, `PROVIDER · Kind` in 10 px caps, the name (`LowNode`, `App.tsx:98`) |
+| Icons | None |
+| Grouping | None. The graph schema has `position` only: no size, no parent, no group |
+| Edges | React Flow's default curved lines, a closed arrow, a small text label (`route`, `link`, ...); one style for every kind |
+| Routing | None: lines cross nodes and each other (seen in the throwaway stacks with 8 to 11 components) |
+| Layout | Manual only; a new node goes to the nearest free spot. No tidy, no align, no distribute |
+| Aids | A dotted background. No snap to grid, no alignment guides, no minimap, no copy and paste, no multi-select tools |
+| Annotation | None: no free text, no notes, no legend, no title |
+| Output | Code and a deploy. No image, no SVG, no draw.io file |
+
+## What the field does (evidence)
+
+- **draw.io** gives the AWS icon libraries (several years of them, plus 3D), AWS group shapes for cloud, region, VPC and
+  subnets, shapes stacked with a z-order, resize handles, drawn-then-styled connectors, and export to documents. It is
+  free and generic: nothing keeps the picture true to the infrastructure ([draw.io AWS docs](https://www.diagrams.net/docs/diagram-types/aws-diagrams)).
+- **An AWS diagram's grouping is meaning, not decoration.** A service inside a subnet inside an AZ inside a VPC says where
+  it runs and how traffic reaches it; one floating outside any boundary says nothing about isolation. Official icons, labelled
+  boundaries, one view per diagram ([diagrams.so](https://diagrams.so/blog/aws-architecture-diagram-best-practices)).
+- **The draw.io AWS look is a documented set of styles**: an AWS Cloud boundary (dark stroke), a dashed Region, a VPC with a
+  purple stroke, public subnets green and private subnets teal, children nested by `parent` ([AWS draw.io skill, with the style
+  strings](https://mcpmarket.com/ko/tools/skills/aws-architecture-diagrammer)). So the look can be reproduced by rules.
+- **Design-to-code tools**: Brainboard (diagram to Terraform, free plan with code generation, paid for deploy), Cloudcraft (live
+  scan of an AWS account, 3D, no code), AWS Infrastructure Composer (CloudFormation/SAM, AWS only), Lucidscale (imports, a picture
+  afterwards), IcePanel (the diagram as a view of one model). Brainboard's own comparison says the diagram is only a view: review
+  the plan, not the picture ([comparison](https://www.orchesterra.in/compare/brainboard-alternatives), [draw.io alternatives](https://www.brainboard.co/blog/top-21-draw-io-alternatives), [IcePanel](https://icepanel.io/blog/top-tools-for-creating-architecture-diagrams)).
+- **AI plus draw.io** is already common: tools draw `.drawio` files from text or from Terraform/CDK with the `aws4` library
+  ([Next AI Draw.io](https://next-ai-drawio.jiang.jp/en/docs/aws-architecture)).
+
+**Where we can win.** Nobody in this list has a *two-way SST code* canvas with a site and an assistant. draw.io is a better
+free-form drawing tool and always will be; we should not try to out-draw it. We should make the *generated* diagram look like
+the one an architect would have drawn, with the guarantee draw.io cannot give: it is true to the code.
+
+## The constraint that shapes every proposal
+
+The diagram is a **view of code**. Anything on it that the code cannot express must be clearly **annotation** (kept in the
+graph file, never in `infra/app.ts`, never emitted), or **derived** from real relations in the code. Two consequences:
+
+1. **Containment can be real.** In SST a VPC is a component (`sst.aws.Vpc`) that other components reference (`vpc:` on a
+   Service, a Task, a Function, a database). Those references already exist as `ref` connections. So "inside the VPC"
+   can be *drawn from them* rather than authored: put a component inside its VPC box because it references it. Moving it out
+   would change code; that is honest. An AWS Cloud or Region box around everything can be derived from the stack's home and
+   region.
+2. **Free-form boxes and notes are annotations.** A "Public tier" rectangle or a title is fine on the canvas, but it is not a
+   deployable thing and must look different (dashed, labelled "note") so nobody thinks it provisions something.
+
+## Proposals
+
+Ordered by value for the target. Each step is small and shippable. "Effort" is a rough size for one engineer who knows this
+code.
+
+### P1. Visual language: icons and category colour (effort: medium)
+
+- Node becomes an **icon tile**: an icon, the name under it, the kind small. Keep the current card as a compact mode.
+- A **provider-neutral icon set we are free to ship** for the 64 components and the Pulumi fallback by category (compute,
+  storage, database, network, messaging, security). Open icon sets are on [Iconify](https://iconify.design) under their own
+  licences (MIT, Apache 2.0 and others; check each set), so a clean, consistent set is possible today.
+- **Official AWS Architecture Icons** are what draw.io users expect. AWS says customers and partners may use its toolkits and
+  assets to create architecture diagrams, and releases packages quarterly (end of January, April, July) ([AWS icons](https://aws.amazon.com/architecture/icons)).
+  The page does not say whether a SaaS may *bundle and serve* them, and I could not retrieve the terms. **Do not ship them
+  before the terms are read** (see Unknowns). Design the node so the icon source is swappable.
+- Colour by **category**, not by provider (today's provider square tells a person little).
+- Edge style by kind: route solid with an arrow and its method and path, link dashed, subscribe dotted, schedule with a clock
+  glyph, url thin. Today one style means all of them look the same until read.
+
+### P2. Containers (effort: medium to large; the biggest step toward "looks like an architecture diagram")
+
+- **Derived groups**: a VPC box around the components that reference it, an AWS Cloud / Region wrapper, with the draw.io-style
+  look (dark cloud stroke, dashed region, purple VPC stroke) from the documented styles above.
+- **Free groups**: draw a labelled box and drag components in; stored as annotations (graph file only).
+- React Flow supports this: sub flows (parent and child nodes, free), `NodeResizer` and `NodeToolbar` (free). Its *dynamic
+  attach and detach by drag* example is a **Pro** example ([React Flow examples](https://reactflow.dev/examples)), so the
+  drag-in behaviour is ours to write (a hit test on drop; it is not large).
+- Schema: `Node` gains optional `parent`, `size`, and a `kind: "group" | "note"` family that `emit` ignores. `parse` keeps them
+  from the graph file; code-only edits cannot lose them.
+- Risk: parent-relative coordinates change every position calculation (`freeSpot`, the drop picker, `throughFunction`). Do this
+  with a test that moves a group and checks the children.
+
+### P3. Connectors that route (effort: small to medium, depending on the engine)
+
+- Step one is free: React Flow's `smoothstep` (right angles) edges with a label and a marker, per-kind style.
+- Step two, **avoid crossing nodes**: orthogonal obstacle-avoiding routing exists as an add-on (libavoid compiled to WASM in a
+  Web Worker) but the React Flow packages for it say one of them is not actively maintained and point to another
+  ([avoid-nodes-edge](https://github.com/awaisshah228/react-flow-avoid-nodes-routing/tree/turbo-package/packages/avoid-nodes-edge),
+  [elkjs-libavoid](https://libraries.io/npm/@mr_mint%2Felkjs-libavoid)). Treat as a spike, not a dependency, until one is
+  proven on our graphs. It needs a `.wasm` file served as a static asset, which our dev setup already does for esbuild.
+- Waypoints a person can drag (draw.io does this) come after, as saved edge geometry.
+
+### P4. Auto layout: a "Tidy" button (effort: medium)
+
+- **Dagre** is the pragmatic start: small, synchronous, no containers. **ELK layered** is what an architecture diagram wants:
+  compound nodes (groups laid out recursively), ports, orthogonal edges, edge-label placement, and better crossing minimisation;
+  the cost is a bundle of about 1.5 MB, which should run in a Web Worker ([comparison](https://www.querystack.tech/post/auto-layout-algorithms-for-node-graphs-dagre-elk-and-beyond-in-react-flow-9b6a40)).
+- A known risk: elkjs rejected a hierarchical graph with nested compounds and `postCompaction` in a reported case, avoided by
+  dropping that option ([elkjs issue](https://github.com/kieler/elkjs/issues/396)). Keep our options minimal and cover it with
+  a test over the sample stacks.
+- Behaviour: **Tidy** only changes positions (the `layoutOnly` path already exists, `App.tsx:285`), is one undoable step, and
+  keeps hand-placed groups when asked. Left to right by default, since architecture diagrams read request-flow left to right.
+- Measure sizes before layout: React Flow only knows a node's size after it renders, the usual pitfall.
+
+### P5. Editing feel (effort: small each)
+
+Snap to grid; alignment guides while dragging (React Flow's *Helper Lines* example is Pro, so we write the small version);
+align and distribute for a selection; copy and paste; minimap; a node toolbar (rename, delete, connect); z-order; multi-select
+move. Undo and redo for the *canvas gestures* (our snapshots cover assistant changes and restores; React Flow's undo example is
+Pro).
+
+### P6. Annotation (effort: small)
+
+Text labels, notes, a title block, a legend (edge styles and colours), and numbered flow steps (1, 2, 3 along a request path),
+a convention in architecture diagrams. All annotations, never emitted.
+
+### P7. Export and interchange (effort: medium)
+
+- **SVG and PNG** export of the canvas: cheap, and what people paste into documents. Do first.
+- **draw.io export** (`.drawio`, mxGraph XML with `aws4` styles): the documented shapes, groups and `parent` nesting map from
+  our groups; it lets a person hand-polish in draw.io for a presentation. One way, labelled: edits there do not come back.
+  *Import* from draw.io is a different, much larger problem; do not promise it.
+- **Views**: a saved filter over the same model ("network view": VPC and what is in it; "data flow": functions, tables,
+  queues), because one diagram for everything is hard to read ([diagrams.so](https://diagrams.so/blog/aws-architecture-diagram-best-practices)).
+
+## What not to do
+
+- Do not try to be draw.io. Free-form drawing of arbitrary shapes is a 15-year product; our edge is that the picture is the code.
+- Do not let a drawn box imply a deployed thing. Annotation looks like annotation.
+- Do not ship official icons in the SaaS before the licence is read.
+- Do not add a layout or routing dependency without a test over the sample stacks and a note of its bundle size.
+
+## Suggested order
+
+1. **Look**: P1 (icon tiles, category colour, edge styles) plus P3 step one (`smoothstep`, labels). One visible leap for little risk.
+2. **Tidy**: P4 with dagre first, then ELK when containers arrive.
+3. **Containers**: P2, derived VPC first, then free groups and notes.
+4. **Feel and export**: P5, P6, then SVG/PNG, then draw.io export.
+5. **Routing around nodes**: P3 step two, after a spike.
+
+Each step gets the same bar as the rest of this repo: unit tests on the pure parts, a real-browser check on a throwaway stack
+with screenshots, and a statement of what was not verified.
+
+## Unknowns, and what I could not verify
+
+- **Whether the AWS icons may be bundled and served by a SaaS.** The page says customers and partners may use them to create
+  diagrams; the full terms were not retrieved. Needs a read of AWS's own terms (and a lawyer if it matters).
+- Which React Flow examples are Pro came from its examples page; whether our build touches any of them is not checked. We use
+  only the MIT parts today.
+- The size, speed and stability of ELK and of the libavoid routers on *our* graphs: not measured. The numbers above are from
+  third-party articles.
+- That the draw.io style strings in the sources produce a correct file: not tried. They come from a skill that generates
+  `.drawio` files, not from draw.io's own reference.
+- How many of the 1,600+ Pulumi AWS resources can get a meaningful icon: unknown; a category fallback is the plan.
+- Nothing here was prototyped. The proposals are ordered by judgement, not by measurement.
+
+## Sources
+
+- [draw.io: AWS architecture diagrams](https://www.diagrams.net/docs/diagram-types/aws-diagrams)
+- [draw.io: the format panel](https://www.drawio.com/docs/manual/editor/panels/format-panel)
+- [AWS architecture icons](https://aws.amazon.com/architecture/icons)
+- [AWS architecture diagram best practices (diagrams.so)](https://diagrams.so/blog/aws-architecture-diagram-best-practices)
+- [AWS draw.io diagram skill with style strings (mcpmarket)](https://mcpmarket.com/ko/tools/skills/aws-architecture-diagrammer)
+- [Next AI Draw.io: AWS diagrams from text](https://next-ai-drawio.jiang.jp/en/docs/aws-architecture)
+- [React Flow examples (sub flows, resizer, toolbar, Pro examples)](https://reactflow.dev/examples)
+- [React Flow components reference](https://reactflow.dev/api-reference/components)
+- [Auto-layout in React Flow: Dagre, ELK](https://www.querystack.tech/post/auto-layout-algorithms-for-node-graphs-dagre-elk-and-beyond-in-react-flow-9b6a40)
+- [elkjs examples](https://deepwiki.com/kieler/elkjs/7-examples-and-diagrams) and [elkjs issue 396](https://github.com/kieler/elkjs/issues/396)
+- [avoid-nodes-edge (libavoid routing for React Flow)](https://github.com/awaisshah228/react-flow-avoid-nodes-routing/tree/turbo-package/packages/avoid-nodes-edge) and [elkjs-libavoid](https://libraries.io/npm/@mr_mint%2Felkjs-libavoid)
+- [Brainboard alternatives compared](https://www.orchesterra.in/compare/brainboard-alternatives), [Top 21 draw.io alternatives](https://www.brainboard.co/blog/top-21-draw-io-alternatives), [IcePanel: deployment diagram tools](https://icepanel.io/blog/top-tools-for-creating-architecture-diagrams), [Best AWS diagram tools](https://dev.to/oliverbennettresearch/best-aws-architecture-diagram-tools-of-2025-full-comparison-20h7)
+- [Iconify: open source icon sets](https://iconify.design)
