@@ -9,6 +9,7 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@dagrejs/dagre": "^3.1.4",
     "@ezzo-low/ai": "workspace:*",
     "@ezzo-low/catalog": "workspace:*",
     "@ezzo-low/graph": "workspace:*",

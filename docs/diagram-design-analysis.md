@@ -1,6 +1,6 @@
 # Diagram design: from a node graph to an architecture diagram
 
-Date: 2026-11-26. Status: analysis and proposals; step 1 ("Look") built, see below. Inputs: web research (Tavily and web search, sources at
+Date: 2026-11-26. Status: analysis and proposals; steps 1 ("Look") and 2 ("Tidy") built, see below. Inputs: web research (Tavily and web search, sources at
 the end), the installed React Flow (13.x) as used in `packages/web/src/App.tsx`, and what the canvas does today.
 
 ## The target
@@ -155,6 +155,28 @@ a convention in architecture diagrams. All annotations, never emitted.
 - **Not verified:** the dark colour set (the browser was in light mode and could not be switched), the "can / via" badges
   during a live drag (the classes are unchanged but I did not see them on a tile mid-drag), a screen reader on the new labels,
   and crowded canvases (more than 11 components).
+
+## Built: step 2, "Tidy" (2026-11-26)
+
+- **A Tidy button** beside the Icons/Cards switch lays the components out **left to right** (a request reads from the API through
+  a function to the table it uses) with nothing on top of anything. `tidyPositions` (`packages/web/src/tidy.ts`, 9 tests) uses
+  [dagre](https://www.npmjs.com/package/@dagrejs/dagre) 3.1.4 (MIT, the one new dependency), the components' measured sizes
+  (so tall tiles and wide cards both fit), and keeps the diagram's top-left corner where it was so the canvas does not jump.
+  The same graph always gives the same layout, whatever order its components are listed in, so Tidy twice changes nothing and
+  says "Already tidy"; cycles are broken, not refused; edges to missing or the same component are ignored.
+- **Positions only**: it goes through the existing `layoutOnly` path, so `infra/app.ts` is not touched. **One restore point is
+  saved first**, so the assistant panel's Undo takes it back in one step.
+- Tests would fail if it laid out top to bottom (checked by flipping the direction, then restoring it).
+- Checked in Chrome on a throwaway stack (deleted): three components dragged on top of others, Tidy separated them
+  left to right with the code byte-identical, Undo restored every position exactly, Tidy again re-fitted the view.
+  **A bug found there and fixed:** my first re-fit passed `padding: 0.15` to React Flow's `fitView`, which in this version gave a
+  fit with no margin (the diagram's edges were clipped); the default options match the built-in Fit control.
+- **Chosen deliberately**: dagre now, ELK when containers arrive (step 3), because dagre has no nested groups; the two share the
+  same "positions in, positions out" shape, so the swap is local.
+- **Not verified:** a graph with hundreds of components (40 tested for overlap, no timing taken), the two cards sizes in the
+  browser (tiles were), and what Tidy does to a group once groups exist (they do not yet).
+- **Still rough, as before:** edges from one source share a trunk, so their labels stack and lines overlap; that is the
+  routing step.
 
 ## What not to do
 

@@ -87,6 +87,7 @@ import { Glyph } from "./Glyph";
 import { grantsEverything, needsPermissions } from "./linking";
 import { ServerDown, StackList } from "./Stacks";
 import { filesAfterStackRestore, filesUnder, replaceSite } from "./siteScope";
+import { tidyPositions, wouldMove } from "./tidy";
 import { Workbench } from "./Workbench";
 
 const kebab = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
@@ -517,6 +518,30 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     setSelected({ type: "node", id });
   };
 
+  /**
+   * Lays the components out left to right with nothing on top of anything (see tidyPositions). Positions only: the code
+   * is not touched. A restore point is kept first, so "Undo" in the assistant panel takes it back in one step.
+   */
+  const tidy = async () => {
+    const sizes = new Map(
+      flow.getNodes().map((n) => [n.id, { w: n.measured?.width ?? 0, h: n.measured?.height ?? 0 }]),
+    );
+    for (const [id, s] of sizes) if (!s.w || !s.h) sizes.delete(id);
+    const fallback = view === "icons" ? { w: 128, h: 104 } : { w: 160, h: 56 };
+    const before = live.current.graph;
+    if (before.nodes.length < 2) return say("Nothing to tidy yet: add a second component.");
+    if (!wouldMove(before, tidyPositions(before, sizes, fallback))) return say("Already tidy.");
+    if (!(await checkpoint("Tidy the layout"))) return;
+    const g = live.current.graph;
+    const next = tidyPositions(g, sizes, fallback);
+    applyCanvas(
+      { ...g, nodes: g.nodes.map((n) => ({ ...n, position: next.get(n.id) ?? n.position })) },
+      { layoutOnly: true },
+    );
+    say("Tidied. Undo is in the assistant panel.");
+    window.setTimeout(() => void flow.fitView({ duration: 300 }), 350);
+  };
+
   /** Adds a component where a drag was let go and connects it, directly or through a new Function, as one change. */
   const addAndConnect = async (pick: NonNullable<typeof picker>, choice: Choice) => {
     setPicker(undefined);
@@ -938,14 +963,25 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           if (kind) addNode(kind, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
         }}
       >
-        <fieldset className="view-switch">
-          <legend className="sr-only">How components are drawn</legend>
-          {(["icons", "cards"] as const).map((v) => (
-            <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}>
-              {v === "icons" ? "Icons" : "Cards"}
-            </button>
-          ))}
-        </fieldset>
+        <div className="canvas-tools">
+          <button
+            type="button"
+            className="tidy"
+            disabled={!!proposal}
+            onClick={() => void tidy()}
+            title="Arrange the components left to right, with nothing on top of anything. The code does not change."
+          >
+            Tidy
+          </button>
+          <fieldset className="view-switch">
+            <legend className="sr-only">How components are drawn</legend>
+            {(["icons", "cards"] as const).map((v) => (
+              <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}>
+                {v === "icons" ? "Icons" : "Cards"}
+              </button>
+            ))}
+          </fieldset>
+        </div>
         <DiagramView.Provider value={view}>
           <DropMarks.Provider value={marks}>
             <ReactFlow
