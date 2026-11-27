@@ -1,4 +1,4 @@
-import { withSignInCors } from "@ezzo-low/ai";
+import { askToReadImage, withSignInCors } from "@ezzo-low/ai";
 import {
   assessConnection,
   checkPulumiClass,
@@ -114,10 +114,15 @@ import { svgToPng } from "./export/png";
 import { diagramToSvg } from "./export/svg";
 import { Glyph } from "./Glyph";
 import { addShape, assignMember, clustersOf, deriveAreas, moveGroup } from "./groups";
+import { ImportPanel, type PendingImage } from "./ImportPanel";
+import { parseDrawio } from "./import/drawio";
+import { classifyFile, readFileAsDataUrl } from "./import/files";
+import { type ImportReport, proposalFromReading, readingFromDrawio } from "./importDiagram";
 import { LegendPanel, TitleField } from "./LegendPanel";
 import { grantsEverything, needsPermissions } from "./linking";
 import { AreaNode, ShapeContext, ShapeInspector, ShapeNode } from "./ShapeNodes";
 import { ServerDown, StackList } from "./Stacks";
+import { useSettings } from "./settings";
 import { filesAfterStackRestore, filesUnder, replaceSite } from "./siteScope";
 import { tidyLayout, wouldMove } from "./tidy";
 import { Workbench } from "./Workbench";
@@ -373,6 +378,12 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   const [tab, setTab] = useState<"properties" | "assistant">("properties");
   const [proposal, setProposal] = useState<Proposal>();
   const live = useRef({ graph, code });
+  // Importing a picture or a draw.io file: an image waits for a yes before it is sent; the report shows what was understood.
+  const settings = useSettings();
+  const [pendingImage, setPendingImage] = useState<PendingImage>();
+  const [reading, setReading] = useState(false);
+  const [importReport, setImportReport] = useState<ImportReport>();
+  const importInput = useRef<HTMLInputElement>(null);
   // A component just added from the palette: select it once it is on the canvas.
   const selectNext = useRef<string>(undefined);
   const flow = useReactFlow();
@@ -846,6 +857,52 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     );
     say("Tidied. Undo is in the assistant panel.");
     window.setTimeout(() => void flow.fitView({ duration: 300 }), 350);
+  };
+
+  const showImport = (result: ReturnType<typeof proposalFromReading>, from: string) => {
+    setImportReport(result.report);
+    if (result.proposal) setProposal(result.proposal);
+    else say(`Nothing in ${from} could be turned into components. See the report.`);
+  };
+  const importFile = async (file: File) => {
+    if (proposal) return say("Accept or discard the current proposal first.");
+    const kind = classifyFile({ name: file.name, type: file.type, size: file.size });
+    if (kind.error) return say(kind.error);
+    if (kind.kind === "pdf")
+      return say("PDF is not read yet. Export the page as PNG or JPG and drop that.");
+    if (kind.kind === "unsupported") return say("Drop a PNG, JPG, WebP or a .drawio file.");
+    if (kind.kind === "drawio") {
+      const parsed = await parseDrawio(await file.text());
+      if (!parsed.ok) return say(`Could not read that draw.io file: ${parsed.error}`);
+      return showImport(
+        proposalFromReading(
+          live.current.graph,
+          readingFromDrawio(parsed.cells, parsed.edges),
+          `Import ${file.name}`,
+        ),
+        file.name,
+      );
+    }
+    if (!settings.apiKey)
+      return say("Reading an image needs a model: add your key in the Assistant tab first.");
+    const mime = file.type as PendingImage["mime"];
+    setImportReport(undefined);
+    setPendingImage({ name: file.name, mime, dataUrl: await readFileAsDataUrl(file) });
+  };
+  const sendImage = async () => {
+    if (!pendingImage) return;
+    setReading(true);
+    const result = await askToReadImage({
+      apiKey: settings.apiKey,
+      model: settings.model,
+      baseUrl: settings.baseUrl,
+      image: { mime: pendingImage.mime, dataUrl: pendingImage.dataUrl },
+    });
+    setReading(false);
+    const name = pendingImage.name;
+    setPendingImage(undefined);
+    if (!result.ok) return say(`Could not read the image: ${result.error}`);
+    showImport(proposalFromReading(live.current.graph, result.reading, `Import ${name}`), name);
   };
 
   // ---- several at once: align, distribute, copy, paste
@@ -1496,6 +1553,12 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         className={`canvas${marks ? " dragging" : ""}`}
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
+          const dropped = e.dataTransfer.files[0];
+          if (dropped) {
+            e.preventDefault();
+            void importFile(dropped);
+            return;
+          }
           const kind = e.dataTransfer.getData("application/low-kind");
           const at = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
           if (kind.startsWith("shape:")) addShapeAt(kind.slice(6) as DiagramShape["type"], at);
@@ -1532,6 +1595,25 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             <option value="distribute:horizontal">Distribute horizontally</option>
             <option value="distribute:vertical">Distribute vertically</option>
           </select>
+          <button
+            type="button"
+            disabled={!!proposal}
+            title="Turn a picture of an architecture (PNG, JPG, WebP) or a .drawio file into a proposal. You can also drop it on the canvas."
+            onClick={() => importInput.current?.click()}
+          >
+            Import…
+          </button>
+          <input
+            ref={importInput}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,.drawio,.xml,application/pdf"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f) void importFile(f);
+            }}
+          />
           <label
             className="cloud-toggle"
             title="Line components up with their neighbours and a grid while dragging"
@@ -1685,6 +1767,16 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             onClose={() => setPicker(undefined)}
           />
         )}
+        <ImportPanel
+          {...(pendingImage ? { pending: pendingImage } : {})}
+          {...(importReport ? { report: importReport } : {})}
+          busy={reading}
+          model={settings.model}
+          endpoint={settings.baseUrl}
+          onSend={() => void sendImage()}
+          onCancel={() => setPendingImage(undefined)}
+          onClose={() => setImportReport(undefined)}
+        />
         {proposal && (
           <div className="banner">
             Proposed change, not applied yet

@@ -275,6 +275,25 @@ Decision: keep the right-angle connector plus Tidy until the licence is read and
 Each step gets the same bar as the rest of this repo: unit tests on the pure parts, a real-browser check on a throwaway stack
 with screenshots, and a statement of what was not verified.
 
+## Built: step 6, import a diagram (2026-11-27)
+
+Drop or pick an image or a draw.io file (`Import...` button or drag onto the canvas). Both inputs become the same
+"reading" (what was seen, connections, unreadable parts, advice, compatibility: mapped / caveat / unsupported), which becomes
+canvas operations and a proposal behind the normal Accept/Discard gate. Unsupported items (Azure, datacenter) stay as canvas
+notes and are listed in a "What was understood" report. An image is sent to the configured model only after a consent step.
+
+Verified in a real browser on a throwaway stack (deleted): dropping a `.drawio` file shows the proposal and report, Accept adds
+the components, the Azure shape is reported and kept as a note, a dropped image opens the consent panel, Cancel closes it.
+826 tests pass; typecheck and lint clean.
+
+Not verified:
+- **Image reading accuracy.** No live vision-model call was made; the module is tested only against a stubbed provider.
+- The `mxgraph.aws4` shape names come from memory and a generator skill, not from a real draw.io file.
+- PDF is refused; the toast was not seen in the browser run.
+- Containers/groups in a draw.io file are not imported.
+- On a populated canvas, name collisions are reported as "refused by the canvas rules" (accurate, but noisy).
+- Edits made in draw.io do not come back: export and import are one-way each.
+
 ## Unknowns, and what I could not verify
 
 - **Whether the AWS icons may be bundled and served by a SaaS.** The page says customers and partners may use them to create
