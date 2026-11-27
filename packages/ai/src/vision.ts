@@ -219,7 +219,14 @@ export async function askToReadImage(opts: {
       return { ok: false, error: "Model returned invalid diagram JSON." };
     }
   } catch {
-    return { ok: false, error: "Could not contact the model provider." };
+    let host = "the model provider";
+    try {
+      host = new URL(opts.baseUrl ?? OPENROUTER).host;
+    } catch {}
+    return {
+      ok: false,
+      error: `Could not reach ${host}. Check the Base URL, your connection, and that the endpoint allows browser requests.`,
+    };
   }
 }
 

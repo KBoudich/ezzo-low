@@ -291,6 +291,6 @@ test("rejects invalid image input before fetch and surfaces provider failure wit
     }),
   ).toEqual({
     ok: false,
-    error: "Could not contact the model provider.",
+    error: expect.stringContaining("Could not reach provider.test"),
   });
 });
