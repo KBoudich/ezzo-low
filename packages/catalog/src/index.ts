@@ -40,6 +40,8 @@ const handWritten: Record<string, ConnectionRule[]> = {
   "aws.Queue": [{ kind: "subscribe", syntax: "call", method: "subscribe", to: ["aws.Function"] }],
   "aws.Bucket": [{ kind: "subscribe", syntax: "call", method: "subscribe", to: ["aws.Function"] }],
   "aws.SnsTopic": [SUBSCRIBE_NAMED],
+  // A stream is read by a function: `stream.subscribe("Name", fn.arn)`, the same named form as a topic.
+  "aws.KinesisStream": [SUBSCRIBE_NAMED],
   "aws.Bus": [SUBSCRIBE_NAMED],
   "aws.Cron": [{ kind: "schedule", syntax: "inline-arn", prop: "function", to: ["aws.Function"] }],
   "cloudflare.Queue": [
