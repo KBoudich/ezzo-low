@@ -1,10 +1,4 @@
-import {
-  applyOps,
-  describeChange,
-  placeNew,
-  type Reading,
-  readingToOperations,
-} from "@ezzo-low/ai";
+import { applyOps, describeChange, placeNew, planReading, type Reading } from "@ezzo-low/ai";
 import { type DiagramShape, diagramOf, type Graph } from "@ezzo-low/graph";
 import type { Proposal } from "./Chat";
 import { classifyCell, type DrawioCell, type DrawioEdge } from "./import/drawio";
@@ -74,9 +68,26 @@ export function readingFromDrawio(cells: DrawioCell[], edges: DrawioEdge[]): Rea
   return reading;
 }
 
-/** A column of notes to the right of everything already drawn, one per thing that could not be mapped. */
-function withUnsupportedNotes(graph: Graph, items: { label: string; note: string }[]): Graph {
-  if (!items.length) return graph;
+type NoteItem = {
+  label: string;
+  note: string;
+  group: "service" | "client" | "context";
+  relatedTo?: string;
+};
+
+/**
+ * Notes for what could not become a component, grouped so a long list does not become a wall: one note for cloud
+ * services with no equivalent, one for clients and outside services. Boxes that only describe something (lanes,
+ * captions, flow labels) are not notes at all. A note sits beside the component it belongs to when that is known.
+ */
+function withNotes(
+  before: Graph,
+  graph: Graph,
+  items: NoteItem[],
+  anchors: Map<string, string>,
+): Graph {
+  const wanted = items.filter((i) => i.group !== "context");
+  if (!wanted.length) return graph;
   const diagram = diagramOf(graph);
   const right = Math.max(
     0,
@@ -85,19 +96,34 @@ function withUnsupportedNotes(graph: Graph, items: { label: string; note: string
   );
   const taken = new Set(diagram.shapes.map((s) => s.id));
   const shapes: DiagramShape[] = [];
+  const text = (list: NoteItem[]) =>
+    list
+      .map((i) => {
+        const near = i.relatedTo ? anchors.get(i.relatedTo) : undefined;
+        return `${i.label}${near ? ` (beside ${near})` : ""}: ${i.note}`;
+      })
+      .join("\n");
+  const groups: [string, NoteItem[]][] = [
+    ["Not supported in ezzo-low", wanted.filter((i) => i.group === "service")],
+    ["Clients and outside services", wanted.filter((i) => i.group === "client")],
+  ];
   let next = 1;
-  for (const [i, it] of items.entries()) {
+  let row = 0;
+  for (const [title, list] of groups) {
+    if (!list.length) continue;
     while (taken.has(`s${next}`)) next++;
     const id = `s${next}`;
     taken.add(id);
     shapes.push({
       id,
       type: "note",
-      label: `Not supported: ${it.label}. ${it.note}`.slice(0, 280),
-      position: { x: right + 80, y: i * 110 },
-      size: { width: 240, height: 90 },
+      label: `${title}\n${text(list)}`.slice(0, 900),
+      position: { x: right + 80, y: row * 260 },
+      size: { width: 320, height: 240 },
     });
+    row++;
   }
+  void before;
   return { ...graph, diagram: { ...diagram, shapes: [...diagram.shapes, ...shapes] } };
 }
 
@@ -110,16 +136,38 @@ export function proposalFromReading(
   reading: Reading,
   request: string,
 ): { proposal?: Proposal; report: ImportReport } {
-  const ops = readingToOperations(reading);
-  const result = applyOps(graph, ops ?? []);
+  const taken = graph.nodes.map((n) => n.name);
+  const plan = planReading(reading, taken);
+  const result = applyOps(graph, plan.operations);
   const placed = placeNew(graph, result.graph);
-  const unsupported = reading.compatibility
+  const role = (id: string) => reading.seen.find((s) => s.id === id)?.role;
+  const labelOf = (id: string) => reading.seen.find((s) => s.id === id)?.label ?? id;
+  // Only boxes that stand for something become notes: a lane, a caption or a flow label is context, not a gap.
+  const unsupported: NoteItem[] = reading.compatibility
     .filter((c) => c.status === "unsupported")
-    .map((c) => ({ label: reading.seen.find((s) => s.id === c.id)?.label ?? c.id, note: c.note }));
-  const next = withUnsupportedNotes(placed, unsupported);
+    .map((c) => {
+      const r = role(c.id);
+      const group: NoteItem["group"] =
+        r === "group" || r === "annotation" || r === "flow_label"
+          ? "context"
+          : r === "actor" || r === "external"
+            ? "client"
+            : "service";
+      return { label: labelOf(c.id), note: c.note, group, relatedTo: c.relatedTo };
+    });
+  // Where each imported component ended up, by its source id, so a note can say what it sits beside.
+  const added = plan.operations.flatMap((o) => (o.op === "addNode" ? [o.name] : []));
+  const anchors = new Map<string, string>();
+  for (const c of reading.compatibility) {
+    if (c.status === "unsupported" || !c.kind) continue;
+    const name = added[anchors.size] ?? undefined;
+    if (name) anchors.set(c.id, name);
+  }
+  const next = withNotes(graph, placed, unsupported, anchors);
+  const shown = unsupported.filter((u) => u.group !== "context");
   const summary = [
     ...describeChange(graph, placed),
-    ...unsupported.map((u) => `Note (not supported): ${u.label}`),
+    ...shown.map((u) => `Note (not supported): ${u.label}`),
   ];
   const mapped = reading.compatibility
     .filter((c) => c.status !== "unsupported" && c.kind)
@@ -131,9 +179,9 @@ export function proposalFromReading(
     }));
   const report: ImportReport = {
     mapped,
-    unsupported,
+    unsupported: shown.map((u) => ({ label: u.label, note: u.note })),
     unreadable: reading.unreadable,
-    advice: reading.advice,
+    advice: [...new Set([...reading.advice, ...plan.advice])],
     refused: result.errors,
   };
   if (!summary.length) return { report };

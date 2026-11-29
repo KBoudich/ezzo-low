@@ -294,6 +294,27 @@ Not verified:
 - On a populated canvas, name collisions are reported as "refused by the canvas rules" (accurate, but noisy).
 - Edits made in draw.io do not come back: export and import are one-way each.
 
+### Step 6 follow-up: the Uber diagram came out irrelevant (2026-11-29)
+
+A real image (an AWS ride-sharing design) produced six components with raw captions as names, 17 flat notes and an
+EC2 group turned into a Lambda. Codex (gpt-6.1-terra) and Agy (gemini-4-neon-xhigh) were asked to diagnose it; Agy's first
+two runs failed on model ids that do not exist, then it ran. They agreed on the causes: every box was forced into a
+compatibility verdict, names came from whole captions, the model saw only bare kind names, flow captions cut paths,
+and names were not checked against the existing canvas. They disagreed on the cure. Codex proposed a second model pass and a
+new non-code flow connector; Agy argued both were premature. Built: Agy's smaller plan.
+
+- Each box has a role (component, actor, external, group, annotation, flow label); only components can map.
+- The prompt describes each common kind by purpose and says EC2 / Auto Scaling means a Service, not a Function.
+- Names come from a short model-given name or the first words of the caption, with step numbers and vendor words dropped,
+  and are checked against the names already on the canvas.
+- A flow label between two components is folded into the connection instead of cutting the path.
+- Notes are grouped into two (services with no kind; clients and outside services) and name the component they sit beside;
+  lanes and captions are no longer notes.
+
+Not done: persisted flow connectors, a second model pass, automatic Vpc/Cluster/Service prerequisites (the panel still
+reports them as incomplete). Not verified: any live model call on the Uber image (needs the user's key), and the browser
+UI after this change (unit tests only: 827 pass).
+
 ## Unknowns, and what I could not verify
 
 - **Whether the AWS icons may be bundled and served by a SaaS.** The page says customers and partners may use them to create

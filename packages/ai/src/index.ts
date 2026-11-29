@@ -35,6 +35,7 @@ export { canvasRules, OFFERED, systemPrompt, type Turn, userPrompt, WIDE } from 
 export {
   askToReadImage,
   type ImageInput,
+  planReading,
   type Reading,
   readingToOperations,
   visionSystemPrompt,
