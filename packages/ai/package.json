@@ -8,7 +8,8 @@
   },
   "scripts": {
     "typecheck": "tsc -p .",
-    "eval": "bun --env-file=../../.env.local scripts/eval.ts"
+    "eval": "bun --env-file=../../.env.local scripts/eval.ts",
+    "design-eval": "bun --env-file=../../.env.local scripts/design-eval.ts"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "3.0.85",
