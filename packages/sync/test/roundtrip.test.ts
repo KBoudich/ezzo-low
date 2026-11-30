@@ -276,6 +276,8 @@ describe("more connection types", () => {
       fn("n8", "Audit"),
       node("n9", "aws.KinesisStream", "Locations"),
       fn("n10", "Process"),
+      node("n11", "aws.Dynamo", "Trips"),
+      fn("n12", "OnTrip"),
     ],
     edges: [
       { id: "ref:n2->n1:vpc", from: "n2", to: "n1", kind: "ref", props: { prop: "vpc" } },
@@ -283,6 +285,7 @@ describe("more connection types", () => {
       { id: "subscribe:n5->n6", from: "n5", to: "n6", kind: "subscribe", props: {} },
       { id: "subscribe:n7->n8", from: "n7", to: "n8", kind: "subscribe", props: {} },
       { id: "subscribe:n9->n10", from: "n9", to: "n10", kind: "subscribe", props: {} },
+      { id: "subscribe:n11->n12", from: "n11", to: "n12", kind: "subscribe", props: {} },
     ],
   });
 
@@ -293,6 +296,7 @@ describe("more connection types", () => {
     expect(code).toContain("uploads.subscribe(onUpload.arn);");
     expect(code).toContain('events.subscribe("AuditSubscriber", audit.arn);');
     expect(code).toContain('locations.subscribe("ProcessSubscriber", process.arn);');
+    expect(code).toContain('trips.subscribe("OnTripSubscriber", onTrip.arn);');
     // The VPC is declared before the database that refers to it.
     expect(code.indexOf("const network")).toBeLessThan(code.indexOf("const db"));
   });

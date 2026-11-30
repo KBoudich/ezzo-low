@@ -42,6 +42,8 @@ const handWritten: Record<string, ConnectionRule[]> = {
   "aws.SnsTopic": [SUBSCRIBE_NAMED],
   // A stream is read by a function: `stream.subscribe("Name", fn.arn)`, the same named form as a topic.
   "aws.KinesisStream": [SUBSCRIBE_NAMED],
+  // A table's change stream: same named form, and SST throws unless the table sets `stream`.
+  "aws.Dynamo": [SUBSCRIBE_NAMED],
   "aws.Bus": [SUBSCRIBE_NAMED],
   "aws.Cron": [{ kind: "schedule", syntax: "inline-arn", prop: "function", to: ["aws.Function"] }],
   "cloudflare.Queue": [
