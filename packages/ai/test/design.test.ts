@@ -156,9 +156,9 @@ test("a provider failure is reported with the host, not hidden", async () => {
     model: "m",
     baseUrl: "https://provider.test/v1",
     reading: "r",
-    fetch: (async () => {
+    fetch: async () => {
       throw new Error("offline");
-    }) as typeof fetch,
+    },
   });
   expect(result).toEqual({ ok: false, error: "Could not reach provider.test." });
 });
