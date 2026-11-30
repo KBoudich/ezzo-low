@@ -37,6 +37,27 @@ const handWritten: Record<string, ConnectionRule[]> = {
   "aws.ApiGatewayV2": [
     { kind: "route", syntax: "call", method: "route", argProp: "route", to: ["aws.Function"] },
   ],
+  "aws.Service": [
+    { kind: "ref", syntax: "inline-ref", prop: "loadBalancer.instance", to: ["aws.Alb"] },
+  ],
+  "aws.Router": [
+    {
+      kind: "route",
+      syntax: "call",
+      method: "route",
+      argProp: "route",
+      targetForm: "url",
+      to: ["aws.ApiGatewayV2", "aws.Service"],
+    },
+    {
+      kind: "route",
+      syntax: "call",
+      method: "routeBucket",
+      argProp: "route",
+      targetForm: "component",
+      to: ["aws.Bucket"],
+    },
+  ],
   "aws.Queue": [{ kind: "subscribe", syntax: "call", method: "subscribe", to: ["aws.Function"] }],
   "aws.Bucket": [{ kind: "subscribe", syntax: "call", method: "subscribe", to: ["aws.Function"] }],
   "aws.SnsTopic": [SUBSCRIBE_NAMED],
@@ -174,7 +195,7 @@ export function ruleOwns(
   return ownerRule(fromKind, edge, target) === rule;
 }
 
-type End = { kind: string; managed: boolean };
+type End = { kind: string; managed: boolean; props?: Record<string, unknown> };
 
 /** Can `to` be the target of a link? Custom code is assumed linkable: we cannot know. */
 export function isLinkable(to: End): boolean {
@@ -259,6 +280,7 @@ export type Assessment =
       unknown: boolean;
       /** It would take the place of a connection this component already has (it is a single value in code). */
       replaces: boolean;
+      hint?: string;
     }
   | {
       ok: false;
@@ -296,9 +318,13 @@ export function assessConnection(
     rule,
     unknown: !to.managed || to.kind === CUSTOM_KIND,
     replaces,
+    ...(from.kind === "aws.Dynamo" && from.props && !from.props.stream
+      ? { hint: "Enable the table stream before subscribing a function." }
+      : {}),
   };
 }
 
+export { addPrerequisites, missingPrerequisites, type Prerequisite } from "./prerequisites";
 export {
   credentialsFor,
   isRegistryProvider,

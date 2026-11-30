@@ -280,6 +280,34 @@ export function parse(
               throw new NotLiteral();
             const key = p.getName();
             const value = p.getInitializerOrThrow();
+            if (
+              kind === "aws.Service" &&
+              key === "loadBalancer" &&
+              N.isObjectLiteralExpression(value)
+            ) {
+              const instance = value.getProperty("instance");
+              if (
+                instance &&
+                N.isPropertyAssignment(instance) &&
+                N.isIdentifier(instance.getInitializer())
+              ) {
+                const rest: Record<string, unknown> = {};
+                for (const entry of value.getProperties()) {
+                  if (!N.isPropertyAssignment(entry) || !N.isIdentifier(entry.getNameNode()))
+                    throw new NotLiteral();
+                  if (entry.getName() !== "instance")
+                    rest[entry.getName()] = literal(entry.getInitializerOrThrow());
+                }
+                edges.push({
+                  kind: "ref",
+                  fromVar: varName,
+                  toVar: instance.getInitializerOrThrow().getText(),
+                  props: { prop: "loadBalancer.instance" },
+                });
+                if (Object.keys(rest).length) props[key] = rest;
+                continue;
+              }
+            }
             const syntax = rulesFor(kind).find((s) => s.syntax !== "call" && s.prop === key);
             if (syntax?.syntax === "inline-handler") {
               const workerVar = addInlineWorker(value, varName, syntax.kind);
@@ -408,7 +436,15 @@ export function parse(
                 continue;
               }
             }
-            const toVar = arnRef(args[args.length - 1]!);
+            const lastArg = args[args.length - 1]!;
+            const toVar =
+              syntax.targetForm === "component"
+                ? N.isIdentifier(lastArg)
+                  ? lastArg.getText()
+                  : undefined
+                : syntax.targetForm === "url"
+                  ? memberRef(lastArg, "url")
+                  : arnRef(lastArg);
             const strings = args.slice(0, leading);
             const argOk = strings.every((a) => N.isStringLiteral(a));
             if (toVar && argOk) {

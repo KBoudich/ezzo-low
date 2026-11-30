@@ -112,7 +112,10 @@ function emitNode(n: Node, g: Graph): string {
     } else if (syntax.syntax === "inline-arn") {
       args[syntax.prop] = new Raw(`${varOf(targets[0]!)}.arn`);
     } else if (syntax.syntax === "inline-ref") {
-      args[syntax.prop] = new Raw(varOf(targets[0]!));
+      if (syntax.prop === "loadBalancer.instance") {
+        const existing = (args.loadBalancer ?? {}) as Record<string, unknown>;
+        args.loadBalancer = { ...existing, instance: new Raw(varOf(targets[0]!)) };
+      } else args[syntax.prop] = new Raw(varOf(targets[0]!));
     } else if (syntax.syntax === "inline-handler") {
       args[syntax.prop] = new Raw(inlineWorker(targets[0]!, n, g, syntax.kind));
     } else {
@@ -151,12 +154,18 @@ function emitEdge(e: Edge, g: Graph): string | undefined {
   const from = g.nodes.find((n) => n.id === e.from);
   const to = g.nodes.find((n) => n.id === e.to);
   if (!from || !to) return undefined;
-  const syntax = rulesFor(from.kind).find((s) => ruleMatches(s, e) && s.syntax === "call");
+  const syntax = rulesFor(from.kind).find(
+    (s) => s.syntax === "call" && ruleOwns(s, from.kind, e, to),
+  );
   if (syntax?.syntax !== "call") return undefined;
   const args = [
     ...(syntax.named ? [JSON.stringify(e.props.name ?? subscriberName(to))] : []),
     ...(syntax.argProp ? [JSON.stringify(e.props[syntax.argProp])] : []),
-    from.kind === "cloudflare.Queue" ? inlineWorker(to, from, g, e.kind) : `${varOf(to)}.arn`,
+    from.kind === "cloudflare.Queue"
+      ? inlineWorker(to, from, g, e.kind)
+      : syntax.targetForm === "component"
+        ? varOf(to)
+        : `${varOf(to)}.${syntax.targetForm === "url" ? "url" : "arn"}`,
   ];
   return `${EDGE_TAG}${e.id}\n${varOf(from)}.${syntax.method}(${args.join(", ")});`;
 }

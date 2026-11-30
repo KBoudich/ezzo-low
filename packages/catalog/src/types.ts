@@ -58,6 +58,7 @@ export type ConnectionRule =
       named?: boolean;
       inlineWorker?: boolean;
       single?: boolean;
+      targetForm?: "url" | "component";
       to: string[];
     }
   | { kind: EdgeKind; syntax: "inline-ref"; prop: string; to: string[] }

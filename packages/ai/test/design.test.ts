@@ -162,3 +162,17 @@ test("a provider failure is reported with the host, not hidden", async () => {
   });
   expect(result).toEqual({ ok: false, error: "Could not reach provider.test." });
 });
+
+test("a missing Vpc or Cluster is not the model's mistake: the dry run accepts it", () => {
+  const bare = {
+    summary: "s",
+    components: [
+      { name: "Fleet", kind: "aws.Service", why: "", covers: [], props: {}, pulumi: false },
+    ],
+    connections: [],
+    dropped: [],
+    questions: [],
+    tradeoffs: [],
+  } as Design;
+  expect(checkDesign(bare)).toEqual([]);
+});

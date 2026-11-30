@@ -276,7 +276,7 @@ describe("more connection types", () => {
       fn("n8", "Audit"),
       node("n9", "aws.KinesisStream", "Locations"),
       fn("n10", "Process"),
-      node("n11", "aws.Dynamo", "Trips"),
+      node("n11", "aws.Dynamo", "Trips", { stream: "new-image" }),
       fn("n12", "OnTrip"),
     ],
     edges: [
@@ -489,4 +489,68 @@ describe("the diagram is canvas-only", () => {
     const { graph } = parse(emitFile(g), g);
     expect(graph.diagram?.members).toEqual({ [sample.nodes[0]!.id]: "g1" });
   });
+});
+
+test("Router URL and bucket routes and WAF round-trip", () => {
+  const node = (id: string, kind: string, props: Record<string, unknown> = {}) => ({
+    id,
+    kind,
+    name: id,
+    props,
+    position: { x: 0, y: 0 },
+    managed: true,
+  });
+  const g: Graph = {
+    version: 1,
+    app: { name: "test", region: "eu-west-1", home: "aws" },
+    nodes: [
+      node("Router", "aws.Router", { waf: true }),
+      node("Api", "aws.ApiGatewayV2"),
+      node("Backend", "aws.Service"),
+      node("Files", "aws.Bucket", { access: "cloudfront" }),
+    ],
+    edges: [
+      makeEdge({ kind: "route", from: "Router", to: "Api", props: { route: "/api" } }),
+      makeEdge({ kind: "route", from: "Router", to: "Files", props: { route: "/files" } }),
+      makeEdge({ kind: "route", from: "Router", to: "Backend", props: { route: "/backend" } }),
+    ],
+  };
+  const code = emitFile(g);
+  expect(code).toContain('router.route("/api", api.url)');
+  expect(code).toContain('router.routeBucket("/files", files)');
+  expect(code).toContain('router.route("/backend", backend.url)');
+  expect(normalize(parse(code, g).graph)).toEqual(normalize(g));
+});
+
+test("shared ALB instance on a service round-trips with its rules", () => {
+  const node = (id: string, kind: string, props: Record<string, unknown> = {}) => ({
+    id,
+    kind,
+    name: id,
+    props,
+    position: { x: 0, y: 0 },
+    managed: true,
+  });
+  const g: Graph = {
+    version: 1,
+    app: { name: "test", region: "eu-west-1", home: "aws" },
+    nodes: [
+      node("Service", "aws.Service", {
+        loadBalancer: { rules: [{ listen: "80/http", forward: "8080/http" }] },
+      }),
+      node("Alb", "aws.Alb"),
+    ],
+    edges: [
+      makeEdge({
+        kind: "ref",
+        from: "Service",
+        to: "Alb",
+        props: { prop: "loadBalancer.instance" },
+      }),
+    ],
+  };
+  const code = emitFile(g);
+  expect(code).toContain("instance: alb");
+  expect(code.indexOf("const alb")).toBeLessThan(code.indexOf("const service"));
+  expect(normalize(parse(code, g).graph)).toEqual(normalize(g));
 });

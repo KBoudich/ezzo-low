@@ -109,3 +109,16 @@ describe("Cloudflare", () => {
     expect(assessConnection(m("cloudflare.Kv"), m("cloudflare.Worker")).ok).toBe(false);
   });
 });
+
+test("Dynamo subscriptions warn when stream is missing", () => {
+  const missing = assessConnection(
+    { kind: "aws.Dynamo", managed: true, props: {} },
+    m("aws.Function"),
+  );
+  expect(missing.ok && missing.hint).toContain("stream");
+  const enabled = assessConnection(
+    { kind: "aws.Dynamo", managed: true, props: { stream: "new-image" } },
+    m("aws.Function"),
+  );
+  expect(enabled.ok && enabled.hint).toBeUndefined();
+});

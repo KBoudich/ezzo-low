@@ -9,6 +9,7 @@ import {
   type Reading,
   rebaseDesign,
 } from "@ezzo-low/ai";
+import { addPrerequisites, missingPrerequisites } from "@ezzo-low/catalog";
 import { type DiagramShape, diagramOf, type Graph } from "@ezzo-low/graph";
 import type { Proposal } from "./Chat";
 import { classifyCell, type DrawioCell, type DrawioEdge } from "./import/drawio";
@@ -263,6 +264,13 @@ export function proposalFromDesign(
       ],
     };
   }
+  // What SST needs but the design did not draw (a Vpc for a Cluster) is added, with the reason shown.
+  const added = missingPrerequisites(next);
+  next = addPrerequisites(next);
+  const stillIncomplete = applied.incomplete.filter((i) => {
+    const name = String(i).split(" (")[0];
+    return !added.some((a) => a.reason.startsWith(`${name} requires`));
+  });
   const placed = placeNew(graph, next);
   const dropped = design.dropped;
   const withNote = dropped.length
@@ -291,7 +299,7 @@ export function proposalFromDesign(
     })),
     unsupported: dropped.map((d) => ({ label: d.what, note: d.why })),
     unreadable: [],
-    advice: design.tradeoffs,
+    advice: [...design.tradeoffs, ...added.map((a) => `Added for SST: ${a.reason}`)],
     refused: applied.errors,
     design: {
       summary: design.summary,
@@ -307,10 +315,7 @@ export function proposalFromDesign(
       questions: design.questions,
       tradeoffs: design.tradeoffs,
       pulumiLinks,
-      remaining: [
-        ...result.remaining,
-        ...applied.incomplete.map((i) => `incomplete: ${String(i)}`),
-      ],
+      remaining: [...result.remaining, ...stillIncomplete.map((i) => `incomplete: ${String(i)}`)],
     },
   };
   if (!summary.length) return { report };
@@ -320,7 +325,7 @@ export function proposalFromDesign(
       graph: withNote,
       summary,
       skipped: applied.errors,
-      incomplete: applied.incomplete,
+      incomplete: stillIncomplete,
       request,
       base: graph,
     },

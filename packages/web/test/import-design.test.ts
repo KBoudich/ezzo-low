@@ -71,3 +71,17 @@ test("names are rebased on a populated canvas so nothing already there is touche
   expect(names).toContain("LocationStream2");
   expect(again.report.refused).toEqual([]);
 });
+
+test("a Service drawn without its Cluster and Vpc gets them, with the reason shown", () => {
+  const bare: Design = {
+    ...design,
+    components: [c("Fleet", "aws.Service")],
+    connections: [],
+    dropped: [],
+  };
+  const { proposal, report } = proposalFromDesign(emptyGraph(), { ...result, design: bare }, "x");
+  const names = proposal!.graph.nodes.map((n) => n.name);
+  expect(names).toEqual(expect.arrayContaining(["Fleet", "AppCluster", "AppVpc"]));
+  expect(report.advice.join("\n")).toContain("Added for SST");
+  expect(report.design?.remaining).toEqual([]);
+});

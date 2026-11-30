@@ -3,6 +3,7 @@ import {
   components,
   isPulumiKind,
   loadProviderClass,
+  missingPrerequisites,
   pulumiKindOf,
   searchProviders,
 } from "@ezzo-low/catalog";
@@ -320,7 +321,16 @@ export function checkDesign(design: Design, start: Graph = emptyGraph()): string
   if (errors.length) return errors;
   const { operations } = designToOperations(design);
   const result = applyOps(start, operations);
-  return [...result.errors, ...result.incomplete.map((i) => `incomplete: ${String(i)}`)];
+  // A missing Vpc or Cluster is added for the person with a stated reason, so it is not the model's mistake.
+  const covered = new Set(
+    missingPrerequisites(result.graph).flatMap((p) =>
+      "edge" in p ? [result.graph.nodes.find((n) => n.id === p.edge.from)?.name] : [],
+    ),
+  );
+  const open = result.incomplete.filter(
+    (i) => ![...covered].some((n) => n && String(i).startsWith(`${n} (`)),
+  );
+  return [...result.errors, ...open.map((i) => `incomplete: ${String(i)}`)];
 }
 
 /** The design with names that clash with the canvas (or each other) suffixed, so adding it cannot touch what is there. */
