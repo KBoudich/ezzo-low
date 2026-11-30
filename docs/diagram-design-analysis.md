@@ -315,6 +315,32 @@ Not done: persisted flow connectors, a second model pass, automatic Vpc/Cluster/
 reports them as incomplete). Not verified: any live model call on the Uber image (needs the user's key), and the browser
 UI after this change (unit tests only: 827 pass).
 
+### Step 6, second follow-up: design the SST equivalent, do not copy the picture (2026-12-01)
+
+The owner's point: the Uber diagram is a test of system design and paradigm switch, not of box mapping. The goal is the
+equivalent system in SST's own components, with a Pulumi resource where SST has none. Research by three seats (Claude,
+Codex gpt-6.1-terra, Agy gemini-4-neon-xhigh) agreed on the shape; this is what was built:
+
+- The reader (vision call) states roles and an **intent** (what the system is for, capabilities, assumptions, unknowns).
+- A **designer** (`packages/ai/src/design.ts`, text only, the image is not sent again) works from a playbook
+  (`playbook.ts`, by intent not by service name), kind cards, and tools: `describe_kind`, `search_pulumi` (the bundled
+  Pulumi index, so class names are real), `check_connection`. Its output is dry-run through `applyOps`; refusals go back for
+  up to two repairs; whatever is still refused is shown, not hidden. A made-up Pulumi class is rejected.
+- Catalog: Kinesis subscribe, Router routes, ALB to Service (Codex seat, integrated by the lead), and automatic Vpc/Cluster
+  prerequisites with a stated reason.
+- Pulumi resources are added without links. A link to or from one is held in the panel under "Needs your approval" and made
+  only when the person clicks "Link them" after accepting, through the same canvas rules as drawing it by hand.
+- The panel (Agy seat) shows the design: what it became (SST or Pulumi), caveats, approvals, what was not built, questions with
+  defaults, trade-offs, and anything still incomplete.
+- `bun run design-eval <image>` (needs OPENROUTER_API_KEY) runs the whole import on a real picture and checks it.
+
+Verified in a real browser against a stub model on a separate origin and data folder: drop, read, design, panel, accept, the
+Pulumi link approval; the generated file had Router with waf, Service with its Cluster and Vpc, the stream subscription, the
+Pulumi Firehose and its Linkable. Not verified: any real model's design quality on the Uber image (needs a key);
+Pulumi resources are added with empty arguments, so a Firehose is not deployable until its required arguments are filled in;
+Dynamo stream subscribe and Router WAF routing were not added or tested beyond the `waf` prop; the open questions are not yet
+interactive (they show a default, but answering does not re-run the designer); no variant switch yet.
+
 ## Unknowns, and what I could not verify
 
 - **Whether the AWS icons may be bundled and served by a SaaS.** The page says customers and partners may use them to create

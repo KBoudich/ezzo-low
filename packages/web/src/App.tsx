@@ -1800,6 +1800,24 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           onSend={() => void sendImage()}
           onCancel={() => setPendingImage(undefined)}
           onClose={() => setImportReport(undefined)}
+          canApprove={!proposal}
+          onApproveLink={(link) => {
+            // The person's own yes: the same connection they would draw by hand, through the same canvas rules.
+            const g = live.current.graph;
+            const from = g.nodes.find((n) => n.name === link.from);
+            const to = g.nodes.find((n) => n.name === link.to);
+            if (!from || !to) {
+              say(`${link.from} or ${link.to} is not on the canvas (was the proposal accepted?).`);
+              return false;
+            }
+            const outcome = onConnect({
+              source: from.id,
+              target: to.id,
+              sourceHandle: null,
+              targetHandle: null,
+            });
+            return outcome === "made" || outcome === "exists";
+          }}
         />
         {proposal && (
           <div className="banner">

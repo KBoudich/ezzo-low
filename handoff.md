@@ -3,6 +3,20 @@
 Repo `/Users/kboudich/repos/ezzo-low` (bun monorepo, SST v4 designer). Branch `main`, clean tree, **6 local commits ahead of
 `origin/main` (8c662d7), not pushed**. Push only when the owner says "push it".
 
+## Update 2026-12-01: what was built since this handoff was written
+
+Done and committed locally (not pushed): Kinesis subscribe, Router routes, ALB to Service rules and `missingPrerequisites` /
+`addPrerequisites` (Codex seat); the designer stage `packages/ai/src/design.ts` + `playbook.ts` (SST first, Pulumi search
+fallback, dry-run repair loop); reader intent; `proposalFromDesign` in `packages/web/src/importDiagram.ts`; the design panel
+with Pulumi link approval (Agy seat + lead wiring in App.tsx); `bun run design-eval`. 848 tests pass, typecheck and lint clean.
+Verified in a browser against a stub model (separate origin :5198, own data dir). Details: docs/diagram-design-analysis.md.
+
+Still open: a live model run on the Uber image (needs the owner's key: run `bun run design-eval "<image>"` in packages/ai);
+open questions are not interactive (answering should re-run only the designer; the reading is kept in the proposal flow
+only as text, store it to allow this); no serverless/container variant switch; Pulumi nodes are added with empty args;
+Dynamo stream subscribe and Router waf routing; the second-pass critic was deliberately not built; the evaluation set is
+one fixture plus the script, not 15 diagrams. Steps 1 to 5 below are historical.
+
 ## Where we are
 
 Diagram-design steps 1 to 5 are pushed. Step 6, **import a diagram**, is built and committed locally:
