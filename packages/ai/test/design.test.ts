@@ -1,0 +1,164 @@
+import { expect, test } from "bun:test";
+import { emptyGraph } from "@ezzo-low/graph";
+import { askToDesign, checkDesign, type Design, rebaseDesign } from "../src/design";
+import { applyOps } from "../src/ops";
+
+type Call = { name: string; args: unknown };
+
+/** A scripted model: each answer is the tool calls it makes on its turn. */
+function scripted(turns: Call[][]) {
+  const seen: { messages: { role: string; content?: string }[] }[] = [];
+  let turn = 0;
+  const fetch = async (_url: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    seen.push({ messages: body.messages });
+    const calls = turns[Math.min(turn++, turns.length - 1)] ?? [];
+    return new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: null,
+              tool_calls: calls.map((c, i) => ({
+                id: `c${turn}-${i}`,
+                type: "function",
+                function: { name: c.name, arguments: JSON.stringify(c.args) },
+              })),
+            },
+          },
+        ],
+      }),
+    );
+  };
+  return { fetch: fetch as typeof globalThis.fetch, seen };
+}
+
+const uber = {
+  summary:
+    "Container ingest and matching, a stream into a function and a table, a bucket for the lake.",
+  variant: "container",
+  components: [
+    { name: "Edge", kind: "aws.Router", why: "Public entry with a WAF.", props: { waf: true } },
+    { name: "AppVpc", kind: "aws.Vpc", why: "Network for the Service." },
+    { name: "AppCluster", kind: "aws.Cluster", why: "Where the Service runs." },
+    {
+      name: "DriverIngest",
+      kind: "aws.Service",
+      why: "Always-on fleet replacing the EC2 groups.",
+      caveat: "Cell sharding is application routing.",
+    },
+    { name: "LocationStream", kind: "aws.KinesisStream", why: "Ingest buffer." },
+    {
+      name: "ProcessLocation",
+      kind: "aws.Function",
+      why: "Consumes the stream.",
+      props: { handler: "packages/functions/src/process-location.handler" },
+    },
+    {
+      name: "RideData",
+      kind: "aws.Dynamo",
+      why: "Driver and ride state by cell.",
+      props: {
+        fields: { cellId: "string", driverId: "string" },
+        primaryIndex: { hashKey: "cellId", rangeKey: "driverId" },
+      },
+    },
+    { name: "DataLake", kind: "aws.Bucket", why: "Location history." },
+    {
+      name: "LakeDelivery",
+      kind: "aws.kinesis.FirehoseDeliveryStream",
+      why: "Managed delivery to the lake.",
+    },
+  ],
+  connections: [
+    { from: "AppCluster", to: "AppVpc", why: "The cluster lives in the network." },
+    { from: "DriverIngest", to: "AppCluster", why: "The service runs in the cluster." },
+    { from: "LocationStream", to: "ProcessLocation", why: "The function consumes the stream." },
+    { from: "ProcessLocation", to: "RideData", why: "Writes state." },
+    { from: "LocationStream", to: "LakeDelivery", why: "Feeds Firehose." },
+  ],
+  dropped: [{ what: "DAX", why: "No equivalent.", loss: "No microsecond reads." }],
+  questions: [{ question: "Cache needed?", default: "Drop DAX", options: ["Drop DAX", "Redis"] }],
+  tradeoffs: ["Service costs money while idle."],
+};
+
+test("searches Pulumi, is told what a dry run refused, repairs, and keeps Pulumi links apart", async () => {
+  const bad = {
+    ...uber,
+    connections: [...uber.connections, { from: "RideData", to: "Nope", why: "x" }],
+  };
+  const model = scripted([
+    [{ name: "search_pulumi", args: { query: "firehose" } }],
+    [{ name: "propose_design", args: bad }],
+    [{ name: "propose_design", args: uber }],
+  ]);
+  const result = await askToDesign({
+    apiKey: "k",
+    model: "m",
+    baseUrl: "https://provider.test/v1",
+    reading: "boxes and arrows",
+    fetch: model.fetch,
+  });
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  // The Pulumi search result reached the model before it answered, and the refusal came back as a tool message.
+  const second = JSON.stringify(model.seen[1]?.messages);
+  expect(second).toContain("FirehoseDeliveryStream");
+  expect(JSON.stringify(model.seen[2]?.messages)).toContain("not a component");
+  expect(result.remaining).toEqual([]);
+  const pulumi = result.design.components.find((c) => c.name === "LakeDelivery");
+  expect(pulumi?.pulumi).toBe(true);
+  expect(pulumi?.kind).toBe("pulumi:aws.kinesis.FirehoseDeliveryStream");
+  // Never applied by an AI call: the stream -> Firehose link is held for approval.
+  expect(result.pulumiLinks).toEqual([
+    { from: "LocationStream", to: "LakeDelivery", why: "Feeds Firehose." },
+  ]);
+  expect(result.operations.some((o) => o.op === "addNode" && o.name === "LakeDelivery")).toBe(
+    false,
+  );
+  const applied = applyOps(emptyGraph(), result.operations);
+  expect(applied.errors).toEqual([]);
+  expect(applied.graph.nodes.map((n) => n.name)).toContain("DriverIngest");
+});
+
+test("a design the model cannot fix is returned with what is still refused, not hidden", async () => {
+  const stuck = {
+    ...uber,
+    components: [...uber.components, { name: "Mystery", kind: "aws.Teleporter", why: "x" }],
+  };
+  const model = scripted([[{ name: "propose_design", args: stuck }]]);
+  const result = await askToDesign({ apiKey: "k", model: "m", reading: "r", fetch: model.fetch });
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  expect(result.remaining.join(" ")).toContain("is not a Pulumi class");
+});
+
+test("checkDesign and rebaseDesign", () => {
+  const design = {
+    summary: "s",
+    components: [
+      { name: "Api", kind: "aws.ApiGatewayV2", why: "", covers: [], props: {}, pulumi: false },
+      { name: "Api", kind: "aws.Function", why: "", covers: [], props: {}, pulumi: false },
+    ],
+    connections: [],
+    dropped: [],
+    questions: [],
+    tradeoffs: [],
+  } as Design;
+  expect(checkDesign(design).join(" ")).toContain('two components are named "Api"');
+  const rebased = rebaseDesign({ ...design, components: [design.components[0]!] }, ["Api", "Api2"]);
+  expect(rebased.components[0]?.name).toBe("Api3");
+});
+
+test("a provider failure is reported with the host, not hidden", async () => {
+  const result = await askToDesign({
+    apiKey: "k",
+    model: "m",
+    baseUrl: "https://provider.test/v1",
+    reading: "r",
+    fetch: (async () => {
+      throw new Error("offline");
+    }) as typeof fetch,
+  });
+  expect(result).toEqual({ ok: false, error: "Could not reach provider.test." });
+});

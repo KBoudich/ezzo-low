@@ -13,6 +13,16 @@ export {
 } from "./agent";
 export { describeChange } from "./describe";
 export {
+  askToDesign,
+  checkDesign,
+  type Design,
+  type DesignResult,
+  designToOperations,
+  type Intent,
+  type PulumiLink,
+  rebaseDesign,
+} from "./design";
+export {
   askForFiles,
   canonicalPath,
   checkWrites,

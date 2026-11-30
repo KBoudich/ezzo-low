@@ -28,7 +28,7 @@ export const WIDE = [
   "aws.Auth",
 ];
 
-function describeKind(kind: string): string {
+export function describeKind(kind: string): string {
   const e = components.get(kind)!;
   const refs = rulesFor(kind).flatMap((r) => (r.syntax === "inline-ref" ? [r.prop] : []));
   const props = e.props
