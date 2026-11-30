@@ -47,6 +47,7 @@ export {
   type ImageInput,
   planReading,
   type Reading,
+  readingText,
   readingToOperations,
   visionSystemPrompt,
 } from "./vision";

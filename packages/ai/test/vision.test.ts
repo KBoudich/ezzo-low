@@ -78,6 +78,7 @@ test("sends one forced multimodal BYOK request and produces operations accepted 
         "unreadable",
         "advice",
         "compatibility",
+        "intent",
       ]);
       return toolResponse(JSON.stringify(input));
     },

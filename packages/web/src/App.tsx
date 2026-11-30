@@ -1,4 +1,4 @@
-import { askToReadImage, withSignInCors } from "@ezzo-low/ai";
+import { askToDesign, askToReadImage, readingText, withSignInCors } from "@ezzo-low/ai";
 import {
   assessConnection,
   checkPulumiClass,
@@ -117,7 +117,12 @@ import { addShape, assignMember, clustersOf, deriveAreas, moveGroup } from "./gr
 import { ImportPanel, type PendingImage } from "./ImportPanel";
 import { parseDrawio } from "./import/drawio";
 import { classifyFile, readFileAsDataUrl } from "./import/files";
-import { type ImportReport, proposalFromReading, readingFromDrawio } from "./importDiagram";
+import {
+  type ImportReport,
+  proposalFromDesign,
+  proposalFromReading,
+  readingFromDrawio,
+} from "./importDiagram";
 import { LegendPanel, TitleField } from "./LegendPanel";
 import { grantsEverything, needsPermissions } from "./linking";
 import { AreaNode, ShapeContext, ShapeInspector, ShapeNode } from "./ShapeNodes";
@@ -898,10 +903,29 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       baseUrl: settings.baseUrl,
       image: { mime: pendingImage.mime, dataUrl: pendingImage.dataUrl },
     });
-    setReading(false);
     const name = pendingImage.name;
+    if (!result.ok) {
+      setReading(false);
+      setPendingImage(undefined);
+      return say(`Could not read the image: ${result.error}`);
+    }
+    // The picture is only evidence of what the system is for: a second, text-only step designs the SST equivalent.
+    const designed = await askToDesign({
+      apiKey: settings.apiKey,
+      model: settings.model,
+      baseUrl: settings.baseUrl,
+      reading: readingText(result.reading),
+      intent: result.reading.intent,
+    });
+    setReading(false);
     setPendingImage(undefined);
-    if (!result.ok) return say(`Could not read the image: ${result.error}`);
+    if (designed.ok) {
+      const made = proposalFromDesign(live.current.graph, designed, `Import ${name}`);
+      return showImport(made, name);
+    }
+    say(
+      `Could not design the SST version (${designed.error}). Showing what the picture literally contains.`,
+    );
     showImport(proposalFromReading(live.current.graph, result.reading, `Import ${name}`), name);
   };
 

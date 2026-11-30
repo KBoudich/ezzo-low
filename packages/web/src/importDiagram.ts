@@ -1,4 +1,14 @@
-import { applyOps, describeChange, placeNew, planReading, type Reading } from "@ezzo-low/ai";
+import {
+  applyOps,
+  type Design,
+  type DesignResult,
+  describeChange,
+  designToOperations,
+  placeNew,
+  planReading,
+  type Reading,
+  rebaseDesign,
+} from "@ezzo-low/ai";
 import { type DiagramShape, diagramOf, type Graph } from "@ezzo-low/graph";
 import type { Proposal } from "./Chat";
 import { classifyCell, type DrawioCell, type DrawioEdge } from "./import/drawio";
@@ -14,6 +24,19 @@ export type ImportReport = {
   advice: string[];
   /** Operations the canvas refused (a name already used, a connection the rules do not allow). */
   refused: string[];
+  /** Set when a designer produced the proposal: the system re-designed with SST, and why. */
+  design?: {
+    summary: string;
+    variant?: Design["variant"];
+    components: { name: string; kind: string; why: string; caveat?: string; pulumi: boolean }[];
+    dropped: Design["dropped"];
+    questions: Design["questions"];
+    tradeoffs: string[];
+    /** Links to or from a Pulumi resource. Held for the person to approve; never applied by an AI proposal. */
+    pulumiLinks: { from: string; to: string; why: string }[];
+    /** What a dry run still refused after the repair rounds. */
+    remaining: string[];
+  };
 };
 
 const firstLine = (label: string) => label.split(/\r?\n/)[0]?.trim() || label.trim();
@@ -192,6 +215,112 @@ export function proposalFromReading(
       summary,
       skipped: result.errors,
       incomplete: result.incomplete,
+      request,
+      base: graph,
+    },
+  };
+}
+
+/**
+ * A designed system as a proposal on top of the current canvas. SST components and their connections go through the
+ * same canvas rules as any proposal. Pulumi resources are added without links; the links are listed in the report for
+ * the person to approve. What was dropped is one note, not one per box.
+ */
+export function proposalFromDesign(
+  graph: Graph,
+  result: Extract<DesignResult, { ok: true }>,
+  request: string,
+): { proposal?: Proposal; report: ImportReport } {
+  const design = rebaseDesign(
+    result.design,
+    graph.nodes.map((n) => n.name),
+  );
+  const { operations, pulumiLinks } = designToOperations(design);
+  const applied = applyOps(graph, operations);
+  let next = applied.graph;
+  // Pulumi resources are not catalog kinds, so applyOps does not add them; they are plain nodes without links.
+  const pulumi = design.components.filter((c) => c.pulumi);
+  if (pulumi.length) {
+    let n = next.nodes.length + 1;
+    const ids = new Set(next.nodes.map((x) => x.id));
+    next = {
+      ...next,
+      nodes: [
+        ...next.nodes,
+        ...pulumi.map((c) => {
+          while (ids.has(`n${n}`)) n++;
+          const id = `n${n}`;
+          ids.add(id);
+          return {
+            id,
+            kind: c.kind,
+            name: c.name,
+            props: {},
+            position: { x: 0, y: 0 },
+            managed: true,
+          };
+        }),
+      ],
+    };
+  }
+  const placed = placeNew(graph, next);
+  const dropped = design.dropped;
+  const withNote = dropped.length
+    ? withNotes(
+        graph,
+        placed,
+        dropped.map((d) => ({
+          label: d.what,
+          note: `${d.why}${d.loss ? ` Lost: ${d.loss}` : ""}`,
+          group: "service" as const,
+        })),
+        new Map(),
+      )
+    : placed;
+  const summary = [
+    ...describeChange(graph, placed),
+    ...dropped.map((d) => `Note (not built): ${d.what}`),
+    ...pulumiLinks.map((l) => `Needs your approval: link ${l.from} and ${l.to} (Pulumi)`),
+  ];
+  const report: ImportReport = {
+    mapped: design.components.map((c) => ({
+      label: c.name,
+      kind: c.kind,
+      note: c.why,
+      caveat: !!c.caveat,
+    })),
+    unsupported: dropped.map((d) => ({ label: d.what, note: d.why })),
+    unreadable: [],
+    advice: design.tradeoffs,
+    refused: applied.errors,
+    design: {
+      summary: design.summary,
+      variant: design.variant,
+      components: design.components.map((c) => ({
+        name: c.name,
+        kind: c.kind,
+        why: c.why,
+        ...(c.caveat ? { caveat: c.caveat } : {}),
+        pulumi: c.pulumi,
+      })),
+      dropped: design.dropped,
+      questions: design.questions,
+      tradeoffs: design.tradeoffs,
+      pulumiLinks,
+      remaining: [
+        ...result.remaining,
+        ...applied.incomplete.map((i) => `incomplete: ${String(i)}`),
+      ],
+    },
+  };
+  if (!summary.length) return { report };
+  return {
+    report,
+    proposal: {
+      graph: withNote,
+      summary,
+      skipped: applied.errors,
+      incomplete: applied.incomplete,
       request,
       base: graph,
     },

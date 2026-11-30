@@ -1,0 +1,73 @@
+import { expect, test } from "bun:test";
+import type { Design, DesignResult } from "@ezzo-low/ai";
+import { diagramOf, emptyGraph } from "@ezzo-low/graph";
+import { proposalFromDesign } from "../src/importDiagram";
+
+const c = (name: string, kind: string, props: Record<string, unknown> = {}) => ({
+  name,
+  kind,
+  why: `why ${name}`,
+  covers: [],
+  props,
+  pulumi: kind.startsWith("pulumi:"),
+});
+
+const design: Design = {
+  summary: "Stream to a function and a table; Firehose is Pulumi.",
+  variant: "serverless",
+  components: [
+    c("LocationStream", "aws.KinesisStream"),
+    c("ProcessLocation", "aws.Function", { handler: "packages/functions/src/process.handler" }),
+    c("RideData", "aws.Dynamo", {
+      fields: { id: "string" },
+      primaryIndex: { hashKey: "id" },
+    }),
+    c("LakeDelivery", "pulumi:aws.kinesis.FirehoseDeliveryStream"),
+  ],
+  connections: [
+    { from: "LocationStream", to: "ProcessLocation", why: "consumes" },
+    { from: "ProcessLocation", to: "RideData", why: "writes" },
+    { from: "LocationStream", to: "LakeDelivery", why: "feeds Firehose" },
+  ],
+  dropped: [{ what: "DAX", why: "No equivalent.", loss: "Microsecond reads." }],
+  questions: [{ question: "Cache?", default: "No", options: [] }],
+  tradeoffs: ["Idle cost is near zero."],
+};
+const result: Extract<DesignResult, { ok: true }> = {
+  ok: true,
+  design,
+  operations: [],
+  pulumiLinks: [],
+  remaining: [],
+  steps: 2,
+  ms: 1,
+};
+
+test("a design becomes a proposal: SST parts connected, Pulumi added unlinked, links held for approval", () => {
+  const { proposal, report } = proposalFromDesign(emptyGraph(), result, "Import x.png");
+  expect(proposal).toBeDefined();
+  const names = proposal!.graph.nodes.map((n) => n.name);
+  expect(names).toEqual(["LocationStream", "ProcessLocation", "RideData", "LakeDelivery"]);
+  const pulumi = proposal!.graph.nodes.find((n) => n.name === "LakeDelivery");
+  expect(pulumi?.kind).toBe("pulumi:aws.kinesis.FirehoseDeliveryStream");
+  // No edge touches the Pulumi resource.
+  expect(proposal!.graph.edges.some((e) => e.from === pulumi?.id || e.to === pulumi?.id)).toBe(
+    false,
+  );
+  expect(proposal!.graph.edges.length).toBe(2);
+  expect(report.design?.pulumiLinks).toEqual([
+    { from: "LocationStream", to: "LakeDelivery", why: "feeds Firehose" },
+  ]);
+  expect(proposal!.summary.join("\n")).toContain("Needs your approval");
+  expect(diagramOf(proposal!.graph).shapes.filter((s) => s.type === "note").length).toBe(1);
+  expect(report.design?.questions.length).toBe(1);
+});
+
+test("names are rebased on a populated canvas so nothing already there is touched", () => {
+  const first = proposalFromDesign(emptyGraph(), result, "a").proposal!.graph;
+  const again = proposalFromDesign(first, result, "b");
+  const names = again.proposal!.graph.nodes.map((n) => n.name);
+  expect(new Set(names).size).toBe(names.length);
+  expect(names).toContain("LocationStream2");
+  expect(again.report.refused).toEqual([]);
+});

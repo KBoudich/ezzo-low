@@ -1,6 +1,7 @@
 import { assessConnection, components, edgeProps, isPulumiKind } from "@ezzo-low/catalog";
 import { edgeId, ROUTE, varOf } from "@ezzo-low/graph";
 import { z } from "zod";
+import type { Intent } from "./design";
 import { OPENROUTER } from "./model";
 import type { Op } from "./ops";
 
@@ -44,7 +45,24 @@ const compatibilityItem = z
   })
   .strict();
 
+const intentSchema = z
+  .object({
+    summary: nonBlank,
+    capabilities: z.array(
+      z.object({
+        name: nonBlank,
+        description: z.string(),
+        sourceIds: z.array(z.string()).optional(),
+      }),
+    ),
+    assumptions: z.array(z.string()).default([]),
+    unknowns: z.array(z.string()).default([]),
+  })
+  .passthrough();
+
 export type Reading = {
+  /** What the system is for, in words about the system and not about SST: the input to the designer. */
+  intent?: Intent;
   seen: z.infer<typeof seenItem>[];
   connections: z.infer<typeof connection>[];
   unreadable: string[];
@@ -60,6 +78,7 @@ const readingEnvelope = z
     unreadable: z.array(z.unknown()),
     advice: z.array(z.unknown()),
     compatibility: z.array(z.unknown()),
+    intent: z.unknown().optional(),
   })
   .strict();
 
@@ -76,30 +95,46 @@ const tool = {
   type: "function",
   function: {
     name: toolName,
-    description: "Report the visible items, connections, and SST compatibility of the diagram.",
-    parameters: objectOf(["seen", "connections", "unreadable", "advice", "compatibility"], {
-      seen: arrayOf(
-        objectOf(["id", "label", "role"], {
-          id: string,
-          label: string,
-          guessedKind: string,
-          role: { type: "string", enum: roles },
-          name: string,
+    description:
+      "Report the visible items, connections, intent and SST compatibility of the diagram.",
+    parameters: objectOf(
+      ["seen", "connections", "unreadable", "advice", "compatibility", "intent"],
+      {
+        intent: objectOf(["summary", "capabilities"], {
+          summary: string,
+          capabilities: arrayOf(
+            objectOf(["name", "description"], {
+              name: string,
+              description: string,
+              sourceIds: arrayOf(string),
+            }),
+          ),
+          assumptions: arrayOf(string),
+          unknowns: arrayOf(string),
         }),
-      ),
-      connections: arrayOf(objectOf(["from", "to"], { from: string, to: string, label: string })),
-      unreadable: arrayOf(string),
-      advice: arrayOf(string),
-      compatibility: arrayOf(
-        objectOf(["id", "status", "note"], {
-          id: string,
-          status: { type: "string", enum: status },
-          kind: string,
-          note: string,
-          relatedTo: string,
-        }),
-      ),
-    }),
+        seen: arrayOf(
+          objectOf(["id", "label", "role"], {
+            id: string,
+            label: string,
+            guessedKind: string,
+            role: { type: "string", enum: roles },
+            name: string,
+          }),
+        ),
+        connections: arrayOf(objectOf(["from", "to"], { from: string, to: string, label: string })),
+        unreadable: arrayOf(string),
+        advice: arrayOf(string),
+        compatibility: arrayOf(
+          objectOf(["id", "status", "note"], {
+            id: string,
+            status: { type: "string", enum: status },
+            kind: string,
+            note: string,
+            relatedTo: string,
+          }),
+        ),
+      },
+    ),
   },
 };
 
@@ -153,6 +188,7 @@ Call read_diagram exactly once. Give every visible box a distinct id and a role:
 For a component give "name": a short PascalCase name by what it does (DriverIngestAlb, LocationStream), with no step numbers and no sentences. Keep "label" as the visible text.
 Only components get a compatibility entry that can be mapped. Use "mapped" for a direct match to an offered kind, "caveat" for a stated substitution (explain it in the note), "unsupported" with no kind when nothing offered fits. Never invent a kind. Choose by purpose: server fleets, EC2 and Auto Scaling groups become aws.Service, not aws.Function; a stream processor or glue code is aws.Function with a caveat. A near-neighbour is not a match: WAF, Firehose, Kinesis Data Analytics, Athena and DynamoDB DAX are unsupported, not swapped for something that merely sounds similar. Azure, GCP and on-premises items are unsupported. For an unsupported item that sits beside or in front of another component, set "relatedTo" to that component's id.
 If several boxes are replicas of one thing (four server groups for cell ranges, or one per region), report one component and say in its note how many there are.
+Also give "intent": what the system is FOR, in plain words about the system and not about any platform: a one-sentence summary, the capabilities it must provide (for example "ingest driver locations at high volume", "match a rider to a nearby driver", "analyse location history") each with the ids of the boxes that serve it, the assumptions you made (scale, latency, consistency) and what the picture cannot tell. Read lanes, numbered steps, insets and captions as evidence of intent.
 Connections run between box ids as drawn, including through flow labels. Put a connection label only when visible, for example "GET /orders". Put anything unreadable in "unreadable" instead of guessing. Give short advice on real issues. Do not add components, extra connections or route labels that are not drawn.
 Offered SST kinds:
 ${described}`;
@@ -221,7 +257,18 @@ function parseReading(value: unknown): Reading | undefined {
       });
     }
   }
+  const intent = intentSchema.safeParse(data.intent);
   return {
+    ...(intent.success
+      ? {
+          intent: {
+            summary: intent.data.summary,
+            capabilities: intent.data.capabilities,
+            assumptions: intent.data.assumptions,
+            unknowns: intent.data.unknowns,
+          },
+        }
+      : {}),
     seen,
     compatibility,
     connections: validRows(connection, data.connections).filter(
@@ -477,4 +524,26 @@ export function readingToOperations(reading: Reading, taken: Iterable<string> = 
     // applyOps already reports when a candidate is not an operation array.
     return undefined;
   }
+}
+
+/** The reading as plain text for the designer: boxes with roles, then the arrows. No SST words, no verdicts. */
+export function readingText(reading: Reading): string {
+  const label = new Map(reading.seen.map((s) => [s.id, s.label.replace(/\s+/g, " ").trim()]));
+  const lines = reading.seen.map(
+    (s) =>
+      `- [${s.id}] ${label.get(s.id)}${s.role && s.role !== "component" ? ` (${s.role.replace("_", " ")})` : ""}`,
+  );
+  const arrows = reading.connections.map(
+    (c) =>
+      `- ${label.get(c.from) ?? c.from} -> ${label.get(c.to) ?? c.to}${c.label ? ` (${c.label})` : ""}`,
+  );
+  return [
+    "Boxes in the picture:",
+    ...lines,
+    "Arrows:",
+    ...(arrows.length ? arrows : ["- none readable"]),
+    ...(reading.unreadable.length
+      ? ["Unreadable:", ...reading.unreadable.map((u) => `- ${u}`)]
+      : []),
+  ].join("\n");
 }
