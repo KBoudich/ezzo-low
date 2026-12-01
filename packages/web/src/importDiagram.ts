@@ -339,7 +339,11 @@ export function proposalFromDesign(
       idleCost: idleCostWarnings(
         design.components.filter((c) => !c.pulumi).map((c) => ({ kind: c.kind, name: c.name })),
       ),
-      remaining: [...result.remaining, ...stillIncomplete.map((i) => `incomplete: ${String(i)}`)],
+      remaining: [
+        ...result.remaining,
+        ...stillIncomplete.map((i) => `incomplete: ${String(i)}`),
+        ...needsWork(design),
+      ],
     },
   };
   if (!summary.length) return { report };
@@ -385,4 +389,25 @@ export function explainImportError(step: "read" | "design", model: string, error
   if (status === "400" && /tool/i.test(error))
     return `${model} does not support tool calls, which this step needs to ${what}. Pick another model.${tail}`;
   return `${model} could not ${what}: ${error}`;
+}
+
+/** What the import cannot finish by itself, said plainly so a proposal is never mistaken for a deployable system. */
+export function needsWork(design: Design): string[] {
+  const out: string[] = [];
+  const linked = new Set(design.connections.flatMap((e) => [e.from, e.to]));
+  for (const c of design.components) {
+    if (c.kind === "aws.ApiGatewayWebSocket")
+      out.push(
+        `${c.name} (WebSocket API) has no routes yet: the canvas cannot wire WebSocket routes, add them in code.`,
+      );
+    if (c.pulumi)
+      out.push(
+        `${c.name} (${c.kind.slice("pulumi:".length)}) is added without arguments: fill in its required settings before deploying.`,
+      );
+    if (c.kind === "aws.Service")
+      out.push(`${c.name} (Service) needs a container image or Dockerfile before it can run.`);
+    if (!c.pulumi && !linked.has(c.name) && !["aws.Vpc", "aws.Cluster"].includes(c.kind))
+      out.push(`${c.name} is not connected to anything: check that it is used.`);
+  }
+  return out;
 }

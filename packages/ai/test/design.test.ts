@@ -71,6 +71,7 @@ const uber = {
     },
   ],
   connections: [
+    { from: "Edge", to: "DriverIngest", route: "/", why: "The Router fronts the service." },
     { from: "AppCluster", to: "AppVpc", why: "The cluster lives in the network." },
     { from: "DriverIngest", to: "AppCluster", why: "The service runs in the cluster." },
     { from: "LocationStream", to: "ProcessLocation", why: "The function consumes the stream." },
@@ -288,4 +289,42 @@ test("expert guards: Cognito needs a stated reason, an unused Vpc is refused", (
   expect(checkDesign(base([c("Net", "aws.Vpc"), c("Db", "aws.Postgres")])).join(" ")).not.toContain(
     "not needed",
   );
+});
+
+test("a Router must route somewhere and aws.Auth needs an issuer; a Router route is a path", () => {
+  const c = (name: string, kind: string, props: Record<string, unknown> = {}) => ({
+    name,
+    kind,
+    why: "",
+    covers: [],
+    props,
+    pulumi: false,
+  });
+  const base = (
+    components: Design["components"],
+    connections: Design["connections"] = [],
+  ): Design => ({
+    summary: "s",
+    components,
+    connections,
+    dropped: [],
+    questions: [],
+    tradeoffs: [],
+    decisions: [],
+    cost: "",
+    answer: "",
+  });
+  const parts = [c("Edge", "aws.Router", { waf: true }), c("Api", "aws.ApiGatewayV2")];
+  expect(checkDesign(base(parts)).join(" ")).toContain("routes to nothing");
+  expect(checkDesign(base(parts, [{ from: "Edge", to: "Api", route: "/api/*", why: "" }]))).toEqual(
+    [],
+  );
+  // A verb route is an API's form, not a Router's.
+  expect(
+    checkDesign(base(parts, [{ from: "Edge", to: "Api", route: "GET /x", why: "" }])).join(" "),
+  ).toContain("needs a path");
+  expect(checkDesign(base([c("Login", "aws.Auth")])).join(" ")).toContain('"issuer"');
+  expect(
+    checkDesign(base([c("Login", "aws.Auth", { issuer: "packages/functions/src/auth.handler" })])),
+  ).toEqual([]);
 });

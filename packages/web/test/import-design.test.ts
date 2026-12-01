@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Design, DesignResult } from "@ezzo-low/ai";
 import { diagramOf, emptyGraph } from "@ezzo-low/graph";
-import { proposalFromDesign } from "../src/importDiagram";
+import { needsWork, proposalFromDesign } from "../src/importDiagram";
 
 const c = (name: string, kind: string, props: Record<string, unknown> = {}) => ({
   name,
@@ -86,7 +86,9 @@ test("a Service drawn without its Cluster and Vpc gets them, with the reason sho
   const names = proposal!.graph.nodes.map((n) => n.name);
   expect(names).toEqual(expect.arrayContaining(["Fleet", "AppCluster", "AppVpc"]));
   expect(report.advice.join("\n")).toContain("Added for SST");
-  expect(report.design?.remaining).toEqual([]);
+  // Nothing the canvas refused; only what the import cannot finish itself.
+  expect(report.design?.remaining.some((r) => r.startsWith("incomplete"))).toBe(false);
+  expect(report.design?.remaining.join(" ")).toContain("container image");
 });
 
 test("a note is short and sized to its text: one first sentence per item, never a wall that overflows its box", () => {
@@ -103,4 +105,21 @@ test("a note is short and sized to its text: one first sentence per item, never 
   // Enough room for every line at about 52 characters per line and 18 px per line.
   const needed = lines.reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 52)), 0) * 18;
   expect(note.size.height).toBeGreaterThanOrEqual(Math.min(640, needed));
+});
+
+test("the import says plainly what it cannot finish: WebSocket routes, Pulumi arguments, an image for a Service", () => {
+  const d: Design = {
+    ...design,
+    components: [
+      c("Sock", "aws.ApiGatewayWebSocket"),
+      c("Lake", "pulumi:aws.athena.Workgroup"),
+      c("Fleet", "aws.Service"),
+    ],
+    connections: [],
+    dropped: [],
+  };
+  const notes = needsWork(d).join("\n");
+  expect(notes).toContain("Sock (WebSocket API) has no routes yet");
+  expect(notes).toContain("Lake (aws.athena.Workgroup) is added without arguments");
+  expect(notes).toContain("Fleet (Service) needs a container image");
 });

@@ -357,6 +357,21 @@ export function checkDesign(design: Design, start: Graph = emptyGraph()): string
     errors.push(
       `"${cognito.name}" uses Cognito, but SST's own sign-in is aws.Auth (OpenAuth: Lambda and DynamoDB, serverless). Use aws.Auth, or add a decision that says why Cognito is required.`,
     );
+  // A Router that fronts nothing is not an entry point. It must route to what it fronts, with a path.
+  const router = design.components.find((c) => c.kind === "aws.Router");
+  const fronts = design.components.filter((c) =>
+    ["aws.ApiGatewayV2", "aws.Service", "aws.Bucket"].includes(c.kind),
+  );
+  if (router && fronts.length && !design.connections.some((e) => e.from === router.name))
+    errors.push(
+      `"${router.name}" (aws.Router) routes to nothing. Connect it to what it fronts (${fronts.map((c) => c.name).join(", ")}) with a path route such as "/api/*", or "/" for the default.`,
+    );
+  // OpenAuth runs as a function: without an issuer there is no sign-in server.
+  const auth = design.components.find((c) => c.kind === "aws.Auth" && !c.props.issuer);
+  if (auth)
+    errors.push(
+      `"${auth.name}" (aws.Auth) needs an "issuer" prop: the handler that runs the OpenAuth server, like "packages/functions/src/auth.handler".`,
+    );
   // A Vpc is a cost and a moving part: only when something in the design needs one.
   const needsVpc = [
     "aws.Service",

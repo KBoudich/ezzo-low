@@ -522,7 +522,11 @@ function planOperations(
       continue;
     }
     const route = assessment.kind === "route" ? edge.label?.trim() : undefined;
-    if (assessment.kind === "route" && (!route || !ROUTE.test(route))) {
+    const routerRoute = from.kind === "aws.Router";
+    if (
+      assessment.kind === "route" &&
+      (!route || !(routerRoute ? /^\/\S*$/.test(route) : ROUTE.test(route)))
+    ) {
       advice.push(`${description} needs a visible HTTP route such as GET /orders.`);
       continue;
     }

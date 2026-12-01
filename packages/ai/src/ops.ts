@@ -220,8 +220,14 @@ function applyOne(graph: Graph, op: Op): string | undefined {
       return `"${isPulumiKind(to.kind) ? op.to : op.from}" is a Pulumi resource. The person links it themselves on the canvas, so it cannot be connected here.`;
     const syntax = connectionRule(from, to);
     if (!syntax) return connectionHint(from, to);
-    if (syntax.kind === "route" && (!op.route || !ROUTE.test(op.route))) {
-      return `an Api -> Function connection needs a route like "GET /orders"`;
+    if (syntax.kind === "route") {
+      // An API's route is "GET /orders"; a Router's route is a path pattern such as "/api/*" or "/".
+      const router = from.kind === "aws.Router";
+      const ok = router ? /^\/\S*$/.test(op.route ?? "") : ROUTE.test(op.route ?? "");
+      if (!op.route || !ok)
+        return router
+          ? `a Router -> target connection needs a path like "/api/*" (or "/" for the default)`
+          : `an Api -> Function connection needs a route like "GET /orders"`;
     }
     const props = edgeProps(syntax, op.route);
     const edge: Omit<Edge, "id"> = { kind: syntax.kind, from: from.id, to: to.id, props };

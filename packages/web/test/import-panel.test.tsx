@@ -288,7 +288,7 @@ describe("ImportPanel", () => {
     expect(html).toContain("What it became (2)");
     expect(html).toContain("Needs your approval (1)");
     expect(html).toContain("<b>Fleet</b> → <b>LakeDelivery</b>");
-    expect(html).toContain("Still incomplete (1)");
+    expect(html).toContain("Still incomplete (3)");
     expect(html).toContain("dry-run: Fleet needs an image");
   });
 
