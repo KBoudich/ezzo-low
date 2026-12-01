@@ -489,16 +489,28 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         },
         ...(pick ? { selected: n.id === pick } : {}),
       }));
-      const shapes = diagramOf(shown).shapes.map((sh) => ({
-        ...old.get(sh.id),
-        id: sh.id,
-        type: "shape",
-        position: sh.position,
-        data: { shape: sh },
-        style: { width: sh.size.width, height: sh.size.height },
-        zIndex: sh.type === "group" ? -1 : 2,
-        ...(pick ? { selected: sh.id === pick } : {}),
-      }));
+      // The "not built" notes are in the report while it is open; on the canvas they would cover it. They arrive with Accept.
+      const hidden = new Set(
+        proposal && importReport?.design
+          ? diagramOf(shown)
+              .shapes.filter(
+                (sh) => sh.type === "note" && !diagramOf(graph).shapes.some((o) => o.id === sh.id),
+              )
+              .map((sh) => sh.id)
+          : [],
+      );
+      const shapes = diagramOf(shown)
+        .shapes.filter((sh) => !hidden.has(sh.id))
+        .map((sh) => ({
+          ...old.get(sh.id),
+          id: sh.id,
+          type: "shape",
+          position: sh.position,
+          data: { shape: sh },
+          style: { width: sh.size.width, height: sh.size.height },
+          zIndex: sh.type === "group" ? -1 : 2,
+          ...(pick ? { selected: sh.id === pick } : {}),
+        }));
       return [...shapes, ...components];
     });
     setRfEdges((prev) => {
@@ -521,7 +533,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         ariaLabel: edgeLook(e.kind).meaning,
       }));
     });
-  }, [graph, proposal]);
+  }, [graph, proposal, importReport]);
 
   // React Flow 13 hands over a changeset object rather than an array.
   const onNodesChange: OnNodesChange = (changeset) => {
@@ -1867,6 +1879,10 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           }}
           onClose={() => setImportReport(undefined)}
           canApprove={!proposal}
+          {...(proposal
+            ? { onAccept: () => void acceptProposal(), onDiscard: () => setProposal(undefined) }
+            : {})}
+          accepting={accepting}
           conversation={designTalk}
           challengeBusy={challenging}
           {...(proposal && importSession.current && importReport?.design
@@ -1890,7 +1906,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             return outcome === "made" || outcome === "exists";
           }}
         />
-        {proposal && (
+        {proposal && !importReport?.design && (
           <div className="banner">
             Proposed change, not applied yet
             <button

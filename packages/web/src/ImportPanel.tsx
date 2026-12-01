@@ -42,6 +42,9 @@ export function ImportPanel({
   conversation = [],
   onChallenge,
   challengeBusy = false,
+  onAccept,
+  onDiscard,
+  accepting = false,
 }: {
   pending?: PendingImage;
   busy: boolean;
@@ -68,6 +71,10 @@ export function ImportPanel({
   /** Challenge the design: the architect revises it and the proposal is replaced. Absent once the proposal is accepted. */
   onChallenge?: (message: string) => void;
   challengeBusy?: boolean;
+  /** While the proposal is pending, the decision lives here, next to what it decides. */
+  onAccept?: () => void;
+  onDiscard?: () => void;
+  accepting?: boolean;
 }) {
   if (!pending && !report) return null;
   const sees = readsImages(models, readModel);
@@ -146,6 +153,9 @@ export function ImportPanel({
               conversation={conversation}
               onChallenge={onChallenge}
               challengeBusy={challengeBusy}
+              onAccept={onAccept}
+              onDiscard={onDiscard}
+              accepting={accepting}
             />
           ) : (
             <LegacyReport report={report} />
@@ -163,6 +173,9 @@ function DesignProposal({
   conversation,
   onChallenge,
   challengeBusy,
+  onAccept,
+  onDiscard,
+  accepting,
 }: {
   design: DesignReport;
   onApproveLink?: (link: PulumiLink) => boolean | undefined;
@@ -170,159 +183,180 @@ function DesignProposal({
   conversation: { role: "user" | "architect"; text: string }[];
   onChallenge?: (message: string) => void;
   challengeBusy: boolean;
+  onAccept?: (() => void) | undefined;
+  onDiscard?: (() => void) | undefined;
+  accepting: boolean;
 }) {
   return (
     <>
-      <div className="import-summary">
-        <p className="import-summary-text">{design.summary}</p>
-        {design.variant && (
-          <span className="import-badge import-variant">
-            <span className="sr-only">Variant: </span>
-            {design.variant}
-          </span>
+      <div className="import-body">
+        <div className="import-summary">
+          <p className="import-summary-text">{design.summary}</p>
+          {design.variant && (
+            <span className="import-badge import-variant">
+              <span className="sr-only">Variant: </span>
+              {design.variant}
+            </span>
+          )}
+        </div>
+
+        <div className="import-cost">
+          <h4>Cost</h4>
+          {design.cost && <p className="import-cost-line">{design.cost}</p>}
+          {design.idleCost.length > 0 ? (
+            <ul className="import-bullets" aria-label="Bills while idle">
+              {design.idleCost.map((w) => (
+                <li key={`${w.name}-${w.kind}`}>
+                  <b>{w.name}</b> ({w.kind}) bills while idle: {w.reason}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="import-note">
+              Nothing in the SST components of this design bills while idle.
+            </p>
+          )}
+        </div>
+
+        {design.decisions.length > 0 && (
+          <details className="import-section">
+            <summary>Key decisions ({design.decisions.length})</summary>
+            <ul className="import-bullets" aria-label="Key decisions">
+              {design.decisions.map((d) => (
+                <li key={d}>{d}</li>
+              ))}
+            </ul>
+          </details>
+        )}
+
+        <details className="import-section import-bucket">
+          <summary>What it became ({design.components.length})</summary>
+          {design.components.length ? (
+            <ul className="import-list import-components" aria-label="What it became">
+              {design.components.map((c) => (
+                <li key={`${c.name}-${c.kind}`} className="import-item">
+                  <div className="import-component-head">
+                    <b className="import-component-name">{c.name}</b>
+                    <code className="import-component-kind">{c.kind}</code>
+                    <span
+                      className={`import-badge ${c.pulumi ? "import-badge-pulumi" : "import-badge-sst"}`}
+                    >
+                      {c.pulumi ? "Pulumi" : "SST"}
+                    </span>
+                  </div>
+                  {c.why && <div className="import-why">{c.why}</div>}
+                  {c.caveat && <div className="import-caveat-note">{c.caveat}</div>}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>No components proposed.</p>
+          )}
+        </details>
+
+        {design.pulumiLinks.length > 0 && (
+          <details open className="import-section import-approvals">
+            <summary>Needs your approval ({design.pulumiLinks.length})</summary>
+            <p className="import-note">
+              Linking a Pulumi resource lets the connected function use it.
+            </p>
+            <ApprovalList
+              links={design.pulumiLinks}
+              onApproveLink={onApproveLink}
+              canApprove={canApprove}
+            />
+          </details>
+        )}
+
+        {design.dropped.length > 0 && (
+          <details className="import-section">
+            <summary>Not built ({design.dropped.length})</summary>
+            <ul className="import-list" aria-label="Not built">
+              {design.dropped.map((d) => (
+                <li key={`${d.what}-${d.why}`} className="import-item">
+                  <div>
+                    <b>{d.what}</b>
+                    {d.why ? `: ${d.why}` : ""}
+                  </div>
+                  {d.loss && <div className="import-loss">Lost: {d.loss}</div>}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+
+        {design.questions.length > 0 && (
+          <details className="import-section">
+            <summary>Questions ({design.questions.length})</summary>
+            <ul className="import-list" aria-label="Questions">
+              {design.questions.map((q) => (
+                <li key={`${q.question}-${q.default}`} className="import-item">
+                  <div className="import-question">{q.question}</div>
+                  <div className="import-assumed">assumed: {q.default}</div>
+                  {q.options.length > 0 &&
+                    (onChallenge ? (
+                      <div className="import-options">
+                        {q.options.map((o) => (
+                          <button
+                            key={o}
+                            type="button"
+                            className="import-chip"
+                            disabled={challengeBusy}
+                            onClick={() => onChallenge(`${q.question} Answer: ${o}.`)}
+                          >
+                            {o}
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="import-options">Options: {q.options.join(" · ")}</div>
+                    ))}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+
+        {design.tradeoffs.length > 0 && (
+          <details className="import-section">
+            <summary>Trade-offs ({design.tradeoffs.length})</summary>
+            <ul className="import-bullets" aria-label="Trade-offs">
+              {design.tradeoffs.map((t) => (
+                <li key={t}>{t}</li>
+              ))}
+            </ul>
+          </details>
+        )}
+
+        {design.remaining.length > 0 && (
+          <details open className="import-section import-warning">
+            <summary>Still incomplete ({design.remaining.length})</summary>
+            <ul className="import-bullets" aria-label="Still incomplete">
+              {design.remaining.map((r) => (
+                <li key={r}>{r}</li>
+              ))}
+            </ul>
+          </details>
         )}
       </div>
-
-      <div className="import-cost">
-        <h4>Cost</h4>
-        {design.cost && <p className="import-cost-line">{design.cost}</p>}
-        {design.idleCost.length > 0 ? (
-          <ul className="import-bullets" aria-label="Bills while idle">
-            {design.idleCost.map((w) => (
-              <li key={`${w.name}-${w.kind}`}>
-                <b>{w.name}</b> ({w.kind}) bills while idle: {w.reason}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="import-note">
-            Nothing in the SST components of this design bills while idle.
-          </p>
+      <div className="import-foot">
+        {onAccept && onDiscard && (
+          <div className="import-decide">
+            <span className="import-count">
+              {design.components.length} to add
+              {design.dropped.length ? `, ${design.dropped.length} not built` : ""}. Not applied
+              yet.
+            </span>
+            <button type="button" className="primary" disabled={accepting} onClick={onAccept}>
+              Accept
+            </button>
+            <button type="button" disabled={accepting} onClick={onDiscard}>
+              Discard
+            </button>
+          </div>
         )}
+        <Challenge conversation={conversation} onChallenge={onChallenge} busy={challengeBusy} />
       </div>
-
-      {design.decisions.length > 0 && (
-        <details className="import-section">
-          <summary>Key decisions ({design.decisions.length})</summary>
-          <ul className="import-bullets" aria-label="Key decisions">
-            {design.decisions.map((d) => (
-              <li key={d}>{d}</li>
-            ))}
-          </ul>
-        </details>
-      )}
-
-      <div className="import-bucket">
-        <h4>What it became ({design.components.length})</h4>
-        {design.components.length ? (
-          <ul className="import-list import-components" aria-label="What it became">
-            {design.components.map((c) => (
-              <li key={`${c.name}-${c.kind}`} className="import-item">
-                <div className="import-component-head">
-                  <b className="import-component-name">{c.name}</b>
-                  <code className="import-component-kind">{c.kind}</code>
-                  <span
-                    className={`import-badge ${c.pulumi ? "import-badge-pulumi" : "import-badge-sst"}`}
-                  >
-                    {c.pulumi ? "Pulumi" : "SST"}
-                  </span>
-                </div>
-                {c.why && <div className="import-why">{c.why}</div>}
-                {c.caveat && <div className="import-caveat-note">{c.caveat}</div>}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p>No components proposed.</p>
-        )}
-      </div>
-
-      {design.pulumiLinks.length > 0 && (
-        <details open className="import-section import-approvals">
-          <summary>Needs your approval ({design.pulumiLinks.length})</summary>
-          <p className="import-note">
-            Linking a Pulumi resource lets the connected function use it.
-          </p>
-          <ApprovalList
-            links={design.pulumiLinks}
-            onApproveLink={onApproveLink}
-            canApprove={canApprove}
-          />
-        </details>
-      )}
-
-      {design.dropped.length > 0 && (
-        <details className="import-section">
-          <summary>Not built ({design.dropped.length})</summary>
-          <ul className="import-list" aria-label="Not built">
-            {design.dropped.map((d) => (
-              <li key={`${d.what}-${d.why}`} className="import-item">
-                <div>
-                  <b>{d.what}</b>
-                  {d.why ? `: ${d.why}` : ""}
-                </div>
-                {d.loss && <div className="import-loss">Lost: {d.loss}</div>}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-
-      {design.questions.length > 0 && (
-        <details className="import-section">
-          <summary>Questions ({design.questions.length})</summary>
-          <ul className="import-list" aria-label="Questions">
-            {design.questions.map((q) => (
-              <li key={`${q.question}-${q.default}`} className="import-item">
-                <div className="import-question">{q.question}</div>
-                <div className="import-assumed">assumed: {q.default}</div>
-                {q.options.length > 0 &&
-                  (onChallenge ? (
-                    <div className="import-options">
-                      {q.options.map((o) => (
-                        <button
-                          key={o}
-                          type="button"
-                          className="import-chip"
-                          disabled={challengeBusy}
-                          onClick={() => onChallenge(`${q.question} Answer: ${o}.`)}
-                        >
-                          {o}
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="import-options">Options: {q.options.join(" · ")}</div>
-                  ))}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-
-      {design.tradeoffs.length > 0 && (
-        <details className="import-section">
-          <summary>Trade-offs ({design.tradeoffs.length})</summary>
-          <ul className="import-bullets" aria-label="Trade-offs">
-            {design.tradeoffs.map((t) => (
-              <li key={t}>{t}</li>
-            ))}
-          </ul>
-        </details>
-      )}
-
-      {design.remaining.length > 0 && (
-        <details open className="import-section import-warning">
-          <summary>Still incomplete ({design.remaining.length})</summary>
-          <ul className="import-bullets" aria-label="Still incomplete">
-            {design.remaining.map((r) => (
-              <li key={r}>{r}</li>
-            ))}
-          </ul>
-        </details>
-      )}
-
-      <Challenge conversation={conversation} onChallenge={onChallenge} busy={challengeBusy} />
     </>
   );
 }
@@ -348,10 +382,11 @@ function Challenge({
   };
   return (
     <div className="import-challenge">
-      <h4>Challenge the design</h4>
       {conversation.length > 0 && (
         <ol className="import-chat" aria-label="Conversation about the design">
           {conversation.map((m, i) => (
+            // The conversation only grows and turns repeat ("Make it cheaper" twice), so the position is the identity.
+            // biome-ignore lint/suspicious/noArrayIndexKey: append-only list
             <li key={`${i}-${m.role}`} className={`import-turn import-turn-${m.role}`}>
               <b>{m.role === "user" ? "You" : "Architect"}</b>
               <span>{m.text}</span>

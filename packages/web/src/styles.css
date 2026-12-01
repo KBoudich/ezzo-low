@@ -356,7 +356,7 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .legend-line .react-flow__edge-path { fill: none; stroke: var(--muted); stroke-width: 1.5; }
 .guide { position: absolute; pointer-events: none; z-index: 1000; }
 
-.import-panel { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 20; width: min(440px, calc(100% - 32px)); max-height: 60%; overflow: auto; display: grid; gap: 8px; padding: 12px 14px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.25); font-size: 13px; }
+.import-panel { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 20; width: min(440px, calc(100% - 32px)); max-height: 70%; overflow: auto; display: grid; gap: 8px; padding: 12px 14px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.25); font-size: 13px; }
 .import-panel > * { min-width: 0; }
 .import-panel p { margin: 0; color: var(--muted); }
 .import-panel button { font: inherit; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); cursor: pointer; }
@@ -421,3 +421,11 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .import-turn-architect { border-left: 3px solid var(--accent, #c2410c); }
 .import-ask { display: flex; gap: 6px; margin-top: 6px; }
 .import-ask input { flex: 1; min-width: 0; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }
+
+.import-panel:has(.import-foot) { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.import-body { display: grid; gap: 8px; overflow: auto; min-height: 0; padding-right: 2px; }
+.import-body > * { min-width: 0; }
+.import-foot { flex: none; display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); background: var(--panel); }
+.import-decide { display: flex; align-items: center; gap: 8px; }
+.import-count { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); }
+.import-foot .import-chat { max-height: 120px; margin: 0; }

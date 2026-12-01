@@ -220,7 +220,7 @@ describe("ImportPanel", () => {
   test("uses accessible headings, button types, and keeps headings out of summary elements", () => {
     const html = renderPanel({ report: baseReport({ design: fullDesign }) });
     expect(html).toContain('<h3 class="import-title">What was understood</h3>');
-    expect(html).toContain("<h4>What it became (3)</h4>");
+    expect(html).toContain("<summary>What it became (3)</summary>");
     // Every button explicitly sets type="button".
     const buttons = html.match(/<button\b[^>]*>/g) ?? [];
     expect(buttons.length).toBeGreaterThanOrEqual(2);
@@ -341,6 +341,23 @@ describe("ImportPanel", () => {
     expect(html).toContain("Make it cheaper");
     expect(html).toContain("Moved ingest to a function.");
     expect(html).toContain("import-chip");
+  });
+
+  test("a pending proposal gets its decision in a footer with a count, and the list of components starts closed", () => {
+    const html = renderPanel({
+      report: baseReport({ design: fullDesign }),
+      onChallenge: noop,
+      onAccept: noop,
+      onDiscard: noop,
+    });
+    expect(html).toContain("import-foot");
+    expect(html).toContain("3 to add, 2 not built. Not applied yet.");
+    expect(html).toContain(">Accept</button>");
+    expect(html).toContain(">Discard</button>");
+    expect(html).not.toMatch(/<details open[^>]*><summary>What it became/);
+    // Accept and Discard are absent once the proposal is applied.
+    const accepted = renderPanel({ report: baseReport({ design: fullDesign }) });
+    expect(accepted).not.toContain("import-decide");
   });
 
   test("after the proposal is accepted the conversation says how to continue instead of offering an input", () => {
