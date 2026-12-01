@@ -17,6 +17,16 @@ only as text, store it to allow this); no serverless/container variant switch; P
 Dynamo stream subscribe and Router waf routing; the second-pass critic was deliberately not built; the evaluation set is
 one fixture plus the script, not 15 diagrams. Steps 1 to 5 below are historical.
 
+## Update 2026-12-02: the architect
+
+Added: an opinionated SST knowledge pack (`packages/ai/src/playbook.ts`), cost awareness (`estimate_cost` tool, guards, a Cost
+section from the catalog), decisions, and a conversation to challenge the import (`askToDesign` with `previous`,
+`challenge`, `history`; panel input and chips; session kept in `App.tsx` while the proposal is pending). Two external models
+failed to challenge it (Codex quota until 7:34 PM, Agy no answer): rerun the crew challenge task in
+`.claude/jobs/.../tmp/debate/seat-challenge.txt` (also summarised in docs/diagram-design-analysis.md). Next: a live
+`design-eval` on the Uber image to see whether it now picks aws.Auth and a cheap shape; persist the design conversation;
+let challenges continue after Accept; read bolt.diy's source for its context-selection pre-pass; a golden challenge set.
+
 ## Where we are
 
 Diagram-design steps 1 to 5 are pushed. Step 6, **import a diagram**, is built and committed locally:

@@ -341,6 +341,34 @@ Pulumi resources are added with empty arguments, so a Firehose is not deployable
 Dynamo stream subscribe and Router WAF routing were not added or tested beyond the `waf` prop; the open questions are not yet
 interactive (they show a default, but answering does not re-run the designer); no variant switch yet.
 
+### Step 6, third follow-up: an architect, not a scratch pad (2026-12-02)
+
+The owner ran the Uber diagram in the app and found the design inaccurate about SST (Cognito where SST's own OpenAuth is the
+default) and expensive (a Vpc, a Cluster and two always-on Services), and asked for a system-design expert in the spirit of
+bolt.diy, with a conversation to challenge the import instead of one shot. Codex (out of ChatGPT quota until 7:34 PM) and
+Agy (145 steps, no answer) both failed to deliver a challenge, so this was built by the lead from the catalog and the AWS
+services' billing model, with web checks of the OpenAuth docs and secondary write-ups of bolt.diy (its source was not read).
+
+- `playbook.ts` is now an opinionated architect's knowledge: cost first (pay-per-use parts vs parts that bill while idle),
+  Function before Service with stated reasons, Vpc only when something needs one (NAT off by default, hourly when on),
+  aws.Auth (OpenAuth on Lambda and DynamoDB) as the default sign-in, Cognito only with a stated reason, Aurora Serverless v2
+  before an always-on database, Kinesis only for ordered high-volume streams, SQS otherwise, secrets as sst.Secret, cost-heavy
+  parts for production stages, and a fixed Pulumi fallback order. Facts come from the catalog (SST 4.17.2); there are no prices.
+- The designer has an `estimate_cost` tool (what bills while idle, from the catalog), records `decisions` and a `cost` line, and
+  guards in `checkDesign` refuse a Cognito pool with no stated reason and a Vpc nothing uses.
+- The report shows a Cost section computed from the catalog (not from the model), the key decisions, and, while the proposal
+  is pending, a conversation: suggested challenges, free text, and clickable answers to the open questions. Each message sends
+  the previous design, the history and the challenge to the designer (the image is not sent again); the architect answers and
+  the pending proposal is replaced by the revised one. After Accept the box says how to continue.
+
+Verified in a browser against a stub model (isolated origin and data folder): cost and decisions show; "Make it cheaper"
+replaced the proposal and removed the Service; the reply appears in the thread; after Accept the input is replaced by a note.
+Not verified: whether a real model now picks aws.Auth and a cheaper shape on the Uber diagram (run
+`bun run design-eval`); the quality of real challenge answers; bolt.diy techniques beyond secondary descriptions
+(artifact/action protocol, a context-selection pre-pass); no price estimates; the conversation lives in the import panel only
+and is lost on reload; challenging works only while the proposal is pending. The crew challenge should be rerun after Codex's
+quota resets.
+
 ## Unknowns, and what I could not verify
 
 - **Whether the AWS icons may be bundled and served by a SaaS.** The page says customers and partners may use them to create
