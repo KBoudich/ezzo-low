@@ -608,6 +608,41 @@ describe("conversations with the assistant", () => {
     expect(chat.messages[0]!.parts[1]!.data!.design).toEqual(design);
   });
 
+  test("a picture in the conversation is kept, and only a small image data URL is accepted", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    const png = "data:image/png;base64,iVBORw0KGgo=";
+    const body = (dataUrl: string, revision: number) => ({
+      messages: [
+        {
+          id: "m1",
+          role: "user",
+          parts: [
+            { type: "data-image", data: { name: "uber.png", dataUrl } },
+            { type: "text", text: "Import uber.png" },
+          ],
+        },
+      ],
+      revision,
+    });
+    expect((await s.json(`/api/stacks/${id}/chats/${chatId}`, "PUT", body(png, 0))).status).toBe(
+      200,
+    );
+    const chat = (await (await s.call(`/api/stacks/${id}/chats/${chatId}`)).json()) as {
+      messages: { parts: { type: string; data?: { dataUrl: string } }[] }[];
+    };
+    expect(chat.messages[0]!.parts[0]!.data!.dataUrl).toBe(png);
+    // Not an image, and too large: refused.
+    expect(
+      (await s.json(`/api/stacks/${id}/chats/${chatId}`, "PUT", body("javascript:alert(1)", 1)))
+        .status,
+    ).toBe(400);
+    const huge = `data:image/png;base64,${"A".repeat(700 * 1024)}`;
+    expect((await s.json(`/api/stacks/${id}/chats/${chatId}`, "PUT", body(huge, 1))).status).toBe(
+      400,
+    );
+  });
+
   test("a design session is redacted like the messages, and refused when it is too large", async () => {
     const s = setup();
     const id = await newStack(s);

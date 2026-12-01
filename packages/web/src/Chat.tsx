@@ -291,13 +291,14 @@ export function MessageView({
   siteName?: (id: string) => string;
   goBack?: (() => void) | undefined;
 }) {
-  const { text, list, steps, design } = view(m);
+  const { text, list, steps, design, image } = view(m);
   const report = designUi ? readDesignReport(design) : undefined;
   const challenge = designUi?.challenge;
   const focus = m.metadata?.focus;
   return (
     <div className={`msg ${m.metadata?.error ? "error" : m.role}`}>
       {focus && <span className="msg-focus">{siteName ? siteName(focus) : focus}</span>}
+      {image && <img className="msg-image" src={image.dataUrl} alt={`Picture: ${image.name}`} />}
       {steps.length > 0 && (
         <ul className="msg-steps">
           {steps.map((line, i) => (

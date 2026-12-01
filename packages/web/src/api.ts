@@ -11,6 +11,8 @@ export type ChatPart =
   | { type: "data-list"; data: { items: string[] } }
   | { type: "data-steps"; data: { items: string[] } }
   /** An imported diagram's design report (see ImportReport["design"]), kept so it shows again after a reload. */
+  /** A picture in the conversation (shrunk before it is kept). */
+  | { type: "data-image"; data: { name: string; dataUrl: string } }
   | { type: "data-import"; data: { design: Record<string, unknown> } };
 export type ChatMessage = {
   id: string;

@@ -232,3 +232,32 @@ export async function readFileAsDataUrl(
   const mime = file.type ? file.type : "application/octet-stream";
   return `data:${mime};base64,${bytesToBase64(new Uint8Array(buffer))}`;
 }
+
+/**
+ * A copy of a picture small enough to keep in the conversation: at most `max` pixels on the long side, as a JPEG.
+ * The full picture is only ever sent to the reading model; this is what the history shows. Resolves to nothing if
+ * the browser cannot decode it, so a failure here never stops an import.
+ */
+export async function shrinkImage(dataUrl: string, max = 1000): Promise<string | undefined> {
+  try {
+    const img = new Image();
+    img.src = dataUrl;
+    await img.decode();
+    const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return undefined;
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    for (const quality of [0.8, 0.6, 0.4]) {
+      const out = canvas.toDataURL("image/jpeg", quality);
+      if (out.length <= 500 * 1024) return out;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}

@@ -30,6 +30,8 @@ export function message(
   options: {
     list?: string[];
     steps?: string[];
+    /** A picture the person added, shown above the text. */
+    image?: { name: string; dataUrl: string };
     /** An imported design's report, shown as a section under the text. */
     design?: Record<string, unknown>;
     error?: boolean;
@@ -38,6 +40,7 @@ export function message(
   } = {},
 ): ChatMessage {
   const parts: ChatPart[] = [];
+  if (options.image) parts.push({ type: "data-image", data: options.image });
   if (options.steps?.length) parts.push({ type: "data-steps", data: { items: options.steps } });
   parts.push({ type: "text", text });
   if (options.list?.length) parts.push({ type: "data-list", data: { items: options.list } });
@@ -61,9 +64,12 @@ export function view(m: ChatMessage): {
   list: string[];
   steps: string[];
   design?: Record<string, unknown>;
+  image?: { name: string; dataUrl: string };
 } {
   const design = m.parts.find((p) => p.type === "data-import");
+  const image = m.parts.find((p) => p.type === "data-image");
   return {
+    ...(image && image.type === "data-image" ? { image: image.data } : {}),
     ...(design && design.type === "data-import" ? { design: design.data.design } : {}),
     text: m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n"),
     list: m.parts.flatMap((p) => (p.type === "data-list" ? p.data.items : [])),

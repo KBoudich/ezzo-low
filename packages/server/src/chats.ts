@@ -19,6 +19,7 @@ const MAX_TURNS = 100;
 const Text = z.string().max(MAX_TEXT);
 /** A JSON object whose shape belongs to the web app (an import report, a design session); only its size is checked here. */
 const MAX_OPAQUE = 256 * 1024;
+const MAX_IMAGE = 600 * 1024;
 const Opaque = z
   .record(z.string(), z.unknown())
   .refine((v) => JSON.stringify(v).length <= MAX_OPAQUE, "Too large");
@@ -33,6 +34,17 @@ const Part = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("data-steps"),
     data: z.object({ items: z.array(Text).max(MAX_LIST) }),
+  }),
+  /** A picture the person put in the conversation, kept (shrunk) so the history shows what was asked about. */
+  z.object({
+    type: z.literal("data-image"),
+    data: z.object({
+      name: z.string().max(200),
+      dataUrl: z
+        .string()
+        .max(MAX_IMAGE)
+        .regex(/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/),
+    }),
   }),
   /** An imported diagram's design report, kept as data so it renders again after a reload. */
   z.object({
@@ -123,9 +135,11 @@ function redactBody(body: ChatBody): ChatBody {
       parts: m.parts.map((p) =>
         p.type === "text"
           ? { ...p, text: redact(p.text) }
-          : p.type === "data-import"
-            ? { ...p, data: { design: redactJson(p.data.design) } }
-            : { ...p, data: { items: p.data.items.map(redact) } },
+          : p.type === "data-image"
+            ? p
+            : p.type === "data-import"
+              ? { ...p, data: { design: redactJson(p.data.design) } }
+              : { ...p, data: { items: p.data.items.map(redact) } },
       ),
     })),
     ...(body.session ? { session: redactJson(body.session) } : {}),

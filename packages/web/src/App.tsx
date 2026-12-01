@@ -125,7 +125,7 @@ import { Glyph } from "./Glyph";
 import { addShape, assignMember, clustersOf, deriveAreas, moveGroup } from "./groups";
 import { ImportPanel, type PendingImage } from "./ImportPanel";
 import { parseDrawio } from "./import/drawio";
-import { classifyFile, readFileAsDataUrl } from "./import/files";
+import { classifyFile, readFileAsDataUrl, shrinkImage } from "./import/files";
 import {
   explainImportError,
   proposalFromDesign,
@@ -899,6 +899,8 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     from: string,
     opts: {
       asked?: string;
+      /** The picture the import was made from, shown in the history as the person's side of it. */
+      image?: { name: string; dataUrl: string };
       answer?: string;
       session?: DesignSession;
       usage?: { calls: number };
@@ -906,7 +908,9 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   ) => {
     const { append, setSession } = conversation.writer();
     const report = result.report;
-    const user = message("user", opts.asked ?? `Import ${from}`);
+    const user = message("user", opts.asked ?? `Import ${from}`, {
+      ...(opts.image ? { image: opts.image } : {}),
+    });
     if (opts.session) setSession(sessionRecord(opts.session));
     if (!result.proposal) {
       append(
@@ -1034,6 +1038,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       image: { mime: pendingImage.mime, dataUrl: pendingImage.dataUrl },
     });
     const name = pendingImage.name;
+    const kept = await shrinkImage(pendingImage.dataUrl);
     if (!result.ok) {
       // Keep the panel open so a different model can be chosen and tried again.
       setReading(false);
@@ -1060,6 +1065,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         history: [],
       };
       return showImport(proposalFromDesign(base, designed, `Import ${name}`), name, {
+        ...(kept ? { image: { name, dataUrl: kept } } : {}),
         session,
         answer: designed.design.answer || `Here is an SST version of ${name}.`,
       });
@@ -1069,7 +1075,9 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     say(
       `${explainImportError("design", designModel, designed.error)} Showing what the picture literally contains.`,
     );
-    showImport(proposalFromReading(live.current.graph, result.reading, `Import ${name}`), name);
+    showImport(proposalFromReading(live.current.graph, result.reading, `Import ${name}`), name, {
+      ...(kept ? { image: { name, dataUrl: kept } } : {}),
+    });
   };
 
   // ---- several at once: align, distribute, copy, paste

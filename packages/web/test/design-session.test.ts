@@ -70,6 +70,15 @@ describe("a design session in the conversation", () => {
     expect(m.parts.map((p) => p.type)).toEqual(["text", "data-import"]);
   });
 
+  test("a picture rides in the person's message like a prompt, and the model's history still reads as text", () => {
+    const m = message("user", "Import uber.png", {
+      image: { name: "uber.png", dataUrl: "data:image/jpeg;base64,AA==" },
+    });
+    expect(view(m).image).toEqual({ name: "uber.png", dataUrl: "data:image/jpeg;base64,AA==" });
+    expect(m.parts.map((p) => p.type)).toEqual(["data-image", "text"]);
+    expect(pastMessages([m])[0]!.text).toBe("Import uber.png");
+  });
+
   test("the assistant that answers later questions is told what was decided", () => {
     const m = message("assistant", "Here it is", { design });
     const [past] = pastMessages([m]);
