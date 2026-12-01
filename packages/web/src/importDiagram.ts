@@ -126,32 +126,45 @@ function withNotes(
   );
   const taken = new Set(diagram.shapes.map((s) => s.id));
   const shapes: DiagramShape[] = [];
+  // A note is a sticky note, not a report: one short line per item (the first sentence), sized to what it holds.
+  const short = (text: string, max = 150) => {
+    const clean = text.replace(/\s+/g, " ").trim();
+    const first = /^.*?[.!?](\s|$)/.exec(clean)?.[0].trim() ?? clean;
+    return first.length > max ? `${first.slice(0, max - 1).trimEnd()}…` : first;
+  };
   const text = (list: NoteItem[]) =>
     list
       .map((i) => {
         const near = i.relatedTo ? anchors.get(i.relatedTo) : undefined;
-        return `${i.label}${near ? ` (beside ${near})` : ""}: ${i.note}`;
+        return `• ${i.label}${near ? ` (beside ${near})` : ""}: ${short(i.note)}`;
       })
       .join("\n");
   const groups: [string, NoteItem[]][] = [
-    ["Not supported in ezzo-low", wanted.filter((i) => i.group === "service")],
+    ["Not built (no SST component)", wanted.filter((i) => i.group === "service")],
     ["Clients and outside services", wanted.filter((i) => i.group === "client")],
   ];
+  const WIDTH = 360;
+  const CHARS_PER_LINE = 52;
   let next = 1;
-  let row = 0;
+  let y = 0;
   for (const [title, list] of groups) {
     if (!list.length) continue;
     while (taken.has(`s${next}`)) next++;
     const id = `s${next}`;
     taken.add(id);
+    const label = `${title}\n${text(list)}`;
+    const lines = label
+      .split("\n")
+      .reduce((n, line) => n + Math.max(1, Math.ceil(line.length / CHARS_PER_LINE)), 0);
+    const height = Math.min(640, Math.max(90, lines * 18 + 28));
     shapes.push({
       id,
       type: "note",
-      label: `${title}\n${text(list)}`.slice(0, 900),
-      position: { x: right + 80, y: row * 260 },
-      size: { width: 320, height: 240 },
+      label,
+      position: { x: right + 80, y },
+      size: { width: WIDTH, height },
     });
-    row++;
+    y += height + 24;
   }
   void before;
   return { ...graph, diagram: { ...diagram, shapes: [...diagram.shapes, ...shapes] } };

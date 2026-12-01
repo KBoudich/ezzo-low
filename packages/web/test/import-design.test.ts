@@ -88,3 +88,19 @@ test("a Service drawn without its Cluster and Vpc gets them, with the reason sho
   expect(report.advice.join("\n")).toContain("Added for SST");
   expect(report.design?.remaining).toEqual([]);
 });
+
+test("a note is short and sized to its text: one first sentence per item, never a wall that overflows its box", () => {
+  const long = "DAX is not an SST component and Redis is not equivalent. ".repeat(12);
+  const many: Design = {
+    ...design,
+    dropped: Array.from({ length: 6 }, (_, i) => ({ what: `Thing${i}`, why: long, loss: long })),
+  };
+  const { proposal } = proposalFromDesign(emptyGraph(), { ...result, design: many }, "x");
+  const note = diagramOf(proposal!.graph).shapes.find((s) => s.type === "note")!;
+  const lines = note.label.split("\n");
+  expect(lines.slice(1).every((l) => l.length <= 190)).toBe(true);
+  expect(lines.slice(1).every((l) => l.startsWith("• Thing"))).toBe(true);
+  // Enough room for every line at about 52 characters per line and 18 px per line.
+  const needed = lines.reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 52)), 0) * 18;
+  expect(note.size.height).toBeGreaterThanOrEqual(Math.min(640, needed));
+});
