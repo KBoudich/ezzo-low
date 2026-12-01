@@ -9,7 +9,7 @@ import {
   type Reading,
   rebaseDesign,
 } from "@ezzo-low/ai";
-import { addPrerequisites, missingPrerequisites } from "@ezzo-low/catalog";
+import { addPrerequisites, idleCostWarnings, missingPrerequisites } from "@ezzo-low/catalog";
 import { type DiagramShape, diagramOf, type Graph } from "@ezzo-low/graph";
 import type { Proposal } from "./Chat";
 import { classifyCell, type DrawioCell, type DrawioEdge } from "./import/drawio";
@@ -37,6 +37,12 @@ export type ImportReport = {
     pulumiLinks: { from: string; to: string; why: string }[];
     /** What a dry run still refused after the repair rounds. */
     remaining: string[];
+    /** The designer's key choices and why: kept across the conversation about the design. */
+    decisions: string[];
+    /** The designer's one-line cost note (what drives the bill, assumptions; no prices). */
+    cost: string;
+    /** What in the design can bill while idle, from the catalog (not from the model). */
+    idleCost: { name: string; kind: string; reason: string }[];
   };
 };
 
@@ -315,6 +321,11 @@ export function proposalFromDesign(
       questions: design.questions,
       tradeoffs: design.tradeoffs,
       pulumiLinks,
+      decisions: design.decisions,
+      cost: design.cost,
+      idleCost: idleCostWarnings(
+        design.components.filter((c) => !c.pulumi).map((c) => ({ kind: c.kind, name: c.name })),
+      ),
       remaining: [...result.remaining, ...stillIncomplete.map((i) => `incomplete: ${String(i)}`)],
     },
   };

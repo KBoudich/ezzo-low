@@ -144,6 +144,9 @@ test("checkDesign and rebaseDesign", () => {
     dropped: [],
     questions: [],
     tradeoffs: [],
+    decisions: [],
+    cost: "",
+    answer: "",
   } as Design;
   expect(checkDesign(design).join(" ")).toContain('two components are named "Api"');
   const rebased = rebaseDesign({ ...design, components: [design.components[0]!] }, ["Api", "Api2"]);
@@ -173,6 +176,9 @@ test("a missing Vpc or Cluster is not the model's mistake: the dry run accepts i
     dropped: [],
     questions: [],
     tradeoffs: [],
+    decisions: [],
+    cost: "",
+    answer: "",
   } as Design;
   expect(checkDesign(bare)).toEqual([]);
 });
@@ -195,7 +201,91 @@ test("a Router described with a WAF must set the waf prop", () => {
       dropped: [],
       questions: [],
       tradeoffs: [],
+      decisions: [],
+      cost: "",
+      answer: "",
     }) as Design;
   expect(checkDesign(router({})).join(" ")).toContain('"waf": true');
   expect(checkDesign(router({ waf: true }))).toEqual([]);
+});
+
+test("a challenge revises the design: the model sees the previous design and the question, answers, and keeps decisions", async () => {
+  const revised = {
+    ...uber,
+    answer: "Moved ingest to a function: no always-on Service is needed at this scale.",
+    components: uber.components.filter(
+      (c) => c.kind !== "aws.Service" && c.kind !== "aws.Cluster" && c.kind !== "aws.Vpc",
+    ),
+    connections: uber.connections.filter(
+      (e) => e.from !== "AppCluster" && e.from !== "DriverIngest",
+    ),
+    decisions: ["Ingest: aws.Function, pay per use"],
+    cost: "Nothing here bills while idle.",
+  };
+  const model = scripted([[{ name: "propose_design", args: revised }]]);
+  const first = await askToDesign({
+    apiKey: "k",
+    model: "m",
+    reading: "r",
+    fetch: scripted([[{ name: "propose_design", args: uber }]]).fetch,
+  });
+  if (!first.ok) throw new Error("first design failed");
+  const result = await askToDesign({
+    apiKey: "k",
+    model: "m",
+    reading: "r",
+    previous: first.design,
+    challenge: "Make it cheaper: do we really need an always-on service?",
+    history: [
+      { role: "user", text: "Why a Service?" },
+      { role: "architect", text: "Steady ingest." },
+    ],
+    fetch: model.fetch,
+  });
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  const sent = JSON.stringify(model.seen[0]?.messages);
+  expect(sent).toContain("My current design");
+  expect(sent).toContain("DriverIngest");
+  expect(sent).toContain("Make it cheaper");
+  expect(sent).toContain("Why a Service?");
+  expect(sent).toContain("Never just agree");
+  expect(result.design.answer).toContain("Moved ingest");
+  expect(result.design.components.some((c) => c.kind === "aws.Service")).toBe(false);
+  expect(result.design.decisions).toEqual(["Ingest: aws.Function, pay per use"]);
+});
+
+test("expert guards: Cognito needs a stated reason, an unused Vpc is refused", () => {
+  const base = (components: Design["components"], decisions: string[] = []): Design => ({
+    summary: "s",
+    components,
+    connections: [],
+    dropped: [],
+    questions: [],
+    tradeoffs: [],
+    decisions,
+    cost: "",
+    answer: "",
+  });
+  const c = (name: string, kind: string, props: Record<string, unknown> = {}) => ({
+    name,
+    kind,
+    why: "",
+    covers: [],
+    props,
+    pulumi: false,
+  });
+  expect(checkDesign(base([c("Users", "aws.CognitoUserPool")])).join(" ")).toContain("aws.Auth");
+  expect(
+    checkDesign(
+      base(
+        [c("Users", "aws.CognitoUserPool")],
+        ["Auth: Cognito, because federation with the corporate IdP is required"],
+      ),
+    ),
+  ).toEqual([]);
+  expect(checkDesign(base([c("Net", "aws.Vpc")])).join(" ")).toContain("not needed by anything");
+  expect(checkDesign(base([c("Net", "aws.Vpc"), c("Db", "aws.Postgres")])).join(" ")).not.toContain(
+    "not needed",
+  );
 });

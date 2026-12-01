@@ -32,6 +32,9 @@ const design: Design = {
   dropped: [{ what: "DAX", why: "No equivalent.", loss: "Microsecond reads." }],
   questions: [{ question: "Cache?", default: "No", options: [] }],
   tradeoffs: ["Idle cost is near zero."],
+  decisions: ["Auth: none"],
+  cost: "Pay per use.",
+  answer: "",
 };
 const result: Extract<DesignResult, { ok: true }> = {
   ok: true,
