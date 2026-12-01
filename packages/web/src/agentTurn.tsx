@@ -2,6 +2,7 @@ import { type AgentEvent, modelFrom, type PastMessage } from "@ezzo-low/ai";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatMessage } from "./api";
 import { view } from "./conversation";
+import { designDigest } from "./designSession";
 import { useSettings } from "./settings";
 
 /** What the assistant is doing right now: the text so far and the tools it called. */
@@ -12,8 +13,10 @@ export function pastMessages(messages: ChatMessage[]): PastMessage[] {
   return messages
     .filter((m) => !m.metadata?.error)
     .map((m) => {
-      const { text, list } = view(m);
-      return { role: m.role, text: list.length ? `${text}\n- ${list.join("\n- ")}` : text };
+      const { text, list, design } = view(m);
+      const digest = designDigest(design);
+      const full = list.length ? `${text}\n- ${list.join("\n- ")}` : text;
+      return { role: m.role, text: digest ? `${full}\n${digest}` : full };
     });
 }
 

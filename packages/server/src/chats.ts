@@ -17,6 +17,11 @@ const MAX_LIST = 200;
 const MAX_TURNS = 100;
 
 const Text = z.string().max(MAX_TEXT);
+/** A JSON object whose shape belongs to the web app (an import report, a design session); only its size is checked here. */
+const MAX_OPAQUE = 256 * 1024;
+const Opaque = z
+  .record(z.string(), z.unknown())
+  .refine((v) => JSON.stringify(v).length <= MAX_OPAQUE, "Too large");
 const Part = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), text: Text }),
   /** A list under the text, such as the changes a proposal makes. */
@@ -28,6 +33,11 @@ const Part = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("data-steps"),
     data: z.object({ items: z.array(Text).max(MAX_LIST) }),
+  }),
+  /** An imported diagram's design report, kept as data so it renders again after a reload. */
+  z.object({
+    type: z.literal("data-import"),
+    data: z.object({ design: Opaque }),
   }),
 ]);
 
@@ -64,6 +74,8 @@ export const ChatBody = z.object({
   title: z.string().max(120).default(""),
   messages: z.array(ChatMessage).max(MAX_MESSAGES),
   turns: z.array(Turn).max(MAX_TURNS).default([]),
+  /** The design session of an imported diagram (what the designer was given and decided), so the discussion can go on. */
+  session: Opaque.optional(),
   /** The revision this save is based on: 0 for a new conversation. A mismatch means another tab saved first. */
   revision: z.number().int().min(0),
 });
@@ -99,6 +111,9 @@ export const redact = (text: string) =>
     .replace(AWS_SECRET, "$1$2[removed secret]")
     .replace(SECRET, "[removed secret]");
 
+const redactJson = (v: Record<string, unknown>): Record<string, unknown> =>
+  JSON.parse(redact(JSON.stringify(v))) as Record<string, unknown>;
+
 function redactBody(body: ChatBody): ChatBody {
   return {
     ...body,
@@ -108,9 +123,12 @@ function redactBody(body: ChatBody): ChatBody {
       parts: m.parts.map((p) =>
         p.type === "text"
           ? { ...p, text: redact(p.text) }
-          : { ...p, data: { items: p.data.items.map(redact) } },
+          : p.type === "data-import"
+            ? { ...p, data: { design: redactJson(p.data.design) } }
+            : { ...p, data: { items: p.data.items.map(redact) } },
       ),
     })),
+    ...(body.session ? { session: redactJson(body.session) } : {}),
     turns: body.turns.map((t) => ({ request: redact(t.request), summary: t.summary.map(redact) })),
   };
 }

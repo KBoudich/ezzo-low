@@ -2,19 +2,11 @@ import { describe, expect, test } from "bun:test";
 import type { DesignResult } from "@ezzo-low/ai";
 import { emptyGraph } from "@ezzo-low/graph";
 import { renderToStaticMarkup } from "react-dom/server";
+import { DesignReport, type LinkState } from "../src/DesignReport";
 import { ImportPanel } from "../src/ImportPanel";
 import { type ImportReport, proposalFromDesign } from "../src/importDiagram";
 
 const noop = () => {};
-
-const baseReport = (over: Partial<ImportReport> = {}): ImportReport => ({
-  mapped: [{ label: "API", kind: "aws.ApiGatewayV2", note: "HTTP API", caveat: false }],
-  unsupported: [{ label: "DAX", note: "No direct SST component." }],
-  unreadable: ["Blurry box"],
-  advice: ["Keep stateless services small."],
-  refused: ["Duplicate name"],
-  ...over,
-});
 
 const fullDesign: NonNullable<ImportReport["design"]> = {
   summary: "Stream GPS events through Kinesis to a DynamoDB table; keep Firehose as Pulumi.",
@@ -99,37 +91,22 @@ const renderPanel = (props: Partial<Parameters<typeof ImportPanel>[0]> = {}) =>
       endpoint="https://example.test/v1"
       onSend={noop}
       onCancel={noop}
-      onClose={noop}
       {...props}
     />,
   );
 
+const renderReport = (
+  design: NonNullable<ImportReport["design"]>,
+  props: Partial<Parameters<typeof DesignReport>[0]> = {},
+) => renderToStaticMarkup(<DesignReport design={design} linkState={() => "ready"} {...props} />);
+
 describe("ImportPanel", () => {
-  test("renders nothing without a pending image or report", () => {
+  test("renders nothing without a pending image", () => {
     expect(renderPanel()).toBe("");
   });
 
-  test("keeps the three plain buckets when report.design is undefined", () => {
-    const html = renderPanel({ report: baseReport() });
-    expect(html).toContain("What was understood");
-    expect(html).toContain("Becomes a component (1)");
-    expect(html).toContain("Not supported, kept as notes (1)");
-    expect(html).toContain("Could not be read (1)");
-    expect(html).toContain("Refused by the canvas rules (1)");
-    expect(html).toContain("Advice");
-    expect(html).not.toContain("What it became");
-    expect(html).not.toContain("Needs your approval");
-    expect(html).not.toContain("Still incomplete");
-  });
-
   test("renders the design proposal in order instead of the plain buckets", () => {
-    const html = renderPanel({
-      report: baseReport({ design: fullDesign }),
-      onApproveLink: noop,
-    });
-
-    expect(html).not.toContain("Becomes a component");
-    expect(html).not.toContain("Not supported, kept as notes");
+    const html = renderReport(fullDesign, { onApproveLink: noop });
 
     // 1. Summary + variant badge
     expect(html).toContain(fullDesign.summary);
@@ -206,7 +183,7 @@ describe("ImportPanel", () => {
       cost: "",
       idleCost: [],
     };
-    const html = renderPanel({ report: baseReport({ design: minimal }) });
+    const html = renderReport(minimal);
     expect(html).toContain("Single API backed by a function.");
     expect(html).not.toContain("import-variant");
     expect(html).not.toContain("import-caveat-note");
@@ -218,8 +195,7 @@ describe("ImportPanel", () => {
   });
 
   test("uses accessible headings, button types, and keeps headings out of summary elements", () => {
-    const html = renderPanel({ report: baseReport({ design: fullDesign }) });
-    expect(html).toContain('<h3 class="import-title">What was understood</h3>');
+    const html = renderReport(fullDesign, { onApproveLink: noop, onChallenge: noop });
     expect(html).toContain("<summary>What it became (3)</summary>");
     // Every button explicitly sets type="button".
     const buttons = html.match(/<button\b[^>]*>/g) ?? [];
@@ -283,7 +259,7 @@ describe("ImportPanel", () => {
       ms: 1,
     };
     const { report } = proposalFromDesign(emptyGraph(), result, "Import uber.png");
-    const html = renderPanel({ report });
+    const html = renderReport(report.design!);
     expect(html).toContain(">hybrid<");
     expect(html).toContain("What it became (2)");
     expect(html).toContain("Needs your approval (1)");
@@ -324,45 +300,21 @@ describe("ImportPanel", () => {
     expect(html).not.toMatch(/<button[^>]*disabled[^>]*>Read it<\/button>/);
   });
 
-  test("shows the cost, the key decisions and the conversation box; options become chips when challenge is possible", () => {
-    const html = renderPanel({
-      report: baseReport({ design: fullDesign }),
-      onChallenge: noop,
-      conversation: [
-        { role: "user", text: "Make it cheaper" },
-        { role: "architect", text: "Moved ingest to a function." },
-      ],
-    });
+  test("shows the cost and the key decisions; options become chips only when the discussion can take an answer", () => {
+    const html = renderReport(fullDesign, { onChallenge: noop });
     expect(html).toContain("Cost");
     expect(html).toContain("LocationStream");
     expect(html).toContain("bills while idle");
     expect(html).toContain("Key decisions (1)");
-    expect(html).toContain("Challenge the design");
-    expect(html).toContain("Make it cheaper");
-    expect(html).toContain("Moved ingest to a function.");
     expect(html).toContain("import-chip");
+    expect(renderReport(fullDesign)).not.toContain("import-chip");
   });
 
-  test("a pending proposal gets its decision in a footer with a count, and the list of components starts closed", () => {
-    const html = renderPanel({
-      report: baseReport({ design: fullDesign }),
-      onChallenge: noop,
-      onAccept: noop,
-      onDiscard: noop,
-    });
-    expect(html).toContain("import-foot");
-    expect(html).toContain("3 to add, 2 not built. Not applied yet.");
-    expect(html).toContain(">Accept</button>");
-    expect(html).toContain(">Discard</button>");
-    expect(html).not.toMatch(/<details open[^>]*><summary>What it became/);
-    // Accept and Discard are absent once the proposal is applied.
-    const accepted = renderPanel({ report: baseReport({ design: fullDesign }) });
-    expect(accepted).not.toContain("import-decide");
-  });
-
-  test("after the proposal is accepted the conversation says how to continue instead of offering an input", () => {
-    const html = renderPanel({ report: baseReport({ design: fullDesign }) });
-    expect(html).toContain("Accepted. To keep challenging");
-    expect(html).not.toContain("Ask, push back");
+  test("a Pulumi link follows the canvas: waiting until the proposal is accepted, then ready, then linked", () => {
+    const at = (state: LinkState) =>
+      renderReport(fullDesign, { linkState: () => state, onApproveLink: noop });
+    expect(at("waiting")).toMatch(/<button[^>]*disabled[^>]*>Link them<\/button>/);
+    expect(at("ready")).not.toMatch(/<button[^>]*disabled[^>]*>Link them<\/button>/);
+    expect(at("done")).toContain(">Linked</button>");
   });
 });

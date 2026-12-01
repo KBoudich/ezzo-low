@@ -576,6 +576,58 @@ describe("conversations with the assistant", () => {
     ).toBe(200);
   });
 
+  test("an imported design's report and session are kept with the conversation, and read back", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    const design = { summary: "Queue and worker", components: [] };
+    const session = {
+      reading: "r",
+      name: "uber.png",
+      history: [{ role: "user", text: "cheaper" }],
+    };
+    const saved = await s.json(`/api/stacks/${id}/chats/${chatId}`, "PUT", {
+      messages: [
+        {
+          id: "m1",
+          role: "assistant",
+          parts: [
+            { type: "text", text: "Here it is" },
+            { type: "data-import", data: { design } },
+          ],
+        },
+      ],
+      session,
+      revision: 0,
+    });
+    expect(saved.status).toBe(200);
+    const chat = (await (await s.call(`/api/stacks/${id}/chats/${chatId}`)).json()) as {
+      messages: { parts: { type: string; data?: { design: unknown } }[] }[];
+      session: unknown;
+    };
+    expect(chat.session).toEqual(session);
+    expect(chat.messages[0]!.parts[1]!.data!.design).toEqual(design);
+  });
+
+  test("a design session is redacted like the messages, and refused when it is too large", async () => {
+    const s = setup();
+    const id = await newStack(s);
+    const key = `sk-or-v1-${"b".repeat(40)}`;
+    const ok = await s.json(`/api/stacks/${id}/chats/${chatId}`, "PUT", {
+      messages: [msg("m1", "user", "hi")],
+      session: { reading: `use ${key}` },
+      revision: 0,
+    });
+    expect(ok.status).toBe(200);
+    const raw = await readFile(join(home, "stacks", id, "chats", `${chatId}.json`), "utf8");
+    expect(raw).not.toContain(key);
+    const big = await s.json(`/api/stacks/${id}/chats/${chatId}`, "PUT", {
+      messages: [msg("m1", "user", "hi")],
+      session: { reading: "x".repeat(300 * 1024) },
+      revision: 1,
+    });
+    expect(big.status).toBe(400);
+  });
+
   test("keys pasted into the chat are not written to disk", async () => {
     const s = setup();
     const id = await newStack(s);

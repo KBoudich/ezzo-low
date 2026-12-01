@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { errorText, LiveView, pastMessages, useAgentTurn } from "./agentTurn";
 import type { ChatMessage } from "./api";
 import { type ConversationHandle, message, view } from "./conversation";
+import { DesignReport, type LinkState, type PulumiLink } from "./DesignReport";
+import { readDesignReport } from "./designSession";
 import { ModelPicker, SettingsForm, useSettings } from "./settings";
 
 /** A change the assistant suggests. Nothing on the canvas changes until it is accepted. */
@@ -19,7 +21,21 @@ export type Proposal = {
   messageId?: string;
   /** The canvas it was made from. */
   base?: Graph;
+  /** Made from an imported diagram: what is said in the conversation meanwhile revises it. */
+  fromImport?: boolean;
 };
+
+/** The conversation about an imported diagram: while it is open, what the person writes challenges the design. */
+export type Discussion = {
+  open: boolean;
+  busy: boolean;
+  /** Revises the design; the answer and the revised proposal arrive in the conversation. */
+  challenge: (message: string) => Promise<void>;
+  linkState: (link: PulumiLink) => LinkState;
+  approveLink: (link: PulumiLink) => void;
+};
+
+const SUGGESTIONS = ["Make it cheaper", "Why not Lambda?", "What would break at 10x?"];
 
 export function Chat({
   conversation,
@@ -30,7 +46,9 @@ export function Chat({
   goBack,
   onUndo,
   accepting,
+  discussion,
 }: {
+  discussion?: Discussion | undefined;
   /** True while an accepted proposal is being kept and applied. */
   accepting: boolean;
   /** For an assistant message whose change was accepted: go back to the stack as it was before it. */
@@ -48,7 +66,10 @@ export function Chat({
   const { messages } = conversation;
   const [draft, setDraft] = useState("");
   const { live, run, stop } = useAgentTurn();
-  const busy = live !== undefined;
+  const talking = !!discussion?.open;
+  const busy = live !== undefined || !!discussion?.busy;
+  // Only the newest design report takes answers; older ones would revise a design they are not the latest of.
+  const newestReport = [...messages].reverse().find((m) => view(m).design)?.id;
   const end = useRef<HTMLDivElement>(null);
   // The last proposal, remembered by the model only if it was accepted (the canvas then matches it).
   const pending = useRef<{ turn: Turn; graph: Graph }>(undefined);
@@ -70,6 +91,11 @@ export function Chat({
     if (!request || busy) return;
     if (!settings.apiKey) {
       setShowSettings(true);
+      return;
+    }
+    if (discussion?.open) {
+      setDraft("");
+      await discussion.challenge(request);
       return;
     }
     const shape = (g: Graph) =>
@@ -149,7 +175,23 @@ export function Chat({
           </div>
         )}
         {messages.map((m) => (
-          <MessageView key={m.id} message={m} goBack={goBack(m.id)} />
+          <MessageView
+            key={m.id}
+            message={m}
+            goBack={goBack(m.id)}
+            {...(discussion
+              ? {
+                  design: {
+                    linkState: discussion.linkState,
+                    approveLink: discussion.approveLink,
+                    busy: discussion.busy,
+                    ...(talking && m.id === newestReport
+                      ? { challenge: discussion.challenge }
+                      : {}),
+                  },
+                }
+              : {})}
+          />
         ))}
         {live && <LiveView live={live} idle="Thinking…" />}
         {proposal && (
@@ -180,10 +222,29 @@ export function Chat({
           void send();
         }}
       >
+        {talking && (
+          <div className="import-options">
+            {SUGGESTIONS.map((q) => (
+              <button
+                key={q}
+                type="button"
+                className="import-chip"
+                disabled={busy}
+                onClick={() => void discussion?.challenge(q)}
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+        )}
         <textarea
           aria-label="Message to the assistant"
           placeholder={
-            settings.apiKey ? "Describe what to build or change" : "Add an API key first"
+            !settings.apiKey
+              ? "Add an API key first"
+              : talking
+                ? "Ask, push back, or change a decision in the imported design…"
+                : "Describe what to build or change"
           }
           value={draft}
           rows={2}
@@ -217,12 +278,22 @@ export function MessageView({
   message: m,
   siteName,
   goBack,
+  design: designUi,
 }: {
+  /** What an imported design's report needs to be useful: the canvas's view of its links, and the discussion. */
+  design?: {
+    linkState: (link: PulumiLink) => LinkState;
+    approveLink: (link: PulumiLink) => void;
+    busy: boolean;
+    challenge?: (message: string) => Promise<void>;
+  };
   message: ChatMessage;
   siteName?: (id: string) => string;
   goBack?: (() => void) | undefined;
 }) {
-  const { text, list, steps } = view(m);
+  const { text, list, steps, design } = view(m);
+  const report = designUi ? readDesignReport(design) : undefined;
+  const challenge = designUi?.challenge;
   const focus = m.metadata?.focus;
   return (
     <div className={`msg ${m.metadata?.error ? "error" : m.role}`}>
@@ -245,6 +316,17 @@ export function MessageView({
             <li key={i}>{line}</li>
           ))}
         </ul>
+      )}
+      {report && designUi && (
+        <div className="msg-design">
+          <DesignReport
+            design={report}
+            linkState={designUi.linkState}
+            onApproveLink={designUi.approveLink}
+            onChallenge={challenge ? (q) => void challenge(q) : undefined}
+            busy={designUi.busy}
+          />
+        </div>
       )}
       {m.metadata?.usage && <div className="msg-cost">{costLine(m.metadata.usage)}</div>}
       {goBack && (

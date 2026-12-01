@@ -82,7 +82,7 @@ import {
   visibleNodeIds,
 } from "./annotation";
 import { ApiError, api, type Saved, type SnapshotSummary, type StackContents } from "./api";
-import { Chat, type Proposal } from "./Chat";
+import { Chat, type Discussion, type Proposal } from "./Chat";
 import { CloudPreview } from "./CloudPreview";
 import { ConnectSection, type Outcome } from "./ConnectSection";
 import {
@@ -94,9 +94,18 @@ import {
   type Mark,
   markTargets,
 } from "./connecting";
-import { useConversation } from "./conversation";
+import { message, view as messageView, useConversation } from "./conversation";
+import type { LinkState, PulumiLink } from "./DesignReport";
 import { DevStage } from "./DevStage";
 import { DropPicker } from "./DropPicker";
+import {
+  canvasShape,
+  type DesignSession,
+  discussionOpen,
+  plainReportLines,
+  readSession,
+  sessionRecord,
+} from "./designSession";
 import { categoryOf, edgeLook, glyphOf } from "./diagramStyle";
 import {
   type AlignMode,
@@ -119,7 +128,6 @@ import { parseDrawio } from "./import/drawio";
 import { classifyFile, readFileAsDataUrl } from "./import/files";
 import {
   explainImportError,
-  type ImportReport,
   proposalFromDesign,
   proposalFromReading,
   readingFromDrawio,
@@ -388,21 +396,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   const settings = useSettings();
   const [pendingImage, setPendingImage] = useState<PendingImage>();
   const [reading, setReading] = useState(false);
-  const [importReport, setImportReport] = useState<ImportReport>();
   const [importError, setImportError] = useState<string>();
-  // The conversation about a designed import: what the designer was given and decided, kept so a challenge revises it.
-  const importSession = useRef<
-    | {
-        reading: string;
-        intent: Parameters<typeof askToDesign>[0]["intent"];
-        design: NonNullable<Parameters<typeof askToDesign>[0]["previous"]>;
-        base: typeof graph;
-        name: string;
-        history: { role: "user" | "architect"; text: string }[];
-      }
-    | undefined
-  >(undefined);
-  const [designTalk, setDesignTalk] = useState<{ role: "user" | "architect"; text: string }[]>([]);
   const [challenging, setChallenging] = useState(false);
   const { models: modelInfos } = useModelCatalog();
   // The import has its own two choices; empty means the chat model, so changing them never changes the chat.
@@ -489,9 +483,9 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         },
         ...(pick ? { selected: n.id === pick } : {}),
       }));
-      // The "not built" notes are in the report while it is open; on the canvas they would cover it. They arrive with Accept.
+      // The "not built" notes are in the conversation while the proposal waits; on the canvas they would cover it. They arrive with Accept.
       const hidden = new Set(
-        proposal && importReport?.design
+        proposal?.fromImport
           ? diagramOf(shown)
               .shapes.filter(
                 (sh) => sh.type === "note" && !diagramOf(graph).shapes.some((o) => o.id === sh.id),
@@ -533,7 +527,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         ariaLabel: edgeLook(e.kind).meaning,
       }));
     });
-  }, [graph, proposal, importReport]);
+  }, [graph, proposal]);
 
   // React Flow 13 hands over a changeset object rather than an array.
   const onNodesChange: OnNodesChange = (changeset) => {
@@ -896,15 +890,55 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     window.setTimeout(() => void flow.fitView({ duration: 300 }), 350);
   };
 
-  const showImport = (result: ReturnType<typeof proposalFromReading>, from: string) => {
-    setImportReport(result.report);
-    if (result.proposal) setProposal(result.proposal);
-    else say(`Nothing in ${from} could be turned into components. See the report.`);
+  /**
+   * Puts what an import understood into the Assistant conversation, with its proposal under it, so the discussion
+   * about it (and the decision) happens where the rest of the conversation is.
+   */
+  const showImport = (
+    result: ReturnType<typeof proposalFromReading>,
+    from: string,
+    opts: {
+      asked?: string;
+      answer?: string;
+      session?: DesignSession;
+      usage?: { calls: number };
+    } = {},
+  ) => {
+    const { append, setSession } = conversation.writer();
+    const report = result.report;
+    const user = message("user", opts.asked ?? `Import ${from}`);
+    if (opts.session) setSession(sessionRecord(opts.session));
+    if (!result.proposal) {
+      append(
+        user,
+        message("assistant", `Nothing in ${from} could be turned into components.`, {
+          list: plainReportLines(report),
+        }),
+      );
+      setTab("assistant");
+      return;
+    }
+    const reply = report.design
+      ? message("assistant", opts.answer || `Here is an SST version of ${from}.`, {
+          design: report.design as unknown as Record<string, unknown>,
+          ...(opts.usage ? { usage: opts.usage } : {}),
+        })
+      : message("assistant", `Here is what ${from} contains.`, { list: plainReportLines(report) });
+    append(user, reply);
+    setProposal({
+      ...result.proposal,
+      messageId: reply.id,
+      // A revision is made from the canvas before the import; Accept replaces it with this one.
+      base: live.current.graph,
+      ...(report.design ? { fromImport: true } : {}),
+    });
+    setTab("assistant");
   };
   /** Challenge the design: the architect revises it, and the pending proposal is replaced by the revised one. */
-  const challengeDesign = async (message: string) => {
-    const s = importSession.current;
+  const challengeDesign = async (text: string) => {
+    const s = readSession(conversation.session);
     if (!s) return;
+    const { append, setSession } = conversation.writer();
     setChallenging(true);
     const result = await askToDesign({
       apiKey: settings.apiKey,
@@ -913,19 +947,57 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       reading: s.reading,
       intent: s.intent,
       previous: s.design,
-      challenge: message,
+      challenge: text,
       history: s.history,
     });
     setChallenging(false);
-    if (!result.ok) return say(explainImportError("design", designModel, result.error));
+    if (!result.ok) {
+      append(
+        message("user", text),
+        message("assistant", explainImportError("design", designModel, result.error), {
+          error: true,
+        }),
+      );
+      return;
+    }
     const history = [
       ...s.history,
-      { role: "user" as const, text: message },
+      { role: "user" as const, text },
       { role: "architect" as const, text: result.design.answer || "Revised the design." },
     ];
-    importSession.current = { ...s, design: result.design, history };
-    setDesignTalk(history);
-    showImport(proposalFromDesign(s.base, result, `Import ${s.name}`), s.name);
+    const next: DesignSession = { ...s, design: result.design, history };
+    setProposal(undefined);
+    setSession(sessionRecord(next));
+    showImport(proposalFromDesign(s.base, result, `Import ${s.name}`), s.name, {
+      asked: text,
+      answer: result.design.answer || "Revised the design.",
+    });
+  };
+  /** A Pulumi link is "done" when the canvas has it, so it is right after a reload too. */
+  const linkState = (link: PulumiLink): LinkState => {
+    const from = graph.nodes.find((n) => n.name === link.from);
+    const to = graph.nodes.find((n) => n.name === link.to);
+    if (!from || !to) return "waiting";
+    return graph.edges.some((e) => e.from === from.id && e.to === to.id) ? "done" : "ready";
+  };
+  const approveLink = (link: PulumiLink) => {
+    // The person's own yes: the same connection they would draw by hand, through the same canvas rules.
+    const g = live.current.graph;
+    const from = g.nodes.find((n) => n.name === link.from);
+    const to = g.nodes.find((n) => n.name === link.to);
+    if (!from || !to) {
+      say(`${link.from} or ${link.to} is not on the canvas (was the proposal accepted?).`);
+      return;
+    }
+    onConnect({ source: from.id, target: to.id, sourceHandle: null, targetHandle: null });
+    // The link is the person's own change to the import, not a reason to close the discussion about it.
+    const s = readSession(conversation.session);
+    if (s?.acceptedShape !== undefined && s.acceptedShape === canvasShape(g))
+      queueMicrotask(() =>
+        conversation
+          .writer()
+          .setSession(sessionRecord({ ...s, acceptedShape: canvasShape(live.current.graph) })),
+      );
   };
   const importFile = async (file: File) => {
     if (proposal) return say("Accept or discard the current proposal first.");
@@ -949,7 +1021,6 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     if (!settings.apiKey)
       return say("Reading an image needs a model: add your key in the Assistant tab first.");
     const mime = file.type as PendingImage["mime"];
-    setImportReport(undefined);
     setPendingImage({ name: file.name, mime, dataUrl: await readFileAsDataUrl(file) });
   };
   const sendImage = async () => {
@@ -980,7 +1051,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     if (designed.ok) {
       setPendingImage(undefined);
       const base = live.current.graph;
-      importSession.current = {
+      const session: DesignSession = {
         reading: readingText(result.reading),
         intent: result.reading.intent,
         design: designed.design,
@@ -988,8 +1059,10 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         name,
         history: [],
       };
-      setDesignTalk([]);
-      return showImport(proposalFromDesign(base, designed, `Import ${name}`), name);
+      return showImport(proposalFromDesign(base, designed, `Import ${name}`), name, {
+        session,
+        answer: designed.design.answer || `Here is an SST version of ${name}.`,
+      });
     }
     // The picture was read; only the design failed. Say so, and offer what the picture literally contains.
     setPendingImage(undefined);
@@ -1208,6 +1281,55 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   const stackId = initial.meta.id;
   // One conversation per stack, shared by the canvas chat and the workbench, kept by the server.
   const conversation = useConversation(stackId);
+  // A proposal that was waiting when the page was closed comes back with its conversation, if the canvas is still what it was made from.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a conversation that has just been opened is checked
+  useEffect(() => {
+    if (conversation.loading || proposalNow.current) return;
+    const kept = readSession(conversation.session);
+    if (!kept) return;
+    // Waiting for a yes: the design was never accepted, or it was revised after it was. The canvas must be what the proposal is made from.
+    const waiting = JSON.stringify(kept.design) !== kept.appliedDesign;
+    const from = kept.acceptedShape === undefined ? kept.base : undefined;
+    if (!waiting) return;
+    if (
+      from
+        ? canvasShape(from) !== canvasShape(live.current.graph)
+        : kept.acceptedShape !== canvasShape(live.current.graph)
+    )
+      return;
+    const again = proposalFromDesign(
+      kept.base,
+      {
+        ok: true,
+        design: kept.design,
+        operations: [],
+        pulumiLinks: [],
+        remaining: [],
+        steps: 0,
+        ms: 0,
+      },
+      `Import ${kept.name}`,
+    );
+    const last = [...conversation.messages].reverse().find((m) => messageView(m).design);
+    if (again.proposal)
+      setProposal({
+        ...again.proposal,
+        base: live.current.graph,
+        fromImport: true,
+        ...(last ? { messageId: last.id } : {}),
+      });
+  }, [conversation.loading, conversation.chatId]);
+  const discussion: Discussion = {
+    open: discussionOpen(
+      readSession(conversation.session),
+      !!proposal?.fromImport,
+      canvasShape(graph),
+    ),
+    busy: challenging,
+    challenge: challengeDesign,
+    linkState,
+    approveLink,
+  };
   const siteName = (id: string) => graph.nodes.find((n) => n.id === id)?.name ?? "a removed site";
   const latest = useRef<Saved>({ graph, code, userFiles });
   latest.current = { graph, code, userFiles };
@@ -1296,6 +1418,16 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       if (proposalNow.current !== accepted) return;
       applyCanvas(accepted.graph);
       setProposal(undefined);
+      // An accepted import stays open for discussion for as long as the canvas is what it made.
+      const kept = readSession(conversation.session);
+      if (accepted.fromImport && kept)
+        conversation.writer().setSession(
+          sessionRecord({
+            ...kept,
+            acceptedShape: canvasShape(live.current.graph),
+            appliedDesign: JSON.stringify(kept.design),
+          }),
+        );
     } finally {
       setAccepting(false);
     }
@@ -1863,7 +1995,6 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         )}
         <ImportPanel
           {...(pendingImage ? { pending: pendingImage } : {})}
-          {...(importReport ? { report: importReport } : {})}
           busy={reading}
           readModel={readModel}
           designModel={designModel}
@@ -1877,36 +2008,8 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             setPendingImage(undefined);
             setImportError(undefined);
           }}
-          onClose={() => setImportReport(undefined)}
-          canApprove={!proposal}
-          {...(proposal
-            ? { onAccept: () => void acceptProposal(), onDiscard: () => setProposal(undefined) }
-            : {})}
-          accepting={accepting}
-          conversation={designTalk}
-          challengeBusy={challenging}
-          {...(proposal && importSession.current && importReport?.design
-            ? { onChallenge: (m: string) => void challengeDesign(m) }
-            : {})}
-          onApproveLink={(link) => {
-            // The person's own yes: the same connection they would draw by hand, through the same canvas rules.
-            const g = live.current.graph;
-            const from = g.nodes.find((n) => n.name === link.from);
-            const to = g.nodes.find((n) => n.name === link.to);
-            if (!from || !to) {
-              say(`${link.from} or ${link.to} is not on the canvas (was the proposal accepted?).`);
-              return false;
-            }
-            const outcome = onConnect({
-              source: from.id,
-              target: to.id,
-              sourceHandle: null,
-              targetHandle: null,
-            });
-            return outcome === "made" || outcome === "exists";
-          }}
         />
-        {proposal && !importReport?.design && (
+        {proposal && tab !== "assistant" && (
           <div className="banner">
             Proposed change, not applied yet
             <button
@@ -1967,6 +2070,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
               onPropose={setProposal}
               onAccept={() => void acceptProposal()}
               accepting={accepting}
+              discussion={discussion}
               goBack={goBack}
               onUndo={onUndo}
             />

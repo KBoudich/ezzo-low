@@ -6,6 +6,7 @@ import {
   type ChatPart,
   type ChatSummary,
   type ChatTurn,
+  type Conversation,
 } from "./api";
 
 /**
@@ -29,6 +30,8 @@ export function message(
   options: {
     list?: string[];
     steps?: string[];
+    /** An imported design's report, shown as a section under the text. */
+    design?: Record<string, unknown>;
     error?: boolean;
     focus?: string;
     usage?: { calls: number; input?: number; output?: number };
@@ -38,6 +41,7 @@ export function message(
   if (options.steps?.length) parts.push({ type: "data-steps", data: { items: options.steps } });
   parts.push({ type: "text", text });
   if (options.list?.length) parts.push({ type: "data-list", data: { items: options.list } });
+  if (options.design) parts.push({ type: "data-import", data: { design: options.design } });
   return {
     id: crypto.randomUUID(),
     role,
@@ -52,8 +56,15 @@ export function message(
 }
 
 /** What a message shows: its text and its list. */
-export function view(m: ChatMessage): { text: string; list: string[]; steps: string[] } {
+export function view(m: ChatMessage): {
+  text: string;
+  list: string[];
+  steps: string[];
+  design?: Record<string, unknown>;
+} {
+  const design = m.parts.find((p) => p.type === "data-import");
   return {
+    ...(design && design.type === "data-import" ? { design: design.data.design } : {}),
     text: m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n"),
     list: m.parts.flatMap((p) => (p.type === "data-list" ? p.data.items : [])),
     steps: m.parts.flatMap((p) => (p.type === "data-steps" ? p.data.items : [])),
@@ -94,7 +105,19 @@ function legacyChat(stackId: string): { messages: ChatMessage[]; turns: ChatTurn
   }
 }
 
-type Current = { chatId: string; messages: ChatMessage[]; turns: ChatTurn[] };
+type Current = {
+  chatId: string;
+  messages: ChatMessage[];
+  turns: ChatTurn[];
+  session?: Record<string, unknown>;
+};
+
+const withSession = (chat: Conversation): Current => ({
+  chatId: chat.id,
+  messages: chat.messages,
+  turns: chat.turns,
+  ...(chat.session ? { session: chat.session } : {}),
+});
 
 export function useConversation(stackId: string) {
   const [current, setCurrent] = useState<Current>({ chatId: newId(), messages: [], turns: [] });
@@ -146,6 +169,7 @@ export function useConversation(stackId: string) {
           title: titleFrom(chat.messages),
           messages: chat.messages,
           turns: chat.turns,
+          ...(chat.session ? { session: chat.session } : {}),
           revision: revision.current,
         });
         if (migrating.current?.chatId === chat.chatId) {
@@ -164,11 +188,7 @@ export function useConversation(stackId: string) {
         if (error instanceof ApiError && error.status === 409) {
           // Another window saved first: show what the server has rather than overwrite it.
           const fresh = await api.readChat(stackId, chat.chatId).catch(() => undefined);
-          if (fresh)
-            show(
-              { chatId: fresh.id, messages: fresh.messages, turns: fresh.turns },
-              fresh.revision,
-            );
+          if (fresh) show(withSession(fresh), fresh.revision);
           setProblem("This conversation changed in another window, so it was reloaded.");
           return true;
         }
@@ -195,7 +215,7 @@ export function useConversation(stackId: string) {
         if (list[0]) {
           const chat = await api.readChat(stackId, list[0].id);
           if (cancelled) return;
-          show({ chatId: chat.id, messages: chat.messages, turns: chat.turns }, chat.revision);
+          show(withSession(chat), chat.revision);
         } else {
           const legacy = legacyChat(stackId);
           const chatId = newId();
@@ -256,6 +276,7 @@ export function useConversation(stackId: string) {
     chatId: current.chatId,
     messages: current.messages,
     turns: current.turns,
+    session: current.session,
     chats,
     loading,
     problem,
@@ -277,6 +298,14 @@ export function useConversation(stackId: string) {
         addTurn: (turn: ChatTurn) => {
           if (here()) change((c) => ({ ...c, turns: [...c.turns, turn] }));
         },
+        /** Keeps the design session of an imported diagram with this conversation. */
+        setSession: (session: Record<string, unknown> | undefined) => {
+          if (!here()) return;
+          change((c) => {
+            const { session: _old, ...rest } = c;
+            return session ? { ...rest, session } : rest;
+          });
+        },
       };
     },
     /** A fresh conversation; the current one stays in the list. Not if this one could not be saved. */
@@ -288,7 +317,7 @@ export function useConversation(stackId: string) {
       if (!(await save())) return;
       try {
         const chat = await api.readChat(stackId, chatId);
-        show({ chatId: chat.id, messages: chat.messages, turns: chat.turns }, chat.revision);
+        show(withSession(chat), chat.revision);
       } catch (error) {
         failed("Could not open that conversation", error);
       }
@@ -305,8 +334,7 @@ export function useConversation(stackId: string) {
       const list = (await api.listChats(stackId).catch(() => [])).filter((c) => c.id !== gone);
       setChats(list);
       const next = list[0] && (await api.readChat(stackId, list[0].id).catch(() => undefined));
-      if (next)
-        show({ chatId: next.id, messages: next.messages, turns: next.turns }, next.revision);
+      if (next) show(withSession(next), next.revision);
       else show({ chatId: newId(), messages: [], turns: [] }, 0);
     },
   };

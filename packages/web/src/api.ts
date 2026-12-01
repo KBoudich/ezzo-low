@@ -9,7 +9,9 @@ export type Saved = { graph: Graph; code: string; userFiles: Files };
 export type ChatPart =
   | { type: "text"; text: string }
   | { type: "data-list"; data: { items: string[] } }
-  | { type: "data-steps"; data: { items: string[] } };
+  | { type: "data-steps"; data: { items: string[] } }
+  /** An imported diagram's design report (see ImportReport["design"]), kept so it shows again after a reload. */
+  | { type: "data-import"; data: { design: Record<string, unknown> } };
 export type ChatMessage = {
   id: string;
   role: "user" | "assistant";
@@ -27,6 +29,8 @@ export type Conversation = {
   title: string;
   messages: ChatMessage[];
   turns: ChatTurn[];
+  /** The design session of an imported diagram, so the discussion about it can go on. Opaque to the server. */
+  session?: Record<string, unknown>;
   revision: number;
   updatedAt: string;
 };
@@ -199,7 +203,13 @@ export const api = {
   saveChat: (
     id: string,
     chatId: string,
-    body: { title: string; messages: ChatMessage[]; turns: ChatTurn[]; revision: number },
+    body: {
+      title: string;
+      messages: ChatMessage[];
+      turns: ChatTurn[];
+      session?: Record<string, unknown>;
+      revision: number;
+    },
   ) =>
     request<{ revision: number; updatedAt: string }>(`/api/stacks/${id}/chats/${chatId}`, {
       method: "PUT",
