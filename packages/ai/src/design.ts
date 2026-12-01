@@ -316,6 +316,10 @@ export function checkDesign(design: Design, start: Graph = emptyGraph()): string
     if (c.pulumi && !/^pulumi:[a-z]+(\.[a-z][A-Za-z0-9]*)*\.[A-Z]/.test(c.kind))
       errors.push(`"${c.name}": "${c.kind}" is not a Pulumi class from search_pulumi`);
   }
+  // What the text says is set must be set: a design that mentions a WAF on its Router but leaves the option off is wrong.
+  for (const c of design.components)
+    if (c.kind === "aws.Router" && /\bwaf\b/i.test(`${c.why} ${c.caveat ?? ""}`) && !c.props.waf)
+      errors.push(`"${c.name}" is described with a WAF, but its props do not set "waf": true`);
   for (const e of design.connections)
     for (const end of [e.from, e.to])
       if (!names.has(end)) errors.push(`a connection names "${end}", which is not a component`);

@@ -176,3 +176,26 @@ test("a missing Vpc or Cluster is not the model's mistake: the dry run accepts i
   } as Design;
   expect(checkDesign(bare)).toEqual([]);
 });
+
+test("a Router described with a WAF must set the waf prop", () => {
+  const router = (props: Record<string, unknown>) =>
+    ({
+      summary: "s",
+      components: [
+        {
+          name: "Edge",
+          kind: "aws.Router",
+          why: "Public entry; the WAF is set on it.",
+          covers: [],
+          props,
+          pulumi: false,
+        },
+      ],
+      connections: [],
+      dropped: [],
+      questions: [],
+      tradeoffs: [],
+    }) as Design;
+  expect(checkDesign(router({})).join(" ")).toContain('"waf": true');
+  expect(checkDesign(router({ waf: true }))).toEqual([]);
+});

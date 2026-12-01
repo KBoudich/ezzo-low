@@ -5,7 +5,7 @@
  */
 export const playbook = `Translation playbook (SST first, then Pulumi, then an honest note):
 - Always-on servers behind a load balancer (EC2, Auto Scaling groups, ECS): aws.Service on an aws.Cluster in an aws.Vpc. A Service can own its load balancer; add a standalone aws.Alb only to share one balancer between services. Several identical groups (one per shard, region or cell range) become ONE Service; say how the sharding is done in application code. Use aws.Function instead when the work is short, stateless and event-shaped.
-- A public HTTP entry in front of everything, with a web firewall (WAF, CloudFront, edge): aws.Router, which has a waf option. A WAF has no component of its own.
+- A public HTTP entry in front of everything, with a web firewall (WAF, CloudFront, edge): aws.Router with props {"waf": true}: say it in the design AND set the prop. A WAF has no component of its own.
 - A REST or HTTP API fronting functions: aws.ApiGatewayV2 with a route per function ("GET /orders"). Live push to clients: aws.Realtime or aws.ApiGatewayWebSocket.
 - A message or event stream (Kinesis, Kafka): aws.KinesisStream. Its consumers are aws.Function subscribers (stream -> function). Fan-out of one event to many: aws.SnsTopic or aws.Bus. Work queues: aws.Queue with a function subscriber.
 - Delivery of a stream to object storage (Firehose, a data lake): a batching aws.Function that subscribes to the stream and writes to an aws.Bucket. This loses the managed buffering, retries and format conversion of Firehose: say so. A Pulumi aws.kinesis.FirehoseDeliveryStream is the alternative when managed delivery is needed.

@@ -106,5 +106,12 @@ for (const file of files) {
     JSON.stringify({ reading: read.reading, design, remaining: designed.remaining }, null, 2),
   );
   writeFileSync(`${base}.infra.ts`, emitFile(graph));
+  const pulumi = design.components
+    .filter((c) => c.pulumi)
+    .map((c) => `${c.name} (${c.kind.slice(7)})`);
+  if (pulumi.length)
+    console.log(
+      `  not in the .infra.ts (added on the canvas by the app, without arguments): ${pulumi.join(", ")}`,
+    );
   console.log(`  wrote ${base}.design.json and ${base}.infra.ts`);
 }
