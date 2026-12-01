@@ -308,6 +308,32 @@ function validImage(image: ImageInput | undefined): image is ImageInput {
   return encoded.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(encoded);
 }
 
+/**
+ * "Model provider answered 400: <the provider's own message>". Provider error bodies can echo request data, including
+ * the image, so only the message is kept, long runs of base64 and data URLs are removed, and it is cut short.
+ */
+export async function providerError(response: Response, apiKey = ""): Promise<string> {
+  let message = "";
+  try {
+    const text = await response.text();
+    try {
+      const body = JSON.parse(text);
+      message = String(body?.error?.message ?? body?.message ?? "");
+      const raw = body?.error?.metadata?.raw;
+      if (typeof raw === "string" && raw) message = `${message} ${raw}`;
+    } catch {
+      message = text;
+    }
+  } catch {}
+  const clean = (apiKey ? message.split(apiKey).join("[key]") : message)
+    .replace(/data:[a-z]+\/[a-z+.-]+;base64,[A-Za-z0-9+/=]+/gi, "[image]")
+    .replace(/[A-Za-z0-9+/=]{80,}/g, "[data]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 400);
+  return `Model provider answered ${response.status}${clean ? `: ${clean}` : "."}`;
+}
+
 /** Make one BYOK request. The vision/tool combination is covered with stubbed fetch only. */
 export async function askToReadImage(opts: {
   apiKey: string;
@@ -339,8 +365,7 @@ export async function askToReadImage(opts: {
         tool_choice: { type: "function", function: { name: toolName } },
       }),
     });
-    // Provider error bodies can echo request data, including image contents.
-    if (!response.ok) return { ok: false, error: `Model provider answered ${response.status}.` };
+    if (!response.ok) return { ok: false, error: await providerError(response, opts.apiKey) };
 
     try {
       const envelope = responseSchema.safeParse(await response.json());

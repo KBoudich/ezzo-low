@@ -280,9 +280,19 @@ test("rejects invalid image input before fetch and surfaces provider failure wit
   expect(calls).toBe(0);
   expect(await askToReadImage({ ...opts, fetch: stub })).toEqual({
     ok: false,
-    error: "Model provider answered 400.",
+    error: "Model provider answered 400: tool_choice rejected, [key]",
   });
   expect(calls).toBe(1);
+  // The provider's own message is kept, with image data removed.
+  const withImage = async () =>
+    Response.json(
+      { error: { message: `Invalid schema for tool. data:image/png;base64,${"A".repeat(120)}` } },
+      { status: 400 },
+    );
+  expect(await askToReadImage({ ...opts, fetch: withImage })).toEqual({
+    ok: false,
+    error: "Model provider answered 400: Invalid schema for tool. [image]",
+  });
   expect(
     await askToReadImage({
       ...opts,

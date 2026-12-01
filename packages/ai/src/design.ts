@@ -13,6 +13,7 @@ import { OPENROUTER } from "./model";
 import { applyOps, type Op } from "./ops";
 import { playbook } from "./playbook";
 import { describeKind } from "./prompt";
+import { providerError } from "./vision";
 
 /** What the perceive stage understood, in words about the system and not about SST. */
 export type Intent = {
@@ -451,7 +452,7 @@ export async function askToDesign(opts: {
       });
       if (!response.ok) {
         if (best) break;
-        return { ok: false, error: `Model provider answered ${response.status}.` };
+        return { ok: false, error: await providerError(response, opts.apiKey) };
       }
       const body = (await response.json()) as {
         choices?: { message?: { content?: string; tool_calls?: ToolCall[] } }[];
