@@ -118,6 +118,7 @@ import { ImportPanel, type PendingImage } from "./ImportPanel";
 import { parseDrawio } from "./import/drawio";
 import { classifyFile, readFileAsDataUrl } from "./import/files";
 import {
+  explainImportError,
   type ImportReport,
   proposalFromDesign,
   proposalFromReading,
@@ -127,7 +128,7 @@ import { LegendPanel, TitleField } from "./LegendPanel";
 import { grantsEverything, needsPermissions } from "./linking";
 import { AreaNode, ShapeContext, ShapeInspector, ShapeNode } from "./ShapeNodes";
 import { ServerDown, StackList } from "./Stacks";
-import { useSettings } from "./settings";
+import { saveSettings, useModelCatalog, useSettings } from "./settings";
 import { filesAfterStackRestore, filesUnder, replaceSite } from "./siteScope";
 import { tidyLayout, wouldMove } from "./tidy";
 import { Workbench } from "./Workbench";
@@ -388,6 +389,11 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   const [pendingImage, setPendingImage] = useState<PendingImage>();
   const [reading, setReading] = useState(false);
   const [importReport, setImportReport] = useState<ImportReport>();
+  const [importError, setImportError] = useState<string>();
+  const { models: modelInfos } = useModelCatalog();
+  // The import has its own two choices; empty means the chat model, so changing them never changes the chat.
+  const readModel = settings.readModel || settings.model;
+  const designModel = settings.designModel || settings.model;
   const importInput = useRef<HTMLInputElement>(null);
   // A component just added from the palette: select it once it is on the canvas.
   const selectNext = useRef<string>(undefined);
@@ -897,34 +903,36 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   const sendImage = async () => {
     if (!pendingImage) return;
     setReading(true);
+    setImportError(undefined);
     const result = await askToReadImage({
       apiKey: settings.apiKey,
-      model: settings.model,
+      model: readModel,
       baseUrl: settings.baseUrl,
       image: { mime: pendingImage.mime, dataUrl: pendingImage.dataUrl },
     });
     const name = pendingImage.name;
     if (!result.ok) {
+      // Keep the panel open so a different model can be chosen and tried again.
       setReading(false);
-      setPendingImage(undefined);
-      return say(`Could not read the image: ${result.error}`);
+      return setImportError(explainImportError("read", readModel, result.error));
     }
     // The picture is only evidence of what the system is for: a second, text-only step designs the SST equivalent.
     const designed = await askToDesign({
       apiKey: settings.apiKey,
-      model: settings.model,
+      model: designModel,
       baseUrl: settings.baseUrl,
       reading: readingText(result.reading),
       intent: result.reading.intent,
     });
     setReading(false);
-    setPendingImage(undefined);
     if (designed.ok) {
-      const made = proposalFromDesign(live.current.graph, designed, `Import ${name}`);
-      return showImport(made, name);
+      setPendingImage(undefined);
+      return showImport(proposalFromDesign(live.current.graph, designed, `Import ${name}`), name);
     }
+    // The picture was read; only the design failed. Say so, and offer what the picture literally contains.
+    setPendingImage(undefined);
     say(
-      `Could not design the SST version (${designed.error}). Showing what the picture literally contains.`,
+      `${explainImportError("design", designModel, designed.error)} Showing what the picture literally contains.`,
     );
     showImport(proposalFromReading(live.current.graph, result.reading, `Import ${name}`), name);
   };
@@ -1795,10 +1803,18 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           {...(pendingImage ? { pending: pendingImage } : {})}
           {...(importReport ? { report: importReport } : {})}
           busy={reading}
-          model={settings.model}
+          readModel={readModel}
+          designModel={designModel}
+          models={modelInfos}
+          onReadModel={(id) => saveSettings({ ...settings, readModel: id })}
+          onDesignModel={(id) => saveSettings({ ...settings, designModel: id })}
+          {...(importError ? { error: importError } : {})}
           endpoint={settings.baseUrl}
           onSend={() => void sendImage()}
-          onCancel={() => setPendingImage(undefined)}
+          onCancel={() => {
+            setPendingImage(undefined);
+            setImportError(undefined);
+          }}
           onClose={() => setImportReport(undefined)}
           canApprove={!proposal}
           onApproveLink={(link) => {

@@ -78,7 +78,15 @@ const renderPanel = (props: Partial<Parameters<typeof ImportPanel>[0]> = {}) =>
   renderToStaticMarkup(
     <ImportPanel
       busy={false}
-      model="test-model"
+      readModel="vision/reader"
+      designModel="text/designer"
+      models={[
+        { id: "vision/reader", vision: true },
+        { id: "text/designer", vision: false },
+        { id: "text/only", vision: false },
+      ]}
+      onReadModel={noop}
+      onDesignModel={noop}
       endpoint="https://example.test/v1"
       onSend={noop}
       onCancel={noop}
@@ -267,5 +275,37 @@ describe("ImportPanel", () => {
     expect(html).toContain("<b>Fleet</b> → <b>LakeDelivery</b>");
     expect(html).toContain("Still incomplete (1)");
     expect(html).toContain("dry-run: Fleet needs an image");
+  });
+
+  test("the consent step offers two models, marks vision, and says what is sent where", () => {
+    const html = renderPanel({
+      pending: { name: "x.png", dataUrl: "data:image/png;base64,AA", mime: "image/png" },
+    });
+    expect(html).toContain("Reads the image");
+    expect(html).toContain("Designs the system");
+    expect(html).toContain("vision/reader · sees images");
+    expect(html).toContain("text/only · text only");
+    expect(html).toContain("sent as text to");
+    expect(html).not.toContain("only takes text");
+  });
+
+  test("a model the endpoint says is text only cannot be used to read: warned, and the button is disabled", () => {
+    const html = renderPanel({
+      readModel: "text/only",
+      pending: { name: "x.png", dataUrl: "data:image/png;base64,AA", mime: "image/png" },
+    });
+    expect(html).toContain("This model only takes text");
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Read it<\/button>/);
+  });
+
+  test("an unknown model is allowed with a note, and a failure is shown in the panel", () => {
+    const html = renderPanel({
+      readModel: "mystery/model",
+      error: "mystery/model cannot read images. Choose a model marked sees images.",
+      pending: { name: "x.png", dataUrl: "data:image/png;base64,AA", mime: "image/png" },
+    });
+    expect(html).toContain("does not say whether this model reads images");
+    expect(html).toContain("cannot read images");
+    expect(html).not.toMatch(/<button[^>]*disabled[^>]*>Read it<\/button>/);
   });
 });

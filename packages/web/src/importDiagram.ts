@@ -331,3 +331,34 @@ export function proposalFromDesign(
     },
   };
 }
+
+/**
+ * A failed import step in plain words, saying what to do about it. `step` is which model failed: the one that reads the
+ * image or the one that designs from what was read. The provider's own message stays at the end for diagnosis.
+ */
+export function explainImportError(step: "read" | "design", model: string, error: string): string {
+  const what = step === "read" ? "read the image" : "design the system";
+  const status = /answered (\d{3})/.exec(error)?.[1];
+  const detail = error.replace(/^Model provider answered \d{3}:?\s*/, "").trim();
+  const tail = detail ? ` (${detail})` : "";
+  if (/Could not reach/.test(error)) return error;
+  if (status === "401" || status === "403")
+    return `The provider refused your key for ${model}. Check the key and that it may use this model.${tail}`;
+  if (status === "429")
+    return `${model} is rate limited right now. Wait a moment and try again, or pick another model.${tail}`;
+  if (status === "404" || /no endpoints found|model .*not found|not a valid model/i.test(error))
+    return `${model} was not found on this endpoint. Pick a model from the list.${tail}`;
+  if (
+    step === "read" &&
+    /image|vision|multimodal|modalit|content.?type|unsupported.*(input|content)/i.test(error) &&
+    !/tool_choice/.test(error)
+  )
+    return `${model} cannot read images. Choose a model marked "sees images" and try again.${tail}`;
+  if (
+    /Expected one diagram tool call|invalid diagram|did not produce a design|malformed/i.test(error)
+  )
+    return `${model} did not answer in the form needed to ${what}. Try a stronger model.${tail}`;
+  if (status === "400" && /tool/i.test(error))
+    return `${model} does not support tool calls, which this step needs to ${what}. Pick another model.${tail}`;
+  return `${model} could not ${what}: ${error}`;
+}

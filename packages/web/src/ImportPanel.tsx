@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ImportReport } from "./importDiagram";
+import { ImportModelSelect, type ModelInfo, readsImages } from "./settings";
 
 /** An image waiting for the person's yes before it leaves this machine. */
 export type PendingImage = {
@@ -25,7 +26,12 @@ const linkKey = (link: PulumiLink) => `${link.from}\u0000${link.to}\u0000${link.
 export function ImportPanel({
   pending,
   busy,
-  model,
+  readModel,
+  designModel,
+  models,
+  onReadModel,
+  onDesignModel,
+  error,
   endpoint,
   report,
   onSend,
@@ -36,7 +42,15 @@ export function ImportPanel({
 }: {
   pending?: PendingImage;
   busy: boolean;
-  model: string;
+  /** Reads the image. */
+  readModel: string;
+  /** Designs the SST system from what was read (text only; the image is not sent to it). */
+  designModel: string;
+  models: ModelInfo[];
+  onReadModel: (id: string) => void;
+  onDesignModel: (id: string) => void;
+  /** Why the last attempt failed, in words, shown here so the person can change a model and try again. */
+  error?: string;
   endpoint: string;
   report?: ImportReport;
   onSend: () => void;
@@ -48,6 +62,7 @@ export function ImportPanel({
   canApprove?: boolean;
 }) {
   if (!pending && !report) return null;
+  const sees = readsImages(models, readModel);
   return (
     <section className="import-panel" aria-label="Import a diagram">
       {pending && (
@@ -58,13 +73,48 @@ export function ImportPanel({
             src={pending.dataUrl}
             alt={`Preview of ${pending.name}`}
           />
+          <ImportModelSelect
+            label="Reads the image"
+            value={readModel}
+            onChange={onReadModel}
+            vision
+            models={models}
+          />
+          {sees === false && (
+            <p className="import-warn" role="alert">
+              This model only takes text. Pick one marked “sees images”.
+            </p>
+          )}
+          {sees === undefined && (
+            <p className="import-note">
+              The endpoint does not say whether this model reads images. If it cannot, you will be
+              told.
+            </p>
+          )}
+          <ImportModelSelect
+            label="Designs the system"
+            value={designModel}
+            onChange={onDesignModel}
+            models={models}
+          />
           <p>
-            The image is sent to <b>{model}</b> at <b>{endpoint}</b> with your key, and nothing else
-            is sent. The result is only a proposal: nothing changes until you accept it.
+            The image is sent to <b>{readModel}</b> at <b>{endpoint}</b> with your key. What it
+            reads is then sent as text to <b>{designModel}</b>, not the image. Nothing else is sent.
+            The result is only a proposal: nothing changes until you accept it.
           </p>
+          {error && (
+            <p className="import-warn" role="alert">
+              {error}
+            </p>
+          )}
           <div className="import-actions">
-            <button type="button" className="primary" disabled={busy} onClick={onSend}>
-              {busy ? "Reading…" : "Read it"}
+            <button
+              type="button"
+              className="primary"
+              disabled={busy || sees === false}
+              onClick={onSend}
+            >
+              {busy ? "Reading and designing…" : "Read it"}
             </button>
             <button type="button" disabled={busy} onClick={onCancel}>
               Cancel
