@@ -1,11 +1,11 @@
 # Handoff: "Import a diagram" and the SST redesign step (2026-11-30)
 
-Repo `/Users/kboudich/repos/ezzo-low` (bun monorepo, SST v4 designer). Branch `main`, clean tree, **6 local commits ahead of
-`origin/main` (8c662d7), not pushed**. Push only when the owner says "push it".
+Repo `/Users/kboudich/repos/ezzo-low` (bun monorepo, SST v4 designer). Branch `main`, clean tree, **pushed; in sync with `origin/main` (19ec295)**.
+Push further work only when the owner says "push it".
 
 ## Update 2026-12-01: what was built since this handoff was written
 
-Done and committed locally (not pushed): Kinesis subscribe, Router routes, ALB to Service rules and `missingPrerequisites` /
+Done and pushed: Kinesis subscribe, Router routes, ALB to Service rules and `missingPrerequisites` /
 `addPrerequisites` (Codex seat); the designer stage `packages/ai/src/design.ts` + `playbook.ts` (SST first, Pulumi search
 fallback, dry-run repair loop); reader intent; `proposalFromDesign` in `packages/web/src/importDiagram.ts`; the design panel
 with Pulumi link approval (Agy seat + lead wiring in App.tsx); `bun run design-eval`. 848 tests pass, typecheck and lint clean.
@@ -38,7 +38,7 @@ Diagram-design steps 1 to 5 are pushed. Step 6, **import a diagram**, is built a
   `ImportPanel.tsx`, `packages/web/src/import/{drawio,files}.ts`. Tests: `packages/ai/test/vision.test.ts`,
   `packages/web/test/import-*.test.ts`.
 
-Commits not pushed: 126341a, 39021e9, 9887d02, c17233c, 9d5612a, 5846d1e. Last run: 827 tests pass, typecheck and lint clean.
+Commits 126341a, 39021e9, 9887d02, c17233c, 9d5612a, 5846d1e are pushed. Last run: 827 tests pass, typecheck and lint clean.
 
 ## The open problem (the important part)
 
