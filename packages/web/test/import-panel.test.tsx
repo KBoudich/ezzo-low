@@ -72,6 +72,15 @@ const fullDesign: NonNullable<ImportReport["design"]> = {
     },
   ],
   remaining: ["incomplete: LakeDelivery requires a destination bucket ARN"],
+  decisions: ["Auth: aws.Auth (OpenAuth), serverless"],
+  cost: "Only the Kinesis stream bills while idle.",
+  idleCost: [
+    {
+      name: "LocationStream",
+      kind: "aws.KinesisStream",
+      reason: "A stream can bill for its capacity.",
+    },
+  ],
 };
 
 const renderPanel = (props: Partial<Parameters<typeof ImportPanel>[0]> = {}) =>
@@ -193,6 +202,9 @@ describe("ImportPanel", () => {
       tradeoffs: [],
       pulumiLinks: [],
       remaining: [],
+      decisions: [],
+      cost: "",
+      idleCost: [],
     };
     const html = renderPanel({ report: baseReport({ design: minimal }) });
     expect(html).toContain("Single API backed by a function.");
@@ -260,6 +272,9 @@ describe("ImportPanel", () => {
           { question: "Region?", default: "us-east-1", options: ["us-east-1", "eu-west-1"] },
         ],
         tradeoffs: ["Containers avoid Lambda timeouts."],
+        decisions: ["Compute: Service, steady load"],
+        cost: "A Service bills while idle.",
+        answer: "",
       },
       operations: [],
       pulumiLinks: [],
@@ -307,5 +322,30 @@ describe("ImportPanel", () => {
     expect(html).toContain("does not say whether this model reads images");
     expect(html).toContain("cannot read images");
     expect(html).not.toMatch(/<button[^>]*disabled[^>]*>Read it<\/button>/);
+  });
+
+  test("shows the cost, the key decisions and the conversation box; options become chips when challenge is possible", () => {
+    const html = renderPanel({
+      report: baseReport({ design: fullDesign }),
+      onChallenge: noop,
+      conversation: [
+        { role: "user", text: "Make it cheaper" },
+        { role: "architect", text: "Moved ingest to a function." },
+      ],
+    });
+    expect(html).toContain("Cost");
+    expect(html).toContain("LocationStream");
+    expect(html).toContain("bills while idle");
+    expect(html).toContain("Key decisions (1)");
+    expect(html).toContain("Challenge the design");
+    expect(html).toContain("Make it cheaper");
+    expect(html).toContain("Moved ingest to a function.");
+    expect(html).toContain("import-chip");
+  });
+
+  test("after the proposal is accepted the conversation says how to continue instead of offering an input", () => {
+    const html = renderPanel({ report: baseReport({ design: fullDesign }) });
+    expect(html).toContain("Accepted. To keep challenging");
+    expect(html).not.toContain("Ask, push back");
   });
 });

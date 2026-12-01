@@ -39,6 +39,9 @@ export function ImportPanel({
   onClose,
   onApproveLink,
   canApprove = true,
+  conversation = [],
+  onChallenge,
+  challengeBusy = false,
 }: {
   pending?: PendingImage;
   busy: boolean;
@@ -60,6 +63,11 @@ export function ImportPanel({
   onApproveLink?: (link: PulumiLink) => boolean | undefined;
   /** Links can only be made once the proposal is accepted and the components exist on the canvas. */
   canApprove?: boolean;
+  /** What the person said about the design and what the architect answered, oldest first. */
+  conversation?: { role: "user" | "architect"; text: string }[];
+  /** Challenge the design: the architect revises it and the proposal is replaced. Absent once the proposal is accepted. */
+  onChallenge?: (message: string) => void;
+  challengeBusy?: boolean;
 }) {
   if (!pending && !report) return null;
   const sees = readsImages(models, readModel);
@@ -135,6 +143,9 @@ export function ImportPanel({
               design={report.design}
               onApproveLink={onApproveLink}
               canApprove={canApprove}
+              conversation={conversation}
+              onChallenge={onChallenge}
+              challengeBusy={challengeBusy}
             />
           ) : (
             <LegacyReport report={report} />
@@ -149,10 +160,16 @@ function DesignProposal({
   design,
   onApproveLink,
   canApprove,
+  conversation,
+  onChallenge,
+  challengeBusy,
 }: {
   design: DesignReport;
   onApproveLink?: (link: PulumiLink) => boolean | undefined;
   canApprove: boolean;
+  conversation: { role: "user" | "architect"; text: string }[];
+  onChallenge?: (message: string) => void;
+  challengeBusy: boolean;
 }) {
   return (
     <>
@@ -165,6 +182,35 @@ function DesignProposal({
           </span>
         )}
       </div>
+
+      <div className="import-cost">
+        <h4>Cost</h4>
+        {design.cost && <p className="import-cost-line">{design.cost}</p>}
+        {design.idleCost.length > 0 ? (
+          <ul className="import-bullets" aria-label="Bills while idle">
+            {design.idleCost.map((w) => (
+              <li key={`${w.name}-${w.kind}`}>
+                <b>{w.name}</b> ({w.kind}) bills while idle: {w.reason}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="import-note">
+            Nothing in the SST components of this design bills while idle.
+          </p>
+        )}
+      </div>
+
+      {design.decisions.length > 0 && (
+        <details className="import-section">
+          <summary>Key decisions ({design.decisions.length})</summary>
+          <ul className="import-bullets" aria-label="Key decisions">
+            {design.decisions.map((d) => (
+              <li key={d}>{d}</li>
+            ))}
+          </ul>
+        </details>
+      )}
 
       <div className="import-bucket">
         <h4>What it became ({design.components.length})</h4>
@@ -230,9 +276,24 @@ function DesignProposal({
               <li key={`${q.question}-${q.default}`} className="import-item">
                 <div className="import-question">{q.question}</div>
                 <div className="import-assumed">assumed: {q.default}</div>
-                {q.options.length > 0 && (
-                  <div className="import-options">Options: {q.options.join(" · ")}</div>
-                )}
+                {q.options.length > 0 &&
+                  (onChallenge ? (
+                    <div className="import-options">
+                      {q.options.map((o) => (
+                        <button
+                          key={o}
+                          type="button"
+                          className="import-chip"
+                          disabled={challengeBusy}
+                          onClick={() => onChallenge(`${q.question} Answer: ${o}.`)}
+                        >
+                          {o}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="import-options">Options: {q.options.join(" · ")}</div>
+                  ))}
               </li>
             ))}
           </ul>
@@ -260,7 +321,84 @@ function DesignProposal({
           </ul>
         </details>
       )}
+
+      <Challenge conversation={conversation} onChallenge={onChallenge} busy={challengeBusy} />
     </>
+  );
+}
+
+const SUGGESTIONS = ["Make it cheaper", "Why not Lambda?", "What would break at 10x?"];
+
+/** Talk to the architect about the design: each message revises the proposal. Only while the proposal is pending. */
+function Challenge({
+  conversation,
+  onChallenge,
+  busy,
+}: {
+  conversation: { role: "user" | "architect"; text: string }[];
+  onChallenge?: (message: string) => void;
+  busy: boolean;
+}) {
+  const [text, setText] = useState("");
+  const send = (message: string) => {
+    const t = message.trim();
+    if (!t || busy || !onChallenge) return;
+    onChallenge(t);
+    setText("");
+  };
+  return (
+    <div className="import-challenge">
+      <h4>Challenge the design</h4>
+      {conversation.length > 0 && (
+        <ol className="import-chat" aria-label="Conversation about the design">
+          {conversation.map((m, i) => (
+            <li key={`${i}-${m.role}`} className={`import-turn import-turn-${m.role}`}>
+              <b>{m.role === "user" ? "You" : "Architect"}</b>
+              <span>{m.text}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {onChallenge ? (
+        <>
+          <div className="import-options">
+            {SUGGESTIONS.map((q) => (
+              <button
+                key={q}
+                type="button"
+                className="import-chip"
+                disabled={busy}
+                onClick={() => send(q)}
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+          <form
+            className="import-ask"
+            onSubmit={(e) => {
+              e.preventDefault();
+              send(text);
+            }}
+          >
+            <input
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="Ask, push back, or change a decision…"
+              aria-label="Challenge the design"
+              disabled={busy}
+            />
+            <button type="submit" disabled={busy || !text.trim()}>
+              {busy ? "Thinking…" : "Ask"}
+            </button>
+          </form>
+        </>
+      ) : (
+        <p className="import-note">
+          Accepted. To keep challenging, undo the import, or ask the Assistant for further changes.
+        </p>
+      )}
+    </div>
   );
 }
 

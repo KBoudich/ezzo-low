@@ -410,3 +410,14 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .import-note { font-size: 12px; }
 :root[data-theme="dark"] .import-panel .import-warn { color: #f97066; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .import-panel .import-warn { color: #f97066; } }
+.import-cost h4, .import-challenge h4 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.import-cost-line { margin: 0 0 4px; }
+.import-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.import-chip { padding: 2px 8px; font-size: 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--ink); cursor: pointer; }
+.import-chip:disabled { opacity: 0.5; cursor: default; }
+.import-chat { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 6px; max-height: 180px; overflow: auto; }
+.import-turn { display: grid; gap: 2px; padding: 6px 8px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line); }
+.import-turn b { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.import-turn-architect { border-left: 3px solid var(--accent, #c2410c); }
+.import-ask { display: flex; gap: 6px; margin-top: 6px; }
+.import-ask input { flex: 1; min-width: 0; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }

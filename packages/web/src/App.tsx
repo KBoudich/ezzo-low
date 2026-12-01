@@ -390,6 +390,20 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   const [reading, setReading] = useState(false);
   const [importReport, setImportReport] = useState<ImportReport>();
   const [importError, setImportError] = useState<string>();
+  // The conversation about a designed import: what the designer was given and decided, kept so a challenge revises it.
+  const importSession = useRef<
+    | {
+        reading: string;
+        intent: Parameters<typeof askToDesign>[0]["intent"];
+        design: NonNullable<Parameters<typeof askToDesign>[0]["previous"]>;
+        base: typeof graph;
+        name: string;
+        history: { role: "user" | "architect"; text: string }[];
+      }
+    | undefined
+  >(undefined);
+  const [designTalk, setDesignTalk] = useState<{ role: "user" | "architect"; text: string }[]>([]);
+  const [challenging, setChallenging] = useState(false);
   const { models: modelInfos } = useModelCatalog();
   // The import has its own two choices; empty means the chat model, so changing them never changes the chat.
   const readModel = settings.readModel || settings.model;
@@ -875,6 +889,32 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     if (result.proposal) setProposal(result.proposal);
     else say(`Nothing in ${from} could be turned into components. See the report.`);
   };
+  /** Challenge the design: the architect revises it, and the pending proposal is replaced by the revised one. */
+  const challengeDesign = async (message: string) => {
+    const s = importSession.current;
+    if (!s) return;
+    setChallenging(true);
+    const result = await askToDesign({
+      apiKey: settings.apiKey,
+      model: designModel,
+      baseUrl: settings.baseUrl,
+      reading: s.reading,
+      intent: s.intent,
+      previous: s.design,
+      challenge: message,
+      history: s.history,
+    });
+    setChallenging(false);
+    if (!result.ok) return say(explainImportError("design", designModel, result.error));
+    const history = [
+      ...s.history,
+      { role: "user" as const, text: message },
+      { role: "architect" as const, text: result.design.answer || "Revised the design." },
+    ];
+    importSession.current = { ...s, design: result.design, history };
+    setDesignTalk(history);
+    showImport(proposalFromDesign(s.base, result, `Import ${s.name}`), s.name);
+  };
   const importFile = async (file: File) => {
     if (proposal) return say("Accept or discard the current proposal first.");
     const kind = classifyFile({ name: file.name, type: file.type, size: file.size });
@@ -927,7 +967,17 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     setReading(false);
     if (designed.ok) {
       setPendingImage(undefined);
-      return showImport(proposalFromDesign(live.current.graph, designed, `Import ${name}`), name);
+      const base = live.current.graph;
+      importSession.current = {
+        reading: readingText(result.reading),
+        intent: result.reading.intent,
+        design: designed.design,
+        base,
+        name,
+        history: [],
+      };
+      setDesignTalk([]);
+      return showImport(proposalFromDesign(base, designed, `Import ${name}`), name);
     }
     // The picture was read; only the design failed. Say so, and offer what the picture literally contains.
     setPendingImage(undefined);
@@ -1817,6 +1867,11 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           }}
           onClose={() => setImportReport(undefined)}
           canApprove={!proposal}
+          conversation={designTalk}
+          challengeBusy={challenging}
+          {...(proposal && importSession.current && importReport?.design
+            ? { onChallenge: (m: string) => void challengeDesign(m) }
+            : {})}
           onApproveLink={(link) => {
             // The person's own yes: the same connection they would draw by hand, through the same canvas rules.
             const g = live.current.graph;
