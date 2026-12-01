@@ -282,7 +282,8 @@ test("rejects invalid image input before fetch and surfaces provider failure wit
     ok: false,
     error: "Model provider answered 400: tool_choice rejected, [key]",
   });
-  expect(calls).toBe(1);
+  // The body names tool_choice, so it was asked once more with "auto" before giving up.
+  expect(calls).toBe(2);
   // The provider's own message is kept, with image data removed.
   const withImage = async () =>
     Response.json(
@@ -304,4 +305,27 @@ test("rejects invalid image input before fetch and surfaces provider failure wit
     ok: false,
     error: expect.stringContaining("Could not reach provider.test"),
   });
+});
+
+test("a model that refuses a forced tool call is asked again with tool_choice auto", async () => {
+  const choices: unknown[] = [];
+  const result = await askToReadImage({
+    ...opts,
+    fetch: async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      choices.push(body.tool_choice);
+      return body.tool_choice === "auto"
+        ? toolResponse(JSON.stringify(fixture()))
+        : Response.json(
+            {
+              error: {
+                message: 'tool_choice: type "tool" and "any" are not supported for this model.',
+              },
+            },
+            { status: 400 },
+          );
+    },
+  });
+  expect(result.ok).toBe(true);
+  expect(choices).toEqual([{ type: "function", function: { name: "read_diagram" } }, "auto"]);
 });

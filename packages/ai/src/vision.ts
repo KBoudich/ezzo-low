@@ -347,24 +347,29 @@ export async function askToReadImage(opts: {
     const image = opts?.image;
     if (!validImage(image)) return { ok: false, error: "Expected a PNG, JPEG, or WebP data URL." };
     const baseUrl = (opts.baseUrl ?? OPENROUTER).replace(/\/+$/, "");
-    const response = await (opts.fetch ?? fetch)(`${baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${opts.apiKey}`,
-        "Content-Type": "application/json",
-        "X-Title": "ezzo-low",
-      },
-      body: JSON.stringify({
-        model: opts.model,
-        temperature: 0,
-        messages: [
-          { role: "system", content: visionSystemPrompt() },
-          { role: "user", content: [{ type: "image_url", image_url: { url: image.dataUrl } }] },
-        ],
-        tools: [tool],
-        tool_choice: { type: "function", function: { name: toolName } },
-      }),
-    });
+    const send = (toolChoice: unknown) =>
+      (opts.fetch ?? fetch)(`${baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${opts.apiKey}`,
+          "Content-Type": "application/json",
+          "X-Title": "ezzo-low",
+        },
+        body: JSON.stringify({
+          model: opts.model,
+          temperature: 0,
+          messages: [
+            { role: "system", content: visionSystemPrompt() },
+            { role: "user", content: [{ type: "image_url", image_url: { url: image.dataUrl } }] },
+          ],
+          tools: [tool],
+          tool_choice: toolChoice,
+        }),
+      });
+    let response = await send({ type: "function", function: { name: toolName } });
+    // Some models refuse a forced tool call. Let the model choose; the prompt already says to call the tool.
+    if (response.status === 400 && (await response.clone().text()).includes("tool_choice"))
+      response = await send("auto");
     if (!response.ok) return { ok: false, error: await providerError(response, opts.apiKey) };
 
     try {
