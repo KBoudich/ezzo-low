@@ -37,6 +37,10 @@ const handWritten: Record<string, ConnectionRule[]> = {
   "aws.ApiGatewayV2": [
     { kind: "route", syntax: "call", method: "route", argProp: "route", to: ["aws.Function"] },
   ],
+  // A WebSocket API routes a message key ("$connect", "$default", "sendMessage") to a function, like an HTTP API does.
+  "aws.ApiGatewayWebSocket": [
+    { kind: "route", syntax: "call", method: "route", argProp: "route", to: ["aws.Function"] },
+  ],
   "aws.Service": [
     { kind: "ref", syntax: "inline-ref", prop: "loadBalancer.instance", to: ["aws.Alb"] },
   ],

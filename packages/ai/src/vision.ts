@@ -1,5 +1,5 @@
 import { assessConnection, components, edgeProps, isPulumiKind } from "@ezzo-low/catalog";
-import { edgeId, ROUTE, varOf } from "@ezzo-low/graph";
+import { edgeId, routeAllowed, varOf } from "@ezzo-low/graph";
 import { z } from "zod";
 import type { Intent } from "./design";
 import { OPENROUTER } from "./model";
@@ -152,6 +152,9 @@ const kindHints: Record<string, string> = {
   "aws.Alb": "application load balancer in a Vpc",
   "aws.ApiGatewayV2": "HTTP API with routes to functions",
   "aws.ApiGatewayV1": "REST API with routes to functions",
+  "aws.ApiGatewayWebSocket":
+    "WebSocket API for push to clients and two-way messaging (routes $connect, $disconnect, $default and action names go to functions)",
+  "aws.Realtime": "IoT-based realtime publish/subscribe for browsers and devices",
   "aws.Router": "CDN and router in front of sites and services",
   "aws.Bucket": "S3 object storage (data lake, uploads)",
   "aws.Dynamo": "DynamoDB table",
@@ -522,12 +525,12 @@ function planOperations(
       continue;
     }
     const route = assessment.kind === "route" ? edge.label?.trim() : undefined;
-    const routerRoute = from.kind === "aws.Router";
-    if (
-      assessment.kind === "route" &&
-      (!route || !(routerRoute ? /^\/\S*$/.test(route) : ROUTE.test(route)))
-    ) {
-      advice.push(`${description} needs a visible HTTP route such as GET /orders.`);
+    if (assessment.kind === "route" && (!route || !routeAllowed(from.kind, route))) {
+      advice.push(
+        from.kind === "aws.ApiGatewayWebSocket"
+          ? `${description} needs a visible route key such as $connect, $default or sendMessage.`
+          : `${description} needs a visible HTTP route such as GET /orders.`,
+      );
       continue;
     }
     const props = edgeProps(assessment.rule, route);

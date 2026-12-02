@@ -30,6 +30,7 @@ import {
 import {
   customCodeUsing,
   type DiagramShape,
+  defaultRoute,
   diagramOf,
   edgeId,
   type Files,
@@ -39,8 +40,8 @@ import {
   nextNodeId,
   PASCAL_CASE,
   pruneDiagram,
-  ROUTE,
   renamed,
+  routeAllowed,
 } from "@ezzo-low/graph";
 import { INFRA_FILE, isLinked, parse, patch, projectFiles, providersOf } from "@ezzo-low/sync";
 import { type Template, templateFor } from "@ezzo-low/templates";
@@ -196,7 +197,7 @@ function edgeFor(g: Graph, fromId: string, toId: string): Omit<GEdge, "id"> | st
   if (!from.managed) return "Custom code is locked. Edit it in the code panel.";
   const rule = connectionRule(from, to);
   if (rule) {
-    const props = edgeProps(rule, `GET /${kebab(to.name)}`);
+    const props = edgeProps(rule, defaultRoute(from.kind, to.name));
     return { kind: rule.kind, from: from.id, to: to.id, props };
   }
   return connectionHint(from, to);
@@ -294,7 +295,7 @@ function throughFunction(g: Graph, fromId: string, toId: string): Graph | undefi
     kind: first.kind,
     from: from.id,
     to: id,
-    props: edgeProps(first, `GET /${kebab(to.name)}`),
+    props: edgeProps(first, defaultRoute(from.kind, to.name)),
   };
   const onward = { kind: second.kind, from: id, to: to.id, props: edgeProps(second) };
   return {
@@ -2831,7 +2832,7 @@ function EdgeInspector({
   const stepId = useId();
   const step = diagramOf(graph).steps[edge.id];
   const nameOf = (id: string) => graph.nodes.find((n) => n.id === id)?.name ?? id;
-  const routeOk = ROUTE.test(route);
+  const routeOk = routeAllowed(graph.nodes.find((n) => n.id === edge.from)?.kind ?? "", route);
   return (
     <>
       <h3>{edge.kind}</h3>

@@ -195,6 +195,30 @@ export type Files = Record<string, string>;
 
 export const PASCAL_CASE = /^[A-Z][A-Za-z0-9]*$/;
 export const ROUTE = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|ANY) \/\S*$|^\$default$/;
+/** A WebSocket API's route key: the three SST names ($connect, $disconnect, $default) or an action name such as "sendMessage". */
+export const WEBSOCKET_ROUTE = /^(\$connect|\$disconnect|\$default|[A-Za-z][\w.-]*)$/;
+
+/**
+ * Is this a route the component can have? An HTTP API takes "GET /orders"; a Router takes a path pattern such as "/api/*"
+ * or "/"; a WebSocket API takes a route key.
+ */
+export function routeAllowed(fromKind: string, route: string): boolean {
+  if (fromKind === "aws.Router") return /^\/\S*$/.test(route);
+  if (fromKind === "aws.ApiGatewayWebSocket") return WEBSOCKET_ROUTE.test(route);
+  return ROUTE.test(route);
+}
+
+/** The route a new connection starts with, named after what it points at. */
+export function defaultRoute(fromKind: string, targetName: string): string {
+  const slug = targetName
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  if (fromKind === "aws.Router") return `/${slug}/*`;
+  if (fromKind === "aws.ApiGatewayWebSocket") return "$default";
+  return `GET /${slug}`;
+}
 
 /**
  * The custom (hand-written, locked) code that uses a component's variable, with the first line that does. An

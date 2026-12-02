@@ -18,7 +18,7 @@ import {
   type Graph,
   nextNodeId,
   PASCAL_CASE,
-  ROUTE,
+  routeAllowed,
   varOf,
 } from "@ezzo-low/graph";
 import { templateFor } from "@ezzo-low/templates";
@@ -39,7 +39,12 @@ export const Op = z.discriminatedUnion("op", [
     op: z.literal("connect"),
     from: z.string().describe("Name of the source component"),
     to: z.string().describe("Name of the target component"),
-    route: z.string().optional().describe('Only for Api -> Function, e.g. "GET /orders/{id}"'),
+    route: z
+      .string()
+      .optional()
+      .describe(
+        'Only for Api -> Function: "GET /orders/{id}" for an HTTP API, a route key like "$connect" or "sendMessage" for a WebSocket API',
+      ),
   }),
   z.object({ op: z.literal("setProp"), name: z.string(), prop: z.string(), value: z.unknown() }),
   z.object({ op: z.literal("removeNode"), name: z.string() }),
@@ -223,11 +228,12 @@ function applyOne(graph: Graph, op: Op): string | undefined {
     if (syntax.kind === "route") {
       // An API's route is "GET /orders"; a Router's route is a path pattern such as "/api/*" or "/".
       const router = from.kind === "aws.Router";
-      const ok = router ? /^\/\S*$/.test(op.route ?? "") : ROUTE.test(op.route ?? "");
-      if (!op.route || !ok)
+      if (!op.route || !routeAllowed(from.kind, op.route))
         return router
           ? `a Router -> target connection needs a path like "/api/*" (or "/" for the default)`
-          : `an Api -> Function connection needs a route like "GET /orders"`;
+          : from.kind === "aws.ApiGatewayWebSocket"
+            ? `a WebSocket API -> Function connection needs a route key: "$connect", "$disconnect", "$default" or an action name such as "sendMessage"`
+            : `an Api -> Function connection needs a route like "GET /orders"`;
     }
     const props = edgeProps(syntax, op.route);
     const edge: Omit<Edge, "id"> = { kind: syntax.kind, from: from.id, to: to.id, props };
