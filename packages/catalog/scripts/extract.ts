@@ -192,10 +192,14 @@ for (const ns of ["aws", "cloudflare"]) {
         ? lookup(ctor!.getSourceFile(), (f) => f.getInterface(argsType))
         : undefined;
       const methods = new Set<string>();
+      const deprecatedMethods = new Set<string>();
       for (const c of chain) {
         for (const m of c.getMethods()) {
           const hidden = m.isStatic() || m.hasModifier("private") || m.hasModifier("protected");
-          if (!hidden && m.getName() !== "getSSTLink") methods.add(m.getName());
+          if (hidden || m.getName() === "getSSTLink") continue;
+          methods.add(m.getName());
+          if (m.getJsDocs().some((d) => d.getTags().some((t) => t.getTagName() === "deprecated")))
+            deprecatedMethods.add(m.getName());
         }
       }
       const component: Component = {
@@ -207,6 +211,13 @@ for (const ns of ["aws", "cloudflare"]) {
       };
       const description = firstParagraph(cls.getJsDocs().at(-1)?.getDescription());
       if (description) component.description = description;
+      if (
+        chain.some((c) =>
+          c.getJsDocs().some((d) => d.getTags().some((t) => t.getTagName() === "deprecated")),
+        )
+      )
+        component.deprecated = true;
+      if (deprecatedMethods.size) component.deprecatedMethods = [...deprecatedMethods];
       components.push(component);
     }
   }

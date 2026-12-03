@@ -14,6 +14,7 @@
     "format": "biome check --write .",
     "check": "bun run lint && bun run typecheck && bun run test",
     "catalog:extract": "bun run --filter=@ezzo-low/catalog extract",
+    "catalog:coverage": "bun run --filter=@ezzo-low/ai coverage",
     "ai:eval": "bun run --filter=@ezzo-low/ai eval",
     "dev:web": "bun run --filter=@ezzo-low/web dev",
     "dev:server": "bun run --filter=@ezzo-low/server dev",

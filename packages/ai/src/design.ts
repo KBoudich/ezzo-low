@@ -103,8 +103,21 @@ export type DesignResult =
       remaining: string[];
       steps: number;
       ms: number;
+      /** What the model did to get here, so what it actually uses (and what it costs in turns) is known, not assumed. */
+      telemetry?: DesignTelemetry;
     }
   | { ok: false; error: string };
+
+export type DesignTelemetry = {
+  /** Model round trips. Each one sends the whole conversation again, which is what the person pays for. */
+  calls: number;
+  /** Times a dry run sent the design back for repair. */
+  repairs: number;
+  /** How many times each tool was called, such as describe_kind, search_pulumi, check_connection, propose_design. */
+  tools: Record<string, number>;
+  /** Tokens the provider reported, summed over the calls; absent when it reported none. */
+  tokens?: { input: number; output: number };
+};
 
 export const DESIGN_KINDS = [
   "aws.Function",
@@ -523,6 +536,7 @@ export async function askToDesign(opts: {
   }
   let repairs = 0;
   let best: { design: Design; remaining: string[] } | undefined;
+  const telemetry: DesignTelemetry = { calls: 0, repairs: 0, tools: {} };
   try {
     for (let calls = 1; calls <= MAX_CALLS; calls++) {
       const response = await send(`${baseUrl}/chat/completions`, {
@@ -546,7 +560,15 @@ export async function askToDesign(opts: {
       }
       const body = (await response.json()) as {
         choices?: { message?: { content?: string; tool_calls?: ToolCall[] } }[];
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
       };
+      telemetry.calls++;
+      if (body.usage) {
+        const t = telemetry.tokens ?? { input: 0, output: 0 };
+        t.input += body.usage.prompt_tokens ?? 0;
+        t.output += body.usage.completion_tokens ?? 0;
+        telemetry.tokens = t;
+      }
       const message = body.choices?.[0]?.message;
       const calls_ = message?.tool_calls ?? [];
       if (!calls_.length) {
@@ -560,6 +582,7 @@ export async function askToDesign(opts: {
       messages.push({ role: "assistant", content: message?.content ?? null, tool_calls: calls_ });
       let proposed = false;
       for (const call of calls_) {
+        telemetry.tools[call.function.name] = (telemetry.tools[call.function.name] ?? 0) + 1;
         let args: Record<string, unknown> = {};
         try {
           args = JSON.parse(call.function.arguments || "{}");
@@ -599,6 +622,7 @@ export async function askToDesign(opts: {
           break;
         }
         repairs++;
+        telemetry.repairs = repairs;
         messages.push({
           role: "tool",
           tool_call_id: call.id,
@@ -626,6 +650,7 @@ export async function askToDesign(opts: {
     remaining: best.remaining,
     steps: messages.filter((m) => m.role === "assistant").length,
     ms: Date.now() - started,
+    telemetry,
   };
 }
 

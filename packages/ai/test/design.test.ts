@@ -328,3 +328,49 @@ test("a Router must route somewhere and aws.Auth needs an issuer; a Router route
     checkDesign(base([c("Login", "aws.Auth", { issuer: "packages/functions/src/auth.handler" })])),
   ).toEqual([]);
 });
+
+/** The same scripted model, but the provider also reports token usage on each answer. */
+const reportingUsage = (fetch: typeof globalThis.fetch): typeof globalThis.fetch =>
+  (async (url: unknown, init?: RequestInit) => {
+    const res = await fetch(url as never, init);
+    const body = (await res.json()) as object;
+    return new Response(
+      JSON.stringify({ ...body, usage: { prompt_tokens: 1000, completion_tokens: 50 } }),
+    );
+  }) as typeof globalThis.fetch;
+
+test("the result records what the model did: calls, tools used, repairs and tokens", async () => {
+  const stuck = {
+    ...uber,
+    components: [...uber.components, { name: "Mystery", kind: "aws.Teleporter", why: "x" }],
+  };
+  const model = scripted([
+    [{ name: "describe_kind", args: { kind: "aws.Router" } }],
+    [{ name: "propose_design", args: stuck }],
+    [{ name: "propose_design", args: uber }],
+  ]);
+  const result = await askToDesign({
+    apiKey: "k",
+    model: "m",
+    reading: "r",
+    fetch: reportingUsage(model.fetch),
+  });
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  expect(result.telemetry).toEqual({
+    calls: 3,
+    repairs: 1,
+    tools: { describe_kind: 1, propose_design: 2 },
+    tokens: { input: 3000, output: 150 },
+  });
+});
+
+test("a model that never looks anything up is visible as such, and no tokens are invented", async () => {
+  const model = scripted([[{ name: "propose_design", args: uber }]]);
+  const result = await askToDesign({ apiKey: "k", model: "m", reading: "r", fetch: model.fetch });
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  expect(result.telemetry?.tools).toEqual({ propose_design: 1 });
+  expect(result.telemetry?.calls).toBe(1);
+  expect(result.telemetry?.tokens).toBeUndefined();
+});

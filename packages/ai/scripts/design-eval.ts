@@ -66,6 +66,11 @@ for (const file of files) {
   }
   const { design } = designed;
   console.log(`designed in ${designed.ms} ms, ${designed.steps} model turns: ${design.summary}`);
+  const t = designed.telemetry;
+  if (t)
+    console.log(
+      `  model calls: ${t.calls}, repairs: ${t.repairs}, tools: ${JSON.stringify(t.tools)}${t.tokens ? `, tokens: ${t.tokens.input} in / ${t.tokens.output} out` : ""}`,
+    );
   for (const c of design.components)
     console.log(
       `  ${c.pulumi ? "PULUMI" : "sst   "} ${c.name} = ${c.kind}${c.caveat ? `  [${c.caveat}]` : ""}`,
@@ -103,7 +108,16 @@ for (const file of files) {
   const base = join(outDir, basename(file, extname(file)));
   writeFileSync(
     `${base}.design.json`,
-    JSON.stringify({ reading: read.reading, design, remaining: designed.remaining }, null, 2),
+    JSON.stringify(
+      {
+        reading: read.reading,
+        design,
+        remaining: designed.remaining,
+        telemetry: designed.telemetry,
+      },
+      null,
+      2,
+    ),
   );
   writeFileSync(`${base}.infra.ts`, emitFile(graph));
   const pulumi = design.components

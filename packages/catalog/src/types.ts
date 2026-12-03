@@ -35,6 +35,10 @@ export type Component = {
   props: Prop[];
   /** Public methods, e.g. `route`, `subscribe`. */
   methods: string[];
+  /** SST marks the whole component deprecated. */
+  deprecated?: true;
+  /** Methods SST marks deprecated (they are also in `methods`). */
+  deprecatedMethods?: string[];
 };
 
 /**

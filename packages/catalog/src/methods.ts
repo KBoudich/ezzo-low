@@ -54,8 +54,16 @@ export const METHOD_STATUS: Readonly<Record<string, MethodStatus>> = {
   },
   "aws.Bus.subscribe": { status: "wired" },
   "aws.Bus.subscribeQueue": notModelled("a queue as a bus target is not drawn yet"),
-  "aws.Cluster.addService": codeOnly("a Service names its cluster, which the canvas draws instead"),
-  "aws.Cluster.addTask": codeOnly("a Task names its cluster, which the canvas draws instead"),
+  "aws.Cluster.addService": {
+    status: "deprecated",
+    reason: "SST deprecated it",
+    use: "the service's cluster prop (drawn on the canvas)",
+  },
+  "aws.Cluster.addTask": {
+    status: "deprecated",
+    reason: "SST deprecated it",
+    use: "the task's cluster prop (drawn on the canvas)",
+  },
   "aws.CognitoUserPool.addClient": notModelled("user pool clients are not drawn yet"),
   "aws.CognitoUserPool.addIdentityProvider": notModelled("identity providers are not drawn yet"),
   "aws.Dynamo.subscribe": { status: "wired" },

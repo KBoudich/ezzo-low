@@ -771,7 +771,12 @@
         "subscribeQueue",
         "subscribeTopic"
       ],
-      "description": "The `Bucket` component lets you add an [AWS S3 Bucket](https://aws.amazon.com/s3/) to your app."
+      "description": "The `Bucket` component lets you add an [AWS S3 Bucket](https://aws.amazon.com/s3/) to your app.",
+      "deprecatedMethods": [
+        "subscribe",
+        "subscribeQueue",
+        "subscribeTopic"
+      ]
     },
     {
       "kind": "aws.Bus",
@@ -927,7 +932,11 @@
         "addService",
         "addTask"
       ],
-      "description": "The `Cluster` component lets you create an [ECS cluster](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/clusters.html) for your app. add `Service` and `Task` components to it."
+      "description": "The `Cluster` component lets you create an [ECS cluster](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/clusters.html) for your app. add `Service` and `Task` components to it.",
+      "deprecatedMethods": [
+        "addService",
+        "addTask"
+      ]
     },
     {
       "kind": "aws.CognitoIdentityPool",
@@ -1122,7 +1131,8 @@
         }
       ],
       "methods": [],
-      "description": "The `Cron` component has been deprecated. Use [`CronV2`](https://sst.dev/docs/component/aws/cron-v2) instead."
+      "description": "The `Cron` component has been deprecated. Use [`CronV2`](https://sst.dev/docs/component/aws/cron-v2) instead.",
+      "deprecated": true
     },
     {
       "kind": "aws.CronV2",
@@ -2196,7 +2206,8 @@
         }
       ],
       "methods": [],
-      "description": "The `OpenControl` component has been deprecated. It should not be used for new projects."
+      "description": "The `OpenControl` component has been deprecated. It should not be used for new projects.",
+      "deprecated": true
     },
     {
       "kind": "aws.OpenSearch",
@@ -2909,7 +2920,10 @@
         "routeBucket",
         "routeSite"
       ],
-      "description": "The `Router` component lets you use a CloudFront distribution to direct requests to various parts of your application like:"
+      "description": "The `Router` component lets you use a CloudFront distribution to direct requests to various parts of your application like:",
+      "deprecatedMethods": [
+        "routeSite"
+      ]
     },
     {
       "kind": "aws.Service",
@@ -3991,7 +4005,8 @@
         }
       ],
       "methods": [],
-      "description": "The `Vector` component has been deprecated. It should not be used for new projects."
+      "description": "The `Vector` component has been deprecated. It should not be used for new projects.",
+      "deprecated": true
     },
     {
       "kind": "aws.Vpc",
@@ -4585,7 +4600,8 @@
         }
       ],
       "methods": [],
-      "description": "The `StaticSite` component has been deprecated. Use [`StaticSiteV2`](/docs/component/cloudflare/static-site-v2) instead."
+      "description": "The `StaticSite` component has been deprecated. Use [`StaticSiteV2`](/docs/component/cloudflare/static-site-v2) instead.",
+      "deprecated": true
     },
     {
       "kind": "cloudflare.StaticSiteV2",

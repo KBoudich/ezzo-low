@@ -9,7 +9,8 @@
   "scripts": {
     "typecheck": "tsc -p .",
     "eval": "bun --env-file=../../.env.local scripts/eval.ts",
-    "design-eval": "bun --env-file=../../.env.local scripts/design-eval.ts"
+    "design-eval": "bun --env-file=../../.env.local scripts/design-eval.ts",
+    "coverage": "bun scripts/coverage.ts"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "3.0.85",

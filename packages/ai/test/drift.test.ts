@@ -64,6 +64,32 @@ const exists = (claim: string) => {
   return false;
 };
 
+/** Deprecated components still offered, each with the reason it cannot be replaced yet. Remove a line when it is fixed. */
+const STILL_OFFERED_DEPRECATED: Record<string, string> = {
+  "aws.Cron": "its replacement aws.CronV2 cannot be wired to a function on the canvas yet",
+};
+
+describe("a deprecated component is not offered to the models unless that is a recorded exception", () => {
+  test("reader hints, designer kinds and palettes", () => {
+    const offered = new Set([...Object.keys(kindHints), ...DESIGN_KINDS, ...OFFERED, ...WIDE]);
+    const bad = [...offered].filter(
+      (k) => components.get(k)?.deprecated === true && !(k in STILL_OFFERED_DEPRECATED),
+    );
+    expect(bad, `deprecated in SST but offered: ${bad.join(", ")}`).toEqual([]);
+  });
+
+  test("an exception that is no longer offered or no longer deprecated is removed", () => {
+    const offered = new Set([...Object.keys(kindHints), ...DESIGN_KINDS, ...OFFERED, ...WIDE]);
+    for (const k of Object.keys(STILL_OFFERED_DEPRECATED)) {
+      expect(offered.has(k), `${k} is no longer offered: delete its exception`).toBe(true);
+      expect(
+        components.get(k)?.deprecated,
+        `${k} is no longer deprecated: delete its exception`,
+      ).toBe(true);
+    }
+  });
+});
+
 describe("a prompt never calls unsupported something the app can build", () => {
   test("the detector finds a WAF claim (so the check below is not vacuous)", () => {
     const bad = "A near-neighbour is not a match: WAF, Firehose and Athena are unsupported.";

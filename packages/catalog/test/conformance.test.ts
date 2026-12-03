@@ -53,6 +53,28 @@ describe("every SST method has a decision", () => {
   });
 });
 
+describe("what SST deprecates is never offered as current", () => {
+  const deprecatedMethods = [...components.entries()].flatMap(([k, c]) =>
+    (c.deprecatedMethods ?? []).map((m) => `${k}.${m}`),
+  );
+
+  test("the extraction found deprecations (so the checks below are not empty)", () => {
+    expect(deprecatedMethods).toContain("aws.Router.routeSite");
+    expect(components.get("aws.Cron")?.deprecated).toBe(true);
+  });
+
+  test("a method SST deprecates is marked deprecated here, or wired with a note saying why", () => {
+    const wrong = deprecatedMethods.filter((m) => {
+      const s = METHOD_STATUS[m];
+      return !(s?.status === "deprecated" || (s?.status === "wired" && s.note));
+    });
+    expect(
+      wrong,
+      `mark these deprecated in packages/catalog/src/methods.ts: ${wrong.join(", ")}`,
+    ).toEqual([]);
+  });
+});
+
 describe("the rules point at things that exist", () => {
   test("every target kind of every connection rule is in the catalog", () => {
     for (const kind of components.keys())
