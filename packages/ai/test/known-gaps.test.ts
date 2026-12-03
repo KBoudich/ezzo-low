@@ -1,0 +1,98 @@
+import { describe, expect, test } from "bun:test";
+import {
+  addPrerequisites,
+  missingPrerequisites,
+  needsVpcKind,
+  requiredRefs,
+} from "@ezzo-low/catalog";
+import { emptyGraph } from "@ezzo-low/graph";
+import { applyOps, visionSystemPrompt } from "../src";
+import { describeKind } from "../src/prompt";
+
+const node = (id: string, kind: string, name: string) => ({
+  id,
+  kind,
+  name,
+  props: {},
+  position: { x: 0, y: 0 },
+  managed: true,
+});
+
+describe("what a component cannot exist without is read from the catalog", () => {
+  test("databases, file systems, clusters and load balancers get a Vpc; services and tasks get a cluster and its Vpc", () => {
+    for (const [kind, ref] of [
+      ["aws.Aurora", "vpc"],
+      ["aws.Postgres", "vpc"],
+      ["aws.Mysql", "vpc"],
+      ["aws.Efs", "vpc"],
+      ["aws.Redis", "vpc"],
+      ["aws.Alb", "vpc"],
+      ["aws.Cluster", "vpc"],
+      ["aws.Service", "cluster"],
+      ["aws.Task", "cluster"],
+    ] as const)
+      expect(requiredRefs(kind).map((r) => r.prop)).toContain(ref);
+    const g = { ...emptyGraph("t"), nodes: [node("n1", "aws.Task", "Job")] };
+    const kinds = addPrerequisites(g).nodes.map((n) => n.kind);
+    expect(kinds).toContain("aws.Cluster");
+    expect(kinds).toContain("aws.Vpc");
+  });
+
+  test("an Aurora database alone gets its Vpc, so the designer is not told to remove it", () => {
+    const g = { ...emptyGraph("t"), nodes: [node("n1", "aws.Aurora", "Db")] };
+    expect(
+      missingPrerequisites(g)
+        .map((a) => a.reason)
+        .join(" "),
+    ).toContain("aws.Vpc");
+    expect(needsVpcKind("aws.Aurora")).toBe(true);
+    expect(needsVpcKind("aws.Task")).toBe(true);
+    expect(needsVpcKind("aws.Efs")).toBe(true);
+  });
+
+  test("things that need no Vpc are not said to", () => {
+    for (const kind of ["aws.Function", "aws.Bucket", "aws.Queue", "aws.OpenSearch"])
+      expect(needsVpcKind(kind)).toBe(false);
+  });
+});
+
+describe("a bucket has one subscriber", () => {
+  test("a second function replaces the first instead of writing code SST rejects at deploy", () => {
+    const r = applyOps(emptyGraph("t"), [
+      { op: "addNode", kind: "aws.Bucket", name: "Uploads" },
+      {
+        op: "addNode",
+        kind: "aws.Function",
+        name: "A",
+        props: { handler: "packages/functions/src/a.handler" },
+      },
+      {
+        op: "addNode",
+        kind: "aws.Function",
+        name: "B",
+        props: { handler: "packages/functions/src/b.handler" },
+      },
+      { op: "connect", from: "Uploads", to: "A" },
+      { op: "connect", from: "Uploads", to: "B" },
+    ] as never);
+    expect(r.graph.edges.filter((e) => e.kind === "subscribe")).toHaveLength(1);
+  });
+});
+
+describe("the designer is told about the props its own rules rely on", () => {
+  test("waf, issuer, image, scaling and nat are shown", () => {
+    expect(describeKind("aws.Router")).toContain("waf");
+    expect(describeKind("aws.Auth")).toContain("issuer");
+    expect(describeKind("aws.Service")).toContain("image");
+    expect(describeKind("aws.Service")).toContain("scaling");
+    expect(describeKind("aws.Vpc")).toContain("nat");
+  });
+});
+
+describe("the reader is not told a WAF is unsupported", () => {
+  test("a WAF maps to the Router's waf option", () => {
+    const prompt = visionSystemPrompt();
+    expect(prompt).not.toMatch(/WAF, Firehose/);
+    expect(prompt).toContain("waf option of an aws.Router");
+  });
+});

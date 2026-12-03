@@ -123,3 +123,21 @@ test("the import says plainly what it cannot finish: WebSocket routes, Pulumi ar
   expect(notes).toContain("Lake (aws.athena.Workgroup) is added without arguments");
   expect(notes).toContain("Fleet (Service) needs a container image");
 });
+
+test("a WebSocket API is only said to have no routes when nothing is connected to it", () => {
+  const ws = {
+    ...design,
+    components: [
+      c("Socket", "aws.ApiGatewayWebSocket"),
+      c("OnMsg", "aws.Function", { handler: "packages/functions/src/m.handler" }),
+    ],
+  };
+  const without = needsWork({ ...ws, connections: [] }).join("\n");
+  expect(without).toContain("Socket (WebSocket API) has no routes yet");
+  expect(without).not.toContain("the canvas cannot");
+  const withRoute = needsWork({
+    ...ws,
+    connections: [{ from: "Socket", to: "OnMsg", why: "route $connect" }],
+  }).join("\n");
+  expect(withRoute).not.toContain("has no routes");
+});

@@ -1,5 +1,28 @@
 import { type Edge, type Graph, makeEdge, type Node, nextNodeId, varOf } from "@ezzo-low/graph";
 
+import { components, rulesFor } from "./index";
+
+/**
+ * What a component cannot exist without, read from the catalog: its required properties that refer to another
+ * component (a Service's cluster, a Cluster's or a database's vpc). Not kept by hand, so a new SST component with a
+ * required reference is covered without anyone remembering it.
+ */
+export function requiredRefs(kind: string): { prop: string; target: string }[] {
+  const e = components.get(kind);
+  if (!e) return [];
+  return rulesFor(kind).flatMap((r) => {
+    if (r.syntax !== "inline-ref" || r.to.length !== 1) return [];
+    const prop = e.props.find((p) => p.name === r.prop);
+    return prop && !prop.optional ? [{ prop: r.prop, target: r.to[0]! }] : [];
+  });
+}
+
+/** Does this kind need a Vpc, directly or through the cluster it runs in? */
+export function needsVpcKind(kind: string): boolean {
+  const refs = requiredRefs(kind);
+  return refs.some((r) => r.target === "aws.Vpc" || needsVpcKind(r.target));
+}
+
 export type Prerequisite = { node: Node; reason: string } | { edge: Edge; reason: string };
 
 /** Plan the missing component references without changing the input graph. */
@@ -36,13 +59,15 @@ export function missingPrerequisites(graph: Graph): Prerequisite[] {
     edges.push(edge);
     additions.push({ edge, reason: `${node.name} requires ${prop} (${kind}).` });
   };
-  // Services can create a cluster; process clusters afterwards so it receives a VPC too.
-  for (const node of [...nodes])
-    if (node.managed && node.kind === "aws.Service")
-      ensure(node, "cluster", "aws.Cluster", "AppCluster");
-  for (const node of [...nodes])
-    if (node.managed && ["aws.Cluster", "aws.Alb", "aws.Redis"].includes(node.kind))
-      ensure(node, "vpc", "aws.Vpc", "AppVpc");
+  // A reference can need another reference (Service -> Cluster -> Vpc), so repeat until nothing more is added.
+  for (let round = 0; round < 4; round++) {
+    const before = additions.length;
+    for (const node of [...nodes])
+      if (node.managed)
+        for (const { prop, target } of requiredRefs(node.kind))
+          ensure(node, prop, target, `App${target.split(".")[1]}`);
+    if (additions.length === before) break;
+  }
   return additions;
 }
 

@@ -63,7 +63,10 @@ const handWritten: Record<string, ConnectionRule[]> = {
     },
   ],
   "aws.Queue": [{ kind: "subscribe", syntax: "call", method: "subscribe", to: ["aws.Function"] }],
-  "aws.Bucket": [{ kind: "subscribe", syntax: "call", method: "subscribe", to: ["aws.Function"] }],
+  // SST allows one subscriber per bucket with these methods (a second one throws at deploy).
+  "aws.Bucket": [
+    { kind: "subscribe", syntax: "call", method: "subscribe", single: true, to: ["aws.Function"] },
+  ],
   "aws.SnsTopic": [SUBSCRIBE_NAMED],
   // A stream is read by a function: `stream.subscribe("Name", fn.arn)`, the same named form as a topic.
   "aws.KinesisStream": [SUBSCRIBE_NAMED],
@@ -328,7 +331,13 @@ export function assessConnection(
   };
 }
 
-export { addPrerequisites, missingPrerequisites, type Prerequisite } from "./prerequisites";
+export {
+  addPrerequisites,
+  missingPrerequisites,
+  needsVpcKind,
+  type Prerequisite,
+  requiredRefs,
+} from "./prerequisites";
 export {
   credentialsFor,
   isRegistryProvider,

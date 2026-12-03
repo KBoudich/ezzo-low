@@ -5,6 +5,7 @@ import {
   isPulumiKind,
   loadProviderClass,
   missingPrerequisites,
+  needsVpcKind,
   pulumiKindOf,
   searchProviders,
 } from "@ezzo-low/catalog";
@@ -373,17 +374,8 @@ export function checkDesign(design: Design, start: Graph = emptyGraph()): string
       `"${auth.name}" (aws.Auth) needs an "issuer" prop: the handler that runs the OpenAuth server, like "packages/functions/src/auth.handler".`,
     );
   // A Vpc is a cost and a moving part: only when something in the design needs one.
-  const needsVpc = [
-    "aws.Service",
-    "aws.Cluster",
-    "aws.Alb",
-    "aws.Redis",
-    "aws.Postgres",
-    "aws.Mysql",
-    "aws.OpenSearch",
-  ];
   const vpc = design.components.find((c) => c.kind === "aws.Vpc");
-  if (vpc && !design.components.some((c) => needsVpc.includes(c.kind)))
+  if (vpc && !design.components.some((c) => needsVpcKind(c.kind)))
     errors.push(`"${vpc.name}" (aws.Vpc) is not needed by anything in this design. Remove it.`);
   for (const e of design.connections)
     for (const end of [e.from, e.to])

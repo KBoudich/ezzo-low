@@ -396,9 +396,9 @@ export function needsWork(design: Design): string[] {
   const out: string[] = [];
   const linked = new Set(design.connections.flatMap((e) => [e.from, e.to]));
   for (const c of design.components) {
-    if (c.kind === "aws.ApiGatewayWebSocket")
+    if (c.kind === "aws.ApiGatewayWebSocket" && !design.connections.some((e) => e.from === c.name))
       out.push(
-        `${c.name} (WebSocket API) has no routes yet: the canvas cannot wire WebSocket routes, add them in code.`,
+        `${c.name} (WebSocket API) has no routes yet: connect it to a function with a route key such as $connect or $default.`,
       );
     if (c.pulumi)
       out.push(

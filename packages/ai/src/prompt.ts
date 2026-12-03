@@ -28,6 +28,22 @@ export const WIDE = [
   "aws.Auth",
 ];
 
+/**
+ * Optional structured props the designer is told about, because the playbook or a check relies on them: a WAF is
+ * Router's waf, a sign-in server needs Auth's issuer, a Service needs an image, a Vpc's nat and bastion bill while idle.
+ */
+const SHOWN_OPTIONAL = [
+  "fields",
+  "primaryIndex",
+  "waf",
+  "issuer",
+  "image",
+  "scaling",
+  "nat",
+  "bastion",
+  "stream",
+];
+
 export function describeKind(kind: string): string {
   const e = components.get(kind)!;
   const refs = rulesFor(kind).flatMap((r) => (r.syntax === "inline-ref" ? [r.prop] : []));
@@ -39,9 +55,7 @@ export function describeKind(kind: string): string {
         !["code-only", "link"].includes(p.control) &&
         !refs.includes(p.name),
     )
-    .filter(
-      (p) => p.control !== "complex" || !p.optional || ["fields", "primaryIndex"].includes(p.name),
-    )
+    .filter((p) => p.control !== "complex" || !p.optional || SHOWN_OPTIONAL.includes(p.name))
     .map(
       (p) =>
         `${p.name}${p.optional ? "?" : ""}: ${p.options ? p.options.map((o) => `"${o}"`).join(" | ") : p.control === "complex" ? p.type.slice(0, 80) : p.control}`,
