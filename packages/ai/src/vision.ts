@@ -142,7 +142,7 @@ const knownKind = (kind: string | undefined): kind is string =>
   kind !== undefined && components.has(kind) && !isPulumiKind(kind);
 
 /** One line on what each common kind is for, so the model chooses by purpose and not by name alone. */
-const kindHints: Record<string, string> = {
+export const kindHints: Record<string, string> = {
   "aws.Function": "Lambda function: short event or request handler code",
   "aws.Service":
     "long-running container service on ECS (replaces EC2 or Auto Scaling server fleets; needs a Cluster)",
@@ -173,6 +173,8 @@ const kindHints: Record<string, string> = {
   "aws.Cdn": "CloudFront CDN",
   "aws.StaticSite": "static website",
   "aws.Nextjs": "Next.js site",
+  "aws.Astro": "Astro site",
+  "aws.Auth": "OpenAuth sign-in server (runs as a function; preferred over Cognito)",
   "aws.CognitoUserPool": "user sign-up and sign-in",
 };
 

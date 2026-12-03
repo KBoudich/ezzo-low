@@ -106,7 +106,7 @@ export type DesignResult =
     }
   | { ok: false; error: string };
 
-const DESIGN_KINDS = [
+export const DESIGN_KINDS = [
   "aws.Function",
   "aws.Service",
   "aws.Cluster",
