@@ -298,7 +298,7 @@ export function proposalFromDesign(
         placed,
         dropped.map((d) => ({
           label: d.what,
-          note: `${d.why}${d.loss ? ` Lost: ${d.loss}` : ""}`,
+          note: `${d.instead ? `Replaced on purpose by ${d.instead}. ` : ""}${d.why}${d.loss ? ` Lost: ${d.loss}` : ""}`,
           group: "service" as const,
         })),
         new Map(),
@@ -306,7 +306,9 @@ export function proposalFromDesign(
     : placed;
   const summary = [
     ...describeChange(graph, placed),
-    ...dropped.map((d) => `Note (not built): ${d.what}`),
+    ...dropped.map((d) =>
+      d.instead ? `Replaced on purpose: ${d.what}` : `Note (not built): ${d.what}`,
+    ),
     ...pulumiLinks.map((l) => `Needs your approval: link ${l.from} and ${l.to} (Pulumi)`),
   ];
   const report: ImportReport = {

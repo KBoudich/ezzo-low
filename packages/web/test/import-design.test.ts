@@ -141,3 +141,25 @@ test("a WebSocket API is only said to have no routes when nothing is connected t
   }).join("\n");
   expect(withRoute).not.toContain("has no routes");
 });
+
+test("the summary and the note tell a replacement from something not built", () => {
+  const d: Design = {
+    ...design,
+    dropped: [
+      { what: "Redis cache", why: "Always on.", instead: "the table" },
+      { what: "DAX", why: "No equivalent." },
+    ],
+  };
+  const { proposal, report } = proposalFromDesign(
+    emptyGraph(),
+    { ok: true, design: d, operations: [], pulumiLinks: [], remaining: [], steps: 0, ms: 0 },
+    "Import x",
+  );
+  expect(proposal?.summary).toContain("Replaced on purpose: Redis cache");
+  expect(proposal?.summary).toContain("Note (not built): DAX");
+  const notes = diagramOf(proposal!.graph)
+    .shapes.filter((x) => x.type === "note")
+    .map((x) => JSON.stringify(x));
+  expect(notes.join(" ")).toContain("Replaced on purpose by the table");
+  expect(report.design?.dropped[0]?.instead).toBe("the table");
+});

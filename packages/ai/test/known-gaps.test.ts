@@ -96,3 +96,44 @@ describe("the reader is not told a WAF is unsupported", () => {
     expect(prompt).toContain("waf option of an aws.Router");
   });
 });
+
+describe("a deprecated Cron is replaced by CronV2, which runs a function on a schedule", () => {
+  test("CronV2 is wired to a function, offered to the designer, and Cron is not", async () => {
+    const r = applyOps(emptyGraph("t"), [
+      { op: "addNode", kind: "aws.CronV2", name: "Nightly", props: { schedule: "rate(1 day)" } },
+      {
+        op: "addNode",
+        kind: "aws.Function",
+        name: "Job",
+        props: { handler: "packages/functions/src/job.handler" },
+      },
+      { op: "connect", from: "Nightly", to: "Job" },
+    ] as never);
+    expect(r.errors).toEqual([]);
+    expect(r.graph.edges.map((e) => e.kind)).toEqual(["schedule"]);
+    const { DESIGN_KINDS } = await import("../src/design");
+    expect(DESIGN_KINDS).toContain("aws.CronV2");
+    expect(DESIGN_KINDS).not.toContain("aws.Cron");
+    expect(visionSystemPrompt()).not.toContain("aws.Cron:");
+  });
+
+  test("a refused prop that is really a reference names the component and says what to do", () => {
+    const r = applyOps(emptyGraph("t"), [
+      {
+        op: "addNode",
+        kind: "aws.Function",
+        name: "Reader",
+        props: { handler: "x.handler", vpc: true },
+      },
+    ] as never);
+    expect(r.errors[0]).toContain('"Reader" (aws.Function)');
+    expect(r.errors[0]).toContain("add a connection");
+  });
+});
+
+describe("the designer can say a thing was replaced on purpose", () => {
+  test("the design may carry `instead`, and the prompt explains when to use it", async () => {
+    const { designSystemPrompt } = await import("../src/design");
+    expect(designSystemPrompt()).toContain('set "instead"');
+  });
+});

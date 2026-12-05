@@ -30,6 +30,9 @@ export function DesignReport({
   busy?: boolean;
 }) {
   const challengeBusy = busy;
+  // Left out on purpose with something taking its place, or simply not built: different things to tell the person.
+  const replaced = design.dropped.filter((d) => d.instead);
+  const notBuilt = design.dropped.filter((d) => !d.instead);
   return (
     <div className="import-body">
       <div className="import-summary">
@@ -110,11 +113,28 @@ export function DesignReport({
         </details>
       )}
 
-      {design.dropped.length > 0 && (
+      {replaced.length > 0 && (
         <details className="import-section">
-          <summary>Not built ({design.dropped.length})</summary>
+          <summary>Replaced on purpose ({replaced.length})</summary>
+          <ul className="import-list" aria-label="Replaced on purpose">
+            {replaced.map((d) => (
+              <li key={`${d.what}-${d.why}`} className="import-item">
+                <div>
+                  <b>{d.what}</b> → {d.instead}
+                </div>
+                {d.why && <div className="import-why">{d.why}</div>}
+                {d.loss && <div className="import-loss">Lost: {d.loss}</div>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      {notBuilt.length > 0 && (
+        <details className="import-section">
+          <summary>Not built ({notBuilt.length})</summary>
           <ul className="import-list" aria-label="Not built">
-            {design.dropped.map((d) => (
+            {notBuilt.map((d) => (
               <li key={`${d.what}-${d.why}`} className="import-item">
                 <div>
                   <b>{d.what}</b>

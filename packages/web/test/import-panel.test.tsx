@@ -317,4 +317,24 @@ describe("ImportPanel", () => {
     expect(at("ready")).not.toMatch(/<button[^>]*disabled[^>]*>Link them<\/button>/);
     expect(at("done")).toContain(">Linked</button>");
   });
+
+  test("something left out on purpose is shown as replaced, apart from what is simply not built", () => {
+    const html = renderReport({
+      ...fullDesign,
+      dropped: [
+        { what: "Redis cache", why: "Always on and needs a Vpc.", instead: "DynamoDB reads" },
+        { what: "DAX", why: "No equivalent." },
+      ],
+    });
+    expect(html).toContain("Replaced on purpose (1)");
+    expect(html).toContain("<b>Redis cache</b> → DynamoDB reads");
+    expect(html).toContain("Not built (1)");
+    const replaced = html.slice(html.indexOf("Replaced on purpose"), html.indexOf("Not built"));
+    expect(replaced).not.toContain("DAX");
+    expect(html.slice(html.indexOf("Not built"))).not.toContain("Redis cache");
+  });
+
+  test("with nothing replaced, there is no Replaced section", () => {
+    expect(renderReport(fullDesign)).not.toContain("Replaced on purpose");
+  });
 });

@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 import { emptyGraph } from "@ezzo-low/graph";
-import { askToDesign, checkDesign, type Design, rebaseDesign } from "../src/design";
+import {
+  askToDesign,
+  checkDesign,
+  collapseSkipped,
+  type Design,
+  rebaseDesign,
+} from "../src/design";
 import { applyOps } from "../src/ops";
 
 type Call = { name: string; args: unknown };
@@ -362,6 +368,7 @@ test("the result records what the model did: calls, tools used, repairs and toke
     repairs: 1,
     tools: { describe_kind: 1, propose_design: 2 },
     tokens: { input: 3000, output: 150 },
+    ended: "clean",
   });
 });
 
@@ -373,4 +380,48 @@ test("a model that never looks anything up is visible as such, and no tokens are
   expect(result.telemetry?.tools).toEqual({ propose_design: 1 });
   expect(result.telemetry?.calls).toBe(1);
   expect(result.telemetry?.tokens).toBeUndefined();
+  expect(result.telemetry?.ended).toBe("clean");
+});
+
+test("a provider that fails after a design was proposed ends the run as a provider error, with the design kept", async () => {
+  const stuck = {
+    ...uber,
+    components: [...uber.components, { name: "Mystery", kind: "aws.Teleporter", why: "x" }],
+  };
+  const model = scripted([[{ name: "propose_design", args: stuck }]]);
+  let n = 0;
+  const failing = (async (url: unknown, init?: RequestInit) =>
+    ++n === 1
+      ? model.fetch(url as never, init)
+      : new Response("{}", { status: 402 })) as typeof globalThis.fetch;
+  const result = await askToDesign({ apiKey: "k", model: "m", reading: "r", fetch: failing });
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  expect(result.telemetry?.ended).toBe("provider-error");
+  expect(result.remaining.length).toBeGreaterThan(0);
+});
+
+test("connections to a component that could not be added are one problem, not several", () => {
+  const errors = [
+    '#5 addNode: "Reader" (aws.Function): vpc must be set with "connect", not as a prop.',
+    '#17 connect: no component named "Reader"',
+    '#21 connect: no component named "Reader"',
+    '#9 connect: no component named "Other"',
+  ];
+  const out = collapseSkipped(errors);
+  expect(out).toHaveLength(3);
+  expect(out.join("\n")).toContain('2 connections to "Reader" were skipped');
+  expect(out.join("\n")).toContain('1 connection to "Other" was skipped'.replace("was", "were"));
+});
+
+test("`instead` on a dropped item survives from the model's answer to the result", async () => {
+  const withInstead = {
+    ...uber,
+    dropped: [{ what: "Redis cache", why: "Always on.", instead: "the table" }],
+  };
+  const model = scripted([[{ name: "propose_design", args: withInstead }]]);
+  const result = await askToDesign({ apiKey: "k", model: "m", reading: "r", fetch: model.fetch });
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  expect(result.design.dropped[0]?.instead).toBe("the table");
 });
