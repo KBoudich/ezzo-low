@@ -19,3 +19,9 @@ SECRETS AND SETTINGS. Third-party API keys (maps, payments) are sst.Secret value
 STAGES. Cost-heavy parts (NAT, scaling above 1, WAF) belong in production only: mention that a development stage should use the cheap setting ($app.stage).
 PULUMI FALLBACK ORDER: an SST component; application code in a function; a Pulumi resource found with search_pulumi (never a class it did not return); a note saying what is lost. Never replace a capability with a service that only sounds alike.
 SPEAK AS AN EXPERT: state each key decision and its reason ("decisions"), the requirement that justifies anything always-on, and what you would change if the scale were ten times larger or smaller. Ask only what changes the design.`;
+
+/**
+ * Added to the designer's prompt only when the stack lives on Cloudflare or the picture shows Cloudflare services, so
+ * an AWS diagram is not offered a second cloud it did not ask for.
+ */
+export const cloudflarePlaybook = `CLOUDFLARE. Edge compute: cloudflare.Worker (needs a "handler" prop like "packages/workers/src/api.ts"). SQLite database: cloudflare.D1. Key-value: cloudflare.Kv. Object storage: cloudflare.Bucket (R2). Queue: cloudflare.Queue with a Worker subscriber. Scheduled work: cloudflare.Cron with a Worker. Stateful objects and realtime rooms: cloudflare.DurableObject. Static sites: cloudflare.StaticSiteV2, Astro: cloudflare.Astro. Inference: cloudflare.Ai. A stack may mix AWS and Cloudflare, but prefer one cloud unless a requirement or the picture names the other, and keep each connection inside one cloud: a Worker uses Cloudflare resources through links and reaches an AWS API through its URL in application code. When the stack's state is on Cloudflare, prefer Cloudflare components.`;

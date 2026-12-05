@@ -1,4 +1,4 @@
-import { askToDesign, askToReadImage, readingText, withSignInCors } from "@ezzo-low/ai";
+import { askToDesign, askToReadImage, cloudsFor, readingText, withSignInCors } from "@ezzo-low/ai";
 import {
   assessConnection,
   checkPulumiClass,
@@ -952,6 +952,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       reading: s.reading,
       intent: s.intent,
       previous: s.design,
+      clouds: cloudsFor(s.base.app.home, s.reading),
       challenge: text,
       history: s.history,
     });
@@ -1052,6 +1053,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       baseUrl: settings.baseUrl,
       reading: readingText(result.reading),
       intent: result.reading.intent,
+      clouds: cloudsFor(live.current.graph.app.home, readingText(result.reading)),
     });
     setReading(false);
     if (designed.ok) {

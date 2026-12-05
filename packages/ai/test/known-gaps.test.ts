@@ -137,3 +137,33 @@ describe("the designer can say a thing was replaced on purpose", () => {
     expect(designSystemPrompt()).toContain('set "instead"');
   });
 });
+
+describe("Cloudflare is offered to the designer only when it is in play", () => {
+  test("an AWS stack and a picture that never names Cloudflare get AWS only", async () => {
+    const { cloudsFor, designSystemPrompt } = await import("../src/design");
+    expect(cloudsFor("aws", "ALB, EC2 workers, Kinesis, DynamoDB")).toEqual(["aws"]);
+    const aws = designSystemPrompt();
+    // Not offered as a kind or as guidance (an AWS site's connection list may still name a Worker as a target).
+    expect(aws).not.toContain("- cloudflare.Worker:");
+    expect(aws).not.toContain("CLOUDFLARE.");
+  });
+
+  test("a Cloudflare stack, or a picture that names Cloudflare services, gets both", async () => {
+    const { cloudsFor, designSystemPrompt } = await import("../src/design");
+    expect(cloudsFor("cloudflare", "anything")).toEqual(["aws", "cloudflare"]);
+    expect(cloudsFor("aws", "A Cloudflare Worker in front of R2")).toEqual(["aws", "cloudflare"]);
+    expect(cloudsFor("aws", "Durable Objects hold each chat room")).toEqual(["aws", "cloudflare"]);
+    const both = designSystemPrompt(["aws", "cloudflare"]);
+    expect(both).toContain("- cloudflare.Worker:");
+    expect(both).toContain("- cloudflare.D1:");
+    expect(both).toContain("CLOUDFLARE.");
+    expect(both).toContain("aws.Function");
+  });
+
+  test("an ordinary word like worker does not switch Cloudflare on", async () => {
+    const { cloudsFor } = await import("../src/design");
+    expect(cloudsFor("aws", "SQS queue feeding EC2 worker groups and a Lambda worker")).toEqual([
+      "aws",
+    ]);
+  });
+});

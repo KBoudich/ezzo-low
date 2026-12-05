@@ -14,7 +14,9 @@ export {
 export { describeChange } from "./describe";
 export {
   askToDesign,
+  type Cloud,
   checkDesign,
+  cloudsFor,
   type Design,
   type DesignResult,
   designToOperations,

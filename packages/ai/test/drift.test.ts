@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { components } from "@ezzo-low/catalog";
-import { DESIGN_KINDS, designSystemPrompt } from "../src/design";
-import { playbook } from "../src/playbook";
+import { CLOUDFLARE_KINDS, DESIGN_KINDS, designSystemPrompt } from "../src/design";
+import { cloudflarePlaybook, playbook } from "../src/playbook";
 import { OFFERED, systemPrompt, WIDE } from "../src/prompt";
 import { kindHints, visionSystemPrompt } from "../src/vision";
 
@@ -11,6 +11,12 @@ const unknown = (kinds: Iterable<string>) => [...kinds].filter((k) => !known(k))
 describe("the lists the models are given only name things the catalog has", () => {
   test("reader hints", () => expect(unknown(Object.keys(kindHints))).toEqual([]));
   test("designer kinds", () => expect(unknown(DESIGN_KINDS)).toEqual([]));
+  test("designer Cloudflare kinds", () => {
+    expect(unknown(CLOUDFLARE_KINDS)).toEqual([]);
+    expect(CLOUDFLARE_KINDS.length).toBeGreaterThan(5);
+    const unhinted = CLOUDFLARE_KINDS.filter((k) => !(k in kindHints));
+    expect(unhinted, `add a line to kindHints: ${unhinted.join(", ")}`).toEqual([]);
+  });
   test("canvas assistant palettes", () => expect(unknown([...OFFERED, ...WIDE])).toEqual([]));
 
   test("every kind the designer may use says what it is for, so the reader and designer agree", () => {
@@ -22,10 +28,14 @@ describe("the lists the models are given only name things the catalog has", () =
   });
 
   test("every kind named in the prompts exists", () => {
-    const text = [playbook, designSystemPrompt(), visionSystemPrompt(), systemPrompt(WIDE)].join(
-      "\n",
-    );
-    const named = new Set(text.match(/\baws\.[A-Z][A-Za-z0-9]*\b/g) ?? []);
+    const text = [
+      playbook,
+      cloudflarePlaybook,
+      designSystemPrompt(["aws", "cloudflare"]),
+      visionSystemPrompt(),
+      systemPrompt(WIDE),
+    ].join("\n");
+    const named = new Set(text.match(/\b(?:aws|cloudflare)\.[A-Z][A-Za-z0-9]*\b/g) ?? []);
     expect(unknown(named)).toEqual([]);
   });
 
