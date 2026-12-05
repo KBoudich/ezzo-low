@@ -96,13 +96,13 @@ export function StackList({
             onChange={(e) => setName(e.target.value)}
           />
           <select
-            aria-label="Cloud"
-            title="Where the stack is deployed and where SST keeps its state. This cannot be changed once it is deployed."
+            aria-label="State kept in"
+            title="Where SST keeps this stack's state, and the cloud of its starter. Components from AWS and Cloudflare can be mixed in any stack: adding one from the other cloud adds its provider. The state location cannot be changed once the stack is deployed."
             value={cloud}
             onChange={(e) => setCloud(e.target.value as "aws" | "cloudflare")}
           >
-            <option value="aws">AWS</option>
-            <option value="cloudflare">Cloudflare</option>
+            <option value="aws">State in AWS</option>
+            <option value="cloudflare">State in Cloudflare</option>
           </select>
           <select
             aria-label="Start from"

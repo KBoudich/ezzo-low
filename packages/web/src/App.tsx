@@ -1648,14 +1648,22 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         </button>
         <b>{initial.meta.name}</b>
         <span className="pill">SST {sstVersion}</span>
-        {graph.app.home === "cloudflare" && (
-          <span
-            className="pill"
-            title="This stack is deployed to Cloudflare, and SST keeps its state there"
-          >
-            Cloudflare
-          </span>
-        )}
+        {(() => {
+          const clouds = providersOf(graph);
+          const names = clouds.map((p) =>
+            p === "aws" ? "AWS" : p === "cloudflare" ? "Cloudflare" : p,
+          );
+          // Shown when the stack is not plain AWS: Cloudflare, or a mix of clouds.
+          if (clouds.length < 2 && graph.app.home !== "cloudflare") return null;
+          return (
+            <span
+              className="pill"
+              title={`This stack uses ${names.join(" and ")}. SST keeps its state in ${graph.app.home === "cloudflare" ? "Cloudflare" : "AWS"}.`}
+            >
+              {names.join(" + ")}
+            </span>
+          );
+        })()}
         <span className={`pill save ${saveState}`} role="status">
           {saveState === "saved"
             ? "Saved"
