@@ -216,7 +216,7 @@ function newNode(g: Graph, kind: string, position: { x: number; y: number }): GN
       ? { handler: `packages/functions/src/${kebab(name)}.handler` }
       : kind === "cloudflare.Worker"
         ? { handler: `packages/workers/src/${kebab(name)}.ts` }
-        : kind === "aws.Cron"
+        : kind === "aws.Cron" || kind === "aws.CronV2"
           ? { schedule: "rate(1 day)" }
           : kind === "aws.Auth"
             ? { issuer: `packages/${kebab(name)}/src/issuer.handler` }

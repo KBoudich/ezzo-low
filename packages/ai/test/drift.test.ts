@@ -65,9 +65,7 @@ const exists = (claim: string) => {
 };
 
 /** Deprecated components still offered, each with the reason it cannot be replaced yet. Remove a line when it is fixed. */
-const STILL_OFFERED_DEPRECATED: Record<string, string> = {
-  "aws.Cron": "its replacement aws.CronV2 cannot be wired to a function on the canvas yet",
-};
+const STILL_OFFERED_DEPRECATED: Record<string, string> = {};
 
 describe("a deprecated component is not offered to the models unless that is a recorded exception", () => {
   test("reader hints, designer kinds and palettes", () => {

@@ -75,6 +75,10 @@ const handWritten: Record<string, ConnectionRule[]> = {
   "aws.Dynamo": [SUBSCRIBE_NAMED],
   "aws.Bus": [SUBSCRIBE_NAMED],
   "aws.Cron": [{ kind: "schedule", syntax: "inline-arn", prop: "function", to: ["aws.Function"] }],
+  // SST's current scheduler (EventBridge Scheduler); Cron above is deprecated but kept so existing stacks still open.
+  "aws.CronV2": [
+    { kind: "schedule", syntax: "inline-arn", prop: "function", to: ["aws.Function"] },
+  ],
   "cloudflare.Queue": [
     {
       kind: "subscribe",
