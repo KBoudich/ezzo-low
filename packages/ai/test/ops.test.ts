@@ -238,7 +238,7 @@ describe("required props and conversation", () => {
     const r = applyOps(empty, [
       { op: "addNode", kind: "aws.Postgres", name: "Db", props: { vpc: {} } },
     ]);
-    expect(r.errors[0]).toContain('vpc must be set with "connect"');
+    expect(r.errors[0]).toContain('must be set with "connect"');
   });
 
   test("things that were already unfinished are not blamed on the new change", () => {

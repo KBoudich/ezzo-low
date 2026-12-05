@@ -152,7 +152,8 @@ function applyOne(graph: Graph, op: Op): string | undefined {
     if ("link" in op.props || "transform" in op.props)
       return 'use "connect" for links; "transform" is not allowed';
     const refs = Object.keys(op.props).filter((k) => refProps(op.kind).includes(k));
-    if (refs.length) return `${refs.join(", ")} must be set with "connect", not as a prop`;
+    if (refs.length)
+      return `"${op.name}" (${op.kind}): ${refs.join(", ")} must be set with "connect", not as a prop. Leave ${refs.map((r) => `"${r}"`).join(", ")} out of its props and add a connection from "${op.name}" to the component it refers to.`;
     // A frontend needs a folder (and, for a static site, a build command); fill those in
     // from its starter template so the model does not have to know them.
     const kebab = op.name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
