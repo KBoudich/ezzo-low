@@ -9,7 +9,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { components } from "@ezzo-low/catalog";
-import { emptyGraph } from "@ezzo-low/graph";
+import { ALL_CLOUDS, type Cloud, emptyGraph } from "@ezzo-low/graph";
 import { applyOps, askToDesign, askToReadImage, cloudsFor, readingText } from "../src";
 
 const apiKey = process.env.OPENROUTER_API_KEY;
@@ -24,6 +24,11 @@ const arg = (name: string) => {
 const models = (arg("models") ?? "anthropic/claude-sonnet-5.5").split(",");
 const only = arg("only")?.split(",");
 const set = arg("set") ?? "aws";
+/** Enabled clouds on the target stack: both on by default, matching a fresh stack; pass --clouds aws or --clouds cloudflare to exclude one. */
+const declaredClouds: Cloud[] = arg("clouds")
+  ? ALL_CLOUDS.filter((c) => arg("clouds")!.split(",").includes(c))
+  : [...ALL_CLOUDS];
+const home = declaredClouds.includes("aws") ? "aws" : "cloudflare";
 const budget = Number(arg("budget") ?? 1_500_000);
 /** A hard dollar cap on this run, from the cost the provider reports. Small on purpose: raise it deliberately. */
 const maxUsd = Number(arg("max-usd") ?? 0.5);
@@ -193,7 +198,12 @@ outer: for (const c of selected) {
     console.log(`\n=== ${picture} / ${model}`);
     const row: Row = { model, picture, ok: false };
     rows.push(row);
-    const read = await askToReadImage({ apiKey, model, image: { mime: "image/png", dataUrl } });
+    const read = await askToReadImage({
+      apiKey,
+      model,
+      image: { mime: "image/png", dataUrl },
+      clouds: declaredClouds,
+    });
     if (!read.ok) {
       row.error = `read: ${read.error}`;
       console.log(row.error);
@@ -206,7 +216,8 @@ outer: for (const c of selected) {
       model,
       reading: readingText(read.reading),
       intent: read.reading.intent,
-      clouds: cloudsFor("aws", readingText(read.reading)),
+      // Both clouds are enabled by default on a new stack; --clouds restricts it.
+      clouds: cloudsFor(home, readingText(read.reading), declaredClouds),
     });
     if (!designed.ok) {
       row.error = `design: ${designed.error}`;

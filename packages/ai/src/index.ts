@@ -43,7 +43,15 @@ export {
   placeNew,
   withSignInCors,
 } from "./ops";
-export { canvasRules, OFFERED, systemPrompt, type Turn, userPrompt, WIDE } from "./prompt";
+export {
+  CLOUDFLARE_PALETTE,
+  canvasRules,
+  OFFERED,
+  systemPrompt,
+  type Turn,
+  userPrompt,
+  WIDE,
+} from "./prompt";
 export {
   askToReadImage,
   type ImageInput,

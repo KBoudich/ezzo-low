@@ -167,3 +167,74 @@ describe("Cloudflare is offered to the designer only when it is in play", () => 
     ]);
   });
 });
+
+describe("excluding a cloud removes its kinds from the assistant and designer prompts", () => {
+  test("declared clouds govern cloudsFor, even when a picture mentions the excluded cloud", async () => {
+    const { cloudsFor } = await import("../src/design");
+    expect(cloudsFor("aws", "ALB and EC2", ["aws", "cloudflare"])).toEqual(["aws", "cloudflare"]);
+    expect(cloudsFor("aws", "A Cloudflare Worker in front of R2", ["aws"])).toEqual(["aws"]);
+    expect(cloudsFor("cloudflare", "ALB and DynamoDB", ["cloudflare"])).toEqual(["cloudflare"]);
+  });
+
+  test("the import designer omits Cloudflare kinds when Cloudflare is off, AWS kinds when AWS is off, and keeps prefer-one-cloud when both are on", async () => {
+    const { checkDesign, designSystemPrompt } = await import("../src/design");
+    const awsOnly = designSystemPrompt(["aws"]);
+    expect(awsOnly).toContain("- aws.Function:");
+    expect(awsOnly).not.toMatch(/\bcloudflare\.[A-Z]/);
+    expect(awsOnly).not.toContain("CLOUDFLARE.");
+
+    const cfOnly = designSystemPrompt(["cloudflare"]);
+    expect(cfOnly).toContain("- cloudflare.Worker:");
+    expect(cfOnly).toContain("- cloudflare.Kv:");
+    expect(cfOnly).not.toMatch(/\baws\.[A-Z]/);
+
+    const both = designSystemPrompt(["aws", "cloudflare"]);
+    expect(both).toContain("- aws.Function:");
+    expect(both).toContain("- cloudflare.Worker:");
+    expect(both).toContain("prefer one cloud");
+
+    expect(
+      checkDesign(
+        {
+          summary: "edge",
+          components: [
+            {
+              name: "Edge",
+              kind: "cloudflare.Worker",
+              why: "edge",
+              covers: [],
+              props: { handler: "packages/workers/src/api.ts" },
+              pulumi: false,
+            },
+          ],
+          connections: [],
+          dropped: [],
+          questions: [],
+          tradeoffs: [],
+          decisions: [],
+          cost: "",
+          answer: "",
+        },
+        undefined,
+        ["aws"],
+      ).join(" "),
+    ).toContain("Cloudflare is turned off");
+  });
+
+  test("the canvas assistant omits Cloudflare kinds when Cloudflare is off and AWS kinds when AWS is off", async () => {
+    const { canvasInstructions } = await import("../src/agent");
+    const awsOnly = canvasInstructions(["aws"]);
+    expect(awsOnly).toContain("- aws.Function:");
+    expect(awsOnly).not.toMatch(/\bcloudflare\.[A-Z]/);
+
+    const cfOnly = canvasInstructions(["cloudflare"]);
+    expect(cfOnly).toContain("- cloudflare.Worker:");
+    expect(cfOnly).toContain("- cloudflare.Kv:");
+    expect(cfOnly).not.toMatch(/\baws\.[A-Z]/);
+
+    const both = canvasInstructions(["aws", "cloudflare"]);
+    expect(both).toContain("- aws.Function:");
+    expect(both).toContain("- cloudflare.Worker:");
+    expect(both).toContain("prefer one cloud");
+  });
+});

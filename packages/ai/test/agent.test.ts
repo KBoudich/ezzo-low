@@ -129,6 +129,36 @@ describe("the assistant as an agent on the canvas", () => {
     expect(roles).toEqual(["user", "user", "assistant", "user"]);
     expect(JSON.stringify(sent)).not.toContain("x".repeat(3000));
   });
+
+  test("refuses operations for an excluded cloud and sends the error back for repair", async () => {
+    const { model, prompts } = scripted([
+      [
+        {
+          tool: "propose_canvas_changes",
+          input: {
+            operations: [
+              {
+                op: "addNode",
+                kind: "cloudflare.Worker",
+                name: "Edge",
+                props: { handler: "packages/workers/src/api.ts" },
+              },
+            ],
+          },
+        },
+      ],
+      [{ tool: "propose_canvas_changes", input: { operations: [table] } }],
+    ]);
+    const result = await runAgent({
+      model,
+      graph,
+      focus: { kind: "canvas" },
+      clouds: ["aws"],
+      request: "store short links",
+    });
+    expect(JSON.stringify(prompts[1])).toContain("Cloudflare, which is turned off");
+    expect(result.canvas?.graph.nodes.map((n) => n.kind)).toEqual(["aws.Dynamo"]);
+  });
 });
 
 describe("the assistant as an agent on a site", () => {

@@ -1,5 +1,5 @@
 import { assessConnection, components, edgeProps, isPulumiKind } from "@ezzo-low/catalog";
-import { edgeId, routeAllowed, varOf } from "@ezzo-low/graph";
+import { type Cloud, edgeId, nodeCloud, routeAllowed, varOf } from "@ezzo-low/graph";
 import { z } from "zod";
 import type { Intent } from "./design";
 import { OPENROUTER } from "./model";
@@ -357,6 +357,8 @@ export async function askToReadImage(opts: {
   model: string;
   image: ImageInput;
   baseUrl?: string;
+  /** Enabled clouds on the stack; excludes disabled clouds from the offered SST kinds when set. */
+  clouds?: readonly Cloud[];
   fetch?: (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch>;
 }): Promise<
   { ok: true; reading: Reading; ms: number; cost?: number } | { ok: false; error: string }
@@ -366,6 +368,14 @@ export async function askToReadImage(opts: {
     const image = opts?.image;
     if (!validImage(image)) return { ok: false, error: "Expected a PNG, JPEG, or WebP data URL." };
     const baseUrl = (opts.baseUrl ?? OPENROUTER).replace(/\/+$/, "");
+    const prompt = opts.clouds
+      ? visionSystemPrompt(
+          [...components.keys()].filter((k) => {
+            const c = nodeCloud(k);
+            return !c || opts.clouds!.includes(c);
+          }),
+        )
+      : visionSystemPrompt();
     const send = (toolChoice: unknown) =>
       (opts.fetch ?? fetch)(`${baseUrl}/chat/completions`, {
         method: "POST",
@@ -378,7 +388,7 @@ export async function askToReadImage(opts: {
           model: opts.model,
           temperature: 0,
           messages: [
-            { role: "system", content: visionSystemPrompt() },
+            { role: "system", content: prompt },
             { role: "user", content: [{ type: "image_url", image_url: { url: image.dataUrl } }] },
           ],
           tools: [tool],

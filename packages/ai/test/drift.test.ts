@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { components } from "@ezzo-low/catalog";
 import { CLOUDFLARE_KINDS, DESIGN_KINDS, designSystemPrompt } from "../src/design";
 import { cloudflarePlaybook, playbook } from "../src/playbook";
-import { OFFERED, systemPrompt, WIDE } from "../src/prompt";
+import { CLOUDFLARE_PALETTE, OFFERED, systemPrompt, WIDE } from "../src/prompt";
 import { kindHints, visionSystemPrompt } from "../src/vision";
 
 const known = (kind: string) => components.has(kind);
@@ -17,7 +17,8 @@ describe("the lists the models are given only name things the catalog has", () =
     const unhinted = CLOUDFLARE_KINDS.filter((k) => !(k in kindHints));
     expect(unhinted, `add a line to kindHints: ${unhinted.join(", ")}`).toEqual([]);
   });
-  test("canvas assistant palettes", () => expect(unknown([...OFFERED, ...WIDE])).toEqual([]));
+  test("canvas assistant palettes", () =>
+    expect(unknown([...OFFERED, ...WIDE, ...CLOUDFLARE_PALETTE])).toEqual([]));
 
   test("every kind the designer may use says what it is for, so the reader and designer agree", () => {
     const missing = DESIGN_KINDS.filter((k) => !(k in kindHints));
@@ -33,7 +34,7 @@ describe("the lists the models are given only name things the catalog has", () =
       cloudflarePlaybook,
       designSystemPrompt(["aws", "cloudflare"]),
       visionSystemPrompt(),
-      systemPrompt(WIDE),
+      systemPrompt([...WIDE, ...CLOUDFLARE_PALETTE]),
     ].join("\n");
     const named = new Set(text.match(/\b(?:aws|cloudflare)\.[A-Z][A-Za-z0-9]*\b/g) ?? []);
     expect(unknown(named)).toEqual([]);
@@ -79,7 +80,14 @@ const STILL_OFFERED_DEPRECATED: Record<string, string> = {};
 
 describe("a deprecated component is not offered to the models unless that is a recorded exception", () => {
   test("reader hints, designer kinds and palettes", () => {
-    const offered = new Set([...Object.keys(kindHints), ...DESIGN_KINDS, ...OFFERED, ...WIDE]);
+    const offered = new Set([
+      ...Object.keys(kindHints),
+      ...DESIGN_KINDS,
+      ...CLOUDFLARE_KINDS,
+      ...OFFERED,
+      ...WIDE,
+      ...CLOUDFLARE_PALETTE,
+    ]);
     const bad = [...offered].filter(
       (k) => components.get(k)?.deprecated === true && !(k in STILL_OFFERED_DEPRECATED),
     );
@@ -87,7 +95,14 @@ describe("a deprecated component is not offered to the models unless that is a r
   });
 
   test("an exception that is no longer offered or no longer deprecated is removed", () => {
-    const offered = new Set([...Object.keys(kindHints), ...DESIGN_KINDS, ...OFFERED, ...WIDE]);
+    const offered = new Set([
+      ...Object.keys(kindHints),
+      ...DESIGN_KINDS,
+      ...CLOUDFLARE_KINDS,
+      ...OFFERED,
+      ...WIDE,
+      ...CLOUDFLARE_PALETTE,
+    ]);
     for (const k of Object.keys(STILL_OFFERED_DEPRECATED)) {
       expect(offered.has(k), `${k} is no longer offered: delete its exception`).toBe(true);
       expect(
