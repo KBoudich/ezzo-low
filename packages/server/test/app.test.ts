@@ -518,6 +518,73 @@ describe("watching a run", () => {
   });
 });
 
+describe("each starter sets its own clouds and state location", () => {
+  const create = async (starter: string) => {
+    const s = setup();
+    const res = await s.json("/api/stacks", "POST", { name: "Demo", starter });
+    expect(res.status).toBe(201);
+    const id = ((await res.json()) as { stack: { id: string } }).stack.id;
+    const read = (await (await s.call(`/api/stacks/${id}`)).json()) as {
+      graph: { app: { home: string; clouds?: string[] }; nodes: { kind: string }[] };
+      userFiles: Record<string, string>;
+    };
+    const config = await readFile(join(home, "stacks", id, "project", "sst.config.ts"), "utf8");
+    return { s, id, read, config };
+  };
+
+  test("orders starts with AWS on and Cloudflare off", async () => {
+    const { read, config } = await create("orders");
+    expect(read.graph.app.home).toBe("aws");
+    expect(read.graph.app.clouds).toEqual(["aws"]);
+    expect(read.graph.nodes.every((n) => n.kind.startsWith("aws."))).toBe(true);
+    expect(config).toContain('home: "aws"');
+    expect(config).not.toContain("cloudflare");
+  });
+
+  test("links starts with Cloudflare on and AWS off, and needs no AWS provider", async () => {
+    const { read, config } = await create("links");
+    expect(read.graph.app.home).toBe("cloudflare");
+    expect(read.graph.app.clouds).toEqual(["cloudflare"]);
+    expect(read.graph.nodes.map((n) => n.kind).sort()).toEqual([
+      "cloudflare.Kv",
+      "cloudflare.StaticSite",
+      "cloudflare.Worker",
+    ]);
+    expect(config).toContain('home: "cloudflare"');
+    expect(config).not.toContain("aws:");
+  });
+
+  test("hybrid starts with both clouds on, orders plus Worker and Kv, and state in AWS", async () => {
+    const { read, config } = await create("hybrid");
+    expect(read.graph.app.home).toBe("aws");
+    expect(read.graph.app.clouds).toEqual(["aws", "cloudflare"]);
+    const kinds = read.graph.nodes.map((n) => n.kind);
+    expect(kinds.some((k) => k.startsWith("aws."))).toBe(true);
+    expect(kinds).toContain("cloudflare.Worker");
+    expect(kinds).toContain("cloudflare.Kv");
+    expect(config).toContain('home: "aws"');
+    expect(config).not.toContain('home: "hybrid"');
+    expect(config).toContain("aws: { region");
+    expect(config).toContain("cloudflare: {}");
+  });
+
+  test("empty starts with both clouds on and no components", async () => {
+    const { read, config } = await create("empty");
+    expect(read.graph.app.home).toBe("aws");
+    expect(read.graph.app.clouds).toEqual(["aws", "cloudflare"]);
+    expect(read.graph.nodes).toEqual([]);
+    expect(config).toContain('home: "aws"');
+    expect(config).toContain("aws: { region");
+    expect(config).toContain("cloudflare: {}");
+  });
+
+  test("an unknown starter or a cloud parameter at creation is refused", async () => {
+    const s = setup();
+    expect((await s.json("/api/stacks", "POST", { name: "X", starter: "azure" })).status).toBe(400);
+    expect((await s.json("/api/stacks", "POST", { name: "X", home: "aws" })).status).toBe(400);
+  });
+});
+
 describe("conversations with the assistant", () => {
   const msg = (id: string, role: "user" | "assistant", text: string) => ({
     id,
@@ -867,34 +934,46 @@ describe("the preview's lockfile", () => {
 });
 
 describe("a stack that lives on Cloudflare", () => {
-  test("is created with its state on Cloudflare, from the links sample or empty, and needs no AWS", async () => {
+  test("starts from the links starter with its state on Cloudflare, and turning AWS off on an empty stack also needs no AWS", async () => {
     const s = setup();
-    const made = await s.json("/api/stacks", "POST", {
-      name: "Links",
-      template: "sample",
-      home: "cloudflare",
-    });
+    const made = await s.json("/api/stacks", "POST", { name: "Links", starter: "links" });
     expect(made.status).toBe(201);
     const id = ((await made.json()) as { stack: { id: string } }).stack.id;
     const stack = (await (await s.call(`/api/stacks/${id}`)).json()) as {
-      graph: { app: { home: string }; nodes: { kind: string }[] };
+      graph: { app: { home: string; clouds?: string[] }; nodes: { kind: string }[] };
     };
     expect(stack.graph.app.home).toBe("cloudflare");
-    expect(stack.graph.nodes.map((n) => n.kind).sort()).toEqual([
-      "cloudflare.Kv",
-      "cloudflare.StaticSite",
-      "cloudflare.Worker",
-    ]);
+    expect(stack.graph.app.clouds).toEqual(["cloudflare"]);
     const config = await readFile(join(home, "stacks", id, "project", "sst.config.ts"), "utf8");
     expect(config).toContain('home: "cloudflare"');
     expect(config).not.toContain("aws:");
-    const empty = await s.json("/api/stacks", "POST", { name: "Bare", home: "cloudflare" });
+
+    const empty = await s.json("/api/stacks", "POST", { name: "Bare", starter: "empty" });
     const bareId = ((await empty.json()) as { stack: { id: string } }).stack.id;
     const bare = (await (await s.call(`/api/stacks/${bareId}`)).json()) as {
-      graph: { app: { home: string } };
+      graph: {
+        app: { name: string; region: string; home: string; clouds?: string[] };
+        nodes: [];
+        edges: [];
+      };
+      code: string;
+      userFiles: Record<string, string>;
     };
-    expect(bare.graph.app.home).toBe("cloudflare");
-    expect((await s.json("/api/stacks", "POST", { name: "X", home: "gcp" })).status).toBe(400);
+    const saved = await s.json(`/api/stacks/${bareId}`, "PUT", {
+      graph: {
+        ...bare.graph,
+        app: { ...bare.graph.app, home: "cloudflare", clouds: ["cloudflare"] },
+      },
+      code: bare.code,
+      userFiles: bare.userFiles,
+    });
+    expect(saved.status).toBe(200);
+    const bareConfig = await readFile(
+      join(home, "stacks", bareId, "project", "sst.config.ts"),
+      "utf8",
+    );
+    expect(bareConfig).toContain('home: "cloudflare"');
+    expect(bareConfig).not.toContain("aws:");
   });
 });
 
