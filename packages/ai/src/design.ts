@@ -599,6 +599,20 @@ You are now in a conversation about your own design. The person challenges it. T
 const MAX_CALLS = 10;
 const MAX_REPAIRS = 2;
 
+export type DesignEvent =
+  | { type: "tool"; label: string }
+  | { type: "tool-done"; label: string; ok: boolean };
+
+function designToolLabel(name: string, args: Record<string, unknown>): string {
+  if (name === "describe_kind") return `Inspecting ${String(args.kind ?? "component")}`;
+  if (name === "search_pulumi") return `Searching Pulumi for "${String(args.query ?? "")}"`;
+  if (name === "estimate_cost") return "Checking idle cost";
+  if (name === "check_connection")
+    return `Checking connection ${String(args.from ?? "")} → ${String(args.to ?? "")}`;
+  if (name === "propose_design") return "Checking proposed design";
+  return name;
+}
+
 /**
  * Design the equivalent SST system from what the picture was understood to show. Text only: the image is not sent
  * again. A tool loop (kinds, Pulumi search, connection check) followed by a dry run of the proposal; refused
@@ -618,6 +632,8 @@ export async function askToDesign(opts: {
   challenge?: string;
   /** The conversation so far (the person's earlier challenges and the architect's answers), oldest first. */
   history?: { role: "user" | "architect"; text: string }[];
+  onEvent?: (e: DesignEvent) => void;
+  signal?: AbortSignal;
   fetch?: (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch>;
 }): Promise<DesignResult> {
   const started = Date.now();
@@ -654,6 +670,7 @@ export async function askToDesign(opts: {
           "Content-Type": "application/json",
           "X-Title": "ezzo-low",
         },
+        signal: opts.signal,
         body: JSON.stringify({
           model: opts.model,
           temperature: 0.2,
@@ -709,15 +726,22 @@ export async function askToDesign(opts: {
           continue;
         }
         if (call.function.name !== "propose_design") {
+          const label = designToolLabel(call.function.name, args);
+          opts.onEvent?.({ type: "tool", label });
+          const out = await runTool(call.function.name, args, opts.clouds);
+          opts.onEvent?.({ type: "tool-done", label, ok: true });
           messages.push({
             role: "tool",
             tool_call_id: call.id,
-            content: await runTool(call.function.name, args, opts.clouds),
+            content: out,
           });
           continue;
         }
+        const label = designToolLabel(call.function.name, args);
+        opts.onEvent?.({ type: "tool", label });
         const parsed = designSchema.safeParse(args);
         if (!parsed.success) {
+          opts.onEvent?.({ type: "tool-done", label, ok: false });
           messages.push({
             role: "tool",
             tool_call_id: call.id,
@@ -735,10 +759,12 @@ export async function askToDesign(opts: {
         ];
         best = { design, remaining: errors };
         if (!errors.length || repairs >= MAX_REPAIRS) {
+          opts.onEvent?.({ type: "tool-done", label, ok: !errors.length });
           telemetry.ended = errors.length ? "repair-limit" : "clean";
           proposed = true;
           break;
         }
+        opts.onEvent?.({ type: "tool-done", label, ok: false });
         repairs++;
         telemetry.repairs = repairs;
         messages.push({
@@ -749,7 +775,10 @@ export async function askToDesign(opts: {
       }
       if (proposed) break;
     }
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      return { ok: false, error: "Stopped." };
+    }
     if (!best) {
       let host = "the model provider";
       try {

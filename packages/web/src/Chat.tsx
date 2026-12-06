@@ -1,7 +1,7 @@
 import { runAgent, type Turn } from "@ezzo-low/ai";
 import { cloudsOf, type Graph } from "@ezzo-low/graph";
 import { useEffect, useRef, useState } from "react";
-import { errorText, LiveView, pastMessages, useAgentTurn } from "./agentTurn";
+import { errorText, type Live, LiveView, pastMessages, useAgentTurn } from "./agentTurn";
 import type { ChatMessage } from "./api";
 import { type ConversationHandle, message, view } from "./conversation";
 import { DesignReport, type LinkState, type PulumiLink } from "./DesignReport";
@@ -29,6 +29,10 @@ export type Proposal = {
 export type Discussion = {
   open: boolean;
   busy: boolean;
+  /** Live progress while a design revision is running. */
+  live?: Live | undefined;
+  /** Cancels an in-flight design revision, if any. */
+  stop?: () => void;
   /** Revises the design; the answer and the revised proposal arrive in the conversation. */
   challenge: (message: string) => Promise<void>;
   linkState: (link: PulumiLink) => LinkState;
@@ -67,7 +71,8 @@ export function Chat({
   const [draft, setDraft] = useState("");
   const { live, run, stop } = useAgentTurn();
   const talking = !!discussion?.open;
-  const busy = live !== undefined || !!discussion?.busy;
+  const activeLive = live ?? discussion?.live;
+  const busy = activeLive !== undefined || !!discussion?.busy;
   // Only the newest design report takes answers; older ones would revise a design they are not the latest of.
   const newestReport = [...messages].reverse().find((m) => view(m).design)?.id;
   const end = useRef<HTMLDivElement>(null);
@@ -84,7 +89,7 @@ export function Chat({
   // biome-ignore lint/correctness/useExhaustiveDependencies: scrolling follows these on purpose
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
-  }, [messages, proposal, live]);
+  }, [messages, proposal, activeLive]);
 
   const send = async () => {
     const request = draft.trim();
@@ -194,7 +199,9 @@ export function Chat({
               : {})}
           />
         ))}
-        {live && <LiveView live={live} idle="Thinking…" />}
+        {activeLive && (
+          <LiveView live={activeLive} idle={discussion?.live ? "Revising design…" : "Thinking…"} />
+        )}
         {proposal && (
           <div className="proposal">
             {proposal.incomplete.length > 0 && (
@@ -260,7 +267,7 @@ export function Chat({
         <div className="chat-actions">
           <span className="sub">Enter to send · Shift+Enter for a new line</span>
           {busy ? (
-            <button type="button" onClick={stop}>
+            <button type="button" onClick={() => (discussion?.live ? discussion.stop?.() : stop())}>
               Stop
             </button>
           ) : (

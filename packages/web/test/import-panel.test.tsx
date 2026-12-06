@@ -2,7 +2,13 @@ import { describe, expect, test } from "bun:test";
 import type { DesignResult } from "@ezzo-low/ai";
 import { emptyGraph } from "@ezzo-low/graph";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DesignReport, type LinkState } from "../src/DesignReport";
+import {
+  DesignReport,
+  formatQuestionAnswers,
+  type LinkState,
+  questionKey,
+  toggleQuestionAnswer,
+} from "../src/DesignReport";
 import { ImportPanel } from "../src/ImportPanel";
 import { type ImportReport, proposalFromDesign } from "../src/importDiagram";
 
@@ -336,5 +342,57 @@ describe("ImportPanel", () => {
 
   test("with nothing replaced, there is no Replaced section", () => {
     expect(renderReport(fullDesign)).not.toContain("Replaced on purpose");
+  });
+
+  test("open-question chips stage answers across multiple questions before submitting in one revision", () => {
+    const questions = [
+      {
+        question: "Expected peak ingestion rate?",
+        default: "Under 5k/s",
+        options: ["Under 5k/s", "50k+/s"],
+      },
+      {
+        question: "Authentication provider?",
+        default: "OpenAuth",
+        options: ["OpenAuth", "Cognito"],
+      },
+      { question: "Need multi-region?", default: "No", options: ["Single region", "Multi-region"] },
+    ];
+    const k1 = questionKey(questions[0]!);
+    const k2 = questionKey(questions[1]!);
+    const k3 = questionKey(questions[2]!);
+
+    // Selecting Q1, Q2, Q3 stages all three without clearing or locking the others.
+    let selected: Record<string, string> = {};
+    selected = toggleQuestionAnswer(selected, k1, "50k+/s");
+    selected = toggleQuestionAnswer(selected, k2, "Cognito");
+    selected = toggleQuestionAnswer(selected, k3, "Multi-region");
+    expect(selected).toEqual({ [k1]: "50k+/s", [k2]: "Cognito", [k3]: "Multi-region" });
+
+    // Clicking a different option on Q2 replaces Q2's choice; clicking the same option deselects it.
+    selected = toggleQuestionAnswer(selected, k2, "OpenAuth");
+    expect(selected[k2]).toBe("OpenAuth");
+    selected = toggleQuestionAnswer(selected, k2, "OpenAuth");
+    expect(selected[k2]).toBeUndefined();
+    expect(selected[k1]).toBe("50k+/s");
+    expect(selected[k3]).toBe("Multi-region");
+
+    // Formatting combines all selected answers into one revision prompt in question order.
+    expect(formatQuestionAnswers(questions, selected)).toBe(
+      "- Expected peak ingestion rate? Answer: 50k+/s.\n- Need multi-region? Answer: Multi-region.",
+    );
+    expect(formatQuestionAnswers(questions, { [k1]: "50k+/s" })).toBe(
+      "Expected peak ingestion rate? Answer: 50k+/s.",
+    );
+
+    // Rendered report marks chosen chips with aria-pressed="true" and shows the single-click submit bar.
+    const html = renderReport(
+      { ...fullDesign, questions },
+      { onChallenge: noop, initialSelected: { [k1]: "50k+/s", [k3]: "Multi-region" } },
+    );
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain("import-chip selected");
+    expect(html).toContain("Update design (2 answers)");
+    expect(html).toContain(">Clear<");
   });
 });

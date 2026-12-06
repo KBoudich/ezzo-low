@@ -451,3 +451,44 @@ test("what the provider says each call cost is added up, and asked for only from
   expect(other.ok).toBe(true);
   expect(bodies[1]?.usage).toBeUndefined();
 });
+
+test("askToDesign reports live tool progress events and honours an abort signal", async () => {
+  const events: { type: string; label: string; ok?: boolean }[] = [];
+  const model = scripted([
+    [{ name: "estimate_cost", args: { kinds: ["aws.KinesisStream", "aws.Dynamo"] } }],
+    [{ name: "propose_design", args: uber }],
+  ]);
+  const res = await askToDesign({
+    apiKey: "k",
+    model: "m",
+    reading: "r",
+    fetch: model.fetch,
+    onEvent: (e) => events.push(e),
+  });
+  expect(res.ok).toBe(true);
+  expect(events.map((e) => [e.type, e.label])).toEqual([
+    ["tool", "Checking idle cost"],
+    ["tool-done", "Checking idle cost"],
+    ["tool", "Checking proposed design"],
+    ["tool-done", "Checking proposed design"],
+  ]);
+
+  const ac = new AbortController();
+  ac.abort();
+  const aborted = await askToDesign({
+    apiKey: "k",
+    model: "m",
+    reading: "r",
+    signal: ac.signal,
+    fetch: ((_u: unknown, init?: RequestInit) => {
+      if (init?.signal?.aborted) {
+        const err = new Error("Aborted");
+        err.name = "AbortError";
+        return Promise.reject(err);
+      }
+      return model.fetch(_u as never, init);
+    }) as typeof globalThis.fetch,
+  });
+  expect(aborted.ok).toBe(false);
+  if (!aborted.ok) expect(aborted.error).toBe("Stopped.");
+});

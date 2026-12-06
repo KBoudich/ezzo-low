@@ -18,6 +18,7 @@ export {
   checkDesign,
   cloudsFor,
   type Design,
+  type DesignEvent,
   type DesignResult,
   designToOperations,
   type Intent,

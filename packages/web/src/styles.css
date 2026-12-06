@@ -357,6 +357,9 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .clouds-body { display: grid; gap: 2px; min-width: 0; }
 .clouds-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 .clouds-why { display: block; font-size: 11px; line-height: 1.35; color: var(--muted); }
+.clouds-confirm { display: grid; gap: 8px; padding: 8px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--err) 40%, var(--line)); background: color-mix(in srgb, var(--err) 8%, var(--panel)); font-size: 11px; line-height: 1.4; }
+.clouds-confirm p { margin: 0; color: var(--ink); }
+.clouds-confirm-actions { display: flex; gap: 6px; justify-content: flex-end; }
 .clouds-foot { padding-top: 6px; border-top: 1px solid var(--line); font-size: 11px; line-height: 1.35; color: var(--muted); }
 .export-menu { font: inherit; font-size: 12px; max-width: 150px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--ink); cursor: pointer; }
 
@@ -430,7 +433,9 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .import-cost-line { margin: 0 0 4px; }
 .import-options { display: flex; flex-wrap: wrap; gap: 6px; }
 .import-chip { padding: 2px 8px; font-size: 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--ink); cursor: pointer; }
+.import-chip.selected { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--bg)); color: var(--ink); font-weight: 600; }
 .import-chip:disabled { opacity: 0.5; cursor: default; }
+.import-answers-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .import-chat { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 6px; max-height: 180px; overflow: auto; }
 .import-turn { display: grid; gap: 2px; padding: 6px 8px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line); }
 .import-turn b { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }

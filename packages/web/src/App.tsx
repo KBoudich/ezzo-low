@@ -1,4 +1,11 @@
-import { askToDesign, askToReadImage, cloudsFor, readingText, withSignInCors } from "@ezzo-low/ai";
+import {
+  askToDesign,
+  askToReadImage,
+  cloudsFor,
+  type DesignEvent,
+  readingText,
+  withSignInCors,
+} from "@ezzo-low/ai";
 import {
   assessConnection,
   checkPulumiClass,
@@ -75,6 +82,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { Live } from "./agentTurn";
 import {
   circled,
   nextStep,
@@ -401,7 +409,8 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   const [pendingImage, setPendingImage] = useState<PendingImage>();
   const [reading, setReading] = useState(false);
   const [importError, setImportError] = useState<string>();
-  const [challenging, setChallenging] = useState(false);
+  const [designLive, setDesignLive] = useState<Live>();
+  const designAbort = useRef<AbortController>(undefined);
   const { models: modelInfos } = useModelCatalog();
   // The import has its own two choices; empty means the chat model, so changing them never changes the chat.
   const readModel = settings.readModel || settings.model;
@@ -912,21 +921,24 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       answer?: string;
       session?: DesignSession;
       usage?: { calls: number };
+      /** True when the user's message is already in the conversation (e.g. while revising a design). */
+      skipUser?: boolean;
     } = {},
   ) => {
     const { append, setSession } = conversation.writer();
     const report = result.report;
-    const user = message("user", opts.asked ?? `Import ${from}`, {
-      ...(opts.image ? { image: opts.image } : {}),
-    });
+    const user = opts.skipUser
+      ? undefined
+      : message("user", opts.asked ?? `Import ${from}`, {
+          ...(opts.image ? { image: opts.image } : {}),
+        });
     if (opts.session) setSession(sessionRecord(opts.session));
     if (!result.proposal) {
-      append(
-        user,
-        message("assistant", `Nothing in ${from} could be turned into components.`, {
-          list: plainReportLines(report),
-        }),
-      );
+      const reply = message("assistant", `Nothing in ${from} could be turned into components.`, {
+        list: plainReportLines(report),
+      });
+      if (user) append(user, reply);
+      else append(reply);
       setTab("assistant");
       return;
     }
@@ -936,7 +948,8 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           ...(opts.usage ? { usage: opts.usage } : {}),
         })
       : message("assistant", `Here is what ${from} contains.`, { list: plainReportLines(report) });
-    append(user, reply);
+    if (user) append(user, reply);
+    else append(reply);
     setProposal({
       ...result.proposal,
       messageId: reply.id,
@@ -949,42 +962,64 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   /** Challenge the design: the architect revises it, and the pending proposal is replaced by the revised one. */
   const challengeDesign = async (text: string) => {
     const s = readSession(conversation.session);
-    if (!s) return;
+    if (!s || designLive) return;
     const { append, setSession } = conversation.writer();
-    setChallenging(true);
-    const result = await askToDesign({
-      apiKey: settings.apiKey,
-      model: designModel,
-      baseUrl: settings.baseUrl,
-      reading: s.reading,
-      intent: s.intent,
-      previous: s.design,
-      clouds: cloudsFor(s.base.app.home, s.reading, cloudsOf(s.base)),
-      challenge: text,
-      history: s.history,
-    });
-    setChallenging(false);
-    if (!result.ok) {
-      append(
-        message("user", text),
-        message("assistant", explainImportError("design", designModel, result.error), {
-          error: true,
-        }),
-      );
-      return;
+    const abort = new AbortController();
+    designAbort.current = abort;
+    append(message("user", text));
+    setDesignLive({ text: "", steps: [] });
+    const onEvent = (e: DesignEvent) =>
+      setDesignLive((cur) => {
+        const prev = cur ?? { text: "", steps: [] };
+        if (e.type === "tool")
+          return { ...prev, steps: [...prev.steps, { label: e.label, done: false, ok: true }] };
+        const steps = [...prev.steps];
+        const i = steps.findLastIndex((step) => !step.done && step.label === e.label);
+        if (i >= 0) steps[i] = { label: e.label, done: true, ok: e.ok };
+        return { ...prev, steps };
+      });
+    try {
+      const result = await askToDesign({
+        apiKey: settings.apiKey,
+        model: designModel,
+        baseUrl: settings.baseUrl,
+        reading: s.reading,
+        intent: s.intent,
+        previous: s.design,
+        clouds: cloudsFor(s.base.app.home, s.reading, cloudsOf(s.base)),
+        challenge: text,
+        history: s.history,
+        onEvent,
+        signal: abort.signal,
+      });
+      if (!result.ok) {
+        append(
+          message(
+            "assistant",
+            result.error === "Stopped."
+              ? "Stopped."
+              : explainImportError("design", designModel, result.error),
+            { error: result.error !== "Stopped." },
+          ),
+        );
+        return;
+      }
+      const history = [
+        ...s.history,
+        { role: "user" as const, text },
+        { role: "architect" as const, text: result.design.answer || "Revised the design." },
+      ];
+      const next: DesignSession = { ...s, design: result.design, history };
+      setProposal(undefined);
+      setSession(sessionRecord(next));
+      showImport(proposalFromDesign(s.base, result, `Import ${s.name}`), s.name, {
+        skipUser: true,
+        answer: result.design.answer || "Revised the design.",
+      });
+    } finally {
+      designAbort.current = undefined;
+      setDesignLive(undefined);
     }
-    const history = [
-      ...s.history,
-      { role: "user" as const, text },
-      { role: "architect" as const, text: result.design.answer || "Revised the design." },
-    ];
-    const next: DesignSession = { ...s, design: result.design, history };
-    setProposal(undefined);
-    setSession(sessionRecord(next));
-    showImport(proposalFromDesign(s.base, result, `Import ${s.name}`), s.name, {
-      asked: text,
-      answer: result.design.answer || "Revised the design.",
-    });
   };
   /** A Pulumi link is "done" when the canvas has it, so it is right after a reload too. */
   const linkState = (link: PulumiLink): LinkState => {
@@ -1348,7 +1383,9 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       !!proposal?.fromImport,
       canvasShape(graph),
     ),
-    busy: challenging,
+    busy: designLive !== undefined,
+    live: designLive,
+    stop: () => designAbort.current?.abort(),
     challenge: challengeDesign,
     linkState,
     approveLink,

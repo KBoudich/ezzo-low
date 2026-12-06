@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { ImportReport } from "./importDiagram";
 
 /** A proposed connection to or from a Pulumi resource that needs the person's approval. */
@@ -10,6 +11,37 @@ export type LinkState = "waiting" | "ready" | "done";
 
 const linkKey = (link: PulumiLink) => `${link.from}\u0000${link.to}\u0000${link.why}`;
 
+/** Stable key for an open question in a design report. */
+export const questionKey = (q: Pick<DesignData["questions"][number], "question" | "default">) =>
+  `${q.question}\u0000${q.default}`;
+
+/** Toggles a chosen option for one open question without affecting any other question's selection. */
+export function toggleQuestionAnswer(
+  selected: Record<string, string>,
+  key: string,
+  option: string,
+): Record<string, string> {
+  if (selected[key] === option) {
+    const { [key]: _drop, ...rest } = selected;
+    return rest;
+  }
+  return { ...selected, [key]: option };
+}
+
+/** Formats all staged open-question answers in question order as one revision prompt. */
+export function formatQuestionAnswers(
+  questions: DesignData["questions"],
+  selected: Record<string, string>,
+): string {
+  const lines: string[] = [];
+  for (const q of questions) {
+    const answer = selected[questionKey(q)];
+    if (answer) lines.push(`${q.question} Answer: ${answer}.`);
+  }
+  if (lines.length <= 1) return lines[0] ?? "";
+  return lines.map((line) => `- ${line}`).join("\n");
+}
+
 /**
  * What the designer decided, shown as part of the conversation: cost, decisions, what it became, Pulumi links waiting
  * for approval, what was not built, questions (clickable once the discussion can take an answer), trade-offs.
@@ -20,6 +52,7 @@ export function DesignReport({
   onApproveLink,
   onChallenge,
   busy = false,
+  initialSelected,
 }: {
   design: DesignData;
   /** Derived from the canvas, so it is right after a reload too. */
@@ -28,8 +61,15 @@ export function DesignReport({
   /** Present only on the newest report while the discussion is open. */
   onChallenge?: ((message: string) => void) | undefined;
   busy?: boolean;
+  initialSelected?: Record<string, string>;
 }) {
   const challengeBusy = busy;
+  const [selected, setSelected] = useState<Record<string, string>>(() => initialSelected ?? {});
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new design resets staged answers
+  useEffect(() => {
+    setSelected(initialSelected ?? {});
+  }, [design, initialSelected]);
+  const selectedCount = design.questions.filter((q) => !!selected[questionKey(q)]).length;
   // Left out on purpose with something taking its place, or simply not built: different things to tell the person.
   const replaced = design.dropped.filter((d) => d.instead);
   const notBuilt = design.dropped.filter((d) => !d.instead);
@@ -151,31 +191,59 @@ export function DesignReport({
         <details className="import-section">
           <summary>Questions ({design.questions.length})</summary>
           <ul className="import-list" aria-label="Questions">
-            {design.questions.map((q) => (
-              <li key={`${q.question}-${q.default}`} className="import-item">
-                <div className="import-question">{q.question}</div>
-                <div className="import-assumed">assumed: {q.default}</div>
-                {q.options.length > 0 &&
-                  (onChallenge ? (
-                    <div className="import-options">
-                      {q.options.map((o) => (
-                        <button
-                          key={o}
-                          type="button"
-                          className="import-chip"
-                          disabled={challengeBusy}
-                          onClick={() => onChallenge(`${q.question} Answer: ${o}.`)}
-                        >
-                          {o}
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="import-options">Options: {q.options.join(" · ")}</div>
-                  ))}
-              </li>
-            ))}
+            {design.questions.map((q) => {
+              const qKey = questionKey(q);
+              const chosen = selected[qKey];
+              return (
+                <li key={qKey} className="import-item">
+                  <div className="import-question">{q.question}</div>
+                  <div className="import-assumed">assumed: {q.default}</div>
+                  {q.options.length > 0 &&
+                    (onChallenge ? (
+                      <div className="import-options">
+                        {q.options.map((o) => {
+                          const isSelected = chosen === o;
+                          return (
+                            <button
+                              key={o}
+                              type="button"
+                              className={`import-chip${isSelected ? " selected" : ""}`}
+                              aria-pressed={isSelected}
+                              disabled={challengeBusy}
+                              onClick={() =>
+                                setSelected((cur) => toggleQuestionAnswer(cur, qKey, o))
+                              }
+                            >
+                              {o}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="import-options">Options: {q.options.join(" · ")}</div>
+                    ))}
+                </li>
+              );
+            })}
           </ul>
+          {onChallenge && selectedCount > 0 && (
+            <div className="import-answers-bar">
+              <button
+                type="button"
+                className="primary"
+                disabled={challengeBusy}
+                onClick={() => {
+                  const prompt = formatQuestionAnswers(design.questions, selected);
+                  if (prompt) onChallenge(prompt);
+                }}
+              >
+                Update design ({selectedCount} {selectedCount === 1 ? "answer" : "answers"})
+              </button>
+              <button type="button" disabled={challengeBusy} onClick={() => setSelected({})}>
+                Clear
+              </button>
+            </div>
+          )}
         </details>
       )}
 
