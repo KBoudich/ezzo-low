@@ -88,12 +88,21 @@ export const Diagram = z.object({
 });
 export type Diagram = z.infer<typeof Diagram>;
 
+export const ALL_CLOUDS = ["aws", "cloudflare"] as const;
+export const Cloud = z.enum(ALL_CLOUDS);
+export type Cloud = z.infer<typeof Cloud>;
+
 export const Graph = z.object({
   version: z.literal(1),
   app: z.object({
     name: z.string(),
     region: z.string(),
-    home: z.enum(["aws", "cloudflare"]).default("aws"),
+    home: Cloud.default("aws"),
+    /**
+     * Which clouds are enabled on the canvas. Both are available when absent (stacks saved before this setting existed).
+     * `home` stays where SST keeps the state: SST accepts a single state provider, so "hybrid" is never a home.
+     */
+    clouds: z.array(Cloud).min(1).optional(),
   }),
   nodes: z.array(Node),
   edges: z.array(Edge),
@@ -101,6 +110,27 @@ export const Graph = z.object({
   diagram: Diagram.optional(),
 });
 export type Graph = z.infer<typeof Graph>;
+
+/** Which cloud a component kind belongs to, if it is an AWS or Cloudflare SST/Pulumi resource. */
+export function nodeCloud(kind: string): Cloud | undefined {
+  const bare = kind.startsWith("pulumi:") ? kind.slice("pulumi:".length) : kind;
+  if (bare.startsWith("aws.")) return "aws";
+  if (bare.startsWith("cloudflare.")) return "cloudflare";
+  return undefined;
+}
+
+/**
+ * The clouds enabled for a stack, in fixed order (`aws`, `cloudflare`). Defaults to both when `app.clouds` is absent,
+ * and always includes any cloud that already has components on the canvas.
+ */
+export function cloudsOf(g: Pick<Graph, "app" | "nodes">): Cloud[] {
+  const active = new Set<Cloud>(g.app.clouds ?? ALL_CLOUDS);
+  for (const n of g.nodes) {
+    const c = nodeCloud(n.kind);
+    if (c) active.add(c);
+  }
+  return ALL_CLOUDS.filter((c) => active.has(c));
+}
 
 export const emptyDiagram = (): Diagram => ({ shapes: [], members: {}, steps: {} });
 

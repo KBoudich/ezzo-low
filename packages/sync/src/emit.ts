@@ -278,6 +278,7 @@ export function providersOf(g: Graph): RegistryProvider[] {
     g.nodes.map((n) => pulumiProviderOf(n.kind) ?? n.kind.split(".")[0]!),
   );
   if (g.app.home === "aws" || g.app.home === "cloudflare") used.add(g.app.home);
+  for (const cloud of g.app.clouds ?? []) used.add(cloud);
   const list = PROVIDER_ORDER.filter((p) => used.has(p));
   return list.length ? list : ["aws"];
 }

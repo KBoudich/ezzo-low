@@ -47,4 +47,52 @@ describe("a stack can mix AWS and Cloudflare", () => {
     };
     expect(providersOf(g)).toEqual(["aws", "cloudflare"]);
   });
+
+  test("each cloud combination (AWS only, Cloudflare only, both) configures only its own providers and valid home", () => {
+    const awsOnly: Graph = {
+      version: 1,
+      app: { name: "orders", region: "eu-west-1", home: "aws", clouds: ["aws"] },
+      nodes: [],
+      edges: [],
+    };
+    expect(providersOf(awsOnly)).toEqual(["aws"]);
+    const awsConfig = emitConfig(awsOnly);
+    expect(awsConfig).toContain('home: "aws"');
+    expect(awsConfig).toContain('providers: { aws: { region: "eu-west-1" } }');
+    expect(awsConfig).not.toContain("cloudflare");
+
+    const cfOnly: Graph = {
+      version: 1,
+      app: { name: "links", region: "eu-west-1", home: "cloudflare", clouds: ["cloudflare"] },
+      nodes: [],
+      edges: [],
+    };
+    expect(providersOf(cfOnly)).toEqual(["cloudflare"]);
+    const cfConfig = emitConfig(cfOnly);
+    expect(cfConfig).toContain('home: "cloudflare"');
+    expect(cfConfig).toContain("providers: { cloudflare: {} }");
+    expect(cfConfig).not.toContain("aws:");
+
+    const both: Graph = {
+      version: 1,
+      app: { name: "h", region: "eu-west-1", home: "aws", clouds: ["aws", "cloudflare"] },
+      nodes: [],
+      edges: [],
+    };
+    expect(providersOf(both)).toEqual(["aws", "cloudflare"]);
+    const bothConfig = emitConfig(both);
+    expect(bothConfig).toContain('home: "aws"');
+    expect(bothConfig).not.toContain('home: "hybrid"');
+    expect(bothConfig).toContain('providers: { aws: { region: "eu-west-1" }, cloudflare: {} }');
+  });
+
+  test("a legacy stack with no clouds field configures only its home and components", () => {
+    const g: Graph = {
+      version: 1,
+      app: { name: "h", region: "eu-west-1", home: "aws" },
+      nodes: [],
+      edges: [],
+    };
+    expect(providersOf(g)).toEqual(["aws"]);
+  });
 });

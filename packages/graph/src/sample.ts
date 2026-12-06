@@ -128,3 +128,32 @@ export const sampleCloudflare: Graph = {
   ],
   edges: [e("link", "n1", "n2"), e("url", "n3", "n1")],
 };
+
+/**
+ * A hybrid stack: the orders service on AWS, with a Cloudflare Worker and a KV namespace at the edge as a cache in
+ * front of it. State lives on AWS; both clouds are declared, so SST sets up both providers from the start.
+ */
+export const sampleHybrid: Graph = {
+  ...sample,
+  app: { ...sample.app, name: "orders-edge", clouds: ["aws", "cloudflare"] },
+  nodes: [
+    ...sample.nodes,
+    {
+      id: "n20",
+      kind: "cloudflare.Worker",
+      name: "EdgeApi",
+      props: { handler: "packages/workers/src/edge.ts" },
+      position: { x: 0, y: -160 },
+      managed: true,
+    },
+    {
+      id: "n21",
+      kind: "cloudflare.Kv",
+      name: "EdgeCache",
+      props: {},
+      position: { x: 260, y: -160 },
+      managed: true,
+    },
+  ],
+  edges: [...sample.edges, e("link", "n20", "n21")],
+};
