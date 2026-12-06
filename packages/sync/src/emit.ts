@@ -269,16 +269,21 @@ export function emitFile(g: Graph): string {
 }
 
 /**
- * The providers a stack uses: those of its components and Pulumi resources, and the cloud holding its state
- * (`home`), since SST needs credentials for that too even when no component lives there. An empty stack on AWS
- * still needs AWS. In the registry's order, so the output does not depend on the order of the nodes.
+ * The providers a stack configures in `sst.config.ts`: those of its components and Pulumi resources (for AWS and
+ * Cloudflare, only when enabled in `app.clouds`), plus the cloud holding its state (`home`), since SST needs
+ * credentials for `home` even when no component lives there. Enabling a cloud without components does not declare its
+ * provider, because SST's `LoadHome` initializes every declared provider at `sst deploy` and fails without its
+ * credentials. In the registry's order, so the output does not depend on the order of the nodes.
  */
 export function providersOf(g: Graph): RegistryProvider[] {
-  const used = new Set<string>(
-    g.nodes.map((n) => pulumiProviderOf(n.kind) ?? n.kind.split(".")[0]!),
-  );
+  const enabled = g.app.clouds;
+  const used = new Set<string>();
+  for (const n of g.nodes) {
+    const p = pulumiProviderOf(n.kind) ?? n.kind.split(".")[0]!;
+    if ((p === "aws" || p === "cloudflare") && enabled && !enabled.includes(p)) continue;
+    used.add(p);
+  }
   if (g.app.home === "aws" || g.app.home === "cloudflare") used.add(g.app.home);
-  for (const cloud of g.app.clouds ?? []) used.add(cloud);
   const list = PROVIDER_ORDER.filter((p) => used.has(p));
   return list.length ? list : ["aws"];
 }

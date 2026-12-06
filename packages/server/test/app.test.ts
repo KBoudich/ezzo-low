@@ -568,14 +568,14 @@ describe("each starter sets its own clouds and state location", () => {
     expect(config).toContain("cloudflare: {}");
   });
 
-  test("empty starts with both clouds on and no components", async () => {
+  test("empty starts with both clouds enabled, no components, and only home's provider in sst.config.ts", async () => {
     const { read, config } = await create("empty");
     expect(read.graph.app.home).toBe("aws");
     expect(read.graph.app.clouds).toEqual(["aws", "cloudflare"]);
     expect(read.graph.nodes).toEqual([]);
     expect(config).toContain('home: "aws"');
     expect(config).toContain("aws: { region");
-    expect(config).toContain("cloudflare: {}");
+    expect(config).not.toContain("cloudflare");
   });
 
   test("an unknown starter or a cloud parameter at creation is refused", async () => {

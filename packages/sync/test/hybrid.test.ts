@@ -48,7 +48,7 @@ describe("a stack can mix AWS and Cloudflare", () => {
     expect(providersOf(g)).toEqual(["aws", "cloudflare"]);
   });
 
-  test("each cloud combination (AWS only, Cloudflare only, both) configures only its own providers and valid home", () => {
+  test("configures only clouds that are enabled and have components, always keeping home", () => {
     const awsOnly: Graph = {
       version: 1,
       app: { name: "orders", region: "eu-west-1", home: "aws", clouds: ["aws"] },
@@ -73,17 +73,62 @@ describe("a stack can mix AWS and Cloudflare", () => {
     expect(cfConfig).toContain("providers: { cloudflare: {} }");
     expect(cfConfig).not.toContain("aws:");
 
-    const both: Graph = {
+    // Both clouds enabled, no Cloudflare components, home AWS: only AWS is emitted so sst deploy needs no CF creds.
+    const emptyBothAwsHome: Graph = {
       version: 1,
       app: { name: "h", region: "eu-west-1", home: "aws", clouds: ["aws", "cloudflare"] },
       nodes: [],
       edges: [],
     };
-    expect(providersOf(both)).toEqual(["aws", "cloudflare"]);
-    const bothConfig = emitConfig(both);
-    expect(bothConfig).toContain('home: "aws"');
-    expect(bothConfig).not.toContain('home: "hybrid"');
-    expect(bothConfig).toContain('providers: { aws: { region: "eu-west-1" }, cloudflare: {} }');
+    expect(providersOf(emptyBothAwsHome)).toEqual(["aws"]);
+    const emptyAwsConfig = emitConfig(emptyBothAwsHome);
+    expect(emptyAwsConfig).toContain('home: "aws"');
+    expect(emptyAwsConfig).not.toContain('home: "hybrid"');
+    expect(emptyAwsConfig).toContain('providers: { aws: { region: "eu-west-1" } }');
+    expect(emptyAwsConfig).not.toContain("cloudflare");
+
+    // Both clouds enabled, no AWS components, home Cloudflare: only Cloudflare is emitted.
+    const emptyBothCfHome: Graph = {
+      version: 1,
+      app: { name: "h", region: "eu-west-1", home: "cloudflare", clouds: ["aws", "cloudflare"] },
+      nodes: [],
+      edges: [],
+    };
+    expect(providersOf(emptyBothCfHome)).toEqual(["cloudflare"]);
+    const emptyCfConfig = emitConfig(emptyBothCfHome);
+    expect(emptyCfConfig).toContain('home: "cloudflare"');
+    expect(emptyCfConfig).toContain("providers: { cloudflare: {} }");
+    expect(emptyCfConfig).not.toContain("aws:");
+
+    // Both clouds enabled, only AWS components, home AWS: still only AWS.
+    const awsNodesBothEnabled: Graph = {
+      version: 1,
+      app: { name: "h", region: "eu-west-1", home: "aws", clouds: ["aws", "cloudflare"] },
+      nodes: [n("n1", "aws.Bucket", "Files")],
+      edges: [],
+    };
+    expect(providersOf(awsNodesBothEnabled)).toEqual(["aws"]);
+
+    // Both clouds enabled, Cloudflare component on AWS home: both are emitted (home + used cloud).
+    const cfNodeAwsHome: Graph = {
+      version: 1,
+      app: { name: "h", region: "eu-west-1", home: "aws", clouds: ["aws", "cloudflare"] },
+      nodes: [n("n1", "cloudflare.Worker", "Edge", { handler: "src/e.ts" })],
+      edges: [],
+    };
+    expect(providersOf(cfNodeAwsHome)).toEqual(["aws", "cloudflare"]);
+    const cfOnAwsConfig = emitConfig(cfNodeAwsHome);
+    expect(cfOnAwsConfig).toContain('home: "aws"');
+    expect(cfOnAwsConfig).toContain('providers: { aws: { region: "eu-west-1" }, cloudflare: {} }');
+
+    // A disabled cloud is not emitted even if a node of that cloud were present in the graph.
+    const disabledCloudNode: Graph = {
+      version: 1,
+      app: { name: "h", region: "eu-west-1", home: "aws", clouds: ["aws"] },
+      nodes: [n("n1", "cloudflare.Worker", "Edge", { handler: "src/e.ts" })],
+      edges: [],
+    };
+    expect(providersOf(disabledCloudNode)).toEqual(["aws"]);
   });
 
   test("a legacy stack with no clouds field configures only its home and components", () => {
