@@ -425,3 +425,29 @@ test("`instead` on a dropped item survives from the model's answer to the result
   if (!result.ok) return;
   expect(result.design.dropped[0]?.instead).toBe("the table");
 });
+
+test("what the provider says each call cost is added up, and asked for only from OpenRouter", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const base = scripted([[{ name: "propose_design", args: uber }]]);
+  const costing = (async (url: unknown, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    const res = await base.fetch(url as never, init);
+    const body = (await res.json()) as object;
+    return new Response(
+      JSON.stringify({ ...body, usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.0123 } }),
+    );
+  }) as typeof globalThis.fetch;
+  const open = await askToDesign({ apiKey: "k", model: "m", reading: "r", fetch: costing });
+  expect(open.ok && open.telemetry?.cost).toBeCloseTo(0.0123, 6);
+  expect(bodies[0]?.usage).toEqual({ include: true });
+  // Another endpoint is not sent a field it may reject.
+  const other = await askToDesign({
+    apiKey: "k",
+    model: "m",
+    reading: "r",
+    baseUrl: "https://example.test/v1",
+    fetch: costing,
+  });
+  expect(other.ok).toBe(true);
+  expect(bodies[1]?.usage).toBeUndefined();
+});

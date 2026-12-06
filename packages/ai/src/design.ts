@@ -125,6 +125,8 @@ export type DesignTelemetry = {
   tools: Record<string, number>;
   /** Tokens the provider reported, summed over the calls; absent when it reported none. */
   tokens?: { input: number; output: number };
+  /** What the calls cost in US dollars, as the provider reported it (OpenRouter); absent when it did not say. */
+  cost?: number;
   /** Why it stopped: a clean design, the repair limit, the call limit, or the provider failing mid-way. */
   ended?: "clean" | "repair-limit" | "call-limit" | "provider-error";
 };
@@ -616,6 +618,7 @@ export async function askToDesign(opts: {
           messages,
           tools,
           tool_choice: "auto",
+          ...(baseUrl === OPENROUTER ? { usage: { include: true } } : {}),
         }),
       });
       if (!response.ok) {
@@ -627,9 +630,11 @@ export async function askToDesign(opts: {
       }
       const body = (await response.json()) as {
         choices?: { message?: { content?: string; tool_calls?: ToolCall[] } }[];
-        usage?: { prompt_tokens?: number; completion_tokens?: number };
+        usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
       };
       telemetry.calls++;
+      if (typeof body.usage?.cost === "number")
+        telemetry.cost = (telemetry.cost ?? 0) + body.usage.cost;
       if (body.usage) {
         const t = telemetry.tokens ?? { input: 0, output: 0 };
         t.input += body.usage.prompt_tokens ?? 0;

@@ -358,7 +358,9 @@ export async function askToReadImage(opts: {
   image: ImageInput;
   baseUrl?: string;
   fetch?: (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch>;
-}): Promise<{ ok: true; reading: Reading; ms: number } | { ok: false; error: string }> {
+}): Promise<
+  { ok: true; reading: Reading; ms: number; cost?: number } | { ok: false; error: string }
+> {
   const started = Date.now();
   try {
     const image = opts?.image;
@@ -381,6 +383,8 @@ export async function askToReadImage(opts: {
           ],
           tools: [tool],
           tool_choice: toolChoice,
+          // OpenRouter reports what the call cost, so spending is measured and can be capped, not guessed.
+          ...(baseUrl === OPENROUTER ? { usage: { include: true } } : {}),
         }),
       });
     let response = await send({ type: "function", function: { name: toolName } });
@@ -390,13 +394,20 @@ export async function askToReadImage(opts: {
     if (!response.ok) return { ok: false, error: await providerError(response, opts.apiKey) };
 
     try {
-      const envelope = responseSchema.safeParse(await response.json());
+      const json = (await response.json()) as { usage?: { cost?: unknown } };
+      const cost = typeof json?.usage?.cost === "number" ? json.usage.cost : undefined;
+      const envelope = responseSchema.safeParse(json);
       if (!envelope.success) return { ok: false, error: "Expected one diagram tool call." };
       const args = envelope.data.choices[0].message.tool_calls[0].function.arguments;
       const reading = parseReading(JSON.parse(args));
       if (!reading) return { ok: false, error: "Model returned an invalid diagram reading." };
       reading.advice = [...new Set([...reading.advice, ...planOperations(reading).advice])];
-      return { ok: true, reading, ms: Date.now() - started };
+      return {
+        ok: true,
+        reading,
+        ms: Date.now() - started,
+        ...(cost !== undefined ? { cost } : {}),
+      };
     } catch {
       return { ok: false, error: "Model returned invalid diagram JSON." };
     }

@@ -25,6 +25,8 @@ const models = (arg("models") ?? "anthropic/claude-sonnet-5.5").split(",");
 const only = arg("only")?.split(",");
 const set = arg("set") ?? "aws";
 const budget = Number(arg("budget") ?? 1_500_000);
+/** A hard dollar cap on this run, from the cost the provider reports. Small on purpose: raise it deliberately. */
+const maxUsd = Number(arg("max-usd") ?? 0.5);
 const root = join(import.meta.dir, "../../..");
 
 /** What each picture must become. Each group is "one of these". Judged on the kinds, not the names. */
@@ -166,15 +168,23 @@ type Row = {
   tools?: Record<string, number>;
   tokensIn?: number;
   tokensOut?: number;
+  usd?: number;
   ms?: number;
 };
 const rows: Row[] = [];
 let spent = 0;
+let spentUsd = 0;
 
 outer: for (const c of selected) {
   if (only && !only.some((o) => c.file.includes(o))) continue;
   const dataUrl = `data:image/png;base64,${readFileSync(join(root, c.file)).toString("base64")}`;
   for (const model of models) {
+    if (spentUsd >= maxUsd) {
+      console.log(
+        `\nStopped: $${spentUsd.toFixed(2)} reached the cap of $${maxUsd.toFixed(2)} (--max-usd).`,
+      );
+      break outer;
+    }
     if (spent >= budget) {
       console.log(`\nStopped: ${spent} input tokens reached the budget of ${budget}.`);
       break outer;
@@ -190,6 +200,7 @@ outer: for (const c of selected) {
       continue;
     }
     row.boxes = read.reading.seen.length;
+    spentUsd += read.cost ?? 0;
     const designed = await askToDesign({
       apiKey,
       model,
@@ -238,10 +249,12 @@ outer: for (const c of selected) {
     row.tools = t?.tools;
     row.tokensIn = t?.tokens?.input;
     row.tokensOut = t?.tokens?.output;
+    row.usd = (read.cost ?? 0) + (t?.cost ?? 0);
+    spentUsd += t?.cost ?? 0;
     row.ms = designed.ms + read.ms;
     spent += row.tokensIn ?? 0;
     console.log(
-      `  ${design.components.length} components from ${row.boxes} boxes | missing: ${row.missing.join(", ") || "none"} | falsely dropped: ${row.falselyDropped.join(", ") || "none"} | refused: ${row.refused.length} | cloudflare kinds: ${row.cloudflareKinds}, cross-cloud links: ${row.crossCloudConnections.length} | calls ${row.calls}, repairs ${row.repairs}, tools ${JSON.stringify(row.tools)} | tokens ${row.tokensIn ?? "?"} in / ${row.tokensOut ?? "?"} out (designer only) | ${Math.round((row.ms ?? 0) / 1000)} s`,
+      `  ${design.components.length} components from ${row.boxes} boxes | missing: ${row.missing.join(", ") || "none"} | falsely dropped: ${row.falselyDropped.join(", ") || "none"} | refused: ${row.refused.length} | cloudflare kinds: ${row.cloudflareKinds}, cross-cloud links: ${row.crossCloudConnections.length} | calls ${row.calls}, repairs ${row.repairs}, tools ${JSON.stringify(row.tools)} | cost $${(row.usd ?? 0).toFixed(3)} | tokens ${row.tokensIn ?? "?"} in / ${row.tokensOut ?? "?"} out (designer only) | ${Math.round((row.ms ?? 0) / 1000)} s`,
     );
     console.log(`  dropped: ${row.dropped.join("; ") || "none"}`);
     const dir = join(root, `packages/ai/out/${outName}`, model.replace(/[^a-z0-9.-]/gi, "_"));
@@ -260,7 +273,7 @@ outer: for (const c of selected) {
 mkdirSync(join(root, `packages/ai/out/${outName}`), { recursive: true });
 writeFileSync(
   join(root, `packages/ai/out/${outName}/summary.json`),
-  JSON.stringify({ models, spentInputTokens: spent, rows }, null, 2),
+  JSON.stringify({ models, spentInputTokens: spent, spentUsd, rows }, null, 2),
 );
 console.log("\n--- summary");
 for (const model of models) {
@@ -273,6 +286,6 @@ for (const model of models) {
         Object.entries(r.tools ?? {})
           .filter(([k]) => k !== "propose_design")
           .reduce((a, [, n]) => a + n, 0),
-    )} | designer tokens ${sum((r) => r.tokensIn ?? 0)} in / ${sum((r) => r.tokensOut ?? 0)} out`,
+    )} | cost $${sum((r) => r.usd ?? 0).toFixed(2)} | designer tokens ${sum((r) => r.tokensIn ?? 0)} in / ${sum((r) => r.tokensOut ?? 0)} out`,
   );
 }
