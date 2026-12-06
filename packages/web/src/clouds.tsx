@@ -8,7 +8,7 @@ import {
   nodeCloud,
 } from "@ezzo-low/graph";
 import { providersOf } from "@ezzo-low/sync";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { compatibleKinds } from "./connecting";
 
 type CatalogEntry = typeof components extends ReadonlyMap<string, infer V> ? V : never;
@@ -46,37 +46,86 @@ export function cloudLockReason(
   return undefined;
 }
 
+export type PendingHomeMove = {
+  cloud: Cloud;
+  from: Cloud;
+  to: Cloud;
+  graph: Graph;
+  message: string;
+};
+
+export type CloudToggleResult =
+  | { ok: true; graph: Graph; movesHome?: PendingHomeMove }
+  | { ok: false; reason: string };
+
 /**
- * Turns a cloud on or off on `graph`. Turning off the cloud that holds `home` moves `home` to the remaining cloud;
- * turning a second cloud on keeps `home` where it already is when components exist on the canvas, and defaults to AWS
- * on an empty canvas.
+ * Turns a cloud on or off on `graph`. Turning off the cloud that holds `home` moves `home` to the remaining cloud and
+ * reports `movesHome` so the UI asks for confirmation first; turning a cloud on keeps `home` wherever it already is
+ * whenever that cloud stays enabled.
  */
-export function toggleCloud(
-  graph: Graph,
-  cloud: Cloud,
-): { ok: true; graph: Graph } | { ok: false; reason: string } {
+export function toggleCloud(graph: Graph, cloud: Cloud): CloudToggleResult {
   const active = cloudsOf(graph);
-  if (active.includes(cloud)) {
+  const turningOff = active.includes(cloud);
+  if (turningOff) {
     const reason = cloudLockReason(graph, cloud);
     if (reason) return { ok: false, reason };
-    const nextClouds = ALL_CLOUDS.filter((c) => active.includes(c) && c !== cloud);
-    const nextHome: Cloud = nextClouds.includes("aws") ? "aws" : "cloudflare";
-    return {
-      ok: true,
-      graph: { ...graph, app: { ...graph.app, clouds: nextClouds, home: nextHome } },
-    };
   }
-  const nextClouds = ALL_CLOUDS.filter((c) => active.includes(c) || c === cloud);
-  const nextHome: Cloud =
-    graph.nodes.length > 0 && nextClouds.includes(graph.app.home)
-      ? graph.app.home
-      : nextClouds.includes("aws")
-        ? "aws"
-        : "cloudflare";
-  return {
-    ok: true,
-    graph: { ...graph, app: { ...graph.app, clouds: nextClouds, home: nextHome } },
+  const nextClouds = turningOff
+    ? ALL_CLOUDS.filter((c) => active.includes(c) && c !== cloud)
+    : ALL_CLOUDS.filter((c) => active.includes(c) || c === cloud);
+  const nextHome: Cloud = nextClouds.includes(graph.app.home)
+    ? graph.app.home
+    : nextClouds.includes("aws")
+      ? "aws"
+      : "cloudflare";
+  const nextGraph: Graph = {
+    ...graph,
+    app: { ...graph.app, clouds: nextClouds, home: nextHome },
   };
+  if (nextHome !== graph.app.home) {
+    const verb = turningOff ? "Turning off" : "Turning on";
+    const movesHome: PendingHomeMove = {
+      cloud,
+      from: graph.app.home,
+      to: nextHome,
+      graph: nextGraph,
+      message: `${verb} ${CLOUD_LABEL[cloud]} moves SST's state to ${CLOUD_LABEL[nextHome]}. If this stack was ever deployed, its existing resources become orphaned. Move state anyway?`,
+    };
+    return { ok: true, graph: nextGraph, movesHome };
+  }
+  return { ok: true, graph: nextGraph };
+}
+
+export type CloudConfirmState = {
+  graph: Graph;
+  pending: PendingHomeMove | null;
+  refused?: string;
+};
+
+/**
+ * State machine for the Clouds control: toggles that do not change `home` commit immediately; toggles that would move
+ * `home` pause in `pending` until confirmed or cancelled.
+ */
+export function stepCloudToggle(
+  state: CloudConfirmState,
+  action: { type: "toggle"; cloud: Cloud } | { type: "confirm" } | { type: "cancel" },
+): { state: CloudConfirmState; committed?: Graph } {
+  if (action.type === "cancel") {
+    return { state: { graph: state.graph, pending: null } };
+  }
+  if (action.type === "confirm") {
+    if (!state.pending) return { state };
+    const next = state.pending.graph;
+    return { state: { graph: next, pending: null }, committed: next };
+  }
+  const res = toggleCloud(state.graph, action.cloud);
+  if (!res.ok) {
+    return { state: { graph: state.graph, pending: null, refused: res.reason } };
+  }
+  if (res.movesHome) {
+    return { state: { graph: state.graph, pending: res.movesHome } };
+  }
+  return { state: { graph: res.graph, pending: null }, committed: res.graph };
 }
 
 /** Whether a Pulumi registry provider is available under the stack's enabled clouds. */
@@ -145,24 +194,36 @@ export function CloudsControl({
   disabled = false,
   onChange,
   onRefuse,
+  initialPending = null,
 }: {
   graph: Graph;
   disabled?: boolean;
   onChange: (next: Graph) => void;
   onRefuse?: (reason: string) => void;
+  initialPending?: PendingHomeMove | null;
 }) {
   const ref = useRef<HTMLDetailsElement>(null);
   const baseId = useId();
   const active = cloudsOf(graph);
+  const [pending, setPending] = useState<PendingHomeMove | null>(initialPending);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new graph clears any stale home-move prompt
+  useEffect(() => {
+    setPending(initialPending);
+  }, [graph, initialPending]);
 
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
       if (ref.current?.open && !ref.current.contains(e.target as globalThis.Node)) {
         ref.current.open = false;
+        setPending(null);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && ref.current?.open) ref.current.open = false;
+      if (e.key === "Escape" && ref.current?.open) {
+        ref.current.open = false;
+        setPending(null);
+      }
     };
     window.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);
@@ -171,6 +232,15 @@ export function CloudsControl({
       window.removeEventListener("keydown", onKeyDown);
     };
   }, []);
+
+  const dispatch = (
+    action: { type: "toggle"; cloud: Cloud } | { type: "confirm" } | { type: "cancel" },
+  ) => {
+    const { state, committed } = stepCloudToggle({ graph, pending }, action);
+    setPending(state.pending);
+    if (state.refused) onRefuse?.(state.refused);
+    if (committed) onChange(committed);
+  };
 
   return (
     <details ref={ref} className="clouds-menu">
@@ -193,9 +263,7 @@ export function CloudsControl({
                 aria-disabled={locked || undefined}
                 onChange={() => {
                   if (disabled) return;
-                  const res = toggleCloud(graph, cloud);
-                  if (res.ok) onChange(res.graph);
-                  else onRefuse?.(res.reason);
+                  dispatch({ type: "toggle", cloud });
                 }}
               />
               <span className="clouds-body">
@@ -204,7 +272,7 @@ export function CloudsControl({
                   {CLOUD_LABEL[cloud]}
                 </span>
                 {reason && (
-                  <small id={reasonId} className="cloud-why">
+                  <small id={reasonId} className="clouds-why">
                     {reason}
                   </small>
                 )}
@@ -212,6 +280,23 @@ export function CloudsControl({
             </label>
           );
         })}
+        {pending && (
+          <div className="clouds-confirm" role="alertdialog" aria-label="Confirm moving state">
+            <p>{pending.message}</p>
+            <div className="clouds-confirm-actions">
+              <button
+                type="button"
+                className="danger"
+                onClick={() => dispatch({ type: "confirm" })}
+              >
+                Move state
+              </button>
+              <button type="button" onClick={() => dispatch({ type: "cancel" })}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
         <div className="clouds-foot">
           State in {CLOUD_LABEL[graph.app.home === "cloudflare" ? "cloudflare" : "aws"]}. Moving
           state after a deploy orphans existing resources.
