@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, api, type StackMeta } from "./api";
+import { ApiError, api, type StackMeta, type Starter } from "./api";
 
 /** Shown when the local server cannot be reached: the designer alone has nowhere to keep stacks. */
 export function ServerDown({ onRetry }: { onRetry: () => void }) {
@@ -38,8 +38,7 @@ export function StackList({
 }) {
   const [stacks, setStacks] = useState<StackMeta[]>();
   const [name, setName] = useState("");
-  const [template, setTemplate] = useState<"empty" | "sample">("sample");
-  const [cloud, setCloud] = useState<"aws" | "cloudflare">("aws");
+  const [starter, setStarter] = useState<Starter>("orders");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<string>();
@@ -63,7 +62,7 @@ export function StackList({
     setBusy(true);
     setError(undefined);
     try {
-      onOpen((await api.createStack(name.trim(), template, cloud)).id);
+      onOpen((await api.createStack(name.trim(), starter)).id);
     } catch (err) {
       fail(err);
     } finally {
@@ -96,25 +95,15 @@ export function StackList({
             onChange={(e) => setName(e.target.value)}
           />
           <select
-            aria-label="State kept in"
-            title="Where SST keeps this stack's state, and the cloud of its starter. Components from AWS and Cloudflare can be mixed in any stack: adding one from the other cloud adds its provider. The state location cannot be changed once the stack is deployed."
-            value={cloud}
-            onChange={(e) => setCloud(e.target.value as "aws" | "cloudflare")}
+            aria-label="Starter"
+            title="What the new stack starts with. AWS and Cloudflare can both be turned on or off on the canvas."
+            value={starter}
+            onChange={(e) => setStarter(e.target.value as Starter)}
           >
-            <option value="aws">State in AWS</option>
-            <option value="cloudflare">State in Cloudflare</option>
-          </select>
-          <select
-            aria-label="Start from"
-            value={template}
-            onChange={(e) => setTemplate(e.target.value as "empty" | "sample")}
-          >
-            <option value="sample">
-              {cloud === "cloudflare"
-                ? "Start from the links sample"
-                : "Start from the orders sample"}
-            </option>
-            <option value="empty">Start empty</option>
+            <option value="orders">Orders (AWS)</option>
+            <option value="links">Links (Cloudflare)</option>
+            <option value="hybrid">Hybrid (AWS + Cloudflare)</option>
+            <option value="empty">Empty</option>
           </select>
           <button type="submit" className="primary" disabled={!name.trim() || busy}>
             Create

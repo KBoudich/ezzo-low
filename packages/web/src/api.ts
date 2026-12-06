@@ -2,6 +2,7 @@ import type { Files, Graph } from "@ezzo-low/graph";
 
 /** Mirrors the local server's answers. Kept here, not imported, so the browser bundle never touches server code. */
 export type StackMeta = { id: string; name: string; createdAt: string; updatedAt: string };
+export type Starter = "orders" | "links" | "hybrid" | "empty";
 export type StackContents = { meta: StackMeta; graph: Graph; code: string; userFiles: Files };
 export type Saved = { graph: Graph; code: string; userFiles: Files };
 
@@ -151,10 +152,8 @@ const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.strin
 export const api = {
   health: () => request<{ ok: boolean; stage: string; homeDir: string }>("/api/health"),
   listStacks: () => request<{ stacks: StackMeta[] }>("/api/stacks").then((r) => r.stacks),
-  createStack: (name: string, template: "empty" | "sample", home: "aws" | "cloudflare" = "aws") =>
-    request<{ stack: StackMeta }>("/api/stacks", post({ name, template, home })).then(
-      (r) => r.stack,
-    ),
+  createStack: (name: string, starter: Starter = "orders") =>
+    request<{ stack: StackMeta }>("/api/stacks", post({ name, starter })).then((r) => r.stack),
   readStack: (id: string) => request<StackContents>(`/api/stacks/${id}`),
   saveStack: (id: string, saved: Saved) =>
     request<{ meta: StackMeta }>(`/api/stacks/${id}`, {

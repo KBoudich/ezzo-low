@@ -28,6 +28,8 @@ import {
   warnsAboutSecret,
 } from "@ezzo-low/catalog";
 import {
+  type Cloud,
+  cloudsOf,
   customCodeUsing,
   type DiagramShape,
   defaultRoute,
@@ -86,6 +88,7 @@ import { ApiError, api, type Saved, type SnapshotSummary, type StackContents } f
 import { Chat, type Discussion, type Proposal } from "./Chat";
 import { CloudPreview } from "./CloudPreview";
 import { ConnectSection, type Outcome } from "./ConnectSection";
+import { CloudPill, CloudsControl, isProviderEnabled, paletteForClouds } from "./clouds";
 import {
   badgeText,
   type Choice,
@@ -447,6 +450,10 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     timer.current = window.setTimeout(() => {
       try {
         const g = parse(text, live.current.graph).graph;
+        const used = cloudsOf(g);
+        if (g.app.clouds && used.length !== g.app.clouds.length) {
+          g.app = { ...g.app, clouds: used };
+        }
         let y = Math.max(0, ...live.current.graph.nodes.map((n) => n.position.y));
         const known = new Set(live.current.graph.nodes.map((n) => n.id));
         for (const n of g.nodes) {
@@ -952,7 +959,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       reading: s.reading,
       intent: s.intent,
       previous: s.design,
-      clouds: cloudsFor(s.base.app.home, s.reading),
+      clouds: cloudsFor(s.base.app.home, s.reading, cloudsOf(s.base)),
       challenge: text,
       history: s.history,
     });
@@ -1038,6 +1045,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       model: readModel,
       baseUrl: settings.baseUrl,
       image: { mime: pendingImage.mime, dataUrl: pendingImage.dataUrl },
+      clouds: cloudsOf(live.current.graph),
     });
     const name = pendingImage.name;
     const kept = await shrinkImage(pendingImage.dataUrl);
@@ -1053,7 +1061,11 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       baseUrl: settings.baseUrl,
       reading: readingText(result.reading),
       intent: result.reading.intent,
-      clouds: cloudsFor(live.current.graph.app.home, readingText(result.reading)),
+      clouds: cloudsFor(
+        live.current.graph.app.home,
+        readingText(result.reading),
+        cloudsOf(live.current.graph),
+      ),
     });
     setReading(false);
     if (designed.ok) {
@@ -1615,20 +1627,11 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       onlyCompatible && selNode ? (kinds: string[]) => compatibleKinds(selNode, kinds) : undefined,
     [onlyCompatible, selNode],
   );
-  const palette = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const named = [...entries.values()].filter((e) => !q || e.kind.toLowerCase().includes(q));
-    const keep = new Set(
-      compatible ? compatible(named.map((e) => e.kind)) : named.map((e) => e.kind),
-    );
-    const list = named.filter((e) => keep.has(e.kind));
-    return {
-      aws: list.filter((e) => ns(e.kind) === "aws"),
-      cloudflare: list.filter((e) => ns(e.kind) === "cloudflare"),
-      /** How many components of the whole palette fit the selection (all of them, whatever is typed). */
-      fitting: selNode ? compatibleKinds(selNode, [...entries.keys()]).length : 0,
-    };
-  }, [query, compatible, selNode]);
+  const enabledClouds = useMemo(() => cloudsOf(graph), [graph]);
+  const palette = useMemo(
+    () => paletteForClouds(entries, enabledClouds, query, compatible, selNode),
+    [enabledClouds, query, compatible, selNode],
+  );
 
   const selEdge =
     selected?.type === "edge" ? graph.edges.find((e) => e.id === selected.id) : undefined;
@@ -1650,22 +1653,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         </button>
         <b>{initial.meta.name}</b>
         <span className="pill">SST {sstVersion}</span>
-        {(() => {
-          const clouds = providersOf(graph);
-          const names = clouds.map((p) =>
-            p === "aws" ? "AWS" : p === "cloudflare" ? "Cloudflare" : p,
-          );
-          // Shown when the stack is not plain AWS: Cloudflare, or a mix of clouds.
-          if (clouds.length < 2 && graph.app.home !== "cloudflare") return null;
-          return (
-            <span
-              className="pill"
-              title={`This stack uses ${names.join(" and ")}. SST keeps its state in ${graph.app.home === "cloudflare" ? "Cloudflare" : "AWS"}.`}
-            >
-              {names.join(" + ")}
-            </span>
-          );
-        })()}
+        <CloudPill graph={graph} />
         <span className={`pill save ${saveState}`} role="status">
           {saveState === "saved"
             ? "Saved"
@@ -1676,7 +1664,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         <button
           type="button"
           onClick={() => setCloudOpen(true)}
-          title="Deploy a short-lived preview to your own AWS account through your GitHub Actions"
+          title="Deploy a short-lived preview to your own cloud account through your GitHub Actions"
         >
           Test in cloud
         </button>
@@ -1717,10 +1705,10 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             </small>
           </span>
         </label>
-        {(["aws", "cloudflare"] as const).map((group) => (
+        {palette.groups.map(({ cloud: group, items }) => (
           <div key={group}>
             <h4>{group}</h4>
-            {palette[group].map((e) => (
+            {items.map((e) => (
               <button
                 type="button"
                 key={e.kind}
@@ -1781,6 +1769,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         )}
         <PulumiResults
           query={query}
+          clouds={enabledClouds}
           compatible={compatible}
           onAdd={(kind) =>
             addNode(
@@ -1811,6 +1800,12 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         }}
       >
         <div className="canvas-tools">
+          <CloudsControl
+            graph={graph}
+            disabled={!!proposal}
+            onChange={(next) => applyCanvas(next)}
+            onRefuse={(reason) => say(reason)}
+          />
           <button
             type="button"
             className="tidy"
@@ -1951,7 +1946,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                   const from = graph.nodes.find((n) => n.id === fromId);
                   if (!from?.managed)
                     return say("Custom code is locked. Edit it in the code panel.");
-                  if (!connectChoices(graph, fromId, side, [...entries.keys()]).length)
+                  if (!connectChoices(graph, fromId, side, palette.allowedKinds).length)
                     return say(`Nothing in the palette can be connected to ${from.name} this way.`);
                   setPicker({ x: at.clientX, y: at.clientY, fromId, side });
                 }}
@@ -2007,7 +2002,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             x={picker.x}
             y={picker.y}
             from={graph.nodes.find((n) => n.id === picker.fromId)?.name ?? ""}
-            choices={connectChoices(graph, picker.fromId, picker.side, [...entries.keys()])}
+            choices={connectChoices(graph, picker.fromId, picker.side, palette.allowedKinds)}
             onPick={(choice) => void addAndConnect(picker, choice)}
             onClose={() => setPicker(undefined)}
           />
@@ -2390,10 +2385,12 @@ function NodeInspector({
  */
 function PulumiResults({
   query,
+  clouds,
   compatible,
   onAdd,
 }: {
   query: string;
+  clouds: readonly Cloud[];
   /** Set while the palette shows only what fits the selection. */
   compatible?: (kinds: string[]) => string[];
   onAdd: (kind: string) => void;
@@ -2404,7 +2401,7 @@ function PulumiResults({
     if (q.length < 2) return setHits([]);
     let current = true;
     // Search wider when filtering, since some of the first matches may not fit.
-    searchProviders(q, compatible ? 60 : 12)
+    searchProviders(q, compatible ? 60 : 24)
       .then((found) => current && setHits(found))
       .catch(() => current && setHits([]));
     return () => {
@@ -2412,24 +2409,28 @@ function PulumiResults({
     };
   }, [q, compatible]);
   const shown = useMemo(() => {
-    if (!compatible) return hits;
-    const keep = new Set(compatible(hits.map((h) => `pulumi:${h.ctor}`)));
-    return hits.filter((h) => keep.has(`pulumi:${h.ctor}`)).slice(0, 12);
-  }, [hits, compatible]);
+    const allowed = hits.filter((h) => isProviderEnabled(h.provider, clouds));
+    if (!compatible) return allowed.slice(0, 12);
+    const keep = new Set(compatible(allowed.map((h) => `pulumi:${h.ctor}`)));
+    return allowed.filter((h) => keep.has(`pulumi:${h.ctor}`)).slice(0, 12);
+  }, [hits, clouds, compatible]);
   const typed = q ? checkPulumiClass(q) : undefined;
+  const typedProvider = typed?.ok ? pulumiProviderOf(typed.kind) : undefined;
   const unlisted =
     typed?.ok &&
+    (!typedProvider || isProviderEnabled(typedProvider, clouds)) &&
     !hits.some((h) => `pulumi:${h.ctor}` === typed.kind) &&
     (!compatible || compatible([typed.kind]).length)
       ? typed.kind
       : undefined;
+  const providerList = PROVIDER_ORDER.filter((p) => isProviderEnabled(p, clouds));
   return (
     <div className="pulumi-results">
       <h4>pulumi</h4>
       {q.length < 2 && (
         <div className="sub">
-          Search above for any resource of the {PROVIDER_ORDER.join(", ")} providers, for example
-          "dynamodb table".
+          Search above for any resource of the {providerList.join(", ")} providers, for example
+          {clouds.includes("aws") ? ' "dynamodb table"' : ' "cloudflare record"'}.
         </div>
       )}
       {q.length >= 2 && shown.length === 0 && !unlisted && (

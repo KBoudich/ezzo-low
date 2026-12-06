@@ -312,7 +312,7 @@ export function CloudPreview({
                 </b>
                 <span className="sub">
                   Deploys from the {preview.repo.defaultBranch} branch with that repository's own
-                  GitHub Actions and AWS role.
+                  GitHub Actions{usesAws ? " and AWS role" : ""}.
                 </span>
                 {state && !state.connected && (
                   <span className="sub">

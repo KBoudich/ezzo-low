@@ -1,5 +1,5 @@
 import { runAgent, type Turn } from "@ezzo-low/ai";
-import type { Graph } from "@ezzo-low/graph";
+import { cloudsOf, type Graph } from "@ezzo-low/graph";
 import { useEffect, useRef, useState } from "react";
 import { errorText, LiveView, pastMessages, useAgentTurn } from "./agentTurn";
 import type { ChatMessage } from "./api";
@@ -121,6 +121,7 @@ export function Chat({
           request,
           turns: history,
           history: past,
+          clouds: cloudsOf(graph),
           onEvent,
           signal,
         }),
