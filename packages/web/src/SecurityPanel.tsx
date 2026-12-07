@@ -14,8 +14,17 @@ import { addWaiver, removeWaiver, WAIVER_LABELS, waiverFor } from "./security";
  * each, and a way to accept one on purpose (with a reason that stays in the stack). A deploy is refused by the server
  * while any are left; this panel is how they are cleared.
  */
-export function SecurityPanel({ graph, apply }: { graph: Graph; apply: (g: Graph) => void }) {
-  const findings = useMemo(() => securityFindings(graph), [graph]);
+export function SecurityPanel({
+  graph,
+  files = {},
+  apply,
+}: {
+  graph: Graph;
+  /** Other project files; those under infra/ run on deploy, so they are checked too. */
+  files?: Record<string, string>;
+  apply: (g: Graph) => void;
+}) {
+  const findings = useMemo(() => securityFindings(graph, files), [graph, files]);
   const open = blockingFindings(findings);
   const warnings = findings.filter((f) => f.severity === "warn");
   const blocks = findings.filter((f) => f.severity === "block");

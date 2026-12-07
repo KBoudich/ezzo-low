@@ -58,3 +58,25 @@ describe("the security panel", () => {
     expect(html(empty)).toContain("Nothing in this design answers the internet");
   });
 });
+
+describe("files under infra/", () => {
+  const open = 'new sst.aws.Function("Open", { handler: "h", url: true });';
+  const secured = { ...sample, edges: [] };
+
+  test("an open resource in an infra/ file is listed, with no automatic fix", () => {
+    const html = renderToStaticMarkup(
+      <SecurityPanel graph={secured} files={{ "infra/extra.ts": open }} apply={() => {}} />,
+    );
+    expect(html).toContain("infra/extra.ts");
+    expect(html).not.toContain("Fix all");
+  });
+
+  test("accepting it records a waiver that matches that file's content only", () => {
+    const f = securityFindings(secured, { "infra/extra.ts": open })[0]!;
+    const g = addWaiver(secured, f, "other", "reviewed");
+    expect(securityFindings(g, { "infra/extra.ts": open }).every((x) => x.waived)).toBe(true);
+    expect(securityFindings(g, { "infra/extra.ts": `${open}\n//x` }).some((x) => !x.waived)).toBe(
+      true,
+    );
+  });
+});

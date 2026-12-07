@@ -2388,7 +2388,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                       applyCanvas(setTitle(live.current.graph, t), { layoutOnly: true })
                     }
                   />
-                  <SecurityPanel graph={graph} apply={applyCanvas} />
+                  <SecurityPanel graph={graph} files={userFiles} apply={applyCanvas} />
                 </>
               )}
             </div>
