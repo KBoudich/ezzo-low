@@ -197,6 +197,54 @@ A catalog recipe, not free-form generation. Adding **Auth** to a stack and conne
   Vercel's package is also reported deprecated at the end of November 2026 in favour of shadcn's own
   AI patterns (secondary source, not checked against the repository notice).
 
+### P6. Vibecoding the frontend, bolt.diy as the yardstick (plan, 2026-12-08)
+
+**Where bolt.diy comes from.** The owner named it as the model for the chat-to-app feel (PLAN.md A1, the diagram
+conversation, this request). Earlier rounds only had secondary descriptions; `handoff.md` lists "read bolt.diy's source" as
+undone. Read now from `stackblitz-labs/bolt.diy` (MIT), by page excerpts, not a clone:
+
+- **Output protocol.** The model writes `<boltArtifact>` with `<boltAction type="file|shell">` tags; a streaming parser
+  (`message-parser.ts`) fires open/stream/close callbacks. **File actions are written while the text streams**; shell
+  actions wait for their closing tag (`action-runner.ts`: `if (isStreaming && type !== 'file') return`).
+- **Error loop.** A failed start command raises an alert with the command output that the person can send back to the model.
+- **Context pre-pass.** `select-context.ts` makes a separate model call that sees the file list and a summary of the chat and
+  returns the files to load into a "context buffer", so a big project does not go into every prompt.
+- **Prompt rules.** Whole files, no placeholders; install file first, then configs, then source, then start; design rules
+  (grid, 3-5 colours, contrast, responsive, all states) and "do not explain".
+- **No infrastructure story**, no typed client, no sign-in; the shell is the agent's power and its risk.
+
+**What ezzo-low already has that bolt.diy does not:** a generated typed API client for the real routes, the OpenAuth sign-in
+module with a test-user preview, a design kit and four looks, a proposal with diff and Accept, snapshots with undo, no shell
+for the agent, and a security gate. That is the headline: **a frontend wired to the stack's real API and sign-in on the first
+try**, not a feature checklist copied from bolt.
+
+**Gaps against bolt, read from the code, not yet measured** (a live run needs the owner's model key):
+
+1. A proposal arrives whole after the model finishes; nothing shows while it writes. bolt streams files into the editor.
+2. Edits are whole-file only (listed as not done in P2). A small change rewrites and re-pays for a whole page.
+3. Errors are fixed only when the person clicks "Fix N errors". bolt surfaces the failure at once.
+4. No context pre-pass and older turns are cut, not summarised, so a large site loses its thread.
+5. A first prompt goes straight to code. No short page plan to agree on, no "enhance my prompt".
+
+**Order of work (each a small, tested step):**
+
+- **V0 Measure.** A frontend eval, like `design-eval`: one prompt per sample site, record model calls, tokens, time to a
+  building preview, build errors left. Without it the rest is guesses.
+- **V1 Search/replace edits.** `propose_file_changes` accepts `{path, search, replace}` beside whole files, checked by `checkWrites`
+  (the search must match once). Cuts tokens and time on every follow-up.
+- **V2 Live draft.** Stream the tool call's file contents into the preview and editor as a draft that is **not saved**; Accept
+  still writes it. This gives the bolt feel without changing the accept gate (see the decision below).
+- **V3 Self-heal.** After a proposal is accepted and the preview reports errors, the agent gets them and proposes a fix,
+  up to 2 rounds, each its own undoable step and each shown, never silent.
+- **V4 Context.** Per-turn file selection by a cheap pre-pass when a site has many files, and a running summary of older turns.
+- **V5 Plan first.** For a blank site, one short page plan (sections, the routes it will call, the look) to confirm, then code.
+
+**Held constant:** the agent never runs shell, deploys or pushes; packages are added through `package.json` so the server-made
+lockfile still works; WebContainer stays local-only (licence); pages that call signed-in routes use the generated auth client and
+the preview's test user; file contents and errors stay untrusted data.
+
+**Open decision:** live-apply while streaming with checkpoint rewind (bolt's way) or today's propose then Accept, with V2's draft in between.
+
 ## Cut from this plan
 
 Multi-user/shared chat, a server-side agent loop, bolt.diy's text-tag file protocol (function calls
