@@ -1719,105 +1719,153 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         </span>
       </header>
 
-      <aside className="palette">
-        <input
-          type="text"
-          placeholder="Search components"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <label className={`compat${selNode ? "" : " off"}`}>
-          <input
-            type="checkbox"
-            checked={onlyCompatible}
-            disabled={!selNode}
-            onChange={(e) => setOnlyCompatible(e.target.checked)}
+      <aside className="palette" aria-label="Component palette">
+        <div className="palette-head">
+          <div className="palette-search">
+            <svg
+              className="palette-search-icon"
+              width="14"
+              height="14"
+              viewBox="0 0 16 16"
+              fill="none"
+              aria-hidden="true"
+            >
+              <circle cx="7" cy="7" r="4.75" stroke="currentColor" strokeWidth="1.5" />
+              <path
+                d="M10.75 10.75L14 14"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+            </svg>
+            <input
+              type="search"
+              aria-label="Search components"
+              placeholder="Search components"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          <label className={`compat${selNode ? "" : " off"}`}>
+            <input
+              type="checkbox"
+              checked={onlyCompatible}
+              disabled={!selNode}
+              onChange={(e) => setOnlyCompatible(e.target.checked)}
+            />
+            <span>
+              Compatible with selection
+              <small role="status">
+                {selNode
+                  ? `${palette.fitting} can connect to ${selNode.name}`
+                  : "Select a component first"}
+              </small>
+            </span>
+          </label>
+        </div>
+        <div className="palette-body">
+          {(() => {
+            const visibleGroups = palette.groups.filter((g) => g.items.length > 0);
+            if (visibleGroups.length === 0) {
+              return (
+                <div className="palette-empty" role="status">
+                  {query.trim()
+                    ? `No SST components match “${query.trim()}”.`
+                    : "No SST components can connect to the current selection."}
+                </div>
+              );
+            }
+            return visibleGroups.map(({ cloud: group, items }) => (
+              <section key={group} className="palette-group">
+                <div className="palette-group-head">
+                  <h4>
+                    <span className={`dot ${group}`} />
+                    {group === "aws" ? "AWS" : "Cloudflare"}
+                  </h4>
+                  <span className="palette-count">{items.length}</span>
+                </div>
+                <div className="palette-items">
+                  {items.map((e) => (
+                    <button
+                      type="button"
+                      key={e.kind}
+                      className="item"
+                      draggable
+                      title={e.description}
+                      onDragStart={(ev) => ev.dataTransfer.setData("application/low-kind", e.kind)}
+                      onDoubleClick={() =>
+                        addNode(
+                          e.kind,
+                          flow.screenToFlowPosition({
+                            x: window.innerWidth / 2 - 100,
+                            y: window.innerHeight / 2,
+                          }),
+                        )
+                      }
+                    >
+                      <span className={`dot ${group}`} />
+                      <span className="item-label">{label(e.kind)}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ));
+          })()}
+          {(!query.trim() || /annot|group|note|text/i.test(query)) && (
+            <section className="palette-group">
+              <div className="palette-group-head">
+                <h4>Annotation</h4>
+                <span className="palette-count">3</span>
+              </div>
+              <div className="palette-items">
+                {(
+                  [
+                    ["group", "Group", "A labelled box to keep components together"],
+                    ["note", "Note", "A sticky note"],
+                    ["text", "Text", "A piece of text"],
+                  ] as const
+                ).map(([type, name, hint]) => (
+                  <button
+                    type="button"
+                    key={type}
+                    className="item annotation"
+                    draggable
+                    title={`${hint}. Part of the picture only: it never goes into your code.`}
+                    onDragStart={(ev) =>
+                      ev.dataTransfer.setData("application/low-kind", `shape:${type}`)
+                    }
+                    onClick={() =>
+                      addShapeAt(
+                        type,
+                        flow.screenToFlowPosition({
+                          x: window.innerWidth / 2 - 100,
+                          y: window.innerHeight / 2,
+                        }),
+                      )
+                    }
+                  >
+                    <span className="dot" />
+                    <span className="item-label">{name}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+          <PulumiResults
+            query={query}
+            clouds={enabledClouds}
+            compatible={compatible}
+            onAdd={(kind) =>
+              addNode(
+                kind,
+                flow.screenToFlowPosition({
+                  x: window.innerWidth / 2 - 100,
+                  y: window.innerHeight / 2,
+                }),
+              )
+            }
           />
-          <span>
-            Compatible with selection
-            <small role="status">
-              {selNode
-                ? `${palette.fitting} can connect to ${selNode.name}`
-                : "Select a component first"}
-            </small>
-          </span>
-        </label>
-        {palette.groups.map(({ cloud: group, items }) => (
-          <div key={group}>
-            <h4>{group}</h4>
-            {items.map((e) => (
-              <button
-                type="button"
-                key={e.kind}
-                className="item"
-                draggable
-                title={e.description}
-                onDragStart={(ev) => ev.dataTransfer.setData("application/low-kind", e.kind)}
-                onDoubleClick={() =>
-                  addNode(
-                    e.kind,
-                    flow.screenToFlowPosition({
-                      x: window.innerWidth / 2 - 100,
-                      y: window.innerHeight / 2,
-                    }),
-                  )
-                }
-              >
-                <span className={`dot ${group}`} />
-                {label(e.kind)}
-              </button>
-            ))}
-          </div>
-        ))}
-        {(!query.trim() || /annot|group|note|text/i.test(query)) && (
-          <div>
-            <h4>annotation</h4>
-            {(
-              [
-                ["group", "Group", "A labelled box to keep components together"],
-                ["note", "Note", "A sticky note"],
-                ["text", "Text", "A piece of text"],
-              ] as const
-            ).map(([type, name, hint]) => (
-              <button
-                type="button"
-                key={type}
-                className="item annotation"
-                draggable
-                title={`${hint}. Part of the picture only: it never goes into your code.`}
-                onDragStart={(ev) =>
-                  ev.dataTransfer.setData("application/low-kind", `shape:${type}`)
-                }
-                onClick={() =>
-                  addShapeAt(
-                    type,
-                    flow.screenToFlowPosition({
-                      x: window.innerWidth / 2 - 100,
-                      y: window.innerHeight / 2,
-                    }),
-                  )
-                }
-              >
-                <span className="dot" />
-                {name}
-              </button>
-            ))}
-          </div>
-        )}
-        <PulumiResults
-          query={query}
-          clouds={enabledClouds}
-          compatible={compatible}
-          onAdd={(kind) =>
-            addNode(
-              kind,
-              flow.screenToFlowPosition({
-                x: window.innerWidth / 2 - 100,
-                y: window.innerHeight / 2,
-              }),
-            )
-          }
-        />
+        </div>
       </aside>
 
       <main
@@ -2462,8 +2510,14 @@ function PulumiResults({
       : undefined;
   const providerList = PROVIDER_ORDER.filter((p) => isProviderEnabled(p, clouds));
   return (
-    <div className="pulumi-results">
-      <h4>pulumi</h4>
+    <section className="palette-group pulumi-results">
+      <div className="palette-group-head">
+        <h4>
+          <span className="dot pulumi" />
+          Pulumi
+        </h4>
+        {shown.length > 0 && <span className="palette-count">{shown.length}</span>}
+      </div>
       {q.length < 2 && (
         <div className="sub">
           Search above for any resource of the {providerList.join(", ")} providers, for example
@@ -2477,33 +2531,39 @@ function PulumiResults({
             : "No Pulumi resource matches."}
         </div>
       )}
-      {shown.map((h) => (
-        <button
-          type="button"
-          key={h.ctor}
-          className="item"
-          draggable
-          title={`${h.ctor}\n${h.description}\n\nClick to add, or drag onto the canvas.`}
-          onDragStart={(ev) => ev.dataTransfer.setData("application/low-kind", `pulumi:${h.ctor}`)}
-          onClick={() => onAdd(`pulumi:${h.ctor}`)}
-        >
-          <span className="dot pulumi" />
-          <span className="hit">
-            {h.ctor.split(".").at(-1)}
-            <small>{h.ctor.split(".").slice(0, -1).join(".")}</small>
-          </span>
-        </button>
-      ))}
-      {unlisted && (
-        <button type="button" className="item" onClick={() => onAdd(unlisted)}>
-          <span className="dot pulumi" />
-          <span className="hit">
-            Add {unlisted.slice("pulumi:".length)}
-            <small>not in the index</small>
-          </span>
-        </button>
+      {(shown.length > 0 || unlisted) && (
+        <div className="palette-items">
+          {shown.map((h) => (
+            <button
+              type="button"
+              key={h.ctor}
+              className="item"
+              draggable
+              title={`${h.ctor}\n${h.description}\n\nClick to add, or drag onto the canvas.`}
+              onDragStart={(ev) =>
+                ev.dataTransfer.setData("application/low-kind", `pulumi:${h.ctor}`)
+              }
+              onClick={() => onAdd(`pulumi:${h.ctor}`)}
+            >
+              <span className="dot pulumi" />
+              <span className="hit">
+                <span>{h.ctor.split(".").at(-1)}</span>
+                <small>{h.ctor.split(".").slice(0, -1).join(".")}</small>
+              </span>
+            </button>
+          ))}
+          {unlisted && (
+            <button type="button" className="item" onClick={() => onAdd(unlisted)}>
+              <span className="dot pulumi" />
+              <span className="hit">
+                <span>Add {unlisted.slice("pulumi:".length)}</span>
+                <small>not in the index</small>
+              </span>
+            </button>
+          )}
+        </div>
       )}
-    </div>
+    </section>
   );
 }
 
