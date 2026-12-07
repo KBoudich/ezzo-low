@@ -65,7 +65,7 @@ export function SecurityPanel({ graph, apply }: { graph: Graph; apply: (g: Graph
           <ul className="security-list">
             {warnings.map((f) => (
               <li key={`${f.target}:${f.code}`} className="security-item warn">
-                <b>{f.name}</b> {f.message}
+                {f.message}
                 <div className="security-fix">{f.fix}</div>
               </li>
             ))}
@@ -93,9 +93,7 @@ function FindingRow({
   const waiver = waiverFor(graph, finding);
   return (
     <li className={`security-item ${finding.waived ? "waived" : "open"}`}>
-      <div>
-        <b>{finding.name}</b> {finding.message}
-      </div>
+      <div>{finding.message}</div>
       {finding.waived && waiver ? (
         <div className="security-waiver">
           Accepted on purpose ({WAIVER_LABELS[waiver.category]}): {waiver.reason}{" "}
