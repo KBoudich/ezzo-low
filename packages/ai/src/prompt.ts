@@ -120,6 +120,7 @@ export function canvasRules(offered: string[] = OFFERED, clouds?: readonly Cloud
           "- A web frontend is aws.Astro (server-rendered pages) or aws.StaticSite (a React single-page app). Use aws.Astro unless a single-page app is asked for. Frontends need no props.",
           "- A frontend that calls the API is Frontend -> Api. Never connect a frontend straight to a function, table, bucket or queue.",
           "- A function that sends to a queue is Function -> Queue. The function that processes the queue is Queue -> Function.",
+          '- Every route of a user-facing HTTP API (aws.ApiGatewayV2) is for signed-in users: set "auth":"jwt" on the Api -> Function connection, with an aws.Auth in the stack (add one first). A WebSocket "$connect" and service-to-service calls use "auth":"iam". Never leave an API route open, and never put a secret in "environment": use an sst.Secret. A function URL needs {"authorization":"iam"}. Only the person can accept an open route.',
           '- Every aws.Function needs a "handler" like "packages/functions/src/create-order.handler" (kebab-case file).',
           '- aws.Dynamo needs "fields" (e.g. {"orderId": "string"}) and "primaryIndex" (e.g. {"hashKey": "orderId"}).',
           '- aws.CronV2 needs "schedule", e.g. "rate(1 day)", "cron(0 3 * * ? *)" or "at(2027-01-01T00:00:00)".',

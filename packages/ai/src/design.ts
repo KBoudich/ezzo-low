@@ -1,5 +1,6 @@
 import {
   assessConnection,
+  blockingFindings,
   components,
   idleCostWarnings,
   isPulumiKind,
@@ -7,7 +8,9 @@ import {
   missingPrerequisites,
   needsVpcKind,
   pulumiKindOf,
+  REPAIRABLE,
   searchProviders,
+  securityFindings,
 } from "@ezzo-low/catalog";
 import { ALL_CLOUDS, type Cloud, emptyGraph, type Graph, nodeCloud } from "@ezzo-low/graph";
 import { z } from "zod";
@@ -43,7 +46,14 @@ const designSchema = z
       }),
     ),
     connections: z.array(
-      z.object({ from: nonBlank, to: nonBlank, route: z.string().optional(), why: z.string() }),
+      z.object({
+        from: nonBlank,
+        to: nonBlank,
+        route: z.string().optional(),
+        /** The route is meant to be called by anyone (a signed webhook, a health check). Left for the person to accept. */
+        open: z.boolean().optional(),
+        why: z.string(),
+      }),
     ),
     dropped: z
       .array(
@@ -88,7 +98,7 @@ export type Design = {
     /** A Pulumi resource, not an SST component: it is added without links. */
     pulumi: boolean;
   }[];
-  connections: { from: string; to: string; route?: string; why: string }[];
+  connections: { from: string; to: string; route?: string; open?: boolean; why: string }[];
   dropped: { what: string; why: string; loss?: string; instead?: string }[];
   questions: { question: string; default: string; options: string[] }[];
   tradeoffs: string[];
@@ -322,7 +332,13 @@ const tools = [
               type: "object",
               additionalProperties: false,
               required: ["from", "to", "why"],
-              properties: { from: string, to: string, route: string, why: string },
+              properties: {
+                from: string,
+                to: string,
+                route: string,
+                open: { type: "boolean" },
+                why: string,
+              },
             },
           },
           dropped: {
@@ -376,6 +392,7 @@ function normalize(parsed: z.infer<typeof designSchema>): Design {
       from: c.from.trim(),
       to: c.to.trim(),
       ...(c.route ? { route: c.route } : {}),
+      ...(c.open ? { open: true } : {}),
       why: c.why,
     })),
     dropped: parsed.dropped ?? [],
@@ -394,9 +411,30 @@ export function designToOperations(design: Design): {
 } {
   const operations: Op[] = [];
   const pulumiNames = new Set(design.components.filter((c) => c.pulumi).map((c) => c.name));
+  const kindOf = new Map(design.components.map((c) => [c.name, c.kind]));
   for (const c of design.components) {
     if (c.pulumi) continue;
     operations.push({ op: "addNode", name: c.name, kind: c.kind, props: c.props });
+  }
+  // Zero trust by default: a route of a user-facing API is for signed-in users, written here and not left to the model.
+  // Only a route the design marks "open" stays without; the gate then holds the deploy until a person accepts it.
+  const authFor = (e: Design["connections"][number]): "jwt" | "iam" | undefined => {
+    if (e.open || !e.route) return undefined;
+    const from = kindOf.get(e.from);
+    if (from === "aws.ApiGatewayV2" && kindOf.get(e.to) === "aws.Function") return "jwt";
+    if (from === "aws.ApiGatewayWebSocket" && e.route === "$connect") return "iam";
+    return undefined;
+  };
+  const needsAuth = design.connections.some((e) => authFor(e) === "jwt");
+  if (needsAuth && !design.components.some((c) => c.kind === "aws.Auth")) {
+    let name = "Auth";
+    for (let i = 2; kindOf.has(name); i++) name = `Auth${i}`;
+    operations.push({
+      op: "addNode",
+      name,
+      kind: "aws.Auth",
+      props: { issuer: "packages/functions/src/auth.handler" },
+    });
   }
   const pulumiLinks: PulumiLink[] = [];
   for (const e of design.connections) {
@@ -404,11 +442,13 @@ export function designToOperations(design: Design): {
       pulumiLinks.push({ from: e.from, to: e.to, why: e.why });
       continue;
     }
+    const auth = authFor(e);
     operations.push({
       op: "connect",
       from: e.from,
       to: e.to,
       ...(e.route ? { route: e.route } : {}),
+      ...(auth ? { auth } : {}),
     });
   }
   return { operations, pulumiLinks };
@@ -478,7 +518,16 @@ export function checkDesign(
   const open = result.incomplete.filter(
     (i) => ![...covered].some((n) => n && String(i).startsWith(`${n} (`)),
   );
-  return [...collapseSkipped(result.errors), ...open.map((i) => `incomplete: ${String(i)}`)];
+  // Zero trust: what is still exposed after the defaults. An open route is the person's call (the deploy waits for it),
+  // so it is not the model's mistake; anything else the model should not have designed.
+  const exposed = blockingFindings(securityFindings(result.graph)).filter(
+    (f) => f.code !== "route-unauthenticated" && REPAIRABLE.has(f.code),
+  );
+  return [
+    ...collapseSkipped(result.errors),
+    ...open.map((i) => `incomplete: ${String(i)}`),
+    ...exposed.map((f) => `zero trust: ${f.message} ${f.fix}`),
+  ];
 }
 
 /**

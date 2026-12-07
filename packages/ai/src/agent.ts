@@ -1,4 +1,5 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { blockingFindings, REPAIRABLE, securityFindings } from "@ezzo-low/catalog";
 import {
   ALL_CLOUDS,
   type Cloud,
@@ -216,7 +217,13 @@ export async function runAgent(opts: {
       const errors = [...excluded, ...result.errors];
       const next = placeNew(opts.graph, result.graph);
       const summary = describeChange(opts.graph, next);
-      const problems = [...errors, ...result.incomplete];
+      // Zero trust: what this change leaves exposed that was not exposed before. The model repairs it (an "auth" on the
+      // route, an aws.Auth, a private bucket); a person alone can accept an open route, so it is never set here.
+      const before = new Set(securityFindings(opts.graph).map((f) => `${f.target}\u0000${f.code}`));
+      const exposed = blockingFindings(securityFindings(next))
+        .filter((f) => REPAIRABLE.has(f.code) && !before.has(`${f.target}\u0000${f.code}`))
+        .map((f) => `zero trust: ${f.message} ${f.fix}`);
+      const problems = [...errors, ...result.incomplete, ...exposed];
       // The latest attempt is the proposal; one that changes nothing withdraws an earlier one.
       canvas =
         summary.length > 0

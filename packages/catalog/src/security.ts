@@ -305,3 +305,15 @@ export function securityFindings(
 /** What stops a deploy: block-level findings nobody accepted on purpose. */
 export const blockingFindings = (findings: readonly SecurityFinding[]): SecurityFinding[] =>
   findings.filter((f) => f.severity === "block" && !f.waived);
+
+/**
+ * Findings an assistant can put right itself by changing what it proposes (an "auth" on a route, a private bucket, a
+ * Secret instead of a plain value). The rest (a service behind a Router, a hand-written node) are for a person to
+ * decide, so they are shown in the panel and hold the deploy, but are not sent back to the model to "fix".
+ */
+export const REPAIRABLE = new Set([
+  "route-unauthenticated",
+  "function-url-open",
+  "bucket-public",
+  "plaintext-secret",
+]);

@@ -45,6 +45,12 @@ export const Op = z.discriminatedUnion("op", [
       .describe(
         'Only for Api -> Function: "GET /orders/{id}" for an HTTP API, a route key like "$connect" or "sendMessage" for a WebSocket API',
       ),
+    auth: z
+      .enum(["jwt", "iam"])
+      .optional()
+      .describe(
+        'Only for Api -> Function: who may call the route. "jwt" = signed-in users (HTTP API; needs an aws.Auth in the stack). "iam" = another AWS service (WebSocket "$connect", or service-to-service). Every route of a user-facing API needs one.',
+      ),
   }),
   z.object({ op: z.literal("setProp"), name: z.string(), prop: z.string(), value: z.unknown() }),
   z.object({ op: z.literal("removeNode"), name: z.string() }),
@@ -85,6 +91,12 @@ export const opsJsonSchema = {
           props: { type: "object", description: "addNode: literal props only" },
           from: { type: "string", description: "connect/disconnect: source component name" },
           to: { type: "string", description: "connect/disconnect: target component name" },
+          auth: {
+            type: "string",
+            enum: ["jwt", "iam"],
+            description:
+              'connect, Api -> Function only: "jwt" = signed-in users (HTTP API, needs an aws.Auth), "iam" = another AWS service',
+          },
           route: {
             type: "string",
             description: 'connect, Api -> Function only: e.g. "POST /orders"',
@@ -236,7 +248,16 @@ function applyOne(graph: Graph, op: Op): string | undefined {
             ? `a WebSocket API -> Function connection needs a route key: "$connect", "$disconnect", "$default" or an action name such as "sendMessage"`
             : `an Api -> Function connection needs a route like "GET /orders"`;
     }
-    const props = edgeProps(syntax, op.route);
+    const props: Record<string, unknown> = { ...edgeProps(syntax, op.route) };
+    if (op.auth) {
+      if (syntax.kind !== "route" || from.kind === "aws.Router")
+        return `"auth" is only for an API -> Function route`;
+      if (op.auth === "jwt" && from.kind !== "aws.ApiGatewayV2")
+        return `"jwt" works on an HTTP API (aws.ApiGatewayV2); use "iam" for ${from.kind}`;
+      if (op.auth === "jwt" && !graph.nodes.some((n) => n.kind === "aws.Auth"))
+        return `"jwt" needs an aws.Auth in the stack: add one first`;
+      props.auth = op.auth;
+    }
     const edge: Omit<Edge, "id"> = { kind: syntax.kind, from: from.id, to: to.id, props };
     const id = edgeId(edge);
     if (graph.edges.some((e) => e.id === id)) return "already connected";
