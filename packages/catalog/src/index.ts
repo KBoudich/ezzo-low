@@ -8,6 +8,7 @@ export { authEnvOf, type Frontend, frontends, isFrontend } from "./frontends";
 export { type IdleCostWarning, idleCostWarnings } from "./idle-cost";
 export { METHOD_STATUS, type MethodStatus } from "./methods";
 export { blockingFindings, type SecurityFinding, securityFindings } from "./security";
+export { fixAllSecurityFindings, fixSecurityFinding } from "./security-fix";
 export type { Component, ConnectionRule, Control, Prop } from "./types";
 
 /** The SST version this catalog was extracted from. */

@@ -512,3 +512,20 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .import-decide { display: flex; align-items: center; gap: 8px; }
 .import-count { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); }
 .import-foot .import-chat { max-height: 120px; margin: 0; }
+
+/* Security panel: what answers the internet without sign-in, and how to clear it */
+.security { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; }
+.security h4 { margin: 0 0 4px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.security h5 { margin: 10px 0 4px; font-size: 11px; color: var(--muted); }
+.security p { margin: 0 0 6px; }
+.security-bad { color: var(--err); font-weight: 600; }
+.security-ok { color: var(--ok); }
+.security-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.security-item { padding: 8px; border: 1px solid var(--line); border-left: 3px solid var(--err); border-radius: 6px; background: var(--panel); overflow-wrap: anywhere; }
+.security-item.waived { border-left-color: var(--muted); }
+.security-item.warn { border-left-color: var(--aws); }
+.security-fix, .security-waiver { margin-top: 4px; color: var(--muted); }
+.security-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.security-form { display: grid; gap: 4px; margin-top: 6px; }
+.security-form label { color: var(--muted); }
+.security button:focus-visible, .security select:focus-visible, .security input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
