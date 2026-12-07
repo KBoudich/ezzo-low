@@ -1136,7 +1136,13 @@ describe("zero trust: nothing unauthenticated is published", () => {
         ...graph,
         security: {
           waivers: [
-            { target: first!.target, code: first!.code, category: "health-check", reason: "probe" },
+            {
+              target: first!.target,
+              code: first!.code,
+              about: first!.about,
+              category: "health-check",
+              reason: "probe",
+            },
           ],
         },
       },
@@ -1160,7 +1166,15 @@ describe("zero trust: nothing unauthenticated is published", () => {
       graph: {
         ...saved.graph,
         security: {
-          waivers: [{ target: "x", code: "route-unauthenticated", category: "other", reason: " " }],
+          waivers: [
+            {
+              target: "x",
+              code: "route-unauthenticated",
+              about: "x",
+              category: "other",
+              reason: " ",
+            },
+          ],
         },
       },
     });

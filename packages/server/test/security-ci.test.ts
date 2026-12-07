@@ -60,6 +60,7 @@ describe("the security check a repository runs in CI", () => {
     const waivers = securityFindings(sample).map((f) => ({
       target: f.target,
       code: f.code,
+      about: f.about,
       category: "health-check" as const,
       reason: "probe",
     }));

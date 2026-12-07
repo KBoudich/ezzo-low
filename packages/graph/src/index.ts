@@ -105,6 +105,11 @@ export const WAIVER_CATEGORIES = [
 export const SecurityWaiver = z.object({
   target: z.string(),
   code: z.string(),
+  /**
+   * What the waiver was given for: the target's kind, name and (for a route) its endpoints and path, or a hand-written
+   * node's code. A node that is repurposed under the same id no longer matches, so the old acceptance does not carry over.
+   */
+  about: z.string(),
   category: z.enum(WAIVER_CATEGORIES),
   reason: z.string().trim().min(1),
 });

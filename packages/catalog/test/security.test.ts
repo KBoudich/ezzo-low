@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { type Edge, type Graph, makeEdge, type Node } from "@ezzo-low/graph";
-import { blockingFindings, securityFindings } from "../src";
+import { blockingFindings, fingerprint, securityFindings } from "../src";
 
 const node = (id: string, kind: string, props: Record<string, unknown> = {}, name = id): Node => ({
   id,
@@ -140,6 +140,7 @@ test("a waiver covers one finding on one target, and nothing else", () => {
         {
           target: health.id,
           code: "route-unauthenticated",
+          about: fingerprint({ nodes, edges: [health, orders] }, health.id),
           category: "health-check",
           reason: "load balancer probe",
         },
@@ -230,4 +231,45 @@ test("more raw exposure classes and more secret shapes are caught", () => {
       JSON.stringify(environment),
       codes(graph([node("f", "aws.Function", { environment })])),
     ]).toEqual([JSON.stringify(environment), ["plaintext-secret"]]);
+});
+
+test("a waiver does not carry over when the target is renamed, retargeted or its code edited", () => {
+  const api = node("a", "aws.ApiGatewayV2");
+  const f = node("f", "aws.Function");
+  const e = edge("route", "a", "f", { route: "GET /health" });
+  const waive = (g: Graph) => {
+    const [finding] = securityFindings(g);
+    return {
+      ...g,
+      security: {
+        waivers: [
+          {
+            target: finding!.target,
+            code: finding!.code,
+            about: finding!.about,
+            category: "health-check" as const,
+            reason: "probe",
+          },
+        ],
+      },
+    };
+  };
+  const base = waive(graph([api, f], [e]) as Graph);
+  expect(blockingFindings(securityFindings(base))).toEqual([]);
+  // Same id, but the function it reaches is now a different one.
+  const retargeted = { ...base, nodes: [api, { ...f, name: "DeleteEverything" }] };
+  expect(blockingFindings(securityFindings(retargeted)).map((x) => x.code)).toEqual([
+    "route-unauthenticated",
+  ]);
+  // Same id, but the route is another path.
+  const moved = { ...base, edges: [{ ...e, props: { route: "POST /admin" } }] };
+  expect(blockingFindings(securityFindings(moved)).length).toBe(1);
+  // A hand-written node that is edited after it was accepted.
+  const custom = (source: string): Node => ({ ...node("c", "custom"), managed: false, source });
+  const accepted = waive(graph([custom('new sst.aws.Bucket("B", {});')]) as Graph);
+  expect(blockingFindings(securityFindings(accepted))).toEqual([]);
+  const edited = { ...accepted, nodes: [custom('new sst.aws.Bucket("B", { access: "public" });')] };
+  expect(blockingFindings(securityFindings(edited)).map((x) => x.code)).toEqual([
+    "unverifiable-exposure",
+  ]);
 });

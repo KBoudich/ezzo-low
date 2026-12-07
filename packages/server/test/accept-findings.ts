@@ -18,6 +18,7 @@ export async function acceptFindings(
   const waivers = securityFindings(saved.graph).map((f) => ({
     target: f.target,
     code: f.code,
+    about: f.about,
     category: "other" as const,
     reason: "test fixture",
   }));

@@ -15,7 +15,7 @@ export const WAIVER_LABELS: Record<SecurityWaiver["category"], string> = {
  */
 export function addWaiver(
   g: Graph,
-  finding: Pick<SecurityFinding, "target" | "code">,
+  finding: Pick<SecurityFinding, "target" | "code" | "about">,
   category: SecurityWaiver["category"],
   reason: string,
 ): Graph {
@@ -27,7 +27,16 @@ export function addWaiver(
   return {
     ...g,
     security: {
-      waivers: [...rest, { target: finding.target, code: finding.code, category, reason: text }],
+      waivers: [
+        ...rest,
+        {
+          target: finding.target,
+          code: finding.code,
+          about: finding.about,
+          category,
+          reason: text,
+        },
+      ],
     },
   };
 }

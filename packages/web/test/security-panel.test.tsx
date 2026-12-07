@@ -14,6 +14,7 @@ describe("accepting a finding on purpose", () => {
       {
         target: first().target,
         code: first().code,
+        about: first().about,
         category: "health-check",
         reason: "load balancer probe",
       },

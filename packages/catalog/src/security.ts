@@ -21,7 +21,9 @@ export type SecurityFinding = {
   message: string;
   /** The cheapest way to put it right. */
   fix: string;
-  /** A person accepted this one on purpose (see `SecurityWaiver`). */
+  /** What this finding is about, as a waiver records it (see `fingerprint`). */
+  about: string;
+  /** A person accepted this one on purpose, for this very target (see `SecurityWaiver`). */
   waived: boolean;
 };
 
@@ -67,7 +69,7 @@ function hasWildcardOrigin(cors: unknown): boolean {
 export function securityFindings(
   graph: Pick<Graph, "nodes" | "edges"> & Partial<Pick<Graph, "security">>,
 ): SecurityFinding[] {
-  const found: Omit<SecurityFinding, "waived">[] = [];
+  const found: Omit<SecurityFinding, "waived" | "about">[] = [];
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
   const from = new Map<string, Edge[]>();
   const into = new Map<string, Edge[]>();
@@ -77,7 +79,7 @@ export function securityFindings(
   }
   /** A JWT authorizer needs a sign-in service to trust, and only an HTTP API has one. */
   const hasAuth = graph.nodes.some((n) => n.kind === "aws.Auth" && n.managed);
-  const add = (f: Omit<SecurityFinding, "waived">) => found.push(f);
+  const add = (f: Omit<SecurityFinding, "waived" | "about">) => found.push(f);
 
   for (const n of graph.nodes) {
     if (!n.managed) {
@@ -298,8 +300,37 @@ export function securityFindings(
       });
   }
 
-  const waived = new Set((graph.security?.waivers ?? []).map((w) => `${w.target}\u0000${w.code}`));
-  return found.map((f) => ({ ...f, waived: waived.has(`${f.target}\u0000${f.code}`) }));
+  // A waiver counts only for what it was given for: same target id, same finding, and the target still what it was.
+  const waivers = new Map(
+    (graph.security?.waivers ?? []).map((w) => [`${w.target}\u0000${w.code}`, w.about]),
+  );
+  return found.map((f) => {
+    const about = fingerprint(graph, f.target);
+    return { ...f, about, waived: waivers.get(`${f.target}\u0000${f.code}`) === about };
+  });
+}
+
+/** A short, stable hash of text (FNV-1a), enough to notice that hand-written code changed. */
+function hash(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16);
+}
+
+/**
+ * What a node or an edge is, for a waiver to be given to: its kind and name; a route also names where it goes and its
+ * path; a hand-written node adds a hash of its code. Renaming, retargeting or editing it makes the waiver stale.
+ */
+export function fingerprint(graph: Pick<Graph, "nodes" | "edges">, target: string): string {
+  const node = graph.nodes.find((n) => n.id === target);
+  if (node) return `${node.kind}|${node.name}${node.managed ? "" : `|${hash(node.source ?? "")}`}`;
+  const edge = graph.edges.find((e) => e.id === target);
+  if (!edge) return "";
+  const end = (id: string) => {
+    const n = graph.nodes.find((x) => x.id === id);
+    return n ? `${n.kind}|${n.name}` : "";
+  };
+  return `${edge.kind}|${end(edge.from)}|${end(edge.to)}|${String(edge.props.route ?? "")}`;
 }
 
 /** What stops a deploy: block-level findings nobody accepted on purpose. */

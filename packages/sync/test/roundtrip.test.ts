@@ -560,6 +560,7 @@ describe("waivers are a person's decisions", () => {
   const waiver = {
     target: route.id,
     code: "route-unauthenticated",
+    about: "route|aws.ApiGatewayV2|Api|aws.Function|CreateOrder|POST /orders",
     category: "health-check" as const,
     reason: "load balancer probe",
   };
