@@ -88,6 +88,28 @@ export const Diagram = z.object({
 });
 export type Diagram = z.infer<typeof Diagram>;
 
+/** Why a person accepts one specific finding. A short list, so the reader sees what was waived. */
+export const WAIVER_CATEGORIES = [
+  "webhook-signed",
+  "health-check",
+  "oauth-callback",
+  "public-read",
+  "other",
+] as const;
+
+/**
+ * A person's decision to let one finding stand. Written only by a person, from the designer: the assistant's
+ * operations and design schema have no way to create one, so a model cannot waive its own check.
+ * `target` is a node id or an edge id, and `code` names the finding, so one waiver covers one thing.
+ */
+export const SecurityWaiver = z.object({
+  target: z.string(),
+  code: z.string(),
+  category: z.enum(WAIVER_CATEGORIES),
+  reason: z.string().trim().min(1),
+});
+export type SecurityWaiver = z.infer<typeof SecurityWaiver>;
+
 export const ALL_CLOUDS = ["aws", "cloudflare"] as const;
 export const Cloud = z.enum(ALL_CLOUDS);
 export type Cloud = z.infer<typeof Cloud>;
@@ -108,6 +130,8 @@ export const Graph = z.object({
   edges: z.array(Edge),
   /** Canvas-only drawing: see `Diagram`. Absent in a stack that has none. */
   diagram: Diagram.optional(),
+  /** Findings a person accepted on purpose. Absent in a stack with none. */
+  security: z.object({ waivers: z.array(SecurityWaiver).default([]) }).optional(),
 });
 export type Graph = z.infer<typeof Graph>;
 

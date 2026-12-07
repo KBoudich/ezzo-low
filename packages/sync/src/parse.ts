@@ -145,7 +145,7 @@ export type Parsed = { graph: Graph; segments: Segment[] };
  */
 export function parse(
   code: string,
-  previous: Pick<Graph, "app" | "nodes"> & Pick<Partial<Graph>, "diagram">,
+  previous: Pick<Graph, "app" | "nodes"> & Pick<Partial<Graph>, "diagram" | "security">,
 ): Parsed {
   const file = sourceFile(code);
   const prevById = new Map(previous.nodes.map((n) => [n.id, n]));
@@ -490,8 +490,14 @@ export function parse(
 
   // The diagram is canvas-only: code cannot carry it, so it passes through untouched (pruned of what the code no longer has).
   const graph: Graph = { version: 1, app: previous.app, nodes, edges };
+  // Waivers are a person's decisions, so they pass through too, minus any whose target is gone.
+  const ids = new Set([...nodes.map((n) => n.id), ...edges.map((e) => e.id)]);
+  const waivers = (previous.security?.waivers ?? []).filter((w) => ids.has(w.target));
+  const withSecurity: Graph = waivers.length ? { ...graph, security: { waivers } } : graph;
   return {
-    graph: previous.diagram ? pruneDiagram({ ...graph, diagram: previous.diagram }) : graph,
+    graph: previous.diagram
+      ? pruneDiagram({ ...withSecurity, diagram: previous.diagram })
+      : withSecurity,
     segments,
   };
 }

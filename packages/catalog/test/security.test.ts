@@ -1,0 +1,155 @@
+import { expect, test } from "bun:test";
+import { type Edge, type Graph, makeEdge, type Node } from "@ezzo-low/graph";
+import { blockingFindings, securityFindings } from "../src";
+
+const node = (id: string, kind: string, props: Record<string, unknown> = {}, name = id): Node => ({
+  id,
+  kind,
+  name,
+  props,
+  position: { x: 0, y: 0 },
+  managed: true,
+});
+const edge = (kind: Edge["kind"], from: string, to: string, props: Record<string, unknown> = {}) =>
+  makeEdge({ kind, from, to, props });
+const graph = (nodes: Node[], edges: Edge[] = [], extra: Partial<Graph> = {}) => ({
+  nodes,
+  edges,
+  ...extra,
+});
+const codes = (g: ReturnType<typeof graph>) => securityFindings(g).map((f) => f.code);
+
+test("a function URL with no authorisation is blocked, an IAM one is not", () => {
+  expect(codes(graph([node("f", "aws.Function", { url: true })]))).toEqual(["function-url-open"]);
+  expect(codes(graph([node("f", "aws.Function", { url: { cors: true } })]))).toEqual([
+    "function-url-open",
+  ]);
+  expect(codes(graph([node("f", "aws.Function", { url: { authorization: "none" } })]))).toEqual([
+    "function-url-open",
+  ]);
+  expect(codes(graph([node("f", "aws.Function", { url: { authorization: "iam" } })]))).toEqual([]);
+  expect(codes(graph([node("f", "aws.Function", {})]))).toEqual([]);
+});
+
+test("an API route without an authorizer is blocked per route, on an AWS domain too", () => {
+  const nodes = [node("a", "aws.ApiGatewayV2"), node("f", "aws.Function")];
+  const open = edge("route", "a", "f", { route: "GET /orders" });
+  const authed = edge("route", "a", "f", { route: "POST /orders", auth: "jwt" });
+  const found = securityFindings(graph(nodes, [open, authed]));
+  expect(found.map((f) => [f.code, f.target])).toEqual([["route-unauthenticated", open.id]]);
+  expect(found[0]?.message).toContain("even on an AWS domain");
+});
+
+test("a WebSocket only needs $connect authorised", () => {
+  const nodes = [node("w", "aws.ApiGatewayWebSocket"), node("f", "aws.Function")];
+  const connect = edge("route", "w", "f", { route: "$connect", auth: "iam" });
+  const message = edge("route", "w", "f", { route: "sendMessage" });
+  expect(codes(graph(nodes, [connect, message]))).toEqual([]);
+  expect(codes(graph(nodes, [message]))).toEqual(["route-unauthenticated"]);
+});
+
+test("frontends and private resources are not findings", () => {
+  expect(
+    codes(
+      graph([
+        node("s", "aws.StaticSite"),
+        node("d", "aws.Dynamo"),
+        node("q", "aws.Queue"),
+        node("b", "aws.Bucket"),
+      ]),
+    ),
+  ).toEqual([]);
+});
+
+test("a public bucket, a load-balanced service and a Worker URL are blocked", () => {
+  expect(codes(graph([node("b", "aws.Bucket", { access: "public" })]))).toEqual(["bucket-public"]);
+  const svc = node("s", "aws.Service");
+  expect(
+    codes(
+      graph(
+        [svc, node("l", "aws.Alb")],
+        [edge("ref", "s", "l", { prop: "loadBalancer.instance" })],
+      ),
+    ),
+  ).toEqual(["service-public"]);
+  expect(codes(graph([node("w", "cloudflare.Worker")], [edge("url", "x", "w")]))).toEqual([
+    "worker-url-public",
+  ]);
+});
+
+test("a Router that serves a bucket is flagged on the route", () => {
+  const e = edge("route", "r", "b", { route: "/files" });
+  expect(codes(graph([node("r", "aws.Router"), node("b", "aws.Bucket")], [e]))).toEqual([
+    "router-bucket-exposed",
+  ]);
+});
+
+test("hand-written code that sets exposure blocks, other custom code does not", () => {
+  const custom = (source: string): Node => ({ ...node("c", "custom"), managed: false, source });
+  expect(codes(graph([custom('new sst.aws.Function("X", { url: true })')]))).toEqual([
+    "unverifiable-exposure",
+  ]);
+  expect(codes(graph([custom("const x = 1;")]))).toEqual([]);
+});
+
+test("raw Pulumi resources that expose something are blocked", () => {
+  expect(codes(graph([node("p", "pulumi:aws.lambda.FunctionUrl")]))).toEqual(["raw-exposure"]);
+  expect(codes(graph([node("p", "pulumi:aws.dynamodb.Table")]))).toEqual([]);
+});
+
+test("a secret written into environment is blocked, a plain setting is not", () => {
+  expect(
+    codes(graph([node("f", "aws.Function", { environment: { STRIPE_SECRET_KEY: "sk_live_x" } })])),
+  ).toEqual(["plaintext-secret"]);
+  expect(codes(graph([node("f", "aws.Function", { environment: { STAGE: "prod" } })]))).toEqual([]);
+});
+
+test("a wildcard origin on an API that takes Authorization is a warning, because bearer tokens are not ambient", () => {
+  const a = node("a", "aws.ApiGatewayV2", {
+    cors: { allowOrigins: ["*"], allowHeaders: ["authorization"] },
+  });
+  expect(securityFindings(graph([a])).map((f) => [f.code, f.severity])).toEqual([
+    ["cors-wildcard", "warn"],
+  ]);
+  expect(
+    codes(
+      graph([
+        node("a", "aws.ApiGatewayV2", { cors: { allowOrigins: ["https://app.example.com"] } }),
+      ]),
+    ),
+  ).toEqual([]);
+});
+
+test("a wildcard action on a link is a warning, never a block", () => {
+  const n = {
+    ...node("p", "pulumi:aws.dynamodb.Table"),
+    link: { outputs: [], include: 'actions: ["*"]' },
+  };
+  const found = securityFindings(graph([n]));
+  expect(found.map((f) => [f.code, f.severity])).toEqual([["wildcard-permission", "warn"]]);
+  expect(blockingFindings(found)).toEqual([]);
+});
+
+test("a waiver covers one finding on one target, and nothing else", () => {
+  const nodes = [node("a", "aws.ApiGatewayV2"), node("f", "aws.Function")];
+  const health = edge("route", "a", "f", { route: "GET /health" });
+  const orders = edge("route", "a", "f", { route: "GET /orders" });
+  const g = graph(nodes, [health, orders], {
+    security: {
+      waivers: [
+        {
+          target: health.id,
+          code: "route-unauthenticated",
+          category: "health-check",
+          reason: "load balancer probe",
+        },
+      ],
+    },
+  });
+  const found = securityFindings(g);
+  expect(found.map((f) => [f.target, f.waived])).toEqual([
+    [health.id, true],
+    [orders.id, false],
+  ]);
+  expect(blockingFindings(found).map((f) => f.target)).toEqual([orders.id]);
+});

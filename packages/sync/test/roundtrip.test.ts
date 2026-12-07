@@ -554,3 +554,27 @@ test("shared ALB instance on a service round-trips with its rules", () => {
   expect(code.indexOf("const alb")).toBeLessThan(code.indexOf("const service"));
   expect(normalize(parse(code, g).graph)).toEqual(normalize(g));
 });
+
+describe("waivers are a person's decisions", () => {
+  const route = sample.edges.find((e) => e.kind === "route")!;
+  const waiver = {
+    target: route.id,
+    code: "route-unauthenticated",
+    category: "health-check" as const,
+    reason: "load balancer probe",
+  };
+
+  test("emit never writes them, and parse hands them through so a code edit does not lose them", () => {
+    const g: Graph = { ...sample, security: { waivers: [waiver] } };
+    expect(emitFile(g)).toBe(emitFile(sample));
+    expect(parse(emitFile(g), g).graph.security).toEqual({ waivers: [waiver] });
+  });
+
+  test("a waiver whose target is gone from the code is dropped", () => {
+    const g: Graph = {
+      ...sample,
+      security: { waivers: [waiver, { ...waiver, target: "e-gone" }] },
+    };
+    expect(parse(emitFile(g), g).graph.security).toEqual({ waivers: [waiver] });
+  });
+});
