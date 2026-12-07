@@ -80,3 +80,27 @@ describe("files under infra/", () => {
     );
   });
 });
+
+describe("two secrets on one function", () => {
+  const g = {
+    ...sample,
+    edges: [],
+    nodes: [
+      {
+        id: "f",
+        kind: "aws.Function",
+        name: "Pay",
+        props: { handler: "x.handler", environment: { DB_PASSWORD: "a", STRIPE_SECRET_KEY: "b" } },
+        position: { x: 0, y: 0 },
+        managed: true,
+      },
+    ],
+  };
+  test("are one finding that names both, so the list has one row and one acceptance", () => {
+    const found = securityFindings(g);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.message).toContain("DB_PASSWORD, STRIPE_SECRET_KEY");
+    const html = renderToStaticMarkup(<SecurityPanel graph={g} apply={() => {}} />);
+    expect(html.match(/STRIPE_SECRET_KEY/g)?.length).toBe(1);
+  });
+});

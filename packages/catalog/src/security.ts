@@ -32,9 +32,9 @@ const API_KINDS = new Set(["aws.ApiGatewayV2", "aws.ApiGatewayV1", "aws.ApiGatew
 /** Variable names that hold a secret: the word itself, or a key/token of a kind that authenticates. */
 const SECRET_KEY =
   /(secret|password|passwd|credential|database_url|\bdsn\b|(api|access|private|signing|auth|master|encryption|secret)[_-]?key|(^|[_-])(auth|access|refresh|bearer|api|id)?[_-]?token$)/i;
-/** A name like TOKEN_TTL or PASSWORD_MIN_LENGTH describes a secret; it is not one. */
+/** A name like TOKEN_TTL or PASSWORD_MIN_LENGTH holds a number, a flag or an algorithm, not a secret. Nothing else is excused. */
 const BENIGN_SUFFIX =
-  /[_-](ttl|expiry|expires?|lifetime|min|max|length|days|seconds|header|type|prefix|name|alg|algorithm|ids?|url|endpoint|arn)$/i;
+  /[_-](ttl|expiry|expires?|lifetime|min|max|length|days|seconds|ms|enabled|alg|algorithm)$/i;
 /** What a secret looks like, whatever the variable is called. */
 const SECRET_VALUE =
   /(^|[^\w])(sk_(live|test)_|rk_live_|ghp_|github_pat_|xox[bap]-|AKIA[0-9A-Z]{12,}|eyJ[\w-]{10,}\.)|:\/\/[^/\s:@]+:[^/\s@]+@/;
@@ -44,13 +44,14 @@ const SECRET_VALUE =
  * so any such code is unverifiable until a person accepts it. Plain expressions and imports are not infrastructure.
  */
 const INFRASTRUCTURE =
-  /\bnew\s+(sst|aws|cloudflare|pulumi|random|tls|vercel)\b|\.(route\w*|addAuthorizer|subscribe\w*|notify)\s*\(|\bsst\.(aws|cloudflare)\./;
+  /\bsst\b|\bnew\s+(aws|cloudflare|pulumi|random|tls|vercel)\b|\.(route\w*|addAuthorizer|subscribe\w*|notify)\s*\(/;
 /**
- * Code the designer does not read: a dynamic import or require, or an import from outside infra/. Files inside infra/
- * are scanned themselves (see `files`), so a plain relative import is not an escape.
+ * Code the designer does not read: a dynamic import, require, eval or Function constructor, or an import of anything but
+ * a sibling file (a parent directory, an absolute path or a package, which can build infrastructure too). Sibling files
+ * under infra/ are scanned themselves (see `files`), so \`./x\` is not an escape.
  */
-const ESCAPE = /\bimport\s*\(|\brequire\s*\(|\b(from|import)\s*["']\.\.\//;
-/\bimport\s*\(|\brequire\s*\(|\b(from|import)\s*["']\.\.\/|\b(from|import)\s*["'](?!\.\/|node:|@|[a-z])/;
+const ESCAPE =
+  /\bimport\s*\(|\brequire\s*\(|\beval\s*\(|\bFunction\s*\(|\bglobalThis\b|\b(from|import)\s*["'](?!\.\/)/;
 /** Raw Pulumi resources that put something on the internet or open it up. */
 const RAW_EXPOSURE =
   /^pulumi:(aws\.(lambda\.(FunctionUrl|Permission)|apigatewayv2\.|apigateway\.|s3\.(BucketPolicy|BucketAcl|BucketPublicAccessBlock)|cloudfront\.|lb\.|alb\.|elb\.|ec2\.(SecurityGroup|SecurityGroupRule|VpcSecurityGroup)|appsync\.GraphQLApi)|cloudflare\.(Workers?|Workers?Script|Workers?Domain|Workers?Route|Record|Route|Zero))/i;
@@ -269,17 +270,19 @@ export function securityFindings(
 
     const env = n.props.environment;
     if (isObject(env)) {
-      for (const [key, value] of Object.entries(env)) {
-        if (typeof value === "string" && value.length > 0 && looksSecret(key, value)) {
-          add({
-            code: "plaintext-secret",
-            target: n.id,
-            name: n.name,
-            severity: "block",
-            message: `${n.name} sets ${key} as plain text in code, which ends up in the repository and the bundle.`,
-            fix: "Create an sst.Secret and link it, then read it with Resource.<Name>.value.",
-          });
-        }
+      const keys = Object.entries(env)
+        .filter(([k, v]) => typeof v === "string" && v.length > 0 && looksSecret(k, v))
+        .map(([k]) => k);
+      // One finding for the node, naming every variable, so one acceptance is for exactly that set of secrets.
+      if (keys.length > 0) {
+        add({
+          code: "plaintext-secret",
+          target: n.id,
+          name: n.name,
+          severity: "block",
+          message: `${n.name} sets ${keys.join(", ")} as plain text in code, which ends up in the repository and the bundle.`,
+          fix: "Create an sst.Secret and link it, then read it with Resource.<Name>.value.",
+        });
       }
     }
 
@@ -329,7 +332,8 @@ export function securityFindings(
 
   // A waiver counts only for what it was given for: same target id, same finding, and the target still what it was.
   const fileAbout = new Map<string, string>();
-  for (const [path, text] of Object.entries(files)) {
+  for (const [raw, text] of Object.entries(files)) {
+    const path = raw.replace(/\\/g, "/").replace(/^(\.\/)+/, "");
     if (!path.startsWith("infra/") || path === "infra/app.ts") continue;
     if (!INFRASTRUCTURE.test(text) && !ESCAPE.test(text)) continue;
     const target = `file:${path}`;

@@ -545,9 +545,12 @@ export function parse(
 
   // The diagram is canvas-only: code cannot carry it, so it passes through untouched (pruned of what the code no longer has).
   const graph: Graph = { version: 1, app: previous.app, nodes, edges };
-  // Waivers are a person's decisions, so they pass through too, minus any whose target is gone.
+  // Waivers are a person's decisions, so they pass through too, minus any whose node or edge is gone. A file's waiver
+  // (target "file:...") has no node: it is only valid while its content matches, which securityFindings checks.
   const ids = new Set([...nodes.map((n) => n.id), ...edges.map((e) => e.id)]);
-  const waivers = (previous.security?.waivers ?? []).filter((w) => ids.has(w.target));
+  const waivers = (previous.security?.waivers ?? []).filter(
+    (w) => ids.has(w.target) || w.target.startsWith("file:"),
+  );
   const withSecurity: Graph = waivers.length ? { ...graph, security: { waivers } } : graph;
   return {
     graph: previous.diagram

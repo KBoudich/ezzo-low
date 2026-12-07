@@ -1153,6 +1153,45 @@ describe("zero trust: nothing unauthenticated is published", () => {
     expect(body.findings.some((f) => f.target === first!.target)).toBe(false);
   });
 
+  test("a file under infra/ blocks until it is accepted, and the acceptance survives the gate's own parse", async () => {
+    const s = setup();
+    const id = await newStack(s, "sample", false);
+    await acceptFindings((path, method, body) => s.json(path, method, body), id);
+    const saved = (await (await s.call(`/api/stacks/${id}`)).json()) as {
+      graph: Graph;
+      code: string;
+      userFiles: Record<string, string>;
+    };
+    const userFiles = {
+      ...saved.userFiles,
+      "infra/extra.ts": 'new sst.aws.Function("Open", { handler: "h", url: true });\n',
+    };
+    await s.json(`/api/stacks/${id}`, "PUT", { ...saved, userFiles });
+    const blocked = await s.json(`/api/stacks/${id}/runs`, "POST", {
+      kind: "deploy",
+      ...confirmed,
+    });
+    expect(blocked.status).toBe(422);
+    expect(((await blocked.json()) as Blocked).findings.map((f) => f.target)).toContain(
+      "file:infra/extra.ts",
+    );
+    await acceptFindings((path, method, body) => s.json(path, method, body), id);
+    const after = await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "deploy", ...confirmed });
+    expect(after.status).toBe(202);
+    // The file changes after it was accepted: blocked again.
+    const again = (await (await s.call(`/api/stacks/${id}`)).json()) as typeof saved;
+    await s.json(`/api/stacks/${id}`, "PUT", {
+      ...again,
+      userFiles: {
+        ...again.userFiles,
+        "infra/extra.ts": `${userFiles["infra/extra.ts"]}// edited\n`,
+      },
+    });
+    expect(
+      (await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "deploy", ...confirmed })).status,
+    ).toBe(422);
+  });
+
   test("a waiver with no reason is not accepted when saving", async () => {
     const s = setup();
     const id = await newStack(s, "sample", false);

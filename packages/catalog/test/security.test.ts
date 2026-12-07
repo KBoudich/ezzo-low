@@ -310,10 +310,10 @@ test("settings that only describe a secret are not secrets, and a second secret 
     ...waived,
     nodes: fn({ DB_PASSWORD: "x", STRIPE_SECRET_KEY: "sk_live_abc" }).nodes,
   };
-  expect(blockingFindings(securityFindings(worse)).map((f) => f.code)).toEqual([
-    "plaintext-secret",
-    "plaintext-secret",
-  ]);
+  // One finding names every secret, and the acceptance was for the set it saw.
+  const found = blockingFindings(securityFindings(worse));
+  expect(found.map((f) => f.code)).toEqual(["plaintext-secret"]);
+  expect(found[0]?.message).toContain("DB_PASSWORD, STRIPE_SECRET_KEY");
 });
 
 test("files under infra/ that infra/app.ts can import are scanned like the code itself", () => {
@@ -384,4 +384,49 @@ test("two sign-in services leave the authorizer's issuer undecided", () => {
   const e = edge("route", "a", "f", { route: "GET /x", auth: "jwt" });
   expect(codes(graph(nodes, [e]))).toEqual(["ambiguous-issuer"]);
   expect(codes(graph(nodes.slice(0, 3), [e]))).toEqual([]);
+});
+
+test("a secret cannot hide under a name that only sounds harmless, and settings still pass", () => {
+  for (const environment of [
+    { WEBHOOK_SECRET_URL: "0f3a9c1d7b2e4a6f8c0d1e2f3a4b5c6d" },
+    { API_KEY_NAME: "0f3a9c1d7b2e4a6f8c0d1e2f3a4b5c6d" },
+    { DB_PASSWORD_PREFIX: "hunter2hunter2" },
+  ])
+    expect([
+      JSON.stringify(environment),
+      codes(graph([node("f", "aws.Function", { environment })])),
+    ]).toEqual([JSON.stringify(environment), ["plaintext-secret"]]);
+  expect(
+    codes(
+      graph([
+        node("f", "aws.Function", {
+          environment: { TOKEN_TTL_SECONDS: "900", SECRET_ROTATION_DAYS: "30" },
+        }),
+      ]),
+    ),
+  ).toEqual([]);
+});
+
+test("code that reaches infrastructure by another route is unverifiable too", () => {
+  for (const source of [
+    'const { aws } = sst; new aws.Function("Open", { handler: "h", url: true });',
+    'sst["aws"].Function',
+    'import "my-infra-helper";',
+    'import "@org/infra";',
+    'export * from "..";',
+    'import "/tmp/evil";',
+    'eval("x")',
+    'new Function("return 1")()',
+    "globalThis.sst",
+  ])
+    expect([source, codes(graph([{ ...node("c", "custom"), managed: false, source }]))]).toEqual([
+      source,
+      ["unverifiable-exposure"],
+    ]);
+});
+
+test("infra/ paths are matched however they are written", () => {
+  const open = 'new sst.aws.Function("Open", { handler: "h", url: true });';
+  for (const path of ["./infra/x.ts", "infra\\x.ts", "infra/sub/y.ts"])
+    expect(securityFindings(graph([]) as Graph, { [path]: open }).length).toBe(1);
 });

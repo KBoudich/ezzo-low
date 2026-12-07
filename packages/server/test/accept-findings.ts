@@ -15,7 +15,7 @@ export async function acceptFindings(
     code: string;
     userFiles: Record<string, string>;
   };
-  const waivers = securityFindings(saved.graph).map((f) => ({
+  const waivers = securityFindings(saved.graph, saved.userFiles).map((f) => ({
     target: f.target,
     code: f.code,
     about: f.about,

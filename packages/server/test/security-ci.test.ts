@@ -151,6 +151,31 @@ describe("the security check a repository runs in CI", () => {
     expect((await runCheck()).code).toBe(1);
   });
 
+  test("an outdated lock says so, and a missing infra/ is an error annotation, not a crash", async () => {
+    await checkout(secured(), (files) => {
+      files[SECURITY_LOCK_FILE] = JSON.stringify({ version: 1, code: "x", graph: "y" });
+    });
+    const old = await runCheck();
+    expect(old.code).toBe(1);
+    expect(old.out).toContain("older ezzo-low");
+    await checkout(secured());
+    await rm(join(dir, "infra"), { recursive: true });
+    const missing = await runCheck();
+    expect(missing.code).toBe(1);
+    expect(missing.out).toContain("::error");
+  });
+
+  test("a nested file, a dotfile and a non-TypeScript file under infra/ are all part of the lock", async () => {
+    await checkout(secured(), undefined, {
+      "infra/sub/deep.ts": "export const a = 1;",
+      "infra/.hidden": "x",
+      "infra/data.json": "{}",
+    });
+    expect((await runCheck()).code).toBe(0);
+    await writeFile(join(dir, "infra/data.json"), '{"changed":true}');
+    expect((await runCheck()).out).toContain("infra/data.json");
+  });
+
   test("the workflow runs it before installing, and only for a deploy", () => {
     const yaml = repositoryFiles(sample, emitFile(sample), {}, "main")[
       ".github/workflows/deploy.yml"

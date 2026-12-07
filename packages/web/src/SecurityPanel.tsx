@@ -14,9 +14,11 @@ import { addWaiver, removeWaiver, WAIVER_LABELS, waiverFor } from "./security";
  * each, and a way to accept one on purpose (with a reason that stays in the stack). A deploy is refused by the server
  * while any are left; this panel is how they are cleared.
  */
+const EMPTY_FILES: Record<string, string> = {};
+
 export function SecurityPanel({
   graph,
-  files = {},
+  files = EMPTY_FILES,
   apply,
 }: {
   graph: Graph;
