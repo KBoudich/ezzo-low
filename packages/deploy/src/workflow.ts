@@ -35,6 +35,8 @@ export const EXPIRY_SCRIPT_FILE = ".github/scripts/expire-previews.mjs";
 export const REPORT_SCRIPT_FILE = ".github/scripts/report.mjs";
 
 /** Path of the generated OIDC claim inspection script inside the user's repository. */
+/** Refuses a deploy of a stack that exposes something unauthenticated, in CI as well as in the designer. */
+export const SECURITY_SCRIPT_FILE = ".github/scripts/ezzo-security-check.mjs";
 export const OIDC_CLAIMS_SCRIPT_FILE = ".github/scripts/oidc-claims.mjs";
 
 /**
@@ -80,6 +82,11 @@ const SAFE_ENV_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
  * Error messages describe the violated constraint without echoing rejected values.
  */
 export const DeployOptions = z.object({
+  /**
+   * The security check, as a script the workflow runs before it installs anything for a deploy. Absent, the workflow has
+   * no such step (a project that was never checked by the designer).
+   */
+  securityScript: z.string().optional(),
   /**
    * Deploy without being asked: a push to the default branch deploys `production`, and every pull request deploys
    * a `pr-<number>` stage. Off by default, so the workflow only runs when someone starts it ("Deploy preview" in
@@ -482,6 +489,16 @@ export function deployWorkflowYaml(options: DeployOptions): string {
     `          node-version: "${nodeVersion}"`,
     ...(setupBunStep ? ["", setupBunStep] : []),
     "",
+    ...(parsed.securityScript
+      ? [
+          "      # Before anything is installed or run: refuse to deploy a stack that answers the internet without sign-in.",
+          "      # Removing a stack is never refused, so only a deploy is checked.",
+          "      - name: Check security",
+          "        if: steps.context.outputs.action == 'deploy'",
+          `        run: node ${SECURITY_SCRIPT_FILE}`,
+          "",
+        ]
+      : []),
     "      - name: Install dependencies",
     "        run: |",
     installScript,
@@ -673,6 +690,7 @@ export function deployFiles(options: DeployOptions): Files {
   const workflowYaml = deployWorkflowYaml(options);
   return {
     [WORKFLOW_FILE]: workflowYaml,
+    ...(options.securityScript ? { [SECURITY_SCRIPT_FILE]: options.securityScript } : {}),
     [REPORT_SCRIPT_FILE]: reportScriptSource(),
     [OIDC_CLAIMS_SCRIPT_FILE]: oidcClaimsScriptSource(),
     [EXPIRY_WORKFLOW_FILE]: previewExpiryWorkflowYaml(options),

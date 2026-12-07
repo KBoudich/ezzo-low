@@ -31,6 +31,7 @@ import { createLockService } from "./locks";
 import { createPreviewService, loadPreview, type PreviewGitHub, previewView } from "./preview";
 import { bunRunner, type Runner } from "./runner";
 import { createRunManager, RUN_ID, type RunKind } from "./runs";
+import { SECURITY_LOCK_FILE, securityLock, securityScript } from "./security-ci";
 import { createSnapshotStore, SnapshotBody } from "./snapshots";
 import { createStackStore, SecurityBlockedError, STARTERS, StackError } from "./stacks";
 
@@ -48,9 +49,13 @@ export function repositoryFiles(
   userFiles: Record<string, string>,
   defaultBranch: string,
 ): Record<string, string> {
+  const project = projectFiles(graph, { ...userFiles, [INFRA_FILE]: code });
   return {
-    ...projectFiles(graph, { ...userFiles, [INFRA_FILE]: code }),
+    ...project,
+    // What the designer checked, by hash: CI refuses to deploy files that changed since (see security-ci.ts).
+    [SECURITY_LOCK_FILE]: securityLock(project),
     ...deployFiles({
+      securityScript: securityScript(),
       appName: graph.app.name,
       defaultBranch,
       packageManager: "bun",

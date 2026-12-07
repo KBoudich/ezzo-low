@@ -159,6 +159,7 @@ describe("generated file map and schema validation", () => {
         packageManager,
         awsRegion: "eu-west-1",
         reportUrlVariable: "CUSTOM_REPORT_ENDPOINT",
+        securityScript: "// check\n",
       });
 
       for (const file of [WORKFLOW_FILE, EXPIRY_WORKFLOW_FILE]) {
