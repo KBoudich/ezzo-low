@@ -13,6 +13,8 @@
       "!**/dist",
       "!**/.sst",
       "!**/.claude",
+      "!**/.gemini",
+      "!**/.impeccable",
       "!**/*.d.ts",
       "!**/*.css",
       "!**/*.md",

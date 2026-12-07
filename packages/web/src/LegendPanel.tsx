@@ -45,12 +45,12 @@ export function TitleField({ title, onCommit }: { title: string; onCommit: (t: s
   const id = useId();
   useEffect(() => setText(title), [title]);
   return (
-    <div className="field">
-      <label htmlFor={id}>title</label>
+    <div className="field stacked">
+      <label htmlFor={id}>Diagram title</label>
       <input
         id={id}
         type="text"
-        placeholder="Diagram title (shown on the canvas and in exports)"
+        placeholder="Shown on the canvas and in exports"
         value={text}
         onChange={(e) => setText(e.target.value)}
         onBlur={() => text.trim() !== title && onCommit(text)}

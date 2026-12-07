@@ -47,6 +47,7 @@ import {
   type Node as GNode,
   type Graph,
   nextNodeId,
+  nodeCloud,
   PASCAL_CASE,
   pruneDiagram,
   renamed,
@@ -118,7 +119,7 @@ import {
   readSession,
   sessionRecord,
 } from "./designSession";
-import { categoryOf, edgeLook, glyphOf } from "./diagramStyle";
+import { CATEGORY_LABEL, type Category, categoryOf, edgeLook, glyphOf } from "./diagramStyle";
 import {
   type AlignMode,
   alignBoxes,
@@ -152,6 +153,19 @@ import { saveSettings, useModelCatalog, useSettings } from "./settings";
 import { filesAfterStackRestore, filesUnder, replaceSite } from "./siteScope";
 import { tidyLayout, wouldMove } from "./tidy";
 import { Workbench } from "./Workbench";
+
+const PALETTE_OPEN_KEY = "ezzo-low.palette.open";
+const PALETTE_CATEGORIES: readonly Category[] = [
+  "compute",
+  "api",
+  "database",
+  "storage",
+  "messaging",
+  "network",
+  "security",
+  "web",
+  "other",
+];
 
 const kebab = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
 
@@ -402,6 +416,27 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   }>();
   const [origin, setOrigin] = useState<"canvas" | "code">("canvas");
   const [tab, setTab] = useState<"properties" | "assistant">("properties");
+  const [codeCollapsed, setCodeCollapsed] = useState(false);
+  const canvasMenuRef = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      if (
+        canvasMenuRef.current?.open &&
+        !canvasMenuRef.current.contains(e.target as globalThis.Node)
+      ) {
+        canvasMenuRef.current.open = false;
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && canvasMenuRef.current?.open) canvasMenuRef.current.open = false;
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
   const [proposal, setProposal] = useState<Proposal>();
   const live = useRef({ graph, code });
   // Importing a picture or a draw.io file: an image waits for a yes before it is sent; the report shows what was understood.
@@ -1669,6 +1704,36 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     () => paletteForClouds(entries, enabledClouds, query, compatible, selNode),
     [enabledClouds, query, compatible, selNode],
   );
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
+    try {
+      const saved = sessionStorage.getItem(PALETTE_OPEN_KEY);
+      if (saved) return JSON.parse(saved) as Record<string, boolean>;
+    } catch {}
+    const used = new Set(initial.graph.nodes.map((n) => nodeCloud(n.kind)).filter(Boolean));
+    if (used.size > 0) {
+      return {
+        aws: used.has("aws"),
+        cloudflare: used.has("cloudflare"),
+        annotation: false,
+      };
+    }
+    return {
+      aws: initial.graph.app.home !== "cloudflare",
+      cloudflare: initial.graph.app.home === "cloudflare",
+      annotation: false,
+    };
+  });
+  const setGroupOpen = (key: string, open: boolean) => {
+    setOpenGroups((prev) => {
+      if (prev[key] === open) return prev;
+      const next = { ...prev, [key]: open };
+      try {
+        sessionStorage.setItem(PALETTE_OPEN_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+  const searching = query.trim().length > 0;
 
   const selEdge =
     selected?.type === "edge" ? graph.edges.find((e) => e.id === selected.id) : undefined;
@@ -1713,9 +1778,17 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         >
           Dev stage
         </button>
-        <span className="status">
-          {graph.nodes.length} components · {graph.edges.length} connections · {lockedCount} locked
-          · last change from {origin}
+        <span
+          className="status"
+          title={`${graph.nodes.length} components · ${graph.edges.length} connections · ${lockedCount} locked · last change from ${origin}`}
+        >
+          <span className="status-full">
+            {graph.nodes.length} components · {graph.edges.length} connections · {lockedCount}{" "}
+            locked · last change from {origin}
+          </span>
+          <span className="status-short" aria-hidden="true">
+            {graph.nodes.length} parts · {graph.edges.length} links
+          </span>
         </span>
       </header>
 
@@ -1769,54 +1842,117 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             if (visibleGroups.length === 0) {
               return (
                 <div className="palette-empty" role="status">
-                  {query.trim()
+                  {searching
                     ? `No SST components match “${query.trim()}”.`
                     : "No SST components can connect to the current selection."}
                 </div>
               );
             }
-            return visibleGroups.map(({ cloud: group, items }) => (
-              <section key={group} className="palette-group">
-                <div className="palette-group-head">
-                  <h4>
-                    <span className={`dot ${group}`} />
-                    {group === "aws" ? "AWS" : "Cloudflare"}
-                  </h4>
-                  <span className="palette-count">{items.length}</span>
-                </div>
-                <div className="palette-items">
-                  {items.map((e) => (
-                    <button
-                      type="button"
-                      key={e.kind}
-                      className="item"
-                      draggable
-                      title={e.description}
-                      onDragStart={(ev) => ev.dataTransfer.setData("application/low-kind", e.kind)}
-                      onDoubleClick={() =>
-                        addNode(
-                          e.kind,
-                          flow.screenToFlowPosition({
-                            x: window.innerWidth / 2 - 100,
-                            y: window.innerHeight / 2,
-                          }),
-                        )
-                      }
-                    >
+            return visibleGroups.map(({ cloud: group, items }) => {
+              const isOpen = searching ? true : (openGroups[group] ?? true);
+              const byCategory = PALETTE_CATEGORIES.map((cat) => ({
+                cat,
+                items: items.filter((e) => categoryOf(e.kind) === cat),
+              })).filter((c) => c.items.length > 0);
+              const showCategories = !searching && byCategory.length > 1;
+              return (
+                <details
+                  key={group}
+                  className="palette-group"
+                  open={isOpen}
+                  onToggle={(e) => {
+                    if (!searching) setGroupOpen(group, e.currentTarget.open);
+                  }}
+                >
+                  <summary className="palette-group-head">
+                    <span className="palette-group-title">
+                      <span className="palette-chevron" aria-hidden="true" />
                       <span className={`dot ${group}`} />
-                      <span className="item-label">{label(e.kind)}</span>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            ));
+                      {group === "aws" ? "AWS" : "Cloudflare"}
+                    </span>
+                    <span className="palette-count">{items.length}</span>
+                  </summary>
+                  {showCategories ? (
+                    <div className="palette-cats">
+                      {byCategory.map(({ cat, items: catItems }) => (
+                        <div key={cat} className="palette-cat">
+                          <div className="palette-cat-label">{CATEGORY_LABEL[cat]}</div>
+                          <div className="palette-items">
+                            {catItems.map((e) => (
+                              <button
+                                type="button"
+                                key={e.kind}
+                                className="item"
+                                draggable
+                                title={e.description}
+                                onDragStart={(ev) =>
+                                  ev.dataTransfer.setData("application/low-kind", e.kind)
+                                }
+                                onDoubleClick={() =>
+                                  addNode(
+                                    e.kind,
+                                    flow.screenToFlowPosition({
+                                      x: window.innerWidth / 2 - 100,
+                                      y: window.innerHeight / 2,
+                                    }),
+                                  )
+                                }
+                              >
+                                <span className={`dot ${group}`} />
+                                <span className="item-label">{label(e.kind)}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="palette-items">
+                      {items.map((e) => (
+                        <button
+                          type="button"
+                          key={e.kind}
+                          className="item"
+                          draggable
+                          title={e.description}
+                          onDragStart={(ev) =>
+                            ev.dataTransfer.setData("application/low-kind", e.kind)
+                          }
+                          onDoubleClick={() =>
+                            addNode(
+                              e.kind,
+                              flow.screenToFlowPosition({
+                                x: window.innerWidth / 2 - 100,
+                                y: window.innerHeight / 2,
+                              }),
+                            )
+                          }
+                        >
+                          <span className={`dot ${group}`} />
+                          <span className="item-label">{label(e.kind)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </details>
+              );
+            });
           })()}
-          {(!query.trim() || /annot|group|note|text/i.test(query)) && (
-            <section className="palette-group">
-              <div className="palette-group-head">
-                <h4>Annotation</h4>
+          {(!searching || /annot|group|note|text/i.test(query)) && (
+            <details
+              className="palette-group"
+              open={searching ? true : (openGroups.annotation ?? false)}
+              onToggle={(e) => {
+                if (!searching) setGroupOpen("annotation", e.currentTarget.open);
+              }}
+            >
+              <summary className="palette-group-head">
+                <span className="palette-group-title">
+                  <span className="palette-chevron" aria-hidden="true" />
+                  Annotation
+                </span>
                 <span className="palette-count">3</span>
-              </div>
+              </summary>
               <div className="palette-items">
                 {(
                   [
@@ -1849,7 +1985,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                   </button>
                 ))}
               </div>
-            </section>
+            </details>
           )}
           <PulumiResults
             query={query}
@@ -1900,28 +2036,9 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           >
             Tidy
           </button>
-          <select
-            className="export-menu"
-            aria-label="Arrange the selection"
-            value=""
-            disabled={selectedIds.length < 2 || !!proposal}
-            title="Select two or more components (shift-drag a box) to line them up"
-            onChange={(e) => {
-              if (e.target.value) void arrange(e.target.value);
-            }}
-          >
-            <option value="">Arrange…</option>
-            <option value="align:left">Align left</option>
-            <option value="align:centerX">Align centre</option>
-            <option value="align:right">Align right</option>
-            <option value="align:top">Align top</option>
-            <option value="align:middleY">Align middle</option>
-            <option value="align:bottom">Align bottom</option>
-            <option value="distribute:horizontal">Distribute horizontally</option>
-            <option value="distribute:vertical">Distribute vertically</option>
-          </select>
           <button
             type="button"
+            className="tidy"
             disabled={!!proposal}
             title="Turn a picture of an architecture (PNG, JPG, WebP) or a .drawio file into a proposal. You can also drop it on the canvas."
             onClick={() => importInput.current?.click()}
@@ -1939,55 +2056,6 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
               if (f) void importFile(f);
             }}
           />
-          <label
-            className="cloud-toggle"
-            title="Line components up with their neighbours and a grid while dragging"
-          >
-            <input type="checkbox" checked={snapOn} onChange={(e) => setSnapOn(e.target.checked)} />
-            Snap
-          </label>
-          <select
-            className="export-menu"
-            aria-label="Show"
-            value={viewFilter}
-            onChange={(e) => setViewFilter(e.target.value as ViewId)}
-          >
-            {VIEWS.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.id === "all" ? "Show: everything" : `Show: ${v.label.toLowerCase()}`}
-              </option>
-            ))}
-          </select>
-          <label className="cloud-toggle">
-            <input
-              type="checkbox"
-              checked={showLegend}
-              onChange={(e) => setShowLegend(e.target.checked)}
-            />
-            Legend
-          </label>
-          <select
-            className="export-menu"
-            aria-label="Export the diagram"
-            value=""
-            onChange={(e) => {
-              const v = e.target.value as "svg" | "png" | "drawio" | "";
-              if (v) void exportAs(v);
-            }}
-          >
-            <option value="">Export…</option>
-            <option value="svg">SVG image</option>
-            <option value="png">PNG image</option>
-            <option value="drawio">draw.io file (one way)</option>
-          </select>
-          <label className="cloud-toggle" title="Draw an AWS Cloud box around every AWS component">
-            <input
-              type="checkbox"
-              checked={showCloud}
-              onChange={(e) => setShowCloud(e.target.checked)}
-            />
-            Cloud box
-          </label>
           <fieldset className="view-switch">
             <legend className="sr-only">How components are drawn</legend>
             {(["icons", "cards"] as const).map((v) => (
@@ -1996,6 +2064,99 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
               </button>
             ))}
           </fieldset>
+          <details ref={canvasMenuRef} className="canvas-menu">
+            <summary title="View options, arrange selection, and export">View</summary>
+            <div className="canvas-menu-panel">
+              <div className="canvas-menu-group">
+                <div className="canvas-menu-label">Display</div>
+                <select
+                  className="export-menu"
+                  aria-label="Show"
+                  value={viewFilter}
+                  onChange={(e) => setViewFilter(e.target.value as ViewId)}
+                >
+                  {VIEWS.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.id === "all" ? "Show: everything" : `Show: ${v.label.toLowerCase()}`}
+                    </option>
+                  ))}
+                </select>
+                <label
+                  className="canvas-menu-check"
+                  title="Line components up with their neighbours and a grid while dragging"
+                >
+                  <input
+                    type="checkbox"
+                    checked={snapOn}
+                    onChange={(e) => setSnapOn(e.target.checked)}
+                  />
+                  Snap to grid
+                </label>
+                <label className="canvas-menu-check">
+                  <input
+                    type="checkbox"
+                    checked={showLegend}
+                    onChange={(e) => setShowLegend(e.target.checked)}
+                  />
+                  Legend
+                </label>
+                <label
+                  className="canvas-menu-check"
+                  title="Draw an AWS Cloud box around every AWS component"
+                >
+                  <input
+                    type="checkbox"
+                    checked={showCloud}
+                    onChange={(e) => setShowCloud(e.target.checked)}
+                  />
+                  Cloud box
+                </label>
+              </div>
+              <div className="canvas-menu-group">
+                <div className="canvas-menu-label">Arrange &amp; export</div>
+                <select
+                  className="export-menu"
+                  aria-label="Arrange the selection"
+                  value=""
+                  disabled={selectedIds.length < 2 || !!proposal}
+                  title="Select two or more components (shift-drag a box) to line them up"
+                  onChange={(e) => {
+                    if (e.target.value) {
+                      void arrange(e.target.value);
+                      if (canvasMenuRef.current) canvasMenuRef.current.open = false;
+                    }
+                  }}
+                >
+                  <option value="">Arrange…</option>
+                  <option value="align:left">Align left</option>
+                  <option value="align:centerX">Align centre</option>
+                  <option value="align:right">Align right</option>
+                  <option value="align:top">Align top</option>
+                  <option value="align:middleY">Align middle</option>
+                  <option value="align:bottom">Align bottom</option>
+                  <option value="distribute:horizontal">Distribute horizontally</option>
+                  <option value="distribute:vertical">Distribute vertically</option>
+                </select>
+                <select
+                  className="export-menu"
+                  aria-label="Export the diagram"
+                  value=""
+                  onChange={(e) => {
+                    const v = e.target.value as "svg" | "png" | "drawio" | "";
+                    if (v) {
+                      void exportAs(v);
+                      if (canvasMenuRef.current) canvasMenuRef.current.open = false;
+                    }
+                  }}
+                >
+                  <option value="">Export…</option>
+                  <option value="svg">SVG image</option>
+                  <option value="png">PNG image</option>
+                  <option value="drawio">draw.io file (one way)</option>
+                </select>
+              </div>
+            </div>
+          </details>
         </div>
         <ShapeContext.Provider value={shapeActions}>
           <DiagramView.Provider value={view}>
@@ -2141,7 +2302,9 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         )}
       </main>
 
-      <section className={`side${tab === "assistant" ? " side-chat" : ""}`}>
+      <section
+        className={`side${tab === "assistant" ? " side-chat" : ""}${codeCollapsed ? " code-collapsed" : ""}`}
+      >
         <div className="top">
           <div className="tabs" role="tablist">
             <button
@@ -2232,9 +2395,21 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         <div className="codepane">
           <div className="bar">
             <span>infra/app.ts</span>
-            <span>editable · two-way sync</span>
+            <span className="codepane-meta">
+              <span className="codepane-hint">editable · two-way sync</span>
+              <button
+                type="button"
+                className="codepane-toggle"
+                aria-expanded={!codeCollapsed}
+                onClick={() => setCodeCollapsed((v) => !v)}
+              >
+                {codeCollapsed ? "Show code" : "Hide"}
+              </button>
+            </span>
           </div>
-          <textarea spellCheck={false} value={code} onChange={(e) => applyCode(e.target.value)} />
+          {!codeCollapsed && (
+            <textarea spellCheck={false} value={code} onChange={(e) => applyCode(e.target.value)} />
+          )}
         </div>
       </section>
 
