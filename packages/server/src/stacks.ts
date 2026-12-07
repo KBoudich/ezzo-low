@@ -1,11 +1,22 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import type { SecurityFinding } from "@ezzo-low/catalog";
 import { emptyGraph, type Files, Graph } from "@ezzo-low/graph";
 import { sample, sampleCloudflare, sampleHybrid } from "@ezzo-low/graph/sample";
 import { GRAPH_FILE, INFRA_FILE, projectFiles } from "@ezzo-low/sync";
 
 /** Thrown for problems the caller can fix; `status` is the HTTP status to answer with. */
+/** A deploy refused because the stack exposes something without authentication. Carries what to fix. */
+export class SecurityBlockedError extends Error {
+  constructor(public readonly findings: readonly SecurityFinding[]) {
+    super(
+      `Not deployed: ${findings.length} unauthenticated or exposed ${findings.length === 1 ? "part" : "parts"}. Add authentication, or accept each one on purpose.`,
+    );
+    this.name = "SecurityBlockedError";
+  }
+}
+
 export class StackError extends Error {
   constructor(
     message: string,

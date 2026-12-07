@@ -1,4 +1,9 @@
-import { credentialsFor, idleCostWarnings } from "@ezzo-low/catalog";
+import {
+  blockingFindings,
+  credentialsFor,
+  idleCostWarnings,
+  securityFindings,
+} from "@ezzo-low/catalog";
 import { deployFiles } from "@ezzo-low/deploy";
 import { createGitHubClient, GitHubError } from "@ezzo-low/github";
 import type { Graph } from "@ezzo-low/graph";
@@ -27,7 +32,7 @@ import { createPreviewService, loadPreview, type PreviewGitHub, previewView } fr
 import { bunRunner, type Runner } from "./runner";
 import { createRunManager, RUN_ID, type RunKind } from "./runs";
 import { createSnapshotStore, SnapshotBody } from "./snapshots";
-import { createStackStore, STARTERS, StackError } from "./stacks";
+import { createStackStore, SecurityBlockedError, STARTERS, StackError } from "./stacks";
 
 /** Kinds that use the developer's AWS credentials. They need a profile and a confirmed account. */
 const NEEDS_AWS = new Set<RunKind>(["diff", "deploy", "remove", "state"]);
@@ -213,6 +218,17 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     );
   }
 
+  /**
+   * Zero trust: nothing that publishes the stack (a deploy, a repository, a push) goes ahead while something in it
+   * answers the internet without proof of who is asking. Removing a stack is never refused. This reads the saved
+   * graph, so a client cannot skip it; only a person's waiver in that graph lets a finding through.
+   */
+  const requireSecure = async (id: string) => {
+    const { graph } = await store.read(id);
+    const blocking = blockingFindings(securityFindings(graph));
+    if (blocking.length > 0) throw new SecurityBlockedError(blocking);
+  };
+
   app.use("*", guard(config));
   app.use(
     "/api/*",
@@ -223,6 +239,8 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
   );
 
   app.onError((error, c) => {
+    if (error instanceof SecurityBlockedError)
+      return c.json({ error: error.message, findings: error.findings }, 422);
     if (error instanceof StackError) return c.json({ error: error.message }, error.status);
     if (error instanceof AwsError) return c.json({ error: error.message }, 400);
     // Anything else is our bug. Say so without leaking paths or internals.
@@ -409,11 +427,12 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     await store.read(id);
     const body = CreateRepoBody.safeParse(await c.req.json().catch(() => ({})));
     if (!body.success) throw new StackError("That is not a valid repository name");
+    await requireSecure(id);
     return c.json(await previews.createRepository(id, { name: body.data.name ?? id }), 201);
   });
   app.post("/api/stacks/:id/repo/push", async (c) => {
     const id = c.req.param("id");
-    await store.read(id);
+    await requireSecure(id);
     return c.json(await previews.pushRepository(id));
   });
   app.get("/api/stacks/:id/aws-role", async (c) => {
@@ -440,6 +459,7 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     await store.read(id);
     const body = PreviewBody.safeParse(await c.req.json().catch(() => null));
     if (!body.success) throw new StackError("Send an action: deploy or remove");
+    if (body.data.action === "deploy") await requireSecure(id);
     const preview =
       body.data.action === "deploy" ? await previews.deploy(id) : await previews.remove(id);
     return c.json({ preview }, 202);
@@ -457,6 +477,7 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     const body = RunBody.safeParse(await c.req.json().catch(() => null));
     if (!body.success) throw new StackError("Send a kind");
     const { graph } = await store.read(id);
+    if (body.data.kind === "deploy") await requireSecure(id);
     let profile: string | undefined;
     if (NEEDS_AWS.has(body.data.kind)) {
       if (!body.data.profile) throw new StackError("Choose an AWS profile");

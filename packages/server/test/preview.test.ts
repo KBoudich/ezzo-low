@@ -7,6 +7,7 @@ import { GitHubError } from "@ezzo-low/github";
 import { strToU8, zipSync } from "fflate";
 import { createServer, type Deps } from "../src/app";
 import type { PreviewGitHub } from "../src/preview";
+import { acceptFindings } from "./accept-findings";
 
 const snapshot = await readFile(
   join(import.meta.dir, "../../state/test/fixtures/state-snapshot.json"),
@@ -302,7 +303,9 @@ type Setup = ReturnType<typeof setup>;
 
 async function newStack(s: Setup): Promise<string> {
   const res = await s.local("/api/stacks", "POST", { name: "Shortener", template: "sample" });
-  return ((await res.json()) as { stack: { id: string } }).stack.id;
+  const id = ((await res.json()) as { stack: { id: string } }).stack.id;
+  await acceptFindings(s.local, id);
+  return id;
 }
 const link = (s: Setup, id: string, name = "shortener") =>
   s.local(`/api/stacks/${id}/preview/repo`, "PUT", { owner: "KBoudich", name });

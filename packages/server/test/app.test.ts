@@ -2,8 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { securityFindings } from "@ezzo-low/catalog";
+import type { Graph } from "@ezzo-low/graph";
 import { createServer, repositoryFiles } from "../src/app";
 import type { Runner, Stream } from "../src/runner";
+import { acceptFindings } from "./accept-findings";
 
 type Call = { cmd: string[]; env: Record<string, string | undefined>; cwd?: string };
 type Reply = { lines?: [string, Stream][]; code?: number; holdMs?: number };
@@ -99,9 +102,19 @@ function setup(reply: (cmd: string[]) => Reply = awsReply) {
   return { runner, runs, call, json };
 }
 
-async function newStack(s: ReturnType<typeof setup>, template: "empty" | "sample" = "sample") {
+/**
+ * Creates a stack. The sample's routes have no authorizer, so by default every finding is accepted on purpose,
+ * as a person would, and the tests about running and publishing are not about security. Pass `waive: false` to keep it.
+ */
+async function newStack(
+  s: ReturnType<typeof setup>,
+  template: "empty" | "sample" = "sample",
+  waive = true,
+) {
   const res = await s.json("/api/stacks", "POST", { name: "Orders", template });
-  return ((await res.json()) as { stack: { id: string } }).stack.id;
+  const id = ((await res.json()) as { stack: { id: string } }).stack.id;
+  if (waive) await acceptFindings((path, method, body) => s.json(path, method, body), id);
+  return id;
 }
 const confirmed = { profile: "work", confirmAccountId: ACCOUNT };
 async function waitFor(check: () => Promise<boolean> | boolean, ms = 3000) {
@@ -1055,5 +1068,102 @@ describe("the files that go into the repository", () => {
     ]!;
     expect(workflow).toContain("AWS_ROLE_ARN");
     expect(workflow).not.toContain("CLOUDFLARE");
+  });
+});
+
+describe("zero trust: nothing unauthenticated is published", () => {
+  type Blocked = { error: string; findings: { code: string; target: string; waived: boolean }[] };
+
+  test("a deploy of the starter is refused with what to fix, and nothing is started", async () => {
+    const s = setup();
+    const id = await newStack(s, "sample", false);
+    const res = await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "deploy", ...confirmed });
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as Blocked;
+    expect(body.error).toContain("Not deployed");
+    expect(body.findings.map((f) => f.code)).toContain("route-unauthenticated");
+    expect(s.runner.calls).toHaveLength(0);
+  });
+
+  test("the preview, the repository and a push are refused the same way", async () => {
+    const s = setup();
+    const id = await newStack(s, "sample", false);
+    for (const [path, body] of [
+      [`/api/stacks/${id}/preview`, { action: "deploy" }],
+      [`/api/stacks/${id}/repo`, {}],
+      [`/api/stacks/${id}/repo/push`, {}],
+    ] as const) {
+      const res = await s.json(path, "POST", body);
+      expect([path, res.status]).toEqual([path, 422]);
+    }
+  });
+
+  test("removing is never refused, so a stack can always be taken down", async () => {
+    const s = setup();
+    const id = await newStack(s, "sample", false);
+    expect(
+      (await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "remove", ...confirmed })).status,
+    ).toBe(202);
+  });
+
+  test("a waiver for one route leaves the other findings blocking", async () => {
+    const s = setup();
+    const id = await newStack(s, "sample", false);
+    const saved = (await (await s.call(`/api/stacks/${id}`)).json()) as {
+      graph: Graph;
+      code: string;
+      userFiles: Record<string, string>;
+    };
+    // The starter has one open route; add a second thing that is open.
+    const graph: Graph = {
+      ...saved.graph,
+      nodes: [
+        ...saved.graph.nodes,
+        {
+          id: "n-open",
+          kind: "aws.Function",
+          name: "Open",
+          props: { handler: "x.handler", url: true },
+          position: { x: 0, y: 0 },
+          managed: true,
+        },
+      ],
+    };
+    const [first] = securityFindings(graph);
+    await s.json(`/api/stacks/${id}`, "PUT", {
+      ...saved,
+      graph: {
+        ...graph,
+        security: {
+          waivers: [
+            { target: first!.target, code: first!.code, category: "health-check", reason: "probe" },
+          ],
+        },
+      },
+    });
+    const res = await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "deploy", ...confirmed });
+    const body = (await res.json()) as Blocked;
+    expect(res.status).toBe(422);
+    expect(body.findings.some((f) => f.target === first!.target)).toBe(false);
+  });
+
+  test("a waiver with no reason is not accepted when saving", async () => {
+    const s = setup();
+    const id = await newStack(s, "sample", false);
+    const saved = (await (await s.call(`/api/stacks/${id}`)).json()) as {
+      graph: Graph;
+      code: string;
+      userFiles: Record<string, string>;
+    };
+    const res = await s.json(`/api/stacks/${id}`, "PUT", {
+      ...saved,
+      graph: {
+        ...saved.graph,
+        security: {
+          waivers: [{ target: "x", code: "route-unauthenticated", category: "other", reason: " " }],
+        },
+      },
+    });
+    expect(res.status).toBe(400);
   });
 });

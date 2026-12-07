@@ -6,6 +6,7 @@ import { GitHubError } from "@ezzo-low/github";
 import { createServer } from "../src/app";
 import type { PreviewGitHub } from "../src/preview";
 import type { Runner, Stream } from "../src/runner";
+import { acceptFindings } from "./accept-findings";
 
 const ACCOUNT = "123456789012";
 const OTHER_ACCOUNT = "999999999999";
@@ -166,6 +167,7 @@ async function setup(options: { connected?: boolean } = {}) {
   const stack = async (created = true) => {
     const res = await call("/api/stacks", "POST", { name: "Demo", template: "sample" });
     const id = ((await res.json()) as { stack: { id: string } }).stack.id;
+    await acceptFindings(call, id);
     if (created) await call(`/api/stacks/${id}/repo`, "POST", {});
     else await call(`/api/stacks/${id}/preview/repo`, "PUT", { owner: "KBoudich", name: "mine" });
     return id;
