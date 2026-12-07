@@ -229,14 +229,14 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
    * graph, so a client cannot skip it; only a person's waiver in that graph lets a finding through.
    */
   const requireSecure = async (id: string) => {
-    const { graph, code } = await store.read(id);
+    const { graph, code, userFiles } = await store.read(id);
     // `sst deploy` runs infra/app.ts, not the graph file. The two agree when the designer wrote them, but a file edited
     // on disk or a save that sent both can disagree, so what the code says is checked too.
     const fromCode = parse(code, graph).graph;
     const seen = new Set<string>();
     const blocking = blockingFindings([
-      ...securityFindings(graph),
-      ...securityFindings(fromCode),
+      ...securityFindings(graph, userFiles),
+      ...securityFindings(fromCode, userFiles),
     ]).filter(
       (f) => !seen.has(`${f.target}\u0000${f.code}`) && seen.add(`${f.target}\u0000${f.code}`),
     );

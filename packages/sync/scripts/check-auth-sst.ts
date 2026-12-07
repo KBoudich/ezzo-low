@@ -134,11 +134,22 @@ if (failures.length) {
   process.exit(1);
 }
 
-// The check must be able to fail: SST's types reject a JWT authorizer whose audiences are not a list of strings.
+// The check must be able to fail: SST's types reject a JWT authorizer whose audiences are not a list of strings, and a
+// route that names something that is not an authorizer.
 const negative = typecheck("auth-check-negative", jwt, (infra) =>
   infra.replace('audiences: ["web"]', "audiences: 42"),
 );
+const negativeRoute = typecheck("auth-check-negative", jwt, (infra) =>
+  infra.replace(/auth: \{ jwt: \{ authorizer: [^}]+\} \}/, "auth: { jwt: { authorizer: 42 } }"),
+);
 clean();
+const routeRejected = negativeRoute
+  .split("\n")
+  .filter((l) => l.startsWith("auth-check-negative/infra/app.ts") && l.includes("not assignable"));
+if (routeRejected.length === 0) {
+  console.error("Negative typecheck did not reject a bad route authorizer:\n", negativeRoute);
+  process.exit(1);
+}
 const rejected = negative
   .split("\n")
   .filter((l) => l.startsWith("auth-check-negative/infra/app.ts") && l.includes("not assignable"));
@@ -149,4 +160,7 @@ if (rejected.length === 0) {
 console.log("route auth (IAM, JWT authorizer, function URL IAM) typechecks against SST");
 console.log(
   `negative check: a JWT authorizer with audiences: 42 was rejected\n${rejected.join("\n")}`,
+);
+console.log(
+  `negative check: a route with authorizer: 42 was rejected\n${routeRejected.join("\n")}`,
 );

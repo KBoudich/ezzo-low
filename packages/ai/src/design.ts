@@ -523,10 +523,21 @@ export function checkDesign(
   const exposed = blockingFindings(securityFindings(result.graph)).filter(
     (f) => f.code !== "route-unauthenticated" && REPAIRABLE.has(f.code),
   );
+  // A REST API (V1) cannot be given the free JWT authorizer, so an open route there is the design's doing: say so.
+  const restOpen = blockingFindings(securityFindings(result.graph))
+    .filter((f) => f.code === "route-unauthenticated")
+    .filter((f) => {
+      const edge = result.graph.edges.find((e) => e.id === f.target);
+      return result.graph.nodes.find((n) => n.id === edge?.from)?.kind === "aws.ApiGatewayV1";
+    });
   return [
     ...collapseSkipped(result.errors),
     ...open.map((i) => `incomplete: ${String(i)}`),
     ...exposed.map((f) => `zero trust: ${f.message} ${f.fix}`),
+    ...restOpen.map(
+      (f) =>
+        `zero trust: ${f.name} is a REST API with an open route. Use aws.ApiGatewayV2, which gets a free JWT authorizer, unless REST features are needed.`,
+    ),
   ];
 }
 

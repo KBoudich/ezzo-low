@@ -29,8 +29,12 @@ export type SecurityFinding = {
 
 const AUTHED = new Set(["iam", "jwt", "custom"]);
 const API_KINDS = new Set(["aws.ApiGatewayV2", "aws.ApiGatewayV1", "aws.ApiGatewayWebSocket"]);
+/** Variable names that hold a secret: the word itself, or a key/token of a kind that authenticates. */
 const SECRET_KEY =
-  /(secret|password|passwd|token|credential|signing|encryption|private|database_url|\bdsn\b|(^|[_-])key$|api[_-]?key)/i;
+  /(secret|password|passwd|credential|database_url|\bdsn\b|(api|access|private|signing|auth|master|encryption|secret)[_-]?key|(^|[_-])(auth|access|refresh|bearer|api|id)?[_-]?token$)/i;
+/** A name like TOKEN_TTL or PASSWORD_MIN_LENGTH describes a secret; it is not one. */
+const BENIGN_SUFFIX =
+  /[_-](ttl|expiry|expires?|lifetime|min|max|length|days|seconds|header|type|prefix|name|alg|algorithm|ids?|url|endpoint|arn)$/i;
 /** What a secret looks like, whatever the variable is called. */
 const SECRET_VALUE =
   /(^|[^\w])(sk_(live|test)_|rk_live_|ghp_|github_pat_|xox[bap]-|AKIA[0-9A-Z]{12,}|eyJ[\w-]{10,}\.)|:\/\/[^/\s:@]+:[^/\s@]+@/;
@@ -41,9 +45,19 @@ const SECRET_VALUE =
  */
 const INFRASTRUCTURE =
   /\bnew\s+(sst|aws|cloudflare|pulumi|random|tls|vercel)\b|\.(route\w*|addAuthorizer|subscribe\w*|notify)\s*\(|\bsst\.(aws|cloudflare)\./;
+/**
+ * Code the designer does not read: a dynamic import or require, or an import from outside infra/. Files inside infra/
+ * are scanned themselves (see `files`), so a plain relative import is not an escape.
+ */
+const ESCAPE = /\bimport\s*\(|\brequire\s*\(|\b(from|import)\s*["']\.\.\//;
+/\bimport\s*\(|\brequire\s*\(|\b(from|import)\s*["']\.\.\/|\b(from|import)\s*["'](?!\.\/|node:|@|[a-z])/;
 /** Raw Pulumi resources that put something on the internet or open it up. */
 const RAW_EXPOSURE =
   /^pulumi:(aws\.(lambda\.(FunctionUrl|Permission)|apigatewayv2\.|apigateway\.|s3\.(BucketPolicy|BucketAcl|BucketPublicAccessBlock)|cloudfront\.|lb\.|alb\.|elb\.|ec2\.(SecurityGroup|SecurityGroupRule|VpcSecurityGroup)|appsync\.GraphQLApi)|cloudflare\.(Workers?|Workers?Script|Workers?Domain|Workers?Route|Record|Route|Zero))/i;
+
+/** Whether an environment variable holds a secret: by what it is called (unless the name says it is only a setting), or by its value. */
+export const looksSecret = (key: string, value: string) =>
+  SECRET_VALUE.test(value) || (SECRET_KEY.test(key) && !BENIGN_SUFFIX.test(key));
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -68,6 +82,8 @@ function hasWildcardOrigin(cors: unknown): boolean {
 
 export function securityFindings(
   graph: Pick<Graph, "nodes" | "edges"> & Partial<Pick<Graph, "security">>,
+  /** The project's other files (path to text). Those under infra/ are run by `sst deploy` like infra/app.ts is. */
+  files: Record<string, string> = {},
 ): SecurityFinding[] {
   const found: Omit<SecurityFinding, "waived" | "about">[] = [];
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
@@ -78,12 +94,14 @@ export function securityFindings(
     into.set(e.to, [...(into.get(e.to) ?? []), e]);
   }
   /** A JWT authorizer needs a sign-in service to trust, and only an HTTP API has one. */
-  const hasAuth = graph.nodes.some((n) => n.kind === "aws.Auth" && n.managed);
+  const managedAuths = graph.nodes.filter((n) => n.kind === "aws.Auth" && n.managed).length;
+  const hasAuth = managedAuths > 0;
+  const flaggedIssuer = new Set<string>();
   const add = (f: Omit<SecurityFinding, "waived" | "about">) => found.push(f);
 
   for (const n of graph.nodes) {
     if (!n.managed) {
-      if (INFRASTRUCTURE.test(n.source ?? "")) {
+      if (INFRASTRUCTURE.test(n.source ?? "") || ESCAPE.test(n.source ?? "")) {
         add({
           code: "unverifiable-exposure",
           target: n.id,
@@ -188,6 +206,19 @@ export function securityFindings(
               : isObject(auth);
         // A WebSocket is authorised once, when it connects; a later message rides on that connection.
         const needs = n.kind !== "aws.ApiGatewayWebSocket" || routeKey(e) === "$connect";
+        if (auth === "jwt" && authed && managedAuths > 1 && !flaggedIssuer.has(n.id)) {
+          // The authorizer trusts one sign-in service; with two, which one it is depends on the order of the canvas, and
+          // deleting one would silently switch it to the other.
+          flaggedIssuer.add(n.id);
+          add({
+            code: "ambiguous-issuer",
+            target: n.id,
+            name: n.name,
+            severity: "block",
+            message: `${n.name} has JWT routes but the stack has ${managedAuths} sign-in services (aws.Auth), so which one it trusts is not decided.`,
+            fix: "Keep one aws.Auth, or accept this on purpose after checking which issuer the authorizer uses.",
+          });
+        }
         if (needs && !authed) {
           add({
             code: "route-unauthenticated",
@@ -239,11 +270,7 @@ export function securityFindings(
     const env = n.props.environment;
     if (isObject(env)) {
       for (const [key, value] of Object.entries(env)) {
-        if (
-          typeof value === "string" &&
-          value.length > 0 &&
-          (SECRET_KEY.test(key) || SECRET_VALUE.test(value))
-        ) {
+        if (typeof value === "string" && value.length > 0 && looksSecret(key, value)) {
           add({
             code: "plaintext-secret",
             target: n.id,
@@ -301,11 +328,26 @@ export function securityFindings(
   }
 
   // A waiver counts only for what it was given for: same target id, same finding, and the target still what it was.
+  const fileAbout = new Map<string, string>();
+  for (const [path, text] of Object.entries(files)) {
+    if (!path.startsWith("infra/") || path === "infra/app.ts") continue;
+    if (!INFRASTRUCTURE.test(text) && !ESCAPE.test(text)) continue;
+    const target = `file:${path}`;
+    fileAbout.set(target, `file|${path}|${hash(text)}`);
+    found.push({
+      code: "unverifiable-exposure",
+      target,
+      name: path,
+      severity: "block",
+      message: `${path} is hand-written infrastructure that infra/app.ts runs. The designer cannot tell whether it is exposed.`,
+      fix: "Draw it on the canvas so it can be checked, or accept it on purpose after reading it.",
+    });
+  }
   const waivers = new Map(
     (graph.security?.waivers ?? []).map((w) => [`${w.target}\u0000${w.code}`, w.about]),
   );
   return found.map((f) => {
-    const about = fingerprint(graph, f.target);
+    const about = fileAbout.get(f.target) ?? fingerprint(graph, f.target);
     return { ...f, about, waived: waivers.get(`${f.target}\u0000${f.code}`) === about };
   });
 }
@@ -323,7 +365,26 @@ function hash(text: string): string {
  */
 export function fingerprint(graph: Pick<Graph, "nodes" | "edges">, target: string): string {
   const node = graph.nodes.find((n) => n.id === target);
-  if (node) return `${node.kind}|${node.name}${node.managed ? "" : `|${hash(node.source ?? "")}`}`;
+  if (node) {
+    if (!node.managed) return `${node.kind}|${node.name}|${hash(node.source ?? "")}`;
+    // What makes a managed node exposed: how it is reachable, and which variables hold secrets. Changing any of these
+    // after a person accepted the node is a new decision.
+    const p = node.props;
+    const env = isObject(p.environment) ? p.environment : {};
+    const secrets = Object.entries(env)
+      .filter(([k, v]) => typeof v === "string" && looksSecret(k, v))
+      .map(([k]) => k)
+      .sort();
+    const exposure = {
+      url: p.url,
+      domain: p.domain,
+      access: p.access,
+      public: p.public,
+      cors: p.cors,
+      secrets,
+    };
+    return `${node.kind}|${node.name}|${hash(JSON.stringify(exposure))}`;
+  }
   const edge = graph.edges.find((e) => e.id === target);
   if (!edge) return "";
   const end = (id: string) => {

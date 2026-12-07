@@ -20,8 +20,12 @@ afterEach(async () => {
 
 const secured = (): Graph => fixAllSecurityFindings(sample, securityFindings(sample));
 
-async function checkout(graph: Graph, edit?: (files: Record<string, string>) => void) {
-  const files = repositoryFiles(graph, emitFile(graph), {}, "main");
+async function checkout(
+  graph: Graph,
+  edit?: (files: Record<string, string>) => void,
+  userFiles: Record<string, string> = {},
+) {
+  const files = repositoryFiles(graph, emitFile(graph), userFiles, "main");
   edit?.(files);
   for (const [path, text] of Object.entries(files)) {
     await mkdir(dirname(join(dir, path)), { recursive: true });
@@ -97,6 +101,54 @@ describe("the security check a repository runs in CI", () => {
     const r = await runCheck();
     expect(r.code).toBe(1);
     expect(r.out).toContain("Security check missing");
+  });
+
+  test("refuses a change to sst.config.ts alone", async () => {
+    await checkout(secured(), (files) => {
+      files["sst.config.ts"] = `${files["sst.config.ts"]}\n// run() now also builds something\n`;
+    });
+    const r = await runCheck();
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("sst.config.ts");
+  });
+
+  test("refuses a file added under infra/ after the check, and one the lock names that is gone", async () => {
+    await checkout(secured(), undefined, { "infra/extra.ts": "export const x = 1;" });
+    expect((await runCheck()).code).toBe(0);
+    await writeFile(join(dir, "infra/other.ts"), "export const y = 1;");
+    const added = await runCheck();
+    expect(added.code).toBe(1);
+    expect(added.out).toContain("infra/other.ts");
+    await rm(join(dir, "infra/other.ts"));
+    await rm(join(dir, "infra/extra.ts"));
+    expect((await runCheck()).code).toBe(1);
+  });
+
+  test("an infra/ file that builds an open resource is refused even though the designer locked it", async () => {
+    const open = 'new sst.aws.Function("Open", { handler: "h", url: true });\n';
+    await checkout(secured(), undefined, { "infra/extra.ts": open });
+    const r = await runCheck();
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("unverifiable-exposure");
+  });
+
+  test("line endings do not decide the hash: a CRLF checkout still passes", async () => {
+    await checkout(secured());
+    for (const path of [INFRA_FILE, "lowcode/app.graph.json", "sst.config.ts"]) {
+      const text = await Bun.file(join(dir, path)).text();
+      await writeFile(join(dir, path), text.replace(/\n/g, "\r\n"));
+    }
+    expect((await runCheck()).code).toBe(0);
+  });
+
+  test("fails closed on a malformed lock or graph", async () => {
+    await checkout(secured(), (files) => {
+      files[SECURITY_LOCK_FILE] = "{ not json";
+    });
+    expect((await runCheck()).code).toBe(1);
+    await checkout(secured());
+    await writeFile(join(dir, "lowcode/app.graph.json"), "{ not json");
+    expect((await runCheck()).code).toBe(1);
   });
 
   test("the workflow runs it before installing, and only for a deploy", () => {

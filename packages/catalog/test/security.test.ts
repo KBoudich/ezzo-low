@@ -222,7 +222,8 @@ test("more raw exposure classes and more secret shapes are caught", () => {
     expect([kind, codes(graph([node("p", kind)]))]).toEqual([kind, ["raw-exposure"]]);
   for (const environment of [
     { SIGNING_KEY: "abc" },
-    { STRIPE_KEY: "abc" },
+    { STRIPE_SECRET_KEY: "abc" },
+    { AUTH_TOKEN: "abc" },
     { DATABASE_URL: "postgres://app:hunter2@db/x" },
     { SOMETHING: "sk_live_abcdef" },
     { OTHER: "AKIAABCDEFGHIJKLMNOP" },
@@ -272,4 +273,115 @@ test("a waiver does not carry over when the target is renamed, retargeted or its
   expect(blockingFindings(securityFindings(edited)).map((x) => x.code)).toEqual([
     "unverifiable-exposure",
   ]);
+});
+
+test("settings that only describe a secret are not secrets, and a second secret is a new finding", () => {
+  for (const environment of [
+    { TOKEN_TTL: "900" },
+    { PASSWORD_MIN_LENGTH: "12" },
+    { PRIVATE_SUBNET_IDS: "subnet-a" },
+    { CACHE_KEY: "v1" },
+    { KEY_PREFIX: "app" },
+    { ENCRYPTION_ALG: "AES-256-GCM" },
+  ])
+    expect([
+      JSON.stringify(environment),
+      codes(graph([node("f", "aws.Function", { environment })])),
+    ]).toEqual([JSON.stringify(environment), []]);
+  const fn = (environment: Record<string, string>) =>
+    graph([node("f", "aws.Function", { environment })]) as Graph;
+  const [first] = securityFindings(fn({ DB_PASSWORD: "x" }));
+  const waived: Graph = {
+    ...fn({ DB_PASSWORD: "x" }),
+    security: {
+      waivers: [
+        {
+          target: "f",
+          code: "plaintext-secret",
+          about: first!.about,
+          category: "other",
+          reason: "local dev",
+        },
+      ],
+    },
+  };
+  expect(blockingFindings(securityFindings(waived))).toEqual([]);
+  const worse = {
+    ...waived,
+    nodes: fn({ DB_PASSWORD: "x", STRIPE_SECRET_KEY: "sk_live_abc" }).nodes,
+  };
+  expect(blockingFindings(securityFindings(worse)).map((f) => f.code)).toEqual([
+    "plaintext-secret",
+    "plaintext-secret",
+  ]);
+});
+
+test("files under infra/ that infra/app.ts can import are scanned like the code itself", () => {
+  const g = graph([]) as Graph;
+  const open = 'new sst.aws.Function("Open", { handler: "h", url: true });';
+  expect(securityFindings(g, { "infra/extra.ts": open }).map((f) => f.code)).toEqual([
+    "unverifiable-exposure",
+  ]);
+  expect(securityFindings(g, { "infra/extra.ts": "export const a = 1;" })).toEqual([]);
+  expect(securityFindings(g, { "packages/functions/src/x.ts": open })).toEqual([]);
+  const [f] = securityFindings(g, { "infra/extra.ts": open });
+  const accepted: Graph = {
+    ...g,
+    security: {
+      waivers: [
+        {
+          target: f!.target,
+          code: f!.code,
+          about: f!.about,
+          category: "other",
+          reason: "reviewed",
+        },
+      ],
+    },
+  };
+  expect(blockingFindings(securityFindings(accepted, { "infra/extra.ts": open }))).toEqual([]);
+  expect(
+    blockingFindings(securityFindings(accepted, { "infra/extra.ts": `${open}\n// edited` })).length,
+  ).toBe(1);
+});
+
+test("code the designer does not read, a dynamic import or an import from outside infra/, is unverifiable", () => {
+  for (const source of [
+    'await import("./x");',
+    'import "../packages/evil";',
+    'const x = require("y");',
+  ])
+    expect(codes(graph([{ ...node("c", "custom"), managed: false, source }]))).toEqual([
+      "unverifiable-exposure",
+    ]);
+  expect(
+    codes(graph([{ ...node("c", "custom"), managed: false, source: 'import "./extra";' }])),
+  ).toEqual([]);
+});
+
+test("a waiver from before fingerprints existed protects nothing", () => {
+  const g = graph(
+    [node("a", "aws.ApiGatewayV2"), node("f", "aws.Function")],
+    [edge("route", "a", "f", { route: "GET /x" })],
+  ) as Graph;
+  const [f] = securityFindings(g);
+  const old = {
+    ...g,
+    security: {
+      waivers: [{ target: f!.target, code: f!.code, category: "other" as const, reason: "old" }],
+    },
+  };
+  expect(blockingFindings(securityFindings(old)).length).toBe(1);
+});
+
+test("two sign-in services leave the authorizer's issuer undecided", () => {
+  const nodes = [
+    node("a", "aws.ApiGatewayV2"),
+    node("f", "aws.Function"),
+    node("u1", "aws.Auth"),
+    node("u2", "aws.Auth"),
+  ];
+  const e = edge("route", "a", "f", { route: "GET /x", auth: "jwt" });
+  expect(codes(graph(nodes, [e]))).toEqual(["ambiguous-issuer"]);
+  expect(codes(graph(nodes.slice(0, 3), [e]))).toEqual([]);
 });

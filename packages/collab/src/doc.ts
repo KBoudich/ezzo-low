@@ -152,6 +152,11 @@ export function loadGraph(doc: Y.Doc, graph: Graph): void {
   doc.transact(() => {
     const root = graphMap(doc);
     if (root.get("version") !== 1) root.set("version", 1);
+    // Waivers are people's decisions about the graph; they travel with it.
+    if (parsed.security) {
+      if (!sameJson(root.get("security"), parsed.security))
+        root.set("security", cloneValue(parsed.security));
+    } else if (root.has("security")) root.delete("security");
 
     let appMap = root.get("app");
     if (!(appMap instanceof Y.Map)) {
@@ -230,6 +235,7 @@ export function readGraph(doc: Y.Doc): Graph {
     app: { name, region },
     nodes,
     edges,
+    ...(root.get("security") ? { security: cloneValue(root.get("security")) } : {}),
   });
 }
 

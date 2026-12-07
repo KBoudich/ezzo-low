@@ -254,7 +254,7 @@ function applyOne(graph: Graph, op: Op): string | undefined {
         return `"auth" is only for an API -> Function route`;
       if (op.auth === "jwt" && from.kind !== "aws.ApiGatewayV2")
         return `"jwt" works on an HTTP API (aws.ApiGatewayV2); use "iam" for ${from.kind}`;
-      if (op.auth === "jwt" && !graph.nodes.some((n) => n.kind === "aws.Auth"))
+      if (op.auth === "jwt" && !graph.nodes.some((n) => n.kind === "aws.Auth" && n.managed))
         return `"jwt" needs an aws.Auth in the stack: add one first`;
       props.auth = op.auth;
     }
