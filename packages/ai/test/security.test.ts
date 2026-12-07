@@ -176,4 +176,11 @@ describe("what the model can and cannot do about exposure", () => {
     expect(playbook).toContain("AWS-owned address");
     expect(playbook).toContain("not bot or abuse protection");
   });
+
+  test("the playbook names the cost guards and states no price", () => {
+    expect(playbook).toContain("COST GUARDS");
+    for (const word of ["concurrency.reserved", "AWS Budget", "NAT gateways"])
+      expect(playbook).toContain(word);
+    expect(playbook).not.toMatch(/\$\d/);
+  });
 });
