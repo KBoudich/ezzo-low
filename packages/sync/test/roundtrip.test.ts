@@ -578,3 +578,74 @@ describe("waivers are a person's decisions", () => {
     expect(parse(emitFile(g), g).graph.security).toEqual({ waivers: [waiver] });
   });
 });
+
+describe("a route's IAM authorisation", () => {
+  const withIam = (g: Graph): Graph => ({
+    ...g,
+    edges: g.edges.map((e) =>
+      e.kind === "route" ? { ...e, props: { ...e.props, auth: "iam" } } : e,
+    ),
+  });
+
+  test("is written as the route's last argument and read back", () => {
+    const g = withIam(sample);
+    const code = emitFile(g);
+    expect(code).toContain("{ auth: { iam: true } }");
+    expect(normalize(parse(code, g).graph)).toEqual(normalize(g));
+  });
+
+  test("a route without it is written as before", () => {
+    expect(emitFile(sample)).not.toContain("auth:");
+  });
+
+  test("patching an existing file adds it to the route", () => {
+    const g = withIam(sample);
+    expect(patch(emitFile(sample), g)).toContain("{ auth: { iam: true } }");
+  });
+});
+
+describe("a route's JWT authorisation", () => {
+  const auth = {
+    id: "n-auth",
+    kind: "aws.Auth",
+    name: "MyAuth",
+    props: { issuer: "packages/functions/src/auth.handler" },
+    position: { x: 0, y: 300 },
+    managed: true,
+  };
+  const withJwt = (g: Graph): Graph => ({
+    ...g,
+    nodes: [...g.nodes, auth],
+    edges: g.edges.map((e) =>
+      e.kind === "route" ? { ...e, props: { ...e.props, auth: "jwt" } } : e,
+    ),
+  });
+
+  test("writes one authorizer for the API and points its routes at it", () => {
+    const code = emitFile(withJwt(sample));
+    expect(code.match(/addAuthorizer/g)).toHaveLength(1);
+    expect(code).toContain("issuer: myAuth.url");
+    expect(code).toContain("{ auth: { jwt: { authorizer: apiJwt.id } } }");
+    expect(code.indexOf("addAuthorizer")).toBeGreaterThan(code.indexOf("new sst.aws.Auth"));
+    expect(code.indexOf("addAuthorizer")).toBeLessThan(code.indexOf(".route("));
+  });
+
+  test("reads back to the same graph, and no hand-written node appears", () => {
+    const g = withJwt(sample);
+    const parsed = parse(emitFile(g), g).graph;
+    expect(normalize(parsed)).toEqual(normalize(g));
+    expect(parsed.nodes.every((n) => n.managed)).toBe(true);
+  });
+
+  test("patching an existing file adds the authorizer and the route argument", () => {
+    const patched = patch(emitFile(sample), withJwt(sample));
+    expect(patched).toContain(".addAuthorizer(");
+    expect(normalize(parse(patched, withJwt(sample)).graph)).toEqual(normalize(withJwt(sample)));
+  });
+
+  test("with no aws.Auth in the stack, nothing is written for it", () => {
+    const g = { ...withJwt(sample), nodes: sample.nodes };
+    expect(emitFile(g)).not.toContain("addAuthorizer");
+    expect(emitFile(g)).not.toContain("jwt");
+  });
+});

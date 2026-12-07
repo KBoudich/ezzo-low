@@ -9,12 +9,20 @@ import {
   varOf,
 } from "@ezzo-low/graph";
 import { Node as N, Project, type SourceFile, type Statement, SyntaxKind } from "ts-morph";
-import { EDGE_TAG, LINKABLE_TAG, linkVarOf, NODE_TAG, subscriberName } from "./emit";
+import {
+  AUTHORIZER_TAG,
+  EDGE_TAG,
+  JWT_AUDIENCE,
+  LINKABLE_TAG,
+  linkVarOf,
+  NODE_TAG,
+  subscriberName,
+} from "./emit";
 
 /** A top-level statement, classified. Ranges are offsets into the source text. */
 export type Segment = {
   /** "node"/"edge" are designer-managed; "other" is left byte-for-byte alone. */
-  type: "node" | "edge" | "linkable" | "other";
+  type: "node" | "edge" | "linkable" | "authorizer" | "other";
   id?: string;
   /** Start of the statement's leading trivia (blank lines, comments). */
   fullStart: number;
@@ -152,6 +160,8 @@ export function parse(
   const nodes: Node[] = [];
   const pending: PendingEdge[] = [];
   const segments: Segment[] = [];
+  /** Variable of a JWT authorizer the designer wrote -> the API it belongs to. */
+  const authorizerVars = new Map<string, string>();
   const idByVar = new Map<string, string>();
   const addInlineWorker = (
     value: N,
@@ -235,6 +245,28 @@ export function parse(
       const init = decl.getInitializer();
       const varName = decl.getName();
       const ctor = init && N.isNewExpression(init) ? init.getExpression().getText() : undefined;
+      // `const apiJwt = api.addAuthorizer({ name, jwt: { issuer: auth.url, audiences: ["web"] } })` the designer wrote.
+      // Only exactly that shape is read; anything else is the person's own code and stays locked.
+      const authTag = init && N.isCallExpression(init) ? tagOf(stmt, AUTHORIZER_TAG) : undefined;
+      if (init && authTag) {
+        const api = nodes.find((n) => n.id === authTag.id);
+        const shape = new RegExp(
+          `^${(api ? varOf(api) : "").replace(/\$/g, "\\$")}\\.addAuthorizer\\(\\{name:"[^"]*",jwt:\\{issuer:\\w+\\.url,audiences:\\[${JSON.stringify(JWT_AUDIENCE)}\\],?\\},?\\}\\)$`,
+        );
+        if (api && shape.test(init.getText().replace(/\s+/g, ""))) {
+          authorizerVars.set(varName, api.id);
+          segments.push({
+            type: "authorizer",
+            id: `authorizer:${api.id}`,
+            fullStart: stmt.getFullStart(),
+            start: authTag.pos,
+            end: stmt.getEnd(),
+          });
+          continue;
+        }
+        custom(stmt, varName);
+        continue;
+      }
       // `new sst.Linkable("Name", { properties: { id: res.id }, include: [...] })` the designer wrote for a Pulumi
       // resource. Only exactly that shape is read; anything else is the person's own code and stays locked.
       if (init && N.isNewExpression(init) && ctor === "sst.Linkable") {
@@ -411,7 +443,23 @@ export function parse(
           const args = call.getArguments();
           const leading =
             syntax?.syntax === "call" ? (syntax.named ? 1 : 0) + (syntax.argProp ? 1 : 0) : 0;
-          if (syntax?.syntax === "call" && args.length === leading + 1) {
+          // A route may carry its authorisation as a last argument: `api.route("GET /", fn.arn, { auth: { iam: true } })`.
+          const extraText =
+            syntax?.syntax === "call" &&
+            syntax.kind === "route" &&
+            syntax.argProp &&
+            args.length === leading + 2
+              ? (args.at(-1)?.getText().replace(/\s+/g, "") ?? "")
+              : "";
+          const jwtVar = /^\{auth:\{jwt:\{authorizer:(\w+)\.id\}\}\}$/.exec(extraText)?.[1];
+          const routeAuth =
+            extraText === "{auth:{iam:true}}"
+              ? "iam"
+              : jwtVar && authorizerVars.has(jwtVar)
+                ? "jwt"
+                : undefined;
+          const targetArgs = routeAuth ? args.slice(0, -1) : args;
+          if (syntax?.syntax === "call" && targetArgs.length === leading + 1) {
             if (syntax.inlineWorker) {
               const inline = args[0]!;
               let workerVar: string | undefined;
@@ -436,7 +484,7 @@ export function parse(
                 continue;
               }
             }
-            const lastArg = args[args.length - 1]!;
+            const lastArg = targetArgs[targetArgs.length - 1]!;
             const toVar =
               syntax.targetForm === "component"
                 ? N.isIdentifier(lastArg)
@@ -445,7 +493,7 @@ export function parse(
                 : syntax.targetForm === "url"
                   ? memberRef(lastArg, "url")
                   : arnRef(lastArg);
-            const strings = args.slice(0, leading);
+            const strings = targetArgs.slice(0, leading);
             const argOk = strings.every((a) => N.isStringLiteral(a));
             if (toVar && argOk) {
               const text = strings.map((a) => (N.isStringLiteral(a) ? a.getLiteralValue() : ""));
@@ -455,6 +503,7 @@ export function parse(
               if (syntax.named && toNode && text[0] !== subscriberName(toNode))
                 props.name = text[0];
               if (syntax.argProp) props[syntax.argProp] = text.at(-1);
+              if (routeAuth) props.auth = routeAuth;
               const edge: PendingEdge = { kind: syntax.kind, fromVar, toVar, props };
               pending.push(edge);
               const tag = tagOf(stmt, EDGE_TAG);

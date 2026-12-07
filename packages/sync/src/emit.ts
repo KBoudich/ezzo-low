@@ -20,6 +20,9 @@ export const EDGE_TAG = "// @low:edge ";
  * resource's node id; the person's `include` inside it is kept as they wrote it.
  */
 export const LINKABLE_TAG = "// @low:linkable ";
+export const AUTHORIZER_TAG = "// @low:authorizer ";
+/** The OpenAuth client id the generated sign-in module uses, so it is the audience a JWT authorizer accepts. */
+export const JWT_AUDIENCE = "web";
 
 /** Inline Cloudflare workers carry node name/id and their edge id in a harmless object comment. */
 export const INLINE_WORKER_TAG = "@low:inline-worker ";
@@ -56,7 +59,7 @@ function print(value: unknown, indent: string): string {
 
 export type Emitted = {
   id: string;
-  type: "node" | "edge" | "linkable";
+  type: "node" | "edge" | "linkable" | "authorizer";
   varName?: string;
   text: string;
 };
@@ -150,6 +153,42 @@ ${printed.slice(2)}`;
 /** The default name for a named subscription. Stored on the edge only when code uses another. */
 export const subscriberName = (to: Pick<Node, "name">) => `${to.name}Subscriber`;
 
+/** The variable of an API's JWT authorizer. */
+export const authorizerVarOf = (api: Node) => `${varOf(api)}Jwt`;
+
+/**
+ * The sign-in service an API's JWT authorizer trusts: the aws.Auth a site that calls the API signs in with, else the
+ * only (or first) aws.Auth. Undefined when the stack has none, so no authorizer can be written.
+ */
+export function jwtIssuerFor(g: Graph, api: Node): Node | undefined {
+  const auths = g.nodes.filter((n) => n.kind === "aws.Auth" && n.managed);
+  const callers = g.edges.filter((e) => e.kind === "url" && e.to === api.id).map((e) => e.from);
+  const viaSite = g.edges.find(
+    (e) => e.kind === "url" && callers.includes(e.from) && auths.some((a) => a.id === e.to),
+  );
+  return auths.find((a) => a.id === viaSite?.to) ?? auths[0];
+}
+
+const usesJwt = (g: Graph, api: Node) =>
+  g.edges.some((e) => e.kind === "route" && e.from === api.id && e.props.auth === "jwt");
+
+function authorizerText(api: Node, auth: Node): string {
+  return `${AUTHORIZER_TAG}${api.id}
+const ${authorizerVarOf(api)} = ${varOf(api)}.addAuthorizer({
+  name: ${JSON.stringify(`${api.name}Jwt`)},
+  jwt: { issuer: ${varOf(auth)}.url, audiences: [${JSON.stringify(JWT_AUDIENCE)}] },
+});`;
+}
+
+function routeAuthArg(e: Edge, g: Graph, from: Node): string[] {
+  if (e.kind !== "route") return [];
+  // IAM sign-in, which a service calling the API can do.
+  if (e.props.auth === "iam") return ["{ auth: { iam: true } }"];
+  if (e.props.auth === "jwt" && from.kind === "aws.ApiGatewayV2" && jwtIssuerFor(g, from))
+    return [`{ auth: { jwt: { authorizer: ${authorizerVarOf(from)}.id } } }`];
+  return [];
+}
+
 function emitEdge(e: Edge, g: Graph): string | undefined {
   const from = g.nodes.find((n) => n.id === e.from);
   const to = g.nodes.find((n) => n.id === e.to);
@@ -166,6 +205,7 @@ function emitEdge(e: Edge, g: Graph): string | undefined {
       : syntax.targetForm === "component"
         ? varOf(to)
         : `${varOf(to)}.${syntax.targetForm === "url" ? "url" : "arn"}`,
+    ...routeAuthArg(e, g, from),
   ];
   return `${EDGE_TAG}${e.id}\n${varOf(from)}.${syntax.method}(${args.join(", ")});`;
 }
@@ -252,6 +292,18 @@ export function emitStatements(g: Graph): Emitted[] {
         type: "linkable",
         varName: linkVarOf(n),
         text: linkableText(n),
+      });
+  }
+  // A JWT authorizer, once per API that has a route using it, after every node so the sign-in service is declared.
+  for (const n of g.nodes) {
+    const auth =
+      n.managed && n.kind === "aws.ApiGatewayV2" && usesJwt(g, n) ? jwtIssuerFor(g, n) : undefined;
+    if (auth)
+      out.push({
+        id: `authorizer:${n.id}`,
+        type: "authorizer",
+        varName: authorizerVarOf(n),
+        text: authorizerText(n, auth),
       });
   }
   for (const e of g.edges) {
