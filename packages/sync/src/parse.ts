@@ -251,9 +251,15 @@ export function parse(
       if (init && authTag) {
         const api = nodes.find((n) => n.id === authTag.id);
         const shape = new RegExp(
-          `^${(api ? varOf(api) : "").replace(/\$/g, "\\$")}\\.addAuthorizer\\(\\{name:"[^"]*",jwt:\\{issuer:\\w+\\.url,audiences:\\[${JSON.stringify(JWT_AUDIENCE)}\\],?\\},?\\}\\)$`,
+          `^${(api ? varOf(api) : "").replace(/\$/g, "\\$")}\\.addAuthorizer\\(\\{name:"[^"]*",jwt:\\{issuer:(\\w+)\\.url,audiences:\\[${JSON.stringify(JWT_AUDIENCE)}\\],?\\},?\\}\\)$`,
         );
-        if (api && shape.test(init.getText().replace(/\s+/g, ""))) {
+        const text = init.getText().replace(/\s+/g, "");
+        const issuerVar = shape.exec(text)?.[1];
+        // It must trust one of the stack's own aws.Auth services, and carry the name the designer gives it: a lookalike
+        // that points anywhere else is the person's own code, and says nothing about who may call the API.
+        const issuer = issuerVar ? nodes.find((n) => n.id === idByVar.get(issuerVar)) : undefined;
+        const named = text.includes(`name:${JSON.stringify(`${api?.name}Jwt`)}`);
+        if (api && issuer?.kind === "aws.Auth" && issuer.managed && named) {
           authorizerVars.set(varName, api.id);
           segments.push({
             type: "authorizer",
@@ -455,7 +461,7 @@ export function parse(
           const routeAuth =
             extraText === "{auth:{iam:true}}"
               ? "iam"
-              : jwtVar && authorizerVars.has(jwtVar)
+              : jwtVar && authorizerVars.get(jwtVar) === fromNode?.id
                 ? "jwt"
                 : undefined;
           const targetArgs = routeAuth ? args.slice(0, -1) : args;

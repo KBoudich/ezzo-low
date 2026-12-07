@@ -27,13 +27,21 @@ export type SecurityFinding = {
 
 const AUTHED = new Set(["iam", "jwt", "custom"]);
 const API_KINDS = new Set(["aws.ApiGatewayV2", "aws.ApiGatewayV1", "aws.ApiGatewayWebSocket"]);
-const SECRET_KEY = /(secret|password|passwd|token|api[_-]?key|private[_-]?key|credential)/i;
-/** Hand-written code that touches how something is exposed or authorised cannot be checked. */
-const EXPOSURE_WORDS =
-  /\b(url\s*:|FunctionUrl|transform\s*:|addAuthorizer|authorization|public\s*:|cors\s*:)/;
+const SECRET_KEY =
+  /(secret|password|passwd|token|credential|signing|encryption|private|database_url|\bdsn\b|(^|[_-])key$|api[_-]?key)/i;
+/** What a secret looks like, whatever the variable is called. */
+const SECRET_VALUE =
+  /(^|[^\w])(sk_(live|test)_|rk_live_|ghp_|github_pat_|xox[bap]-|AKIA[0-9A-Z]{12,}|eyJ[\w-]{10,}\.)|:\/\/[^/\s:@]+:[^/\s@]+@/;
+/**
+ * Hand-written infrastructure the designer cannot read: anything that builds a resource or wires a route, authorizer or
+ * subscription. A regex over arbitrary TypeScript cannot tell safe from exposed (`{ url }`, `access: "public"`, a helper),
+ * so any such code is unverifiable until a person accepts it. Plain expressions and imports are not infrastructure.
+ */
+const INFRASTRUCTURE =
+  /\bnew\s+(sst|aws|cloudflare|pulumi|random|tls|vercel)\b|\.(route\w*|addAuthorizer|subscribe\w*|notify)\s*\(|\bsst\.(aws|cloudflare)\./;
 /** Raw Pulumi resources that put something on the internet or open it up. */
 const RAW_EXPOSURE =
-  /^pulumi:(aws\.(lambda\.FunctionUrl|apigatewayv2\.|apigateway\.|s3\.BucketPolicy|s3\.BucketPublicAccessBlock|cloudfront\.|lb\.|alb\.|appsync\.GraphQLApi)|cloudflare\.(Worker|Workers?Script|Record|Route))/;
+  /^pulumi:(aws\.(lambda\.(FunctionUrl|Permission)|apigatewayv2\.|apigateway\.|s3\.(BucketPolicy|BucketAcl|BucketPublicAccessBlock)|cloudfront\.|lb\.|alb\.|elb\.|ec2\.(SecurityGroup|SecurityGroupRule|VpcSecurityGroup)|appsync\.GraphQLApi)|cloudflare\.(Workers?|Workers?Script|Workers?Domain|Workers?Route|Record|Route|Zero))/i;
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -61,17 +69,25 @@ export function securityFindings(
 ): SecurityFinding[] {
   const found: Omit<SecurityFinding, "waived">[] = [];
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+  const from = new Map<string, Edge[]>();
+  const into = new Map<string, Edge[]>();
+  for (const e of graph.edges) {
+    from.set(e.from, [...(from.get(e.from) ?? []), e]);
+    into.set(e.to, [...(into.get(e.to) ?? []), e]);
+  }
+  /** A JWT authorizer needs a sign-in service to trust, and only an HTTP API has one. */
+  const hasAuth = graph.nodes.some((n) => n.kind === "aws.Auth" && n.managed);
   const add = (f: Omit<SecurityFinding, "waived">) => found.push(f);
 
   for (const n of graph.nodes) {
     if (!n.managed) {
-      if (EXPOSURE_WORDS.test(n.source ?? "")) {
+      if (INFRASTRUCTURE.test(n.source ?? "")) {
         add({
           code: "unverifiable-exposure",
           target: n.id,
           name: n.name,
           severity: "block",
-          message: `${n.name} is hand-written code that sets a URL, authorisation, access or CORS. The designer cannot check it.`,
+          message: `${n.name} is hand-written infrastructure. The designer cannot tell whether it is exposed.`,
           fix: "Draw it on the canvas so it can be checked, or accept it on purpose after reading it.",
         });
       }
@@ -118,8 +134,14 @@ export function securityFindings(
     }
 
     if (n.kind === "aws.Service") {
-      const behindAlb = graph.edges.some((e) => e.kind === "ref" && e.from === n.id);
-      if (n.props.public !== undefined || n.props.loadBalancer !== undefined || behindAlb) {
+      // The cluster is a ref too; only a load balancer, or `public`, puts the service on the internet.
+      const behindAlb = (from.get(n.id) ?? []).some(
+        (e) =>
+          e.kind === "ref" &&
+          (e.props.prop === "loadBalancer.instance" || byId.get(e.to)?.kind === "aws.Alb"),
+      );
+      const on = (v: unknown) => v !== undefined && v !== false;
+      if (on(n.props.public) || on(n.props.loadBalancer) || behindAlb) {
         add({
           code: "service-public",
           target: n.id,
@@ -132,8 +154,14 @@ export function securityFindings(
     }
 
     if (n.kind === "cloudflare.Worker") {
-      const inbound = graph.edges.some((e) => e.to === n.id && e.kind === "url");
-      if (n.props.url === true || isObject(n.props.url) || inbound) {
+      const inbound = (into.get(n.id) ?? []).some((e) => e.kind === "url");
+      if (
+        n.props.url === true ||
+        isObject(n.props.url) ||
+        typeof n.props.url === "string" ||
+        n.props.domain !== undefined ||
+        inbound
+      ) {
         add({
           code: "worker-url-public",
           target: n.id,
@@ -146,10 +174,16 @@ export function securityFindings(
     }
 
     if (API_KINDS.has(n.kind)) {
-      const routes = graph.edges.filter((e) => e.kind === "route" && e.from === n.id);
+      const routes = (from.get(n.id) ?? []).filter((e) => e.kind === "route");
       for (const e of routes) {
         const auth = e.props.auth;
-        const authed = typeof auth === "string" ? AUTHED.has(auth) : isObject(auth);
+        // A JWT authorizer is only written for an HTTP API, and only when the stack has an aws.Auth to trust.
+        const authed =
+          auth === "jwt"
+            ? n.kind === "aws.ApiGatewayV2" && hasAuth
+            : typeof auth === "string"
+              ? AUTHED.has(auth)
+              : isObject(auth);
         // A WebSocket is authorised once, when it connects; a later message rides on that connection.
         const needs = n.kind !== "aws.ApiGatewayWebSocket" || routeKey(e) === "$connect";
         if (needs && !authed) {
@@ -203,7 +237,11 @@ export function securityFindings(
     const env = n.props.environment;
     if (isObject(env)) {
       for (const [key, value] of Object.entries(env)) {
-        if (SECRET_KEY.test(key) && typeof value === "string" && value.length > 0) {
+        if (
+          typeof value === "string" &&
+          value.length > 0 &&
+          (SECRET_KEY.test(key) || SECRET_VALUE.test(value))
+        ) {
           add({
             code: "plaintext-secret",
             target: n.id,
@@ -228,21 +266,36 @@ export function securityFindings(
     }
   }
 
-  // A Router publishes whatever it routes to: a bucket is served to everyone.
+  // A Router publishes whatever it routes to. An API keeps its own authorizers, so it is checked on its own routes.
   for (const e of graph.edges) {
     if (e.kind !== "route") continue;
-    const from = byId.get(e.from);
+    const src = byId.get(e.from);
     const to = byId.get(e.to);
-    if (from?.kind === "aws.Router" && to?.kind === "aws.Bucket") {
+    if (src?.kind !== "aws.Router" || !to) continue;
+    const exposed: Record<string, [string, string]> = {
+      "aws.Bucket": [
+        "router-bucket-exposed",
+        `${src.name} serves ${to.name} to everyone through CloudFront.`,
+      ],
+      "aws.Function": [
+        "router-function-exposed",
+        `${src.name} sends the internet to ${to.name}, which does no sign-in of its own.`,
+      ],
+      "aws.Service": [
+        "router-service-exposed",
+        `${src.name} sends the internet to ${to.name}, which does no sign-in of its own.`,
+      ],
+    };
+    const hit = exposed[to.kind];
+    if (hit)
       add({
-        code: "router-bucket-exposed",
+        code: hit[0],
         target: e.id,
-        name: `${from.name} ${routeKey(e)}`.trim(),
+        name: `${src.name} ${routeKey(e)}`.trim(),
         severity: "block",
-        message: `${from.name} serves ${to.name} to everyone through CloudFront.`,
-        fix: "Serve only files meant to be public, or sign the URLs.",
+        message: hit[1],
+        fix: "Authenticate in the target, or route to an API with an authorizer instead.",
       });
-    }
   }
 
   const waived = new Set((graph.security?.waivers ?? []).map((w) => `${w.target}\u0000${w.code}`));

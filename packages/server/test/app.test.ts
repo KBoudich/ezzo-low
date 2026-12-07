@@ -1167,3 +1167,40 @@ describe("zero trust: nothing unauthenticated is published", () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe("zero trust: the code that deploys is checked, not only the graph file", () => {
+  test("code that exposes a function is refused even when the graph says nothing is open", async () => {
+    const s = setup();
+    const id = await newStack(s, "sample", false);
+    const saved = (await (await s.call(`/api/stacks/${id}`)).json()) as {
+      graph: Graph;
+      code: string;
+      userFiles: Record<string, string>;
+    };
+    const { emptyGraph } = await import("@ezzo-low/graph");
+    const graph = { ...emptyGraph(id), app: saved.graph.app };
+    const code = `${saved.code}\nnew sst.aws.Function("Open", { handler: "h.handler", url: true });\n`;
+    expect((await s.json(`/api/stacks/${id}`, "PUT", { graph, code, userFiles: {} })).status).toBe(
+      200,
+    );
+    const res = await s.json(`/api/stacks/${id}/runs`, "POST", { kind: "deploy", ...confirmed });
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as { findings: { code: string }[] };
+    expect(body.findings.map((f) => f.code)).toContain("unverifiable-exposure");
+  });
+
+  test("a stack cannot be saved while a run is using its files", async () => {
+    const s = setup((cmd) =>
+      cmd.includes("deploy") ? { holdMs: 300, lines: [["deploying", "stdout"]] } : awsReply(cmd),
+    );
+    const id = await newStack(s);
+    const saved = (await (await s.call(`/api/stacks/${id}`)).json()) as Record<string, unknown>;
+    const started = await s.json(`/api/stacks/${id}/runs`, "POST", {
+      kind: "deploy",
+      ...confirmed,
+    });
+    expect(started.status).toBe(202);
+    await waitFor(() => s.runner.calls.some((c) => c.cmd.includes("deploy")));
+    expect((await s.json(`/api/stacks/${id}`, "PUT", saved)).status).toBe(409);
+  });
+});

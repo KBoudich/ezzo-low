@@ -32,7 +32,7 @@ test("a function URL with no authorisation is blocked, an IAM one is not", () =>
 });
 
 test("an API route without an authorizer is blocked per route, on an AWS domain too", () => {
-  const nodes = [node("a", "aws.ApiGatewayV2"), node("f", "aws.Function")];
+  const nodes = [node("a", "aws.ApiGatewayV2"), node("f", "aws.Function"), node("au", "aws.Auth")];
   const open = edge("route", "a", "f", { route: "GET /orders" });
   const authed = edge("route", "a", "f", { route: "POST /orders", auth: "jwt" });
   const found = securityFindings(graph(nodes, [open, authed]));
@@ -152,4 +152,82 @@ test("a waiver covers one finding on one target, and nothing else", () => {
     [orders.id, false],
   ]);
   expect(blockingFindings(found).map((f) => f.target)).toEqual([orders.id]);
+});
+
+test("auth: jwt counts only on an HTTP API in a stack that has an aws.Auth", () => {
+  const route = edge("route", "a", "f", { route: "GET /x", auth: "jwt" });
+  const api = [node("a", "aws.ApiGatewayV2"), node("f", "aws.Function")];
+  expect(codes(graph(api, [route]))).toEqual(["route-unauthenticated"]);
+  expect(codes(graph([...api, node("au", "aws.Auth")], [route]))).toEqual([]);
+  const v1 = [node("a", "aws.ApiGatewayV1"), node("f", "aws.Function"), node("au", "aws.Auth")];
+  expect(codes(graph(v1, [route]))).toEqual(["route-unauthenticated"]);
+});
+
+test("a private service with only its cluster is fine; a load balancer or public makes it a finding", () => {
+  const svc = (props: Record<string, unknown> = {}) => node("s", "aws.Service", props);
+  const cluster = node("c", "aws.Cluster");
+  const toCluster = edge("ref", "s", "c", { prop: "cluster" });
+  expect(codes(graph([svc(), cluster], [toCluster]))).toEqual([]);
+  expect(codes(graph([svc({ public: false }), cluster], [toCluster]))).toEqual([]);
+  expect(codes(graph([svc({ public: { ports: [] } }), cluster], [toCluster]))).toEqual([
+    "service-public",
+  ]);
+  const alb = edge("ref", "s", "l", { prop: "loadBalancer.instance" });
+  expect(codes(graph([svc(), cluster, node("l", "aws.Alb")], [toCluster, alb]))).toEqual([
+    "service-public",
+  ]);
+});
+
+test("hand-written infrastructure is unverifiable however it is spelled, plain code is not", () => {
+  const custom = (source: string): Node => ({ ...node("c", "custom"), managed: false, source });
+  for (const source of [
+    'const url = true; new sst.aws.Function("F", { handler: "h", url });',
+    'new sst.aws.Bucket("B", { access: "public" });',
+    'const a = new sst.aws.ApiGatewayV2("A"); a.route("GET /", "h");',
+    'r.route("/api", fn.url);',
+    'api.addAuthorizer({ name: "x" });',
+  ])
+    expect([source, codes(graph([custom(source)]))]).toEqual([source, ["unverifiable-exposure"]]);
+  expect(codes(graph([custom('const stage = $app.stage === "production";')]))).toEqual([]);
+});
+
+test("a Router sending the internet to a function or service is flagged, to an API it is not", () => {
+  const r = node("r", "aws.Router");
+  const to = (kind: string) =>
+    graph([r, node("t", kind)], [edge("route", "r", "t", { route: "/x" })]);
+  expect(codes(to("aws.Function"))).toEqual(["router-function-exposed"]);
+  expect(codes(to("aws.Service"))).toEqual(["router-service-exposed"]);
+  expect(codes(to("aws.ApiGatewayV2"))).toEqual([]);
+});
+
+test("a Worker on a domain or with a URL string is public", () => {
+  expect(codes(graph([node("w", "cloudflare.Worker", { domain: "api.example.com" })]))).toEqual([
+    "worker-url-public",
+  ]);
+  expect(codes(graph([node("w", "cloudflare.Worker", { url: "x" })]))).toEqual([
+    "worker-url-public",
+  ]);
+  expect(codes(graph([node("w", "cloudflare.Worker")]))).toEqual([]);
+});
+
+test("more raw exposure classes and more secret shapes are caught", () => {
+  for (const kind of [
+    "pulumi:aws.lambda.Permission",
+    "pulumi:aws.s3.BucketAclV2",
+    "pulumi:aws.ec2.SecurityGroupRule",
+    "pulumi:cloudflare.WorkersDomain",
+    "pulumi:cloudflare.WorkersRoute",
+  ])
+    expect([kind, codes(graph([node("p", kind)]))]).toEqual([kind, ["raw-exposure"]]);
+  for (const environment of [
+    { SIGNING_KEY: "abc" },
+    { STRIPE_KEY: "abc" },
+    { DATABASE_URL: "postgres://app:hunter2@db/x" },
+    { SOMETHING: "sk_live_abcdef" },
+    { OTHER: "AKIAABCDEFGHIJKLMNOP" },
+  ])
+    expect([
+      JSON.stringify(environment),
+      codes(graph([node("f", "aws.Function", { environment })])),
+    ]).toEqual([JSON.stringify(environment), ["plaintext-secret"]]);
 });

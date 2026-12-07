@@ -183,7 +183,8 @@ const ${authorizerVarOf(api)} = ${varOf(api)}.addAuthorizer({
 function routeAuthArg(e: Edge, g: Graph, from: Node): string[] {
   if (e.kind !== "route") return [];
   // IAM sign-in, which a service calling the API can do.
-  if (e.props.auth === "iam") return ["{ auth: { iam: true } }"];
+  if (e.props.auth === "iam" && ["aws.ApiGatewayV2", "aws.ApiGatewayWebSocket"].includes(from.kind))
+    return ["{ auth: { iam: true } }"];
   if (e.props.auth === "jwt" && from.kind === "aws.ApiGatewayV2" && jwtIssuerFor(g, from))
     return [`{ auth: { jwt: { authorizer: ${authorizerVarOf(from)}.id } } }`];
   return [];

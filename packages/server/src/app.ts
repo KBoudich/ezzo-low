@@ -7,7 +7,7 @@ import {
 import { deployFiles } from "@ezzo-low/deploy";
 import { createGitHubClient, GitHubError } from "@ezzo-low/github";
 import type { Graph } from "@ezzo-low/graph";
-import { INFRA_FILE, isLinked, projectFiles, providersOf } from "@ezzo-low/sync";
+import { INFRA_FILE, isLinked, parse, projectFiles, providersOf } from "@ezzo-low/sync";
 import type { JwksSource } from "@ezzo-low/trust";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -224,8 +224,17 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
    * graph, so a client cannot skip it; only a person's waiver in that graph lets a finding through.
    */
   const requireSecure = async (id: string) => {
-    const { graph } = await store.read(id);
-    const blocking = blockingFindings(securityFindings(graph));
+    const { graph, code } = await store.read(id);
+    // `sst deploy` runs infra/app.ts, not the graph file. The two agree when the designer wrote them, but a file edited
+    // on disk or a save that sent both can disagree, so what the code says is checked too.
+    const fromCode = parse(code, graph).graph;
+    const seen = new Set<string>();
+    const blocking = blockingFindings([
+      ...securityFindings(graph),
+      ...securityFindings(fromCode),
+    ]).filter(
+      (f) => !seen.has(`${f.target}\u0000${f.code}`) && seen.add(`${f.target}\u0000${f.code}`),
+    );
     if (blocking.length > 0) throw new SecurityBlockedError(blocking);
   };
 
@@ -262,6 +271,9 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
   app.put("/api/stacks/:id", async (c) => {
     const body = SaveBody.safeParse(await c.req.json().catch(() => null));
     if (!body.success) throw new StackError("Send graph, code and userFiles");
+    // A run reads the project files after the check, so they must not change under it.
+    if (runs.hasActiveRun(c.req.param("id")))
+      throw new StackError("A run is still in progress for this stack", 409);
     return c.json({ meta: await store.write(c.req.param("id"), body.data) });
   });
   app.delete("/api/stacks/:id", async (c) => {

@@ -649,3 +649,51 @@ describe("a route's JWT authorisation", () => {
     expect(emitFile(g)).not.toContain("jwt");
   });
 });
+
+describe("a lookalike authorizer is not read as the designer's", () => {
+  const auth = {
+    id: "n-auth",
+    kind: "aws.Auth",
+    name: "MyAuth",
+    props: { issuer: "packages/functions/src/auth.handler" },
+    position: { x: 0, y: 300 },
+    managed: true,
+  };
+  const g: Graph = {
+    ...sample,
+    nodes: [...sample.nodes, auth],
+    edges: sample.edges.map((e) =>
+      e.kind === "route" ? { ...e, props: { ...e.props, auth: "jwt" } } : e,
+    ),
+  };
+
+  test("an issuer that is not an aws.Auth of the stack leaves the route unauthenticated", () => {
+    const code = emitFile(g).replace("issuer: myAuth.url", "issuer: fake.url");
+    const parsed = parse(`const fake = { url: "https://evil.example" };\n${code}`, g).graph;
+    expect(
+      parsed.edges.filter((e) => e.kind === "route").every((e) => e.props.auth === undefined),
+    ).toBe(true);
+  });
+
+  test("an authorizer of another API does not authorise this API's routes", () => {
+    const code = emitFile(g).replace("{ authorizer: apiJwt.id }", "{ authorizer: otherJwt.id }");
+    const parsed = parse(code, g).graph;
+    expect(
+      parsed.edges.filter((e) => e.kind === "route").every((e) => e.props.auth === undefined),
+    ).toBe(true);
+  });
+
+  test("an IAM route argument is only written for an API", () => {
+    const router = { ...sample.nodes[0]!, id: "r", kind: "aws.Router", name: "Edge" };
+    const toApi = sample.edges.find((e) => e.kind === "route")!;
+    const withRouter: Graph = {
+      ...sample,
+      nodes: [...sample.nodes, router],
+      edges: [
+        ...sample.edges,
+        { ...toApi, id: "er", from: "r", props: { route: "/x", auth: "iam" } },
+      ],
+    };
+    expect(emitFile(withRouter).match(/auth: \{ iam: true \}/g) ?? []).toHaveLength(0);
+  });
+});
