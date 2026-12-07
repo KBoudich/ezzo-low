@@ -9,6 +9,7 @@
   "scripts": {
     "typecheck": "tsc -p .",
     "check:sst": "bun scripts/check-sst.ts",
+    "check:auth": "bun scripts/check-auth-sst.ts",
     "check:fresh": "bun scripts/check-fresh.ts"
   },
   "dependencies": {
