@@ -521,9 +521,9 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .security-bad { color: var(--err); font-weight: 600; }
 .security-ok { color: var(--ok); }
 .security-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
-.security-item { padding: 8px; border: 1px solid var(--line); border-left: 3px solid var(--err); border-radius: 6px; background: var(--panel); overflow-wrap: anywhere; }
-.security-item.waived { border-left-color: var(--muted); }
-.security-item.warn { border-left-color: var(--aws); }
+.security-item { --tint: var(--err); padding: 8px; border: 1px solid color-mix(in srgb, var(--tint) 55%, var(--line)); border-radius: 6px; background: color-mix(in srgb, var(--tint) 7%, var(--panel)); overflow-wrap: anywhere; }
+.security-item.waived { --tint: var(--muted); }
+.security-item.warn { --tint: var(--aws); }
 .security-fix, .security-waiver { margin-top: 4px; color: var(--muted); }
 .security-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .security-form { display: grid; gap: 4px; margin-top: 6px; }
