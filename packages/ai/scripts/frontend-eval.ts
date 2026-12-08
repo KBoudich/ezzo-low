@@ -167,6 +167,9 @@ type Row = {
   msToProposal?: number;
   usedEdits?: boolean;
   rewroteWholeFile?: boolean;
+  /** What the model sent to propose_file_changes, and the files after the edits were applied. */
+  inputs?: unknown;
+  final?: Record<string, string>;
   paths?: string[];
   rejected?: string[];
   buildErrors?: number;
@@ -397,6 +400,9 @@ for (const modelName of models) {
         row.reply = result.text.slice(0, 300);
         // What the model really sent: an entry with `edits` is an edit, one with `contents` for a file that exists is a rewrite.
         row.usedEdits = proposalInputs.some((f) => f.edits !== undefined);
+        // Kept in the rows so a failure can be read: what was sent, and the files after the edits were applied.
+        row.inputs = proposalInputs;
+        row.final = proposed;
         // A small change should not rewrite a file that exists, whatever its size.
         row.rewroteWholeFile = proposalInputs.some((f) => {
           const path = typeof f.path === "string" ? canonicalPath(f.path) : undefined;
