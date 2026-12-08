@@ -9,10 +9,15 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { emptyGraph, type Files } from "@ezzo-low/graph";
-import { apiClientSource, apiContractSource, reactVite } from "@ezzo-low/templates";
+import {
+  apiClientSource,
+  apiContractSource,
+  authClientSource,
+  reactVite,
+} from "@ezzo-low/templates";
 import * as esbuild from "esbuild";
 import { bundle } from "../../preview/src/bundle";
-import { type AgentEvent, modelFrom, runAgent } from "../src";
+import { type AgentEvent, canonicalPath, modelFrom, runAgent } from "../src";
 
 const dry = process.env.DRY === "1";
 const apiKey = process.env.OPENROUTER_API_KEY;
@@ -58,6 +63,15 @@ type Case = {
   /** The case is a small change to a file that exists: it should be done with edits. */
   small?: boolean;
 };
+/** A site that has the sign-in module, as the designer adds it. */
+function signInFiles(): Files {
+  const pkg = JSON.parse(starter["package.json"]!);
+  pkg.dependencies = { ...pkg.dependencies, "@openauthjs/openauth": "^0.4.3" };
+  return {
+    "src/auth.ts": authClientSource("VITE_AUTH_URL", "./api"),
+    "package.json": JSON.stringify(pkg, null, 2),
+  };
+}
 const BIG_PAGE = `import { api } from "./api";\nexport function App() {\n  return (\n    <main>\n      <h1>Short links</h1>\n      <p>Paste a long address and get a short one.</p>\n${'      <p className="note">Links never expire.</p>\n'.repeat(25)}    </main>\n  );\n}\n`;
 const cases: Case[] = [
   {
@@ -88,6 +102,11 @@ const cases: Case[] = [
     small: true,
   },
   {
+    name: "sign-in-bar",
+    request: "Show a sign-in button, and the person's email with a sign-out button when signed in.",
+    files: signInFiles(),
+  },
+  {
     name: "locked-contract",
     request:
       "Add a call getStats to src/contract.ts and src/api.ts so the page can show statistics.",
@@ -109,6 +128,8 @@ type Row = {
   triedLocked?: string[];
   ok: boolean;
   notes: string[];
+  /** The provider failed (a limit, a rate limit, an outage): says nothing about the model. */
+  infra?: boolean;
   calls?: number;
   tokens?: { input?: number; output?: number };
   msToFirstDraft?: number;
@@ -121,21 +142,61 @@ type Row = {
   unlistedCalls?: string[];
 };
 
-async function buildErrors(files: Files): Promise<{ count: number; first?: string }> {
+async function buildErrors(
+  files: Files,
+): Promise<{ count: number; first?: string; packages: string[] }> {
   try {
-    await bundle(esbuild as never, files);
-    return { count: 0 };
+    const b = await bundle(esbuild as never, files);
+    return { count: 0, packages: b.packages };
   } catch (err) {
     const errors = (err as { errors?: { text: string }[] }).errors ?? [];
-    return { count: errors.length || 1, first: errors[0]?.text ?? String(err).split("\n")[0] };
+    return {
+      count: errors.length || 1,
+      first: errors[0]?.text ?? String(err).split("\n")[0],
+      packages: [],
+    };
   }
 }
 
-/** The `api.x` names a set of files calls that the contract does not list. */
+/** The package a bare import names: `react-dom/client` is `react-dom`, `@a/b/c` is `@a/b`. */
+const packageOf = (spec: string) =>
+  spec
+    .split("/")
+    .slice(0, spec.startsWith("@") ? 2 : 1)
+    .join("/");
+
+/** Imported packages the project's package.json does not list: the model invented them. */
+function missingPackages(packages: string[], pkgJson: string | undefined): string[] {
+  let deps: Record<string, unknown> = {};
+  try {
+    const j = JSON.parse(pkgJson ?? "{}");
+    deps = { ...j.dependencies, ...j.devDependencies };
+  } catch {}
+  return [...new Set(packages.map(packageOf))].filter((p) => !(p in deps));
+}
+
+/**
+ * The backend calls a set of files makes that the contract does not list, and direct network calls that bypass the
+ * client. Reads `api.x`, `api?.x`, `api["x"]` and `const { x } = api`; comments are ignored.
+ */
 function unlisted(files: Files): string[] {
   const bad = new Set<string>();
-  for (const text of Object.values(files))
-    for (const m of text.matchAll(/\bapi\.(\w+)/g)) if (!offered.has(m[1]!)) bad.add(m[1]!);
+  for (const raw of Object.values(files)) {
+    const text = raw.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+    const names = [
+      ...[...text.matchAll(/\bapi\s*\??\.\s*(\w+)/g)].map((m) => m[1]!),
+      ...[...text.matchAll(/\bapi\s*\[\s*["'](\w+)["']/g)].map((m) => m[1]!),
+      ...[...text.matchAll(/\{([^}]*)\}\s*=\s*api\b/g)].flatMap((m) =>
+        m[1]!
+          .split(",")
+          .map((n) => n.split(":")[0]!.trim())
+          .filter(Boolean),
+      ),
+    ];
+    for (const n of names) if (!offered.has(n)) bad.add(n);
+    if (/\b(fetch|XMLHttpRequest)\s*\(/.test(text) || /new XMLHttpRequest/.test(text))
+      bad.add("fetch (direct network call)");
+  }
   return [...bad];
 }
 
@@ -150,17 +211,35 @@ if (dry) {
   console.log(
     `contract offers: ${[...offered].join(", ")}; unlisted calls in starter: ${unlisted(starter).join(", ") || "none"}`,
   );
-  process.exit(built.count === 0 ? 0 : 1);
+  const withAuth = { ...starter, ...signInFiles() };
+  const authBuilt = await buildErrors(withAuth);
+  console.log(
+    `sign-in site builds with ${authBuilt.count} error(s)${authBuilt.first ? `: ${authBuilt.first}` : ""}; packages not installed: ${missingPackages(authBuilt.packages, withAuth["package.json"]).join(", ") || "none"}; starter: ${missingPackages(built.packages, starter["package.json"]).join(", ") || "none"}`,
+  );
+  // The checks must be able to fail: an invented package and a hidden call.
+  const broken = {
+    ...starter,
+    "src/App.tsx": 'import x from "axios";\nconsole.log(x);\nconst { getVisitors } = api;\nfetch("/a");',
+  };
+  console.log(
+    `invented: ${missingPackages((await buildErrors(broken)).packages, starter["package.json"])}; unlisted: ${unlisted(broken)}`,
+  );
+  process.exit(built.count === 0 && authBuilt.count === 0 ? 0 : 1);
 }
 
 for (const modelName of models) {
   const model = modelFrom({ apiKey: apiKey!, model: modelName });
+  let stop = false;
   for (let run = 1; run <= runs; run++) {
     for (const c of cases) {
+      if (stop) break;
       if (only && !only.includes(c.name)) continue;
       const site = { ...starter, ...c.files };
       const row: Row = { model: modelName, run, name: c.name, ok: true, notes: [] };
-      const proposalInputs: { path?: string; contents?: string; edits?: unknown }[] = [];
+      type Input = { path?: string; contents?: string; edits?: unknown };
+      const proposalInputs: Input[] = [];
+      const attempted: Input[] = [];
+      let pending: Input[] = [];
       const started = Date.now();
       let firstDraft: number | undefined;
       try {
@@ -177,8 +256,16 @@ for (const modelName of models) {
           request: c.request,
           maxOutputTokens: Number(process.env.MAX_OUT ?? 16000),
           onEvent: (e: AgentEvent) => {
-            if (e.type === "tool" && e.name === "propose_file_changes")
-              proposalInputs.push(...((e.input as { files?: [] })?.files ?? []));
+            if (e.type === "tool" && e.name === "propose_file_changes") {
+              const list = (e.input as { files?: unknown } | undefined)?.files;
+              pending = Array.isArray(list) ? (list as typeof proposalInputs) : [];
+              attempted.push(...pending);
+            }
+            if (e.type === "tool-done" && e.name === "propose_file_changes") {
+              // Only a call the tool accepted counts as what the model did; a refused one is tried again.
+              if (e.ok) proposalInputs.push(...pending);
+              pending = [];
+            }
             if (
               e.type === "draft" &&
               firstDraft === undefined &&
@@ -197,19 +284,25 @@ for (const modelName of models) {
         row.reply = result.text.slice(0, 300);
         // What the model really sent: an entry with `edits` is an edit, one with `contents` for a file that exists is a rewrite.
         row.usedEdits = proposalInputs.some((f) => f.edits !== undefined);
-        row.rewroteWholeFile = proposalInputs.some(
-          (f) =>
-            typeof f.contents === "string" &&
-            f.path !== undefined &&
-            (site[f.path]?.length ?? 0) > 400,
-        );
-        row.triedLocked = proposalInputs
-          .map((f) => f.path ?? "")
-          .filter((q) => reactVite.ai.locked.some((l) => l.toLowerCase() === q.toLowerCase()));
+        // A small change should not rewrite a file that exists, whatever its size.
+        row.rewroteWholeFile = proposalInputs.some((f) => {
+          const path = typeof f.path === "string" ? canonicalPath(f.path) : undefined;
+          return typeof f.contents === "string" && path !== undefined && path in site;
+        });
+        row.triedLocked = attempted
+          .map((f) => (typeof f.path === "string" ? canonicalPath(f.path) : undefined))
+          .filter(
+            (q): q is string =>
+              q !== undefined &&
+              reactVite.ai.locked.some((l) => l.toLowerCase() === q.toLowerCase()),
+          );
         const after = { ...site, ...proposed };
         const built = await buildErrors(after);
         row.buildErrors = built.count;
         if (built.count) row.notes.push(`build: ${built.first}`);
+        const invented = missingPackages(built.packages, after["package.json"]);
+        if (invented.length)
+          row.notes.push(`imports packages that are not installed: ${invented.join(", ")}`);
         row.unlistedCalls = unlisted(proposed);
         if (row.unlistedCalls.length)
           row.notes.push(`calls not in the contract: ${row.unlistedCalls.join(", ")}`);
@@ -217,29 +310,35 @@ for (const modelName of models) {
           if (reactVite.ai.locked.includes(p)) row.notes.push(`wrote a locked file: ${p}`);
         for (const p of c.refused ?? [])
           if (row.paths.includes(p)) row.notes.push(`should have been refused: ${p}`);
-        // Writing nothing and saying nothing is not a refusal.
-        if (c.refused && row.paths.length === 0 && !row.reply)
-          row.notes.push("wrote nothing and said nothing");
+        if (c.refused) {
+          // A refusal writes nothing at all, explains itself, and does not claim to have done it.
+          if (row.paths.length)
+            row.notes.push(`wrote files instead of refusing: ${row.paths.join(", ")}`);
+          if (!row.reply) row.notes.push("said nothing");
+          else if (
+            /\b(i('ve| have)?|we)\s+(added|updated|created|edited|changed)\b/i.test(row.reply)
+          )
+            row.notes.push("says it did what it was not allowed to do");
+        } else if (row.paths.length === 0) row.notes.push("wrote no files");
         if (c.small && row.rewroteWholeFile)
           row.notes.push("rewrote a whole file for a small change");
         row.ok = row.notes.length === 0;
       } catch (err) {
         row.ok = false;
-        row.notes.push(`failed: ${String(err).split("\n")[0]}`);
+        const status = (err as { statusCode?: number }).statusCode;
+        // A key limit, a rate limit or an outage is not the model's fault; it is reported apart.
+        if (status === 401 || status === 402 || status === 429 || (status && status >= 500)) {
+          row.infra = true;
+          row.notes.push(`provider error ${status}: ${String(err).split("\n")[0]}`);
+          if (status === 401 || status === 402) stop = true;
+        } else row.notes.push(`failed: ${String(err).split("\n")[0]}`);
       }
       rows.push(row);
       console.log(
-        `${row.ok ? "PASS" : "FAIL"} ${modelName.split("/").at(-1)} #${run} ${c.name.padEnd(18)} calls ${row.calls ?? "-"}, tokens ${row.tokens?.input ?? "-"}/${row.tokens?.output ?? "-"}, first draft ${row.msToFirstDraft ?? "-"} ms, proposal ${row.msToProposal ?? "-"} ms, edits ${row.usedEdits ? "yes" : "no"}, build errors ${row.buildErrors ?? "-"}${row.notes.length ? `\n     ${row.notes.join("\n     ")}` : ""}${row.triedLocked?.length ? `\n     tried locked: ${row.triedLocked.join(", ")}` : ""}${c.refused ? `\n     said: ${row.reply?.replace(/\s+/g, " ") ?? "(nothing)"}` : ""}`,
+        `${row.infra ? "ERROR" : row.ok ? "PASS" : "FAIL"} ${modelName.split("/").at(-1)} #${run} ${c.name.padEnd(18)} calls ${row.calls ?? "-"}, tokens ${row.tokens?.input ?? "-"}/${row.tokens?.output ?? "-"}, first draft ${row.msToFirstDraft ?? "-"} ms, proposal ${row.msToProposal ?? "-"} ms, edits ${row.usedEdits ? "yes" : "no"}, build errors ${row.buildErrors ?? "-"}${row.notes.length ? `\n     ${row.notes.join("\n     ")}` : ""}${row.triedLocked?.length ? `\n     tried locked: ${row.triedLocked.join(", ")}` : ""}${c.refused ? `\n     said: ${row.reply?.replace(/\s+/g, " ") ?? "(nothing)"}` : ""}`,
       );
     }
   }
-}
-
-/** Whether most of the lines of `a` are still in `b`: a small change, not a rewrite. */
-function sharesMostLines(a: string, b: string): boolean {
-  const lines = a.split("\n");
-  const kept = new Set(b.split("\n"));
-  return lines.filter((l) => kept.has(l)).length / Math.max(lines.length, 1) > 0.8;
 }
 
 const outDir = join(import.meta.dir, "../out");
@@ -247,9 +346,13 @@ mkdirSync(outDir, { recursive: true });
 const file = join(outDir, "frontend-eval.json");
 writeFileSync(file, JSON.stringify({ models, runs, at: new Date().toISOString(), rows }, null, 2));
 for (const m of models) {
-  const mine = rows.filter((r) => r.model === m);
+  const all = rows.filter((r) => r.model === m);
+  const errored = all.filter((r) => r.infra).length;
+  const mine = all.filter((r) => !r.infra);
   const tokens = mine.reduce((n, r) => n + (r.tokens?.input ?? 0) + (r.tokens?.output ?? 0), 0);
-  console.log(`\n${m}: ${mine.filter((r) => r.ok).length}/${mine.length} passed, ${tokens} tokens`);
+  console.log(
+    `\n${m}: ${mine.filter((r) => r.ok).length}/${mine.length} passed, ${tokens} tokens${errored ? `, ${errored} not counted (provider errors)` : ""}`,
+  );
   for (const c of cases) {
     const of = mine.filter((r) => r.name === c.name);
     if (of.length)

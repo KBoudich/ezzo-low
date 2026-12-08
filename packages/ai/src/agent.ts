@@ -42,6 +42,8 @@ export type Focus =
       files: Files;
       /** The preview's latest build and runtime errors, newest last. */
       previewErrors: () => string[];
+      /** Paths in `files` that are an open proposal, shown to the person but not saved or accepted yet. */
+      proposed?: string[];
     };
 
 /** A recent message of the conversation, as plain text. */
@@ -370,7 +372,7 @@ export async function runAgent(opts: {
   };
 
   const context = site
-    ? `Site files:\n${Object.keys(site.files).sort().join("\n")}\n\nThe generated API client:\n${untrusted(site.template.ai.apiClient, site.files[site.template.ai.apiClient] ?? "(none)")}\n\nWhat the backend offers (generated, locked):\n${untrusted(site.template.ai.contract, site.files[site.template.ai.contract] ?? "(none)")}\n\nRequest: ${opts.request}`
+    ? `Site files:\n${Object.keys(site.files).sort().join("\n")}${site.proposed?.length ? `\n\nNot saved yet (an open proposal the person has not accepted; they are in the list above and you may build on them): ${site.proposed.join(", ")}` : ""}\n\nThe generated API client:\n${untrusted(site.template.ai.apiClient, site.files[site.template.ai.apiClient] ?? "(none)")}\n\nWhat the backend offers (generated, locked):\n${untrusted(site.template.ai.contract, site.files[site.template.ai.contract] ?? "(none)")}\n\nRequest: ${opts.request}`
     : userPrompt(opts.graph, opts.request, opts.turns ?? []);
 
   const result = streamText({

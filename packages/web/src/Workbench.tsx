@@ -195,10 +195,13 @@ export function Workbench({
     end.current?.scrollIntoView({ block: "end" });
   }, [messages, proposal, live]);
 
+  const sending = useRef(false);
   const send = async (text?: string) => {
     const request = (text ?? draft).trim();
-    if (!request || busy || accepting) return;
+    // A ref, not only `busy`: two sends in the same frame both see busy as false.
+    if (!request || busy || accepting || sending.current) return;
     if (!settings.apiKey) return setShowSettings(true);
+    sending.current = true;
     // A follow-up refines what is proposed instead of throwing it away; if the turn fails it comes back as it was.
     const previous = proposal;
     setCarried(previous);
@@ -220,6 +223,7 @@ export function Workbench({
             template,
             files: { ...files, ...previous?.files },
             previewErrors: () => errors.current,
+            ...(previous ? { proposed: Object.keys(previous.files) } : {}),
           },
           request,
           history: past,
@@ -240,21 +244,31 @@ export function Workbench({
           signal,
         }),
       );
+      // A turn that proposed nothing (a question) leaves the open proposal exactly as it was.
+      if (!result.files && previous) {
+        setProposal(previous);
+        append(
+          message("assistant", result.text || "No answer.", {
+            steps: result.steps,
+            focus,
+            usage: result.usage,
+          }),
+        );
+        return;
+      }
       // What was proposed before, plus this turn's changes; a file put back to what the project has drops out.
       const merged: Files = { ...previous?.files, ...result.files?.files };
       for (const p of Object.keys(merged)) if (merged[p] === files[p]) delete merged[p];
-      const proposed = result.files
-        ? { ...result.files, files: merged }
-        : previous
-          ? { files: merged, rejected: [] }
-          : undefined;
+      const proposed = result.files ? { ...result.files, files: merged } : undefined;
       const changed = Object.keys(merged);
+      // The list names what this turn changed; the whole proposal is what is on screen.
+      const thisTurn = Object.keys(result.files?.files ?? {}).filter((p) => p in merged);
       const reply = message(
         "assistant",
-        result.text || (changed.length ? "Proposed files:" : "No answer."),
+        result.text || (thisTurn.length ? "Proposed files:" : "No answer."),
         {
-          ...(changed.length
-            ? { list: changed.map((p) => `${p in files ? "Change" : "Add"} ${p}`) }
+          ...(thisTurn.length
+            ? { list: thisTurn.map((p) => `${p in files ? "Change" : "Add"} ${p}`) }
             : {}),
           steps: [
             ...result.steps,
@@ -267,11 +281,12 @@ export function Workbench({
       if (proposed && changed.length > 0) {
         setProposal({
           ...proposed,
-          request,
+          request: previous ? `${previous.request}, then: ${request}` : request,
           messageId: reply.id,
           base: Object.fromEntries(changed.map((p) => [p, files[p] ?? ""])),
         });
-        setOpen(changed[0]!);
+        // The person's own pick stays; otherwise show what this turn changed.
+        if (!following.current.picked) setOpen(thisTurn[0] ?? changed[0]!);
         setShowDiff(true);
       }
       append(reply);
@@ -282,6 +297,7 @@ export function Workbench({
       // The proposal (or nothing) replaces the draft.
       setDrafting(undefined);
       setCarried(undefined);
+      sending.current = false;
     }
   };
 
@@ -373,7 +389,9 @@ export function Workbench({
             title={path}
           >
             {path.split("/").at(-1)}
-            {proposal && path in proposal.files && <span className="tag">proposed</span>}
+            {(proposal ?? carried)?.files[path] !== undefined && (
+              <span className="tag">proposed</span>
+            )}
             {isGenerated(path) && <span className="tag">generated</span>}
           </button>
         ))}
@@ -394,7 +412,7 @@ export function Workbench({
               </>
             ) : isGenerated(open) ? (
               "generated from the canvas · read-only"
-            ) : drafting ? (
+            ) : drafting || carried ? (
               "draft · nothing is saved until you accept"
             ) : proposal ? (
               "proposal · accept or discard to edit"
