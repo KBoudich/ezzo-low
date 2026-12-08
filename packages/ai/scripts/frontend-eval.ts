@@ -453,10 +453,16 @@ for (const modelName of models) {
         row.ok = false;
         const status = (err as { statusCode?: number }).statusCode;
         // A key limit, a rate limit or an outage is not the model's fault; it is reported apart.
-        if (status === 401 || status === 402 || status === 429 || (status && status >= 500)) {
+        if (
+          status === 401 ||
+          status === 402 ||
+          status === 403 ||
+          status === 429 ||
+          (status && status >= 500)
+        ) {
           row.infra = true;
           row.notes.push(`provider error ${status}: ${String(err).split("\n")[0]}`);
-          if (status === 401 || status === 402) stop = true;
+          if (status === 401 || status === 402 || status === 403) stop = true;
         } else row.notes.push(`failed: ${String(err).split("\n")[0]}`);
       }
       rows.push(row);
