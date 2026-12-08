@@ -337,6 +337,23 @@ export function Workbench({
     return () => window.clearTimeout(timer);
   }, [armed, preview, busy, accepting, proposal, shown, files, messages, errorCount]);
 
+  /** Take one file out of the open proposal (the model cannot revert a file it has carried); the rest stays. */
+  const dropFile = (path: string) => {
+    if (!proposal || accepting) return;
+    const rest = Object.keys(proposal.files).filter((p) => p !== path);
+    if (rest.length === 0) {
+      cancelHeal();
+      setFix(undefined);
+      return setProposal(undefined);
+    }
+    setProposal({
+      ...proposal,
+      files: Object.fromEntries(rest.map((p) => [p, proposal.files[p]!])),
+      base: Object.fromEntries(rest.map((p) => [p, proposal.base[p] ?? ""])),
+    });
+    if (open === path) setOpen(rest[0]!);
+  };
+
   /** A change from the toolbar (a look, the kit): shown as a proposal like the assistant's, to accept or not. */
   const proposeFiles = (changed: Files, request: string) => {
     const paths = Object.keys(changed).filter((p) => files[p] !== changed[p]);
@@ -444,6 +461,14 @@ export function Workbench({
                 </span>{" "}
                 <button type="button" onClick={() => setShowDiff((v) => !v)}>
                   {showDiff ? "Show file" : "Show changes"}
+                </button>
+                <button
+                  type="button"
+                  disabled={accepting}
+                  onClick={() => dropFile(open)}
+                  title="Leave this file out of the proposal; the project keeps its own version"
+                >
+                  Drop
                 </button>
               </>
             ) : isGenerated(open) ? (

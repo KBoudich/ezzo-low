@@ -261,7 +261,7 @@ the preview's test user; file contents and errors stay untrusted data.
 
 **Vibecoding, in order**
 1. ~~V3 self-heal~~ built (see V3 above); remaining: a `frontend-eval` case for it.
-2. A "Drop" button per proposed file (the model cannot revert a carried file or remove a new one; only Discard undoes it).
+2. ~~"Drop" button per proposed file~~ built: leaves one file out of the open proposal (`dropFile` in `Workbench.tsx`).
 3. V5 a short page plan before code, with a small prompt enhancer.
 4. Starter prompts, so the first screen is not blank.
 5. Astro as a second template (cold start about 80 s).
