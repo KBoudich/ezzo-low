@@ -18,6 +18,7 @@ import {
   tool,
 } from "ai";
 import { describeChange } from "./describe";
+import { type Draft, partialDraft } from "./draft";
 import { canonicalPath, checkWrites, isLocked } from "./frontend";
 import { OPENROUTER } from "./model";
 import { applyOps, opsJsonSchema, placeNew } from "./ops";
@@ -49,7 +50,9 @@ export type PastMessage = { role: "user" | "assistant"; text: string };
 export type AgentEvent =
   | { type: "text"; text: string }
   | { type: "tool"; name: string; label: string }
-  | { type: "tool-done"; name: string; label: string; ok: boolean };
+  | { type: "tool-done"; name: string; label: string; ok: boolean }
+  /** A site file proposal that is still being written: a draft to show, not saved and not yet checked as a whole. */
+  | ({ type: "draft" } & Draft);
 
 export type CanvasProposal = {
   graph: Graph;
@@ -385,8 +388,28 @@ export async function runAgent(opts: {
   });
 
   let text = "";
+  // The arguments of a propose_file_changes call arrive as JSON text; what they say so far is shown as a draft.
+  const writing = new Map<string, { json: string; sent: number }>();
+  const DRAFT_EVERY_MS = 120;
+  const sendDraft = (w: { json: string; sent: number }, force: boolean) => {
+    if (!site || (!force && Date.now() - w.sent < DRAFT_EVERY_MS)) return;
+    w.sent = Date.now();
+    emit({ type: "draft", ...partialDraft(w.json, site.template) });
+  };
   for await (const part of result.fullStream) {
-    if (part.type === "text-delta") {
+    if (part.type === "tool-input-start" && part.toolName === "propose_file_changes") {
+      writing.set(part.id, { json: "", sent: 0 });
+    } else if (part.type === "tool-input-delta") {
+      const w = writing.get(part.id);
+      if (w) {
+        w.json += part.delta;
+        sendDraft(w, false);
+      }
+    } else if (part.type === "tool-input-end") {
+      const w = writing.get(part.id);
+      if (w) sendDraft(w, true);
+      writing.delete(part.id);
+    } else if (part.type === "text-delta") {
       text += part.text;
       emit({ type: "text", text: part.text });
     } else if (part.type === "tool-call") {

@@ -25,6 +25,7 @@ export {
   type PulumiLink,
   rebaseDesign,
 } from "./design";
+export { type Draft, partialDraft } from "./draft";
 export {
   askForFiles,
   canonicalPath,

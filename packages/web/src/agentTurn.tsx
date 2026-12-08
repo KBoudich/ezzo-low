@@ -52,6 +52,8 @@ export function useAgentTurn(options: { stopOnClose?: boolean } = {}) {
       const onEvent = (e: AgentEvent) =>
         setLive((l) => {
           const cur = l ?? { text: "", steps: [] };
+          // A draft is for the workbench's editor and preview, not for the message being written.
+          if (e.type === "draft") return cur;
           if (e.type === "text") return { ...cur, text: cur.text + e.text };
           if (e.type === "tool")
             return { ...cur, steps: [...cur.steps, { label: e.label, done: false, ok: true }] };

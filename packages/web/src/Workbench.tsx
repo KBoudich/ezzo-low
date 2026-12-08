@@ -1,4 +1,4 @@
-import { runAgent } from "@ezzo-low/ai";
+import { type Draft, runAgent } from "@ezzo-low/ai";
 import type { Files, Node as GNode, Graph } from "@ezzo-low/graph";
 import { BundlerRuntime, type PreviewRuntime } from "@ezzo-low/preview";
 import { applyLook, kitUpgrade, LOOKS, lookOf, type Template } from "@ezzo-low/templates";
@@ -58,6 +58,8 @@ export function Workbench({
 }) {
   const settings = useSettings();
   const [proposal, setProposal] = useState<FileProposal>();
+  // What the assistant has written so far of a proposal it is still making: shown, run in the preview, never saved.
+  const [drafting, setDrafting] = useState<Draft>();
   const [open, setOpen] = useState(() =>
     template.ai.context.at(-1)! in files ? template.ai.context.at(-1)! : Object.keys(files)[0]!,
   );
@@ -73,7 +75,13 @@ export function Workbench({
   const [log, setLog] = useState<string[]>([]);
 
   // What the editor and the preview show: the project plus anything proposed and not yet decided.
-  const shown = useMemo(() => ({ ...files, ...proposal?.files }), [files, proposal]);
+  const shown = useMemo(
+    () => ({ ...files, ...(proposal ? proposal.files : drafting?.files) }),
+    [files, proposal, drafting],
+  );
+  // The editor also shows the file being typed right now; the preview does not run half a file.
+  const editorText = (p: string) =>
+    !proposal && drafting?.writing?.path === p ? drafting.writing.contents : (shown[p] ?? "");
   const paths = useMemo(() => Object.keys(shown).sort(), [shown]);
   const isGenerated = (p: string) => p === template.ai.apiClient || p === template.ai.contract;
   const readOnly = isGenerated(open) || !!proposal || busy;
@@ -174,7 +182,13 @@ export function Workbench({
           },
           request,
           history: past,
-          onEvent,
+          onEvent: (e) => {
+            if (e.type !== "draft") return onEvent(e);
+            setDrafting({ files: e.files, ...(e.writing ? { writing: e.writing } : {}) });
+            // Follow the file being written, so the person watches the page appear.
+            const follow = e.writing?.path ?? Object.keys(e.files).at(-1);
+            if (follow) setOpen(follow);
+          },
           signal,
         }),
       );
@@ -208,6 +222,9 @@ export function Workbench({
       append(reply);
     } catch (err) {
       append(message("assistant", errorText(err), { error: true, focus }));
+    } finally {
+      // The proposal (or nothing) replaces the draft.
+      setDrafting(undefined);
     }
   };
 
@@ -320,6 +337,8 @@ export function Workbench({
               </>
             ) : isGenerated(open) ? (
               "generated from the canvas · read-only"
+            ) : drafting ? (
+              "draft · nothing is saved until you accept"
             ) : proposal ? (
               "proposal · accept or discard to edit"
             ) : (
@@ -344,7 +363,7 @@ export function Workbench({
             aria-label={`Contents of ${open}`}
             spellCheck={false}
             readOnly={readOnly}
-            value={shown[open] ?? ""}
+            value={editorText(open)}
             onChange={(e) => onWrite({ [open]: e.target.value })}
           />
         )}

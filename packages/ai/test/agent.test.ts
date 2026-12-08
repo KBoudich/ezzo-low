@@ -4,7 +4,7 @@ import { reactVite } from "@ezzo-low/templates";
 import { MockLanguageModelV4 } from "ai/test";
 import { runAgent } from "../src";
 
-type Step = { tool: string; input: unknown }[] | string;
+type Step = { tool: string; input: unknown; stream?: boolean }[] | string;
 
 /**
  * A model that plays a script: each step either calls tools or answers with text. It records what it was
@@ -31,13 +31,25 @@ function scripted(steps: Step[]) {
           finish("stop"),
         );
       } else {
-        for (const [n, call] of step.entries())
+        for (const [n, call] of step.entries()) {
+          if (call.stream) {
+            const text = JSON.stringify(call.input);
+            chunks.push({ type: "tool-input-start", id: `c${i}-${n}`, toolName: call.tool });
+            for (let k = 0; k < text.length; k += 25)
+              chunks.push({
+                type: "tool-input-delta",
+                id: `c${i}-${n}`,
+                delta: text.slice(k, k + 25),
+              });
+            chunks.push({ type: "tool-input-end", id: `c${i}-${n}` });
+          }
           chunks.push({
             type: "tool-call",
             toolCallId: `c${i}-${n}`,
             toolName: call.tool,
             input: JSON.stringify(call.input),
           });
+        }
         chunks.push(finish("tool-calls"));
       }
       return {
@@ -232,6 +244,39 @@ describe("the assistant as an agent on a site", () => {
     expect(result.files?.rejected).toEqual([]);
     expect(result.files?.files["src/App.tsx"]).toStartWith("// two\n");
     expect(files["src/App.tsx"]).toBe(app);
+  });
+
+  test("a file the model is still writing is shown as a draft, then the whole proposal replaces it", async () => {
+    const page = "export const App = () => <h1>Links</h1>;\n".repeat(6);
+    const { model } = scripted([
+      [
+        {
+          tool: "propose_file_changes",
+          stream: true,
+          input: { files: [{ path: "src/App.tsx", contents: page }] },
+        },
+      ],
+    ]);
+    const events: {
+      type: string;
+      files?: Record<string, string>;
+      writing?: { contents: string };
+    }[] = [];
+    const result = await runAgent({
+      model,
+      graph,
+      focus,
+      request: "a links page",
+      onEvent: (e) => events.push(e as never),
+    });
+    const drafts = events.filter((e) => e.type === "draft");
+    expect(drafts.length).toBeGreaterThan(1);
+    // Something was visible before the file was whole, and the last draft is the whole file.
+    expect(drafts[0]?.writing?.contents.length ?? 0).toBeLessThan(page.length);
+    expect(drafts.at(-1)?.files).toEqual({ "src/App.tsx": page });
+    expect(result.files?.files["src/App.tsx"]).toBe(page);
+    // A draft is not a proposal: the project's own file is untouched.
+    expect(files["src/App.tsx"]).toBe(reactVite.files["src/App.tsx"]);
   });
 
   test("the site's turn is given the contract, as untrusted data, and told its limit", async () => {
