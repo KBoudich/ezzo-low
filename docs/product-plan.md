@@ -245,6 +245,36 @@ the preview's test user; file contents and errors stay untrusted data.
 
 **Decided 2026-12-08:** a live draft that is saved only on Accept (not bolt's write-as-it-streams), React-Vite first. V1 (search/replace edits) is built: `propose_file_changes` takes `edits` per file, each `search` must match exactly once, edits chain on what is already proposed, and a bad edit leaves the file unchanged. V2 (live draft) is built: while the model writes a `propose_file_changes` call, the arguments are read as they arrive (`packages/ai/src/draft.ts`); a finished file goes to the editor and the preview, the file being written goes to the editor only, nothing is saved, and the proposal replaces the draft. Files given as edits appear when the call ends.
 
+**Built since (2026-12-08):** the fourth and fifth Agy reviews' fixes are in: the preview timer is no longer restarted by draft text, a dropped draft's files leave the preview and the editor, preview errors reflect only the current run, a follow-up request refines the open proposal instead of discarding it (a question leaves it untouched), edits match CRLF files and chain on the same path, and the draft parser is linear and safe on split escapes. **V0 is built** (`bun run frontend-eval`): real-model cases on the React-Vite starter, a bundle check, a package check against `package.json`, a contract check, a browser run of the built page, and two planted-instruction cases (in a file and in a preview error). One model (Sonnet 5.5) has run it, one run per case, all passing; the weaker models have never run (the key's limit was reached).
+
+## Backlog
+
+**Waiting on the owner**
+- Push `a9176f3` and `5f3730d`.
+- Raise or replace the OpenRouter key (it is at its total limit), then run `MODELS=anthropic/claude-haiku-5.5,deepseek/deepseek-v4.1-flash bun run frontend-eval`.
+- A real AWS deploy of a signed-in stack on a test stage, to verify API Gateway V2 JWT against OpenAuth.
+- The repo owner's name for CODEOWNERS and branch protection.
+
+**Vibecoding, in order**
+1. V3 self-heal: after Accept, preview errors go to the agent, up to 2 rounds, each shown and undoable.
+2. A "Drop" button per proposed file (the model cannot revert a carried file or remove a new one; only Discard undoes it).
+3. V5 a short page plan before code, with a small prompt enhancer.
+4. Starter prompts, so the first screen is not blank.
+5. Astro as a second template (cold start about 80 s).
+6. V4 context pre-pass: only if the eval shows context bloat.
+
+**Known gaps in what is built**
+- `Workbench.tsx` has no tests (preview push, follow, errors, carried proposal were checked by typecheck and reasoning).
+- Edit-only changes appear at the end of the call, not live.
+- Eval: no type check (`tsc`), one model and one run, no cost per case, no compare script, no routing or second page in the test site.
+- The generated GitHub workflow has never run on GitHub.
+
+**Security and FinOps**
+- The `withSignInCors` wildcard (warns only).
+- The existing `check:sst` Cloudflare failure.
+- FinOps defaults are advice only, not enforced.
+- MFA tiers (TOTP, passkeys on OpenAuth).
+
 ## Cut from this plan
 
 Multi-user/shared chat, a server-side agent loop, bolt.diy's text-tag file protocol (function calls
