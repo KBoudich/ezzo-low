@@ -1,127 +1,63 @@
-# Handoff: "Import a diagram" and the SST redesign step (2026-11-30)
+# Handoff: vibecoding the frontend, next is V3 self-heal (2026-12-08)
 
-Repo `/Users/kboudich/repos/ezzo-low` (bun monorepo, SST v4 designer). Branch `main`, clean tree, **pushed; in sync with `origin/main` (19ec295)**.
-Push further work only when the owner says "push it".
+Repo `/Users/kboudich/repos/ezzo-low` (bun monorepo, SST v4 designer). Branch `main`, clean tree, **pushed; in sync with `origin/main` (4c32bee)**.
+Push only when the owner says "push". Read `CLAUDE.md` first (commands, architecture, rules), then `docs/product-plan.md` section P6 and its Backlog.
+(This file replaces the 2026-11-30 handoff, which is in git history.)
 
-## Update 2026-12-01: what was built since this handoff was written
+## State
 
-Done and pushed: Kinesis subscribe, Router routes, ALB to Service rules and `missingPrerequisites` /
-`addPrerequisites` (Codex seat); the designer stage `packages/ai/src/design.ts` + `playbook.ts` (SST first, Pulumi search
-fallback, dry-run repair loop); reader intent; `proposalFromDesign` in `packages/web/src/importDiagram.ts`; the design panel
-with Pulumi link approval (Agy seat + lead wiring in App.tsx); `bun run design-eval`. 848 tests pass, typecheck and lint clean.
-Verified in a browser against a stub model (separate origin :5198, own data dir). Details: docs/diagram-design-analysis.md.
+Zero-trust security work is done and pushed (gate, fingerprinted waivers, CI lock v2). The vibecoding work, in order of the plan (P6):
 
-Still open: a live model run on the Uber image (needs the owner's key: run `bun run design-eval "<image>"` in packages/ai);
-open questions are not interactive (answering should re-run only the designer; the reading is kept in the proposal flow
-only as text, store it to allow this); no serverless/container variant switch; Pulumi nodes are added with empty args;
-Dynamo stream subscribe and Router waf routing; the second-pass critic was deliberately not built; the evaluation set is
-one fixture plus the script, not 15 diagrams. Steps 1 to 5 below are historical.
+| Step | State |
+|---|---|
+| V1 search/replace `edits` in `propose_file_changes` | built, tested |
+| V2 live draft (streamed, saved only on Accept) | built, tested |
+| Reviews by Agy, rounds 4 and 5 | fixed (see git log from `294dfc8` to `8ba426c`) |
+| Follow-up refines the open proposal (`carried` in `Workbench.tsx`) | built, no Workbench tests |
+| V0 `bun run frontend-eval` | built; Sonnet 5.5 ran 10 cases once, all passed |
+| V3 self-heal | **not started: this is next** |
+| V5 page plan, V4 context pre-pass, Astro | not started |
 
-## Update 2026-12-02: the architect
+1113 tests pass at the last full run (`bun run check`); `check:sst` fails on the Cloudflare sample (known, older).
 
-Added: an opinionated SST knowledge pack (`packages/ai/src/playbook.ts`), cost awareness (`estimate_cost` tool, guards, a Cost
-section from the catalog), decisions, and a conversation to challenge the import (`askToDesign` with `previous`,
-`challenge`, `history`; panel input and chips; session kept in `App.tsx` while the proposal is pending). Two external models
-failed to challenge it (Codex quota until 7:34 PM, Agy no answer): rerun the crew challenge task in
-`.claude/jobs/.../tmp/debate/seat-challenge.txt` (also summarised in docs/diagram-design-analysis.md). Next: a live
-`design-eval` on the Uber image to see whether it now picks aws.Auth and a cheap shape; persist the design conversation;
-let challenges continue after Accept; read bolt.diy's source for its context-selection pre-pass; a golden challenge set.
+## Blocked on the owner
 
-## Where we are
+- The OpenRouter key is at its limit ($3.05 of $3.00). Weaker models (Haiku, DeepSeek) have **never** run. Once the limit is raised: `MODELS=anthropic/claude-haiku-5.5,deepseek/deepseek-v4.1-flash RUNS=1 bun run frontend-eval`. Do not start paid runs without the owner's word.
+- A real AWS deploy of a signed-in stack on a test stage (API Gateway V2 JWT against OpenAuth is unverified). The owner said "before that", so it is still wanted.
+- Repo owner's name for CODEOWNERS and branch protection.
 
-Diagram-design steps 1 to 5 are pushed. Step 6, **import a diagram**, is built and committed locally:
+## V3: self-heal (start here)
 
-- Drop or pick an image or a `.drawio` file (`Import...` button, canvas drop). Both become one `Reading`, then
-  `planReading` -> `applyOps` -> a proposal behind Accept/Discard, plus a "What was understood" report.
-- Images are sent to the model only after a consent step. Settings (key, model, base URL) are in `localStorage` key `ezzo-low.ai`.
-- Code: `packages/ai/src/vision.ts` (`askToReadImage`, `visionSystemPrompt`, `planReading`), `packages/web/src/importDiagram.ts`,
-  `ImportPanel.tsx`, `packages/web/src/import/{drawio,files}.ts`. Tests: `packages/ai/test/vision.test.ts`,
-  `packages/web/test/import-*.test.ts`.
+Goal: after the person accepts a proposal, the preview may show build or runtime errors. Today they must click "Fix N errors" (`Workbench.tsx`, sends a fixed prompt). V3 does that for them, a bounded number of times.
 
-Commits 126341a, 39021e9, 9887d02, c17233c, 9d5612a, 5846d1e are pushed. Last run: 827 tests pass, typecheck and lint clean.
+What exists and is relevant:
+- `Workbench.tsx`: `errors` ref and `errorCount` (cleared at each preview update, ignored while a draft is streaming), `addError`, the preview push effect (500 ms debounce, `sent` ref), `send()` (has a `sending` ref lock, `previous`/`carried` proposal handling), `onAccept` prop (`App.tsx` ~2456: checks that no file moved, calls `siteCheckpoint` for the undo snapshot, then writes `userFiles`).
+- `packages/ai/src/agent.ts`: the site focus has `previewErrors: () => string[]` and the `read_preview_errors` tool; error text is wrapped as untrusted. The loop ends after the first clean proposal (`stopWhen: () => proposed`).
+- `docs/product-plan.md` P6, V3 line: "after Accept, preview errors go to the agent, up to 2 rounds, each undoable and shown".
 
-## The open problem (the important part)
+Open design decision for the owner (ask first, recommend the first option):
+1. **The fix is a normal proposal** (live draft, then the person clicks Accept), shown with a banner "Fix for N errors, round 1 of 2". Keeps the rule "nothing is saved without Accept".
+2. The fix is applied automatically with a snapshot for undo. Faster, but it breaks that rule; only do this if the owner says so.
 
-The owner tested a real image, an Uber/Lyft AWS system design (`~/Downloads/Design Uber - AWS.drawio.png`), and the result was
-"completely irrelevant". It mapped boxes one to one (EC2 group became a Lambda, 17 flat notes, captions as names). Polishing
-names and notes (9d5612a) did **not** fix the real issue and the owner said so.
+Suggested shape (option 1):
+- After Accept, wait for the preview to settle (the update has landed and a short quiet time with no new errors, with a timeout), then read `errors.current`.
+- If there are errors and rounds used < 2, call `send()` with a message that names the round, and mark the proposal's label/banner as a fix. Count rounds per accepted proposal; reset on any manual message.
+- Stop when the preview is clean, the round limit is reached, the person types, Stops, or discards. The person must always be able to cancel, and the cost (tokens) of each round should show like any other turn.
+- Never loop on the same error text twice in a row (compare errors between rounds).
+- Tests (scripted model, as in `packages/ai/test/agent.test.ts`): the round limit, no second round when the fix shows the same errors, cancel mid-round, injected text in an error still treated as data. `Workbench.tsx` has no tests today; a small pure helper for "should we heal again" is the easiest thing to test.
+- Add a `frontend-eval` case that starts from a site with a build error and checks the model fixes it within the limit (needs the key, ask first).
 
-**The challenge is not to copy the diagram.** It is to propose an *equivalent architecture the SST way*: built-in SST
-components first, then a **Pulumi** resource as fallback where SST has none, then an honest note only if neither exists.
-The picture is evidence of intent; success is capability coverage, not box matching.
+## Other backlog (see `docs/product-plan.md`)
 
-## What the research said (Claude + Codex gpt-6.1-terra + Agy gemini-4-neon-xhigh, via an OMC team; findings in this chat only)
+"Drop" button per proposed file (the model cannot revert a carried file); V5 page plan with a prompt enhancer; starter prompts; Astro; eval gaps (`tsc` check, repeats, cost per case, compare script); generated GitHub workflow never run on GitHub; the `withSignInCors` wildcard (warn only); MFA tiers; FinOps defaults are advice only.
 
-All three agreed:
-- Split the single read-and-translate call. A vision call only *perceives* (no SST words); a strong text model *designs*.
-  Agy: merge intent extraction into the perceive call (two model stages, not four); send the image only there; variant switches
-  and answers to questions re-run only the text stage.
-- No vector RAG. A hand-written AWS-to-SST playbook (~25-40 entries keyed by intent, ~2-5K tokens, cacheable), short kind cards,
-  5-8 worked examples, and a deterministic lookup into the local Pulumi AWS index (`packages/catalog/src/providers.ts`
-  `searchProviders`) so escape-hatch class names are real.
-- Give the designer tools (list_kinds, describe_kind, check_connection = `assessConnection`, dry_run = `applyOps`) and loop
-  at most ~3 times. The deterministic checker, not an LLM critic, is the judge (Agy; Claude/Codex wanted a coverage critic).
-- Output is a design proposal: what each capability became and why, losses, Pulumi links to approve, open questions with
-  defaults, a serverless and a container variant. Not just a graph.
-- Evaluation: about 15 diagrams, Uber as a permanent regression; score capability coverage, forbidden mappings
-  (EC2 -> Function), fabricated parts. Judge model only after calibrating against the owner.
+## Ways of working that mattered
 
-Agy's concrete findings (checked against the code by the seat, not re-verified by me):
-- `aws.Router` has a `waf` option, so WAF is **not** unsupported.
-- Missing rules in `packages/catalog/src/index.ts`: Dynamo stream `subscribe`, Router `route/routeBucket/routeSite`,
-  nested `Service.loadBalancer` (so ALB -> Service), `ApiGatewayWebSocket`/`Realtime`. (Kinesis `subscribe` is now done.)
-- Service needs Cluster, Cluster needs Vpc, Alb needs Vpc + listeners: no auto-prerequisites exist yet.
+- Agy review rounds: write a ranked adversarial prompt, the owner pastes it to Agy and pastes the findings back; fix in severity order, add tests, commit, then push only on request.
+- No hardcoded prices anywhere. BYOK users bring cheap models, so judge prompt or schema changes by `frontend-eval` on weaker models, not only Sonnet.
+- Commit trailers: end commit messages with the `Co-Authored-By` and `Claude-Session` lines the session gives.
+- Known limits to say plainly in reports: nothing has run against a real browser session of the designer itself; `Workbench.tsx` behaviour is checked by typecheck and reasoning only.
 
-Intended Uber design (shape, not verified): clients as actors; Router(waf) in front; ECS `Service` in `Cluster` in `Vpc` for the
-EC2/ALB/ASG fleet (the 4 S2-cell groups collapse to one, with a note); KinesisStream -> Function subscriber -> Dynamo; stream to
-S3 via a batching Function (loses Firehose's managed delivery) or Pulumi `FirehoseDeliveryStream`; DAX not silently replaced by
-Redis (Pulumi `dax.Cluster` or a question); Kinesis Analytics/Athena as notes or Pulumi resources.
+## Prompt to start the next session
 
-## Decision made by the owner
-
-Pulumi fallback links: **propose them, the owner approves.** The proposal includes the Pulumi resource and its link as a
-separate "needs your approval" item showing the exact permissions. Today `applyOps` refuses any AI connect involving a Pulumi
-resource (`packages/ai/src/ops.ts` ~line 212: "The person links it themselves on the canvas"). That gate must be kept, with the
-approval path added. Linking a Pulumi resource writes an `sst.Linkable` and decides what a function may read.
-
-## Next steps, in order
-
-1. Catalog rules: Dynamo subscribe (needs `stream` prop; verify), Router WAF/routes, ALB -> Service. Verify each against
-   `packages/catalog/src/catalog.json` (sst 4.17.2) and SST docs, add a `packages/sync` round-trip test for each.
-2. Prerequisite function: Service -> Cluster -> Vpc, Alb -> Vpc, Redis -> Vpc, inserted with a stated reason.
-3. Designer stage: new module in `packages/ai` (text-only), playbook + kind cards + Pulumi search tool, dry-run loop,
-   structured output (reasoning first, then ops, traceability, open questions). Perceive stage: replace the per-box compatibility
-   verdicts in `vision.ts` with a scene graph + intent. Keep the single-pass reader as a fallback for weak BYOK models.
-4. Proposal panel (`ImportPanel.tsx`): mapping table, Pulumi-links-to-approve, open questions with defaults, variant chip.
-5. Evaluation set under `packages/ai/scripts/` (there is an `eval.ts` to mirror) with the Uber image first.
-
-## Not verified (say so in any report)
-
-- No live vision/design model call has been made on the Uber image. Needs the owner's key; do not go looking for it.
-- Image-reading accuracy, cost, latency: all unmeasured; the figures in the research are estimates.
-- SST property shapes for `Service.loadBalancer`, Router WAF and Dynamo stream subscribe were not tested.
-- draw.io `mxgraph.aws4` shape names come from memory, not from a real draw.io file. PDFs are refused (toast not seen in a browser).
-- The import UI was last checked in a browser before the naming/notes change (9d5612a); only unit tests since.
-
-## Working rules and environment
-
-- Never push without "push it". Never touch AWS/Cloudflare/GitHub deploys. Verify UI in a real browser on a throwaway stack
-  and delete it. Commit locally with the Claude trailers. Report what was and was not verified.
-- Dev: `bun run dev` (web 5199, server 5190). Checks: `bun test packages`, `bun run typecheck`, `bun run lint`.
-- The owner's browser `localStorage` for `localhost:5199` once held my test stub endpoint (`127.0.0.1:8124`) and a fake key;
-  I reset the base URL to `https://openrouter.ai/api/v1` and cleared the key. The owner re-entered their key. Do not repeat that:
-  never leave test settings in their profile.
-- OMC team: one team per leader session, seats run one after another. Needs PATH
-  `/usr/local/Caskroom/miniforge/base/bin`, a persistent `tmux new-session -d`, `OMC_TEAM_WORKTREE_MODE=detached`, a clean tree.
-  Pass the owner's chosen models explicitly: Codex `gpt-6.1-terra`, Agy `gemini-4-neon-xhigh` (Agy ids must come from
-  `agy models`; `gemini-3.1-pro-high` does not exist and silently failed). Results are in
-  `.omc/state/team/<slug>/tasks/task-N.json`. Shut down with `omc team shutdown <slug> --force`. Never `tmux kill-server`.
-  Codex's sandbox is read-only, so ask it to return text, not files.
-- The owner reacts badly to being addressed as the agent, to long explanations and to "next steps for you". Own the work,
-  keep replies short, answer what was asked.
-
-## Remaining known gaps (older)
-
-Tidy does not move notes/text; new shapes can overlap; nested groups; the `collab` package does not carry `diagram`; custom
-saved views; official AWS icons (licence unread); libavoid routing not shipped (spike only); the deploy-trust decision for AWS
-stacks and the owner's empty DynamoDB table are the owner's.
+> Read handoff.md and CLAUDE.md. Start V3 (self-heal) from the section "V3" in handoff.md. First ask me the one open design question (fix as a normal proposal, or applied automatically with undo), then plan with the advisor, build it test-first with a scripted model, run `bun run check`, and commit. Do not push or run paid evals without my word.
