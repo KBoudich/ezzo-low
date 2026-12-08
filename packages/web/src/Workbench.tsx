@@ -83,11 +83,13 @@ export function Workbench({
   // What the editor and the preview show: the project plus anything proposed and not yet decided.
   // Only the finished files of a draft change what is shown; the text being typed does not, so the preview's
   // quiet-time timer is not restarted by every few characters.
+  // An open proposal that a follow-up request is refining: it stays on screen and the assistant builds on it.
+  const [carried, setCarried] = useState<FileProposal>();
   const draftFiles = drafting?.files;
   const writingPath = !proposal ? drafting?.writing?.path : undefined;
   const shown = useMemo(
-    () => ({ ...files, ...(proposal ? proposal.files : draftFiles) }),
-    [files, proposal, draftFiles],
+    () => ({ ...files, ...(proposal ? proposal.files : { ...carried?.files, ...draftFiles }) }),
+    [files, proposal, carried, draftFiles],
   );
   // The editor also shows the file being typed right now; the preview does not run half a file.
   const editorText = (p: string) =>
@@ -197,6 +199,9 @@ export function Workbench({
     const request = (text ?? draft).trim();
     if (!request || busy || accepting) return;
     if (!settings.apiKey) return setShowSettings(true);
+    // A follow-up refines what is proposed instead of throwing it away; if the turn fails it comes back as it was.
+    const previous = proposal;
+    setCarried(previous);
     setProposal(undefined);
     setDraft("");
     following.current = { picked: false };
@@ -213,7 +218,7 @@ export function Workbench({
             kind: "site",
             name: node.name,
             template,
-            files,
+            files: { ...files, ...previous?.files },
             previewErrors: () => errors.current,
           },
           request,
@@ -235,8 +240,15 @@ export function Workbench({
           signal,
         }),
       );
-      const proposed = result.files;
-      const changed = Object.keys(proposed?.files ?? {});
+      // What was proposed before, plus this turn's changes; a file put back to what the project has drops out.
+      const merged: Files = { ...previous?.files, ...result.files?.files };
+      for (const p of Object.keys(merged)) if (merged[p] === files[p]) delete merged[p];
+      const proposed = result.files
+        ? { ...result.files, files: merged }
+        : previous
+          ? { files: merged, rejected: [] }
+          : undefined;
+      const changed = Object.keys(merged);
       const reply = message(
         "assistant",
         result.text || (changed.length ? "Proposed files:" : "No answer."),
@@ -264,10 +276,12 @@ export function Workbench({
       }
       append(reply);
     } catch (err) {
+      if (previous) setProposal(previous);
       append(message("assistant", errorText(err), { error: true, focus }));
     } finally {
       // The proposal (or nothing) replaces the draft.
       setDrafting(undefined);
+      setCarried(undefined);
     }
   };
 
