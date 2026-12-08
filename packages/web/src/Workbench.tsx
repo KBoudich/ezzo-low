@@ -136,8 +136,13 @@ export function Workbench({
   // Errors from a half-written draft are not the project's: the preview may be missing a file that is on its way.
   const drafted = useRef(false);
   drafted.current = drafting !== undefined;
+  // Errors dropped during a draft: the preview must be built once more when the draft is over, or they are lost.
+  const dropped = useRef(false);
   const addError = useCallback((line: string) => {
-    if (drafted.current) return;
+    if (drafted.current) {
+      dropped.current = true;
+      return;
+    }
     errors.current = [...errors.current.slice(-30), line];
     setErrorCount(errors.current.length);
   }, []);
@@ -185,7 +190,9 @@ export function Workbench({
       }
       // A file the preview has but the project no longer shows (a dropped draft) is taken out of it.
       const removed = Object.keys(sent.current).filter((p) => !(p in shown));
-      if (Object.keys(changed).length === 0 && removed.length === 0) return;
+      const resync = dropped.current && !drafted.current;
+      if (Object.keys(changed).length === 0 && removed.length === 0 && !resync) return;
+      if (!drafted.current) dropped.current = false;
       sent.current = { ...shown };
       // The errors shown are about what the preview runs now, not about an earlier state of it.
       errors.current = [];
@@ -326,6 +333,8 @@ export function Workbench({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `send` is read at fire time; the listed values restart the quiet time
   useEffect(() => {
     if (!armed || preview !== "running" || busy || accepting || proposal || sending.current) return;
+    // Do not take the text the person is typing: a round clears the box.
+    if (draft.trim()) return;
     const timer = window.setTimeout(() => {
       const chain = heal.current;
       if (!chain) return;
@@ -335,7 +344,7 @@ export function Workbench({
       void send(healMessage(step.round, errors.current.length), step.round);
     }, HEAL_QUIET_MS);
     return () => window.clearTimeout(timer);
-  }, [armed, preview, busy, accepting, proposal, shown, files, messages, errorCount]);
+  }, [armed, preview, busy, accepting, proposal, shown, files, messages, errorCount, draft]);
 
   /** Take one file out of the open proposal (the model cannot revert a file it has carried); the rest stays. */
   const dropFile = (path: string) => {

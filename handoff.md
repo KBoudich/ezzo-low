@@ -29,7 +29,7 @@ Zero-trust security work is done and pushed (gate, fingerprinted waivers, CI loc
 
 ## Next: V5 page plan
 
-For a blank site: one short page plan (sections, routes it will call, the look) to confirm, then code, with a small prompt enhancer. Ask the owner the open design question first (plan as a chat message with a Confirm button, or an editable plan card), then build test-first. Also still open: a `frontend-eval` case with a planted build error for V3 (needs the key, ask first).
+For a blank site: one short page plan (sections, routes it will call, the look) to confirm, then code, with a small prompt enhancer. Ask the owner the open design question first (plan as a chat message with a Confirm button, or an editable plan card), then build test-first. V5 changes the prompt or tools, so CLAUDE.md wants `frontend-eval` on weaker models, which is blocked on the key: ask the owner whether to build it behind a setting that is off by default or wait. Also still open: a `frontend-eval` case with a planted build error for V3 (needs the key, ask first).
 
 ## Other backlog (see `docs/product-plan.md`)
 
