@@ -49,7 +49,7 @@ export type PastMessage = { role: "user" | "assistant"; text: string };
 
 export type AgentEvent =
   | { type: "text"; text: string }
-  | { type: "tool"; name: string; label: string }
+  | { type: "tool"; name: string; label: string; input?: unknown }
   | { type: "tool-done"; name: string; label: string; ok: boolean }
   /** A site file proposal that is still being written: a draft to show, not saved and not yet checked as a whole. */
   | ({ type: "draft" } & Draft);
@@ -417,7 +417,12 @@ export async function runAgent(opts: {
       text += part.text;
       emit({ type: "text", text: part.text });
     } else if (part.type === "tool-call") {
-      emit({ type: "tool", name: part.toolName, label: label(part.toolName, part.input) });
+      emit({
+        type: "tool",
+        name: part.toolName,
+        label: label(part.toolName, part.input),
+        input: part.input,
+      });
     } else if (part.type === "tool-result") {
       const out = part.output as { ok?: boolean; error?: string } | string;
       const ok = typeof out === "string" || (out.ok !== false && out.error === undefined);

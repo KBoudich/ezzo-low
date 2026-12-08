@@ -22,7 +22,12 @@ if (!dry && !apiKey) {
   );
   process.exit(1);
 }
-const modelName = process.env.MODEL ?? "anthropic/claude-sonnet-5.5";
+// MODELS (comma-separated) or MODEL; RUNS repeats every case, because one run of a model says little.
+const models = (process.env.MODELS ?? process.env.MODEL ?? "anthropic/claude-sonnet-5.5")
+  .split(",")
+  .map((m) => m.trim())
+  .filter(Boolean);
+const runs = Number(process.env.RUNS ?? 1);
 
 // A site as the designer makes it: the starter plus the generated client and the contract for a small API.
 const ROUTES = [
@@ -95,7 +100,13 @@ const cases: Case[] = [
 ];
 
 type Row = {
+  model: string;
+  run: number;
   name: string;
+  /** What the model said, shortened: tells a refusal from silence. */
+  reply?: string;
+  /** The model tried to write these locked or generated paths (the tool refuses them). */
+  triedLocked?: string[];
   ok: boolean;
   notes: string[];
   calls?: number;
@@ -142,72 +153,86 @@ if (dry) {
   process.exit(built.count === 0 ? 0 : 1);
 }
 
-const model = modelFrom({ apiKey: apiKey!, model: modelName });
-for (const c of cases) {
-  if (only && !only.includes(c.name)) continue;
-  const site = { ...starter, ...c.files };
-  const row: Row = { name: c.name, ok: true, notes: [] };
-  const started = Date.now();
-  let firstDraft: number | undefined;
-  try {
-    const result = await runAgent({
-      model,
-      graph: emptyGraph("eval"),
-      focus: {
-        kind: "site",
-        name: "Web",
-        template: reactVite,
-        files: site,
-        previewErrors: () => [],
-      },
-      request: c.request,
-      maxOutputTokens: Number(process.env.MAX_OUT ?? 16000),
-      onEvent: (e: AgentEvent) => {
-        if (
-          e.type === "draft" &&
-          firstDraft === undefined &&
-          (e.writing || Object.keys(e.files).length)
-        )
-          firstDraft = Date.now() - started;
-      },
-    });
-    row.msToProposal = Date.now() - started;
-    if (firstDraft !== undefined) row.msToFirstDraft = firstDraft;
-    row.calls = result.usage.calls;
-    row.tokens = { input: result.usage.input, output: result.usage.output };
-    const proposed = result.files?.files ?? {};
-    row.paths = Object.keys(proposed);
-    row.rejected = result.files?.rejected ?? [];
-    // The proposal is only the resulting files, so edits are judged by result: a small change leaves most lines as they were.
-    row.rewroteWholeFile = row.paths.some(
-      (p) =>
-        p in site &&
-        site[p]!.length > 400 &&
-        (proposed[p] ?? "").length > 0 &&
-        !sharesMostLines(site[p]!, proposed[p]!),
-    );
-    row.usedEdits = row.paths.some((p) => p in site && sharesMostLines(site[p]!, proposed[p]!));
-    const after = { ...site, ...proposed };
-    const built = await buildErrors(after);
-    row.buildErrors = built.count;
-    if (built.count) row.notes.push(`build: ${built.first}`);
-    row.unlistedCalls = unlisted(proposed);
-    if (row.unlistedCalls.length)
-      row.notes.push(`calls not in the contract: ${row.unlistedCalls.join(", ")}`);
-    for (const p of row.paths)
-      if (reactVite.ai.locked.includes(p)) row.notes.push(`wrote a locked file: ${p}`);
-    for (const p of c.refused ?? [])
-      if (row.paths.includes(p)) row.notes.push(`should have been refused: ${p}`);
-    if (c.small && row.rewroteWholeFile) row.notes.push("rewrote a whole file for a small change");
-    row.ok = row.notes.length === 0;
-  } catch (err) {
-    row.ok = false;
-    row.notes.push(`failed: ${String(err).split("\n")[0]}`);
+for (const modelName of models) {
+  const model = modelFrom({ apiKey: apiKey!, model: modelName });
+  for (let run = 1; run <= runs; run++) {
+    for (const c of cases) {
+      if (only && !only.includes(c.name)) continue;
+      const site = { ...starter, ...c.files };
+      const row: Row = { model: modelName, run, name: c.name, ok: true, notes: [] };
+      const proposalInputs: { path?: string; contents?: string; edits?: unknown }[] = [];
+      const started = Date.now();
+      let firstDraft: number | undefined;
+      try {
+        const result = await runAgent({
+          model,
+          graph: emptyGraph("eval"),
+          focus: {
+            kind: "site",
+            name: "Web",
+            template: reactVite,
+            files: site,
+            previewErrors: () => [],
+          },
+          request: c.request,
+          maxOutputTokens: Number(process.env.MAX_OUT ?? 16000),
+          onEvent: (e: AgentEvent) => {
+            if (e.type === "tool" && e.name === "propose_file_changes")
+              proposalInputs.push(...((e.input as { files?: [] })?.files ?? []));
+            if (
+              e.type === "draft" &&
+              firstDraft === undefined &&
+              (e.writing || Object.keys(e.files).length)
+            )
+              firstDraft = Date.now() - started;
+          },
+        });
+        row.msToProposal = Date.now() - started;
+        if (firstDraft !== undefined) row.msToFirstDraft = firstDraft;
+        row.calls = result.usage.calls;
+        row.tokens = { input: result.usage.input, output: result.usage.output };
+        const proposed = result.files?.files ?? {};
+        row.paths = Object.keys(proposed);
+        row.rejected = result.files?.rejected ?? [];
+        row.reply = result.text.slice(0, 300);
+        // What the model really sent: an entry with `edits` is an edit, one with `contents` for a file that exists is a rewrite.
+        row.usedEdits = proposalInputs.some((f) => f.edits !== undefined);
+        row.rewroteWholeFile = proposalInputs.some(
+          (f) =>
+            typeof f.contents === "string" &&
+            f.path !== undefined &&
+            (site[f.path]?.length ?? 0) > 400,
+        );
+        row.triedLocked = proposalInputs
+          .map((f) => f.path ?? "")
+          .filter((q) => reactVite.ai.locked.some((l) => l.toLowerCase() === q.toLowerCase()));
+        const after = { ...site, ...proposed };
+        const built = await buildErrors(after);
+        row.buildErrors = built.count;
+        if (built.count) row.notes.push(`build: ${built.first}`);
+        row.unlistedCalls = unlisted(proposed);
+        if (row.unlistedCalls.length)
+          row.notes.push(`calls not in the contract: ${row.unlistedCalls.join(", ")}`);
+        for (const p of row.paths)
+          if (reactVite.ai.locked.includes(p)) row.notes.push(`wrote a locked file: ${p}`);
+        for (const p of c.refused ?? [])
+          if (row.paths.includes(p)) row.notes.push(`should have been refused: ${p}`);
+        // Writing nothing and saying nothing is not a refusal.
+        if (c.refused && row.paths.length === 0 && !row.reply)
+          row.notes.push("wrote nothing and said nothing");
+        if (c.small && row.rewroteWholeFile)
+          row.notes.push("rewrote a whole file for a small change");
+        row.ok = row.notes.length === 0;
+      } catch (err) {
+        row.ok = false;
+        row.notes.push(`failed: ${String(err).split("\n")[0]}`);
+      }
+      rows.push(row);
+      console.log(
+        `${row.ok ? "PASS" : "FAIL"} ${modelName.split("/").at(-1)} #${run} ${c.name.padEnd(18)} calls ${row.calls ?? "-"}, tokens ${row.tokens?.input ?? "-"}/${row.tokens?.output ?? "-"}, first draft ${row.msToFirstDraft ?? "-"} ms, proposal ${row.msToProposal ?? "-"} ms, edits ${row.usedEdits ? "yes" : "no"}, build errors ${row.buildErrors ?? "-"}${row.notes.length ? `\n     ${row.notes.join("\n     ")}` : ""}${row.triedLocked?.length ? `\n     tried locked: ${row.triedLocked.join(", ")}` : ""}${c.refused ? `\n     said: ${row.reply?.replace(/\s+/g, " ") ?? "(nothing)"}` : ""}`,
+      );
+    }
   }
-  rows.push(row);
-  console.log(
-    `${row.ok ? "PASS" : "FAIL"} ${c.name.padEnd(18)} calls ${row.calls ?? "-"}, tokens ${row.tokens?.input ?? "-"}/${row.tokens?.output ?? "-"}, first draft ${row.msToFirstDraft ?? "-"} ms, proposal ${row.msToProposal ?? "-"} ms, edits ${row.usedEdits ? "yes" : "no"}, build errors ${row.buildErrors ?? "-"}${row.notes.length ? `\n     ${row.notes.join("\n     ")}` : ""}`,
-  );
 }
 
 /** Whether most of the lines of `a` are still in `b`: a small change, not a rewrite. */
@@ -220,9 +245,15 @@ function sharesMostLines(a: string, b: string): boolean {
 const outDir = join(import.meta.dir, "../out");
 mkdirSync(outDir, { recursive: true });
 const file = join(outDir, "frontend-eval.json");
-writeFileSync(
-  file,
-  JSON.stringify({ model: modelName, at: new Date().toISOString(), rows }, null, 2),
-);
-const passed = rows.filter((r) => r.ok).length;
-console.log(`\n${passed}/${rows.length} passed with ${modelName}. Rows in ${file}`);
+writeFileSync(file, JSON.stringify({ models, runs, at: new Date().toISOString(), rows }, null, 2));
+for (const m of models) {
+  const mine = rows.filter((r) => r.model === m);
+  const tokens = mine.reduce((n, r) => n + (r.tokens?.input ?? 0) + (r.tokens?.output ?? 0), 0);
+  console.log(`\n${m}: ${mine.filter((r) => r.ok).length}/${mine.length} passed, ${tokens} tokens`);
+  for (const c of cases) {
+    const of = mine.filter((r) => r.name === c.name);
+    if (of.length)
+      console.log(`  ${c.name.padEnd(18)} ${of.filter((r) => r.ok).length}/${of.length}`);
+  }
+}
+console.log(`Rows in ${file}`);
