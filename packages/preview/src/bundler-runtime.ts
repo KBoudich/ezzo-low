@@ -42,7 +42,8 @@ export class BundlerRuntime implements PreviewRuntime {
     await this.render();
   }
 
-  async update(changed: Files) {
+  async update(changed: Files, removed: string[] = []) {
+    for (const p of removed) delete this.files[p];
     Object.assign(this.files, changed);
     await this.render();
   }

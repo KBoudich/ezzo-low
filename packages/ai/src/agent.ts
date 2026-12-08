@@ -116,7 +116,7 @@ export function siteInstructions(
 ): string {
   return `You are the assistant of ezzo-low. Here the person is working on the web frontend "${name}".
 Project: ${t.ai.summary}
-Work like this: the file list is below, so read only the files you need with read_file (several in one reply), then write everything with one propose_file_changes call, with your short explanation in the same reply. Every extra step costs the person money. Write complete file contents, never fragments. If the tool rejects a path, fix it and call it again. After a change, if the person reports a problem, read_preview_errors shows what the preview says.
+Work like this: the file list is below, so read only the files you need with read_file (several in one reply), then write everything with one propose_file_changes call, with your short explanation in the same reply. Every extra step costs the person money. Give a new file or a rewrite as complete contents, and a small change to an existing file as edits (never a fragment as contents). If the tool rejects a path, fix it and call it again. After a change, if the person reports a problem, read_preview_errors shows what the preview says.
 Rules:
 ${t.ai.rules.map((r) => `- ${r}`).join("\n")}
 - Call the backend only through the existing client in ${t.ai.apiClient}. Do not change it, package.json or config files.
@@ -334,7 +334,8 @@ export async function runAgent(opts: {
         }
         // Only this call's rejections count: an earlier one the model has since fixed is not shown.
         files = { files: next, rejected: checked.rejected };
-        const staged = Object.keys(checked.files);
+        // What this call leaves in the proposal; a write that put a file back to what it was is not in it.
+        const staged = Object.keys(checked.files).filter((p) => p in next);
         if (checked.rejected.length === 0 && Object.keys(next).length > 0) proposed = true;
         return checked.rejected.length === 0
           ? { ok: true, staged }
@@ -420,8 +421,11 @@ export async function runAgent(opts: {
       const line = label(part.toolName, part.input);
       steps.push(ok ? line : `${line} (needs fixing)`);
       emit({ type: "tool-done", name: part.toolName, label: line, ok });
+      // A proposal the tool refused is not what the person should keep looking at.
+      if (!ok && part.toolName === "propose_file_changes") emit({ type: "draft", files: {} });
     } else if (part.type === "tool-error") {
       steps.push(`${label(part.toolName, part.input)} (failed)`);
+      if (part.toolName === "propose_file_changes") emit({ type: "draft", files: {} });
     } else if (part.type === "error") {
       throw part.error instanceof Error ? part.error : new Error(String(part.error));
     }

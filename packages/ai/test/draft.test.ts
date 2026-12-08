@@ -56,3 +56,33 @@ test("text that is not a files call gives an empty draft", () => {
   expect(partialDraft('{"operations":[', reactVite)).toEqual({ files: {} });
   expect(partialDraft("not json", reactVite)).toEqual({ files: {} });
 });
+
+test("a file whose edits arrive after its contents is never shown as finished", () => {
+  const text = JSON.stringify({
+    files: [{ path: "src/App.tsx", contents: "a", edits: [{ search: "a", replace: "b" }] }],
+  });
+  for (let n = 0; n <= text.length; n++) {
+    expect(partialDraft(text.slice(0, n), reactVite).files).toEqual({});
+  }
+});
+
+test("a nested key called files does not stand in for the real one", () => {
+  const text = '{"meta":{"files":["x"]},"files":[{"path":"src/App.tsx","contents":"ok"}]}';
+  expect(partialDraft(text, reactVite).files).toEqual({ "src/App.tsx": "ok" });
+});
+
+test("half of an escaped emoji is not shown, and the whole one is", () => {
+  const text = '{"files":[{"path":"src/App.tsx","contents":"hi \\uD83D\\uDE80 there';
+  const half = partialDraft(text.slice(0, text.indexOf("\\uDE80")), reactVite);
+  expect(half.writing?.contents).toBe("hi ");
+  expect(partialDraft(text, reactVite).writing?.contents).toBe("hi 🚀 there");
+});
+
+test("a large call is read in a time that does not freeze the page", () => {
+  const big = JSON.stringify({
+    files: [{ path: "src/App.tsx", contents: "const a = 1;\n".repeat(20000) }],
+  });
+  const t = performance.now();
+  for (let i = 0; i < 20; i++) partialDraft(big.slice(0, big.length - 5), reactVite);
+  expect((performance.now() - t) / 20).toBeLessThan(40);
+});

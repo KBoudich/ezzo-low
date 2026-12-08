@@ -15,29 +15,40 @@ type Str = { value: string; next: number; closed: boolean };
 /** Reads the JSON string that starts at `i` (a quote); an unfinished string gives what has arrived. */
 function readString(s: string, i: number): Str {
   let out = "";
-  let j = i + 1;
+  let from = i + 1;
+  let j = from;
+  const unfinished = (upTo = s.length): Str => {
+    out += s.slice(from, upTo);
+    // Half of a surrogate pair is not a character yet.
+    const last = out.charCodeAt(out.length - 1);
+    if (last >= 0xd800 && last <= 0xdbff) out = out.slice(0, -1);
+    return { value: out, next: s.length, closed: false };
+  };
   while (j < s.length) {
-    const ch = s[j]!;
-    if (ch === '"') return { value: out, next: j + 1, closed: true };
-    if (ch !== "\\") {
-      out += ch;
+    const ch = s.charCodeAt(j);
+    if (ch === 0x22) return { value: out + s.slice(from, j), next: j + 1, closed: true };
+    if (ch !== 0x5c) {
       j++;
       continue;
     }
+    out += s.slice(from, j);
+    from = j;
     const esc = s[j + 1];
-    if (esc === undefined) break;
+    // An escape cut in half is not text yet.
+    if (esc === undefined) return unfinished(j);
     if (esc === "u") {
       const hex = s.slice(j + 2, j + 6);
-      if (hex.length < 4) break;
+      if (hex.length < 4) return unfinished(j);
       out += String.fromCharCode(Number.parseInt(hex, 16) || 0);
       j += 6;
-      continue;
+    } else {
+      const map: Record<string, string> = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f" };
+      out += map[esc] ?? esc;
+      j += 2;
     }
-    const map: Record<string, string> = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f" };
-    out += map[esc] ?? esc;
-    j += 2;
+    from = j;
   }
-  return { value: out, next: s.length, closed: false };
+  return unfinished();
 }
 
 /** The index after the JSON value at `i` that is an object, array or scalar; undefined when it is unfinished. */
@@ -62,13 +73,33 @@ function skipValue(s: string, i: number): number | undefined {
 
 type Entry = { path?: string; contents?: Str; edits: boolean; done: boolean };
 
+/** Where the items of the top-level `files` array start, or undefined if that has not arrived. */
+function filesArray(s: string): number | undefined {
+  let i = s.indexOf("{");
+  if (i === -1) return undefined;
+  i++;
+  while (i < s.length) {
+    while (i < s.length && /[\s,]/.test(s[i]!)) i++;
+    if (s[i] !== '"') return undefined;
+    const key = readString(s, i);
+    if (!key.closed) return undefined;
+    i = key.next;
+    while (i < s.length && /\s/.test(s[i]!)) i++;
+    if (s[i] !== ":") return undefined;
+    i++;
+    while (i < s.length && /\s/.test(s[i]!)) i++;
+    if (key.value === "files") return s[i] === "[" ? i + 1 : undefined;
+    const end = skipValue(s, i);
+    if (end === undefined) return undefined;
+    i = end;
+  }
+  return undefined;
+}
+
 /** Every file object in `{"files":[...]}` as far as the text has arrived. */
 function entries(s: string): Entry[] {
-  const at = s.indexOf('"files"');
-  if (at === -1) return [];
-  let i = s.indexOf("[", at);
-  if (i === -1) return [];
-  i++;
+  let i = filesArray(s);
+  if (i === undefined) return [];
   const found: Entry[] = [];
   while (i < s.length) {
     while (i < s.length && /[\s,]/.test(s[i]!)) i++;
@@ -117,7 +148,7 @@ function entries(s: string): Entry[] {
 export function partialDraft(json: string, template: Template): Draft {
   const list = entries(json);
   const finished = list
-    .filter((e) => e.path !== undefined && e.contents?.closed && !e.edits)
+    .filter((e) => e.done && e.path !== undefined && e.contents?.closed && !e.edits)
     .map((e) => ({ path: e.path!, contents: e.contents!.value }));
   const files = checkWrites(finished, template).files;
   const open = list.find(

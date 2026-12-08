@@ -200,7 +200,8 @@ export class WebContainerRuntime implements PreviewRuntime {
     });
   }
 
-  async update(changed: Files) {
+  async update(changed: Files, removed: string[] = []) {
+    for (const path of removed) await this.wc!.fs.rm(`${DIR}/${path}`, { force: true });
     for (const [path, contents] of Object.entries(changed)) {
       const full = `${DIR}/${path}`;
       const dir = full.split("/").slice(0, -1).join("/");

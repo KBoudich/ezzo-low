@@ -73,20 +73,24 @@ export function isLocked(t: Template, path: string): boolean {
  */
 export function applyEdits(text: string, edits: unknown): { text: string } | { error: string } {
   if (!Array.isArray(edits) || edits.length === 0) return { error: "edits must be a list" };
-  let current = text;
+  // Models write line breaks as \n. A file that uses \r\n is matched as if it used \n, and keeps \r\n afterwards.
+  const crlf = text.includes("\r\n");
+  const lf = (s: string) => (crlf ? s.replace(/\r\n/g, "\n") : s);
+  let current = lf(text);
   for (const [i, e] of (edits as { search?: unknown; replace?: unknown }[]).entries()) {
     if (typeof e?.search !== "string" || typeof e.replace !== "string")
       return { error: `edit ${i + 1} needs search and replace text` };
     if (e.search.length === 0) return { error: `edit ${i + 1} has an empty search` };
-    const first = current.indexOf(e.search);
+    const search = lf(e.search);
+    const first = current.indexOf(search);
     if (first === -1) return { error: `edit ${i + 1}: the search text is not in the file` };
-    if (current.indexOf(e.search, first + 1) !== -1)
+    if (current.indexOf(search, first + 1) !== -1)
       return {
         error: `edit ${i + 1}: the search text is in the file more than once; add surrounding lines`,
       };
-    current = current.slice(0, first) + e.replace + current.slice(first + e.search.length);
+    current = current.slice(0, first) + lf(e.replace) + current.slice(first + search.length);
   }
-  return { text: current };
+  return { text: crlf ? current.replace(/\n/g, "\r\n") : current };
 }
 
 /**
@@ -102,6 +106,10 @@ export function checkWrites(raw: unknown, t: Template, base: Files = {}): Writes
       rejected.push("a file without a path and either contents or edits");
       continue;
     }
+    if (typeof f.contents === "string" && f.edits !== undefined) {
+      rejected.push(`${f.path.slice(0, 120)} has both contents and edits; send one of them`);
+      continue;
+    }
     const path = canonicalPath(f.path);
     if (path === undefined) {
       rejected.push(`${f.path.slice(0, 120)} is not a plain project path`);
@@ -112,7 +120,8 @@ export function checkWrites(raw: unknown, t: Template, base: Files = {}): Writes
     else if (!inside) rejected.push(`${path} is outside ${t.ai.writable.join(", ")}`);
     else if (typeof f.contents === "string") files[path] = f.contents;
     else {
-      const before = base[path];
+      // An earlier entry for the same path in this call is what a later edit applies to.
+      const before = Object.hasOwn(files, path) ? files[path] : base[path];
       if (before === undefined) {
         rejected.push(`${path} has no current version to edit; send its whole contents`);
         continue;

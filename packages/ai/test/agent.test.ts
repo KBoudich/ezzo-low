@@ -279,6 +279,29 @@ describe("the assistant as an agent on a site", () => {
     expect(files["src/App.tsx"]).toBe(reactVite.files["src/App.tsx"]);
   });
 
+  test("a streamed draft the tool then refuses is cleared, so it is not left on screen", async () => {
+    const { model } = scripted([
+      [
+        {
+          tool: "propose_file_changes",
+          stream: true,
+          input: { files: [{ path: "src/contract.ts", contents: "x".repeat(80) }] },
+        },
+      ],
+      "Sorry.",
+    ]);
+    const events: { type: string; files?: Record<string, string> }[] = [];
+    await runAgent({
+      model,
+      graph,
+      focus,
+      request: "change the contract",
+      onEvent: (e) => events.push(e as never),
+    });
+    const drafts = events.filter((e) => e.type === "draft");
+    expect(drafts.at(-1)?.files).toEqual({});
+  });
+
   test("the site's turn is given the contract, as untrusted data, and told its limit", async () => {
     const withContract = {
       ...files,

@@ -250,3 +250,42 @@ test("an edit that is stale, ambiguous or without a file to edit is refused, nev
   );
   expect(partly.files).toEqual({});
 });
+
+test("an edit finds its text in a file with CRLF line endings and keeps them", () => {
+  const base = { "src/App.tsx": "<h1>Hi</h1>\r\n<p>One</p>\r\n" };
+  const r = checkWrites(
+    [
+      {
+        path: "src/App.tsx",
+        edits: [{ search: "<h1>Hi</h1>\n<p>One</p>", replace: "<p>Two</p>" }],
+      },
+    ],
+    reactVite,
+    base,
+  );
+  expect(r.rejected).toEqual([]);
+  expect(r.files["src/App.tsx"]).toBe("<p>Two</p>\r\n");
+});
+
+test("a file given as both contents and edits is refused, not guessed", () => {
+  const r = checkWrites(
+    [{ path: "src/App.tsx", contents: "a", edits: [{ search: "a", replace: "b" }] }],
+    reactVite,
+    { "src/App.tsx": "a" },
+  );
+  expect(r.files).toEqual({});
+  expect(r.rejected[0]).toContain("both contents and edits");
+});
+
+test("an edit applies to what an earlier entry for the same path wrote in the same call", () => {
+  const r = checkWrites(
+    [
+      { path: "src/App.tsx", contents: "const a = 1;" },
+      { path: "src/App.tsx", edits: [{ search: "const a = 1;", replace: "const a = 2;" }] },
+    ],
+    reactVite,
+    { "src/App.tsx": "old" },
+  );
+  expect(r.rejected).toEqual([]);
+  expect(r.files["src/App.tsx"]).toBe("const a = 2;");
+});

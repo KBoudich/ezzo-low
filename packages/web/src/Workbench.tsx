@@ -29,6 +29,12 @@ async function createRuntime(template: Template): Promise<PreviewRuntime> {
   return new WebContainerRuntime((packageJson) => api.previewLockfile(packageJson));
 }
 
+function sameFiles(a: Files | undefined, b: Files): boolean {
+  if (!a) return Object.keys(b).length === 0;
+  const keys = Object.keys(b);
+  return keys.length === Object.keys(a).length && keys.every((k) => a[k] === b[k]);
+}
+
 export function Workbench({
   node,
   graph,
@@ -75,14 +81,34 @@ export function Workbench({
   const [log, setLog] = useState<string[]>([]);
 
   // What the editor and the preview show: the project plus anything proposed and not yet decided.
+  // Only the finished files of a draft change what is shown; the text being typed does not, so the preview's
+  // quiet-time timer is not restarted by every few characters.
+  const draftFiles = drafting?.files;
+  const writingPath = !proposal ? drafting?.writing?.path : undefined;
   const shown = useMemo(
-    () => ({ ...files, ...(proposal ? proposal.files : drafting?.files) }),
-    [files, proposal, drafting],
+    () => ({ ...files, ...(proposal ? proposal.files : draftFiles) }),
+    [files, proposal, draftFiles],
   );
   // The editor also shows the file being typed right now; the preview does not run half a file.
   const editorText = (p: string) =>
     !proposal && drafting?.writing?.path === p ? drafting.writing.contents : (shown[p] ?? "");
-  const paths = useMemo(() => Object.keys(shown).sort(), [shown]);
+  const paths = useMemo(
+    () => [...new Set([...Object.keys(shown), ...(writingPath ? [writingPath] : [])])].sort(),
+    [shown, writingPath],
+  );
+  // Following the assistant's file is for watching; the person's own pick wins for the rest of the turn.
+  const following = useRef<{ last?: string; picked: boolean }>({ picked: false });
+  const pick = (path: string) => {
+    following.current.picked = true;
+    setOpen(path);
+  };
+  // A file that is gone (a draft that was dropped) cannot stay open.
+  useEffect(() => {
+    if (!(open in shown) && open !== writingPath && !busy) {
+      const fallback = template.ai.context.at(-1)!;
+      setOpen(fallback in shown ? fallback : (Object.keys(shown)[0] ?? open));
+    }
+  }, [open, shown, writingPath, busy, template]);
   const isGenerated = (p: string) => p === template.ai.apiClient || p === template.ai.contract;
   const readOnly = isGenerated(open) || !!proposal || busy;
 
@@ -95,7 +121,11 @@ export function Workbench({
   // Build and runtime errors from the preview, which the assistant can read. Cleared on each (re)start.
   const errors = useRef<string[]>([]);
   const [errorCount, setErrorCount] = useState(0);
+  // Errors from a half-written draft are not the project's: the preview may be missing a file that is on its way.
+  const drafted = useRef(false);
+  drafted.current = drafting !== undefined;
   const addError = useCallback((line: string) => {
+    if (drafted.current) return;
     errors.current = [...errors.current.slice(-30), line];
     setErrorCount(errors.current.length);
   }, []);
@@ -141,9 +171,14 @@ export function Workbench({
       for (const [path, contents] of Object.entries(shown)) {
         if (sent.current[path] !== contents) changed[path] = contents;
       }
-      if (Object.keys(changed).length === 0) return;
+      // A file the preview has but the project no longer shows (a dropped draft) is taken out of it.
+      const removed = Object.keys(sent.current).filter((p) => !(p in shown));
+      if (Object.keys(changed).length === 0 && removed.length === 0) return;
       sent.current = { ...shown };
-      runtime.current?.update(changed).catch((err) => {
+      // The errors shown are about what the preview runs now, not about an earlier state of it.
+      errors.current = [];
+      setErrorCount(0);
+      runtime.current?.update(changed, removed).catch((err) => {
         addLog(String(err).split("\n")[0]!);
         addError(String(err).slice(0, 2000));
       });
@@ -164,6 +199,7 @@ export function Workbench({
     if (!settings.apiKey) return setShowSettings(true);
     setProposal(undefined);
     setDraft("");
+    following.current = { picked: false };
     const focus = node.id;
     const { append } = conversation.writer();
     const past = pastMessages(messages);
@@ -184,10 +220,17 @@ export function Workbench({
           history: past,
           onEvent: (e) => {
             if (e.type !== "draft") return onEvent(e);
-            setDrafting({ files: e.files, ...(e.writing ? { writing: e.writing } : {}) });
-            // Follow the file being written, so the person watches the page appear.
+            setDrafting((prev) => ({
+              files: sameFiles(prev?.files, e.files) ? prev!.files : e.files,
+              ...(e.writing ? { writing: e.writing } : {}),
+            }));
+            // Follow the file being written, so the person watches the page appear; only when it changes,
+            // and not once the person has picked a file themselves.
             const follow = e.writing?.path ?? Object.keys(e.files).at(-1);
-            if (follow) setOpen(follow);
+            if (follow && follow !== following.current.last && !following.current.picked) {
+              following.current.last = follow;
+              setOpen(follow);
+            }
           },
           signal,
         }),
@@ -312,7 +355,7 @@ export function Workbench({
             key={path}
             className={path === open ? "on" : ""}
             style={{ paddingLeft: 10 + 10 * (path.split("/").length - 1) }}
-            onClick={() => setOpen(path)}
+            onClick={() => pick(path)}
             title={path}
           >
             {path.split("/").at(-1)}
