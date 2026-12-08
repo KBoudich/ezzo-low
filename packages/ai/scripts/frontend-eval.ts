@@ -161,6 +161,7 @@ for (const c of cases) {
         previewErrors: () => [],
       },
       request: c.request,
+      maxOutputTokens: Number(process.env.MAX_OUT ?? 16000),
       onEvent: (e: AgentEvent) => {
         if (
           e.type === "draft" &&

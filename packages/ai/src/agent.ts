@@ -187,6 +187,8 @@ export async function runAgent(opts: {
   clouds?: readonly Cloud[];
   onEvent?: (event: AgentEvent) => void;
   signal?: AbortSignal;
+  /** A ceiling on what one model call may write; unset leaves the provider's default. */
+  maxOutputTokens?: number;
 }): Promise<AgentResult> {
   const emit = opts.onEvent ?? (() => {});
   const steps: string[] = [];
@@ -386,6 +388,7 @@ export async function runAgent(opts: {
     temperature: 0,
     stopWhen: [stepCountIs(site ? MAX_STEPS.site : MAX_STEPS.canvas), () => proposed],
     ...(opts.signal ? { abortSignal: opts.signal } : {}),
+    ...(opts.maxOutputTokens ? { maxOutputTokens: opts.maxOutputTokens } : {}),
   });
 
   let text = "";
