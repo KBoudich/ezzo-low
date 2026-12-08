@@ -207,6 +207,33 @@ describe("the assistant as an agent on a site", () => {
     expect(files["src/App.tsx"]).toBe(reactVite.files["src/App.tsx"]);
   });
 
+  test("a small change is proposed as an edit to what the site has, and a second edit in the same step builds on the first", async () => {
+    const app = files["src/App.tsx"] ?? "";
+    const word = app.slice(0, 12);
+    expect(app.indexOf(word)).toBe(app.lastIndexOf(word));
+    const { model } = scripted([
+      [
+        {
+          tool: "propose_file_changes",
+          input: {
+            files: [{ path: "src/App.tsx", edits: [{ search: word, replace: "// one\n" + word }] }],
+          },
+        },
+        {
+          tool: "propose_file_changes",
+          input: {
+            files: [{ path: "src/App.tsx", edits: [{ search: "// one", replace: "// two" }] }],
+          },
+        },
+      ],
+      "Done.",
+    ]);
+    const result = await runAgent({ model, graph, focus, request: "tweak" });
+    expect(result.files?.rejected).toEqual([]);
+    expect(result.files?.files["src/App.tsx"]).toStartWith("// two\n");
+    expect(files["src/App.tsx"]).toBe(app);
+  });
+
   test("the site's turn is given the contract, as untrusted data, and told its limit", async () => {
     const withContract = {
       ...files,

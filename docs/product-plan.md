@@ -243,7 +243,7 @@ try**, not a feature checklist copied from bolt.
 lockfile still works; WebContainer stays local-only (licence); pages that call signed-in routes use the generated auth client and
 the preview's test user; file contents and errors stay untrusted data.
 
-**Open decision:** live-apply while streaming with checkpoint rewind (bolt's way) or today's propose then Accept, with V2's draft in between.
+**Decided 2026-12-08:** a live draft that is saved only on Accept (not bolt's write-as-it-streams), React-Vite first. V1 (search/replace edits) is built: `propose_file_changes` takes `edits` per file, each `search` must match exactly once, edits chain on what is already proposed, and a bad edit leaves the file unchanged.
 
 ## Cut from this plan
 

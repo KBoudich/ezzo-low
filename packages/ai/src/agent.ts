@@ -289,8 +289,10 @@ export async function runAgent(opts: {
     }),
     propose_file_changes: tool({
       description:
-        "Propose new or changed files, each with its complete contents. Answers with what was accepted and what was rejected.",
-      inputSchema: jsonSchema<{ files: { path: string; contents: string }[] }>({
+        "Propose new or changed files. Give a new file or a rewrite as complete `contents`. For a small change to an existing file, give `edits`: a list of { search, replace }, where each search is text that appears in the file exactly once (include a line or two around it). Prefer edits for small changes: they are faster and cheaper. Answers with what was accepted and what was rejected.",
+      inputSchema: jsonSchema<{
+        files: { path: string; contents?: string; edits?: { search: string; replace: string }[] }[];
+      }>({
         type: "object",
         required: ["files"],
         properties: {
@@ -298,14 +300,29 @@ export async function runAgent(opts: {
             type: "array",
             items: {
               type: "object",
-              required: ["path", "contents"],
-              properties: { path: { type: "string" }, contents: { type: "string" } },
+              required: ["path"],
+              properties: {
+                path: { type: "string" },
+                contents: { type: "string" },
+                edits: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    required: ["search", "replace"],
+                    properties: { search: { type: "string" }, replace: { type: "string" } },
+                  },
+                },
+              },
             },
           },
         },
       }),
       execute: async ({ files: written }) => {
-        const checked = checkWrites(written, site.template);
+        // An edit applies to what is proposed so far, else to what the site has now.
+        const checked = checkWrites(written, site.template, {
+          ...site.files,
+          ...(files?.files ?? {}),
+        });
         const next = { ...(files?.files ?? {}) };
         for (const [p, c] of Object.entries(checked.files)) {
           // Writing a file back to what it was takes it out of the proposal.

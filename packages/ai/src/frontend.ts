@@ -67,14 +67,39 @@ export function isLocked(t: Template, path: string): boolean {
   return t.ai.locked.some((l) => l.toLowerCase() === lower);
 }
 
-/** Keeps only writes the model is allowed to make for this template: no locked files, no path tricks. */
-export function checkWrites(raw: unknown, t: Template): Writes {
+/**
+ * Applies search-and-replace edits to a file's text. Every `search` must be in the text exactly once, so an edit
+ * that is ambiguous or stale is refused instead of landing in the wrong place; edits apply in order.
+ */
+export function applyEdits(text: string, edits: unknown): { text: string } | { error: string } {
+  if (!Array.isArray(edits) || edits.length === 0) return { error: "edits must be a list" };
+  let current = text;
+  for (const [i, e] of (edits as { search?: unknown; replace?: unknown }[]).entries()) {
+    if (typeof e?.search !== "string" || typeof e.replace !== "string")
+      return { error: `edit ${i + 1} needs search and replace text` };
+    if (e.search.length === 0) return { error: `edit ${i + 1} has an empty search` };
+    const first = current.indexOf(e.search);
+    if (first === -1) return { error: `edit ${i + 1}: the search text is not in the file` };
+    if (current.indexOf(e.search, first + 1) !== -1)
+      return {
+        error: `edit ${i + 1}: the search text is in the file more than once; add surrounding lines`,
+      };
+    current = current.slice(0, first) + e.replace + current.slice(first + e.search.length);
+  }
+  return { text: current };
+}
+
+/**
+ * Keeps only writes the model is allowed to make for this template: no locked files, no path tricks. A file is given
+ * whole (`contents`) or as `edits` to the version in `base` (what the site has now, plus anything already proposed).
+ */
+export function checkWrites(raw: unknown, t: Template, base: Files = {}): Writes {
   const files: Files = {};
   const rejected: string[] = [];
   if (!Array.isArray(raw)) return { files, rejected: ["files must be an array"] };
-  for (const f of raw as { path?: unknown; contents?: unknown }[]) {
-    if (typeof f?.path !== "string" || typeof f.contents !== "string") {
-      rejected.push("a file without a path or contents");
+  for (const f of raw as { path?: unknown; contents?: unknown; edits?: unknown }[]) {
+    if (typeof f?.path !== "string" || (typeof f.contents !== "string" && f.edits === undefined)) {
+      rejected.push("a file without a path and either contents or edits");
       continue;
     }
     const path = canonicalPath(f.path);
@@ -85,7 +110,17 @@ export function checkWrites(raw: unknown, t: Template): Writes {
     const inside = t.ai.writable.some((prefix) => path.startsWith(prefix));
     if (isLocked(t, path)) rejected.push(`${path} is locked`);
     else if (!inside) rejected.push(`${path} is outside ${t.ai.writable.join(", ")}`);
-    else files[path] = f.contents;
+    else if (typeof f.contents === "string") files[path] = f.contents;
+    else {
+      const before = base[path];
+      if (before === undefined) {
+        rejected.push(`${path} has no current version to edit; send its whole contents`);
+        continue;
+      }
+      const edited = applyEdits(before, f.edits);
+      if ("error" in edited) rejected.push(`${path}: ${edited.error}`);
+      else files[path] = edited.text;
+    }
   }
   return { files, rejected };
 }

@@ -200,3 +200,53 @@ test("locked files stay locked in another letter case, as on a case-insensitive 
     }
   }
 });
+
+test("an edit changes one place in the file the site has now", () => {
+  const base = { "src/App.tsx": "<h1>Hello</h1>\n<p>One</p>\n<p>Two</p>\n" };
+  const r = checkWrites(
+    [
+      {
+        path: "src/App.tsx",
+        edits: [
+          { search: "<h1>Hello</h1>", replace: "<h1>Links</h1>" },
+          { search: "<p>Two</p>", replace: "<p>Three</p>" },
+        ],
+      },
+    ],
+    reactVite,
+    base,
+  );
+  expect(r.rejected).toEqual([]);
+  expect(r.files["src/App.tsx"]).toBe("<h1>Links</h1>\n<p>One</p>\n<p>Three</p>\n");
+});
+
+test("an edit that is stale, ambiguous or without a file to edit is refused, never guessed", () => {
+  const base = { "src/App.tsx": "<p>a</p>\n<p>a</p>\n" };
+  const edit = (path: string, search: string) =>
+    checkWrites([{ path, edits: [{ search, replace: "x" }] }], reactVite, base);
+  expect(edit("src/App.tsx", "<p>b</p>").rejected[0]).toContain("not in the file");
+  expect(edit("src/App.tsx", "<p>a</p>").rejected[0]).toContain("more than once");
+  expect(edit("src/App.tsx", "").rejected[0]).toContain("empty search");
+  expect(edit("src/New.tsx", "a").rejected[0]).toContain("no current version");
+  // A locked file stays locked however it is changed.
+  expect(
+    checkWrites([{ path: "src/api.ts", edits: [{ search: "a", replace: "b" }] }], reactVite, {
+      "src/api.ts": "a",
+    }).rejected[0],
+  ).toContain("locked");
+  // One bad edit leaves the whole file unchanged.
+  const partly = checkWrites(
+    [
+      {
+        path: "src/App.tsx",
+        edits: [
+          { search: "<p>a</p>\n<p>a</p>", replace: "ok" },
+          { search: "zzz", replace: "y" },
+        ],
+      },
+    ],
+    reactVite,
+    base,
+  );
+  expect(partly.files).toEqual({});
+});
