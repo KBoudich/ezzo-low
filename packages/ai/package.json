@@ -9,6 +9,7 @@
   "scripts": {
     "typecheck": "tsc -p .",
     "eval": "bun --env-file=../../.env.local scripts/eval.ts",
+    "frontend-eval": "bun --env-file=../../.env.local scripts/frontend-eval.ts",
     "design-eval": "bun --env-file=../../.env.local scripts/design-eval.ts",
     "coverage": "bun scripts/coverage.ts",
     "compare-eval": "bun --env-file=../../.env.local scripts/compare-eval.ts"
@@ -22,6 +23,7 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
+    "esbuild": "^0.28.2",
     "@ezzo-low/sync": "workspace:*"
   },
   "license": "MIT"
