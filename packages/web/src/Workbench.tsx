@@ -8,6 +8,7 @@ import { api } from "./api";
 import { MessageView } from "./Chat";
 import { type ConversationHandle, message } from "./conversation";
 import { diffStat, lineDiff } from "./diff";
+import { errorSignature, HEAL_QUIET_MS, HEAL_ROUNDS, healMessage, nextHeal } from "./heal";
 import { SettingsForm, useSettings } from "./settings";
 
 /** Files the assistant wants to write. Shown in the editor and the preview before being accepted. */
@@ -85,6 +86,15 @@ export function Workbench({
   // quiet-time timer is not restarted by every few characters.
   // An open proposal that a follow-up request is refining: it stays on screen and the assistant builds on it.
   const [carried, setCarried] = useState<FileProposal>();
+  // Self-heal: `fix` marks the open proposal as an automatic fix for preview errors; `heal` is where the chain stands
+  // after an accept (fixes accepted so far, the errors the last fix was asked to cure); `armed` makes the watcher run.
+  const [fix, setFix] = useState<{ round: number; count: number; sig: string }>();
+  const heal = useRef<{ round: number; last?: string }>(undefined);
+  const [armed, setArmed] = useState(false);
+  const cancelHeal = () => {
+    heal.current = undefined;
+    setArmed(false);
+  };
   const draftFiles = drafting?.files;
   const writingPath = !proposal ? drafting?.writing?.path : undefined;
   const shown = useMemo(
@@ -196,12 +206,19 @@ export function Workbench({
   }, [messages, proposal, live]);
 
   const sending = useRef(false);
-  const send = async (text?: string) => {
+  const send = async (text?: string, round?: number) => {
     const request = (text ?? draft).trim();
     // A ref, not only `busy`: two sends in the same frame both see busy as false.
     if (!request || busy || accepting || sending.current) return;
     if (!settings.apiKey) return setShowSettings(true);
     sending.current = true;
+    // Anything the person sends ends an automatic chain; a fix round continues it.
+    const healing =
+      round !== undefined
+        ? { round, count: errors.current.length, sig: errorSignature(errors.current) }
+        : undefined;
+    if (!healing) cancelHeal();
+    setFix(undefined);
     // A follow-up refines what is proposed instead of throwing it away; if the turn fails it comes back as it was.
     const previous = proposal;
     setCarried(previous);
@@ -288,9 +305,12 @@ export function Workbench({
         // The person's own pick stays; otherwise show what this turn changed.
         if (!following.current.picked) setOpen(thisTurn[0] ?? changed[0]!);
         setShowDiff(true);
+        setFix(healing);
       }
+      if (!proposed || changed.length === 0) cancelHeal();
       append(reply);
     } catch (err) {
+      cancelHeal();
       if (previous) setProposal(previous);
       append(message("assistant", errorText(err), { error: true, focus }));
     } finally {
@@ -300,6 +320,22 @@ export function Workbench({
       sending.current = false;
     }
   };
+
+  // After an accept, wait until the preview has settled (no change to the files or the errors for a while),
+  // then let the assistant propose a fix, a bounded number of times. The fix is a proposal like any other.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `send` is read at fire time; the listed values restart the quiet time
+  useEffect(() => {
+    if (!armed || preview !== "running" || busy || accepting || proposal || sending.current) return;
+    const timer = window.setTimeout(() => {
+      const chain = heal.current;
+      if (!chain) return;
+      const step = nextHeal({ round: chain.round, errors: errors.current, last: chain.last });
+      if (step.action === "stop") return cancelHeal();
+      setArmed(false);
+      void send(healMessage(step.round, errors.current.length), step.round);
+    }, HEAL_QUIET_MS);
+    return () => window.clearTimeout(timer);
+  }, [armed, preview, busy, accepting, proposal, shown, files, messages, errorCount]);
 
   /** A change from the toolbar (a look, the kit): shown as a proposal like the assistant's, to accept or not. */
   const proposeFiles = (changed: Files, request: string) => {
@@ -491,6 +527,12 @@ export function Workbench({
             {live && <LiveView live={live} idle="Writing…" />}
             {proposal && (
               <div className="proposal">
+                {fix && (
+                  <div className="sub">
+                    Fix for {fix.count} preview error{fix.count > 1 ? "s" : ""}, round {fix.round}{" "}
+                    of {HEAL_ROUNDS}
+                  </div>
+                )}
                 {proposal.rejected.length > 0 && (
                   <div className="sub">Not allowed, left out: {proposal.rejected.join("; ")}</div>
                 )}
@@ -500,6 +542,7 @@ export function Workbench({
                   disabled={accepting}
                   onClick={() => {
                     const accepted = proposal;
+                    const chain = fix;
                     setAccepting(true);
                     void onAccept(
                       accepted.files,
@@ -508,14 +551,29 @@ export function Workbench({
                       accepted.messageId,
                     )
                       .then((ok) => {
-                        if (ok) setProposal((p) => (p === accepted ? undefined : p));
+                        if (!ok) return;
+                        setProposal((p) => (p === accepted ? undefined : p));
+                        // Watch the preview: a fix continues the chain, any other accept starts one.
+                        setFix(undefined);
+                        heal.current = chain
+                          ? { round: chain.round, last: chain.sig }
+                          : { round: 0 };
+                        setArmed(true);
                       })
                       .finally(() => setAccepting(false));
                   }}
                 >
                   Accept
                 </button>
-                <button type="button" disabled={accepting} onClick={() => setProposal(undefined)}>
+                <button
+                  type="button"
+                  disabled={accepting}
+                  onClick={() => {
+                    cancelHeal();
+                    setFix(undefined);
+                    setProposal(undefined);
+                  }}
+                >
                   Discard
                 </button>
               </div>
@@ -537,7 +595,10 @@ export function Workbench({
               }
               value={draft}
               rows={2}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                cancelHeal();
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
@@ -550,7 +611,13 @@ export function Workbench({
                 {showSettings ? "Hide settings" : settings.model}
               </button>
               {busy ? (
-                <button type="button" onClick={stop}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    cancelHeal();
+                    stop();
+                  }}
+                >
                   Stop
                 </button>
               ) : (

@@ -236,6 +236,10 @@ try**, not a feature checklist copied from bolt.
   still writes it. This gives the bolt feel without changing the accept gate (see the decision below).
 - **V3 Self-heal.** After a proposal is accepted and the preview reports errors, the agent gets them and proposes a fix,
   up to 2 rounds, each its own undoable step and each shown, never silent.
+  **Built (2026-12-08):** the fix is a normal proposal (live draft, banner "Fix for N preview errors, round r of 2", needs Accept), so
+  nothing is saved without Accept. After an Accept the preview must stay unchanged for 3 s, then errors start a round; it stops when
+  clean, at the limit, when the same errors come back, or when the person types, Stops or Discards (`packages/web/src/heal.ts`).
+  Not yet run in a real browser; a `frontend-eval` case with a planted build error is still to do (needs the key).
 - **V4 Context.** Per-turn file selection by a cheap pre-pass when a site has many files, and a running summary of older turns.
 - **V5 Plan first.** For a blank site, one short page plan (sections, the routes it will call, the look) to confirm, then code.
 
@@ -256,7 +260,7 @@ the preview's test user; file contents and errors stay untrusted data.
 - The repo owner's name for CODEOWNERS and branch protection.
 
 **Vibecoding, in order**
-1. V3 self-heal: after Accept, preview errors go to the agent, up to 2 rounds, each shown and undoable.
+1. ~~V3 self-heal~~ built (see V3 above); remaining: a `frontend-eval` case for it.
 2. A "Drop" button per proposed file (the model cannot revert a carried file or remove a new one; only Discard undoes it).
 3. V5 a short page plan before code, with a small prompt enhancer.
 4. Starter prompts, so the first screen is not blank.
