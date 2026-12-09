@@ -7,8 +7,9 @@ export const HEAL_ROUNDS = 2;
 export const HEAL_QUIET_MS = 3000;
 
 /** The same set of errors, whatever their order or repeats. */
+// Digits are dropped: a page that prints a counter or a random number in its error must not look like a new error each round.
 export const errorSignature = (errors: string[]): string =>
-  [...new Set(errors.map((e) => e.trim()))].sort().join("\n");
+  [...new Set(errors.map((e) => e.trim().replace(/\d+/g, "#")))].sort().join("\n");
 
 export type HealStep =
   | { action: "fix"; round: number }

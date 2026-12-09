@@ -21,6 +21,7 @@ export class BundlerRuntime implements PreviewRuntime {
   private log: (line: string) => void = () => {};
   private readonly navigation = new NavigationWatch();
   private watching?: HTMLIFrameElement;
+  private listener?: (e: MessageEvent) => void;
 
   async start(files: Files, frame: HTMLIFrameElement, log: (line: string) => void) {
     this.files = { ...files };
@@ -49,6 +50,8 @@ export class BundlerRuntime implements PreviewRuntime {
   }
 
   async stop() {
+    if (this.listener) window.removeEventListener("message", this.listener);
+    this.listener = undefined;
     if (this.frame) {
       this.navigation.expect();
       this.frame.srcdoc = "";
@@ -74,9 +77,12 @@ export class BundlerRuntime implements PreviewRuntime {
           );
         if (type !== "preview-ready") return;
         clearTimeout(timer);
-        window.removeEventListener("message", onMessage);
         resolve();
       };
+      // Kept after the first paint: a crash in an effect or a click handler comes later and must still be reported.
+      // One listener at a time, replaced on every render and dropped on stop.
+      if (this.listener) window.removeEventListener("message", this.listener);
+      this.listener = onMessage;
       window.addEventListener("message", onMessage);
       // Set before every load: a sandbox change only applies to the next document.
       this.frame!.setAttribute("sandbox", PREVIEW_SANDBOX);

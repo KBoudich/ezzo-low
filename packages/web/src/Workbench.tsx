@@ -156,6 +156,9 @@ export function Workbench({
 
   const start = useCallback(async () => {
     if (!frame.current) return;
+    // Restarting the preview ends an automatic chain.
+    heal.current = undefined;
+    setArmed(false);
     setPreview("starting");
     setLog([]);
     errors.current = [];
@@ -213,6 +216,8 @@ export function Workbench({
   }, [messages, proposal, live]);
 
   const sending = useRef(false);
+  // Same idea for Accept: two clicks in one frame must not keep two undo points.
+  const acceptLock = useRef(false);
   const send = async (text?: string, round?: number) => {
     const request = (text ?? draft).trim();
     // A ref, not only `busy`: two sends in the same frame both see busy as false.
@@ -230,7 +235,8 @@ export function Workbench({
     const previous = proposal;
     setCarried(previous);
     setProposal(undefined);
-    setDraft("");
+    // A request made by a button (a fix) must not wipe what the person is typing.
+    if (text === undefined) setDraft("");
     following.current = { picked: false };
     const focus = node.id;
     const { append } = conversation.writer();
@@ -575,6 +581,8 @@ export function Workbench({
                   className="primary"
                   disabled={accepting}
                   onClick={() => {
+                    if (acceptLock.current) return;
+                    acceptLock.current = true;
                     const accepted = proposal;
                     const chain = fix;
                     setAccepting(true);
@@ -589,12 +597,17 @@ export function Workbench({
                         setProposal((p) => (p === accepted ? undefined : p));
                         // Watch the preview: a fix continues the chain, any other accept starts one.
                         setFix(undefined);
+                        // Only the assistant's own proposals: a look or the kit (no message) is not for auto-fixing.
+                        if (!accepted.messageId) return;
                         heal.current = chain
                           ? { round: chain.round, last: chain.sig }
                           : { round: 0 };
                         setArmed(true);
                       })
-                      .finally(() => setAccepting(false));
+                      .finally(() => {
+                        acceptLock.current = false;
+                        setAccepting(false);
+                      });
                   }}
                 >
                   Accept

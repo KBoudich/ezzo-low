@@ -45,3 +45,11 @@ describe("healMessage", () => {
     expect(m).toContain("read_preview_errors");
   });
 });
+
+describe("errorSignature, volatile numbers", () => {
+  test("an error that only changes a number is the same error", () => {
+    expect(errorSignature(["Error: id 4821 failed at 1733693211"])).toBe(
+      errorSignature(["Error: id 77 failed at 1733693999"]),
+    );
+  });
+});
