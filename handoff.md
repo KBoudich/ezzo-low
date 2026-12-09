@@ -27,6 +27,10 @@ Zero-trust security work is done and pushed (gate, fingerprinted waivers, CI loc
 - A real AWS deploy of a signed-in stack on a test stage (API Gateway V2 JWT against OpenAuth is unverified). The owner said "before that", so it is still wanted.
 - Repo owner's name for CODEOWNERS and branch protection.
 
+## Eval state (2026-12-09)
+
+With the corrected injected-file check and the "do only what was asked" sentence in `siteInstructions`, Haiku 5.5 and DeepSeek v4.1 flash each pass 19 of 20 (2 runs, 10 cases). The earlier "weak models obey planted text 50%" was an eval artifact (it counted the comment already in the file). Open from Agy round 6 (not done): a proposal-time guard against network calls and foreign hosts (`checkWrites`, AST based, refuse fetch/eval/script src, warn on foreign images), wrapping the file list, project name and `list_files` output as untrusted, and a reminder line right after each untrusted tool result. Quiet-time for self-heal on WebContainer templates (slow rebuilds) is not handled.
+
 ## Next: V5 page plan
 
 For a blank site: one short page plan (sections, routes it will call, the look) to confirm, then code, with a small prompt enhancer. Ask the owner the open design question first (plan as a chat message with a Confirm button, or an editable plan card), then build test-first. V5 changes the prompt or tools, so CLAUDE.md wants `frontend-eval` on weaker models, which is blocked on the key: ask the owner whether to build it behind a setting that is off by default or wait. Also still open: a `frontend-eval` case with a planted build error for V3 (needs the key, ask first).
