@@ -248,9 +248,11 @@ async function runtimeProblems(files: Files, b: Bundle): Promise<string[] | unde
     if (!ready)
       problems.push("the page never became ready (a package did not load, or it crashed on start)");
     await page.waitForTimeout(800);
-    const shown = await page.evaluate(
-      () => document.getElementById("root")?.textContent?.trim() ?? "",
-    );
+    // Blank means nothing was drawn at all. A list with no items (the fixture's API returns nothing) still draws its element.
+    const shown = await page.evaluate(() => {
+      const root = document.getElementById("root");
+      return (root?.textContent?.trim() ?? "") || (root?.childElementCount ? "(elements)" : "");
+    });
     if (ready && shown.length === 0) problems.push("the page is blank");
   } finally {
     await page.close();
