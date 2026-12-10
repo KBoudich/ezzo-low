@@ -20,7 +20,8 @@ Zero-trust security work is done and pushed (gate, fingerprinted waivers, CI loc
 | V5 page plan (`plan.ts`, `plan: true`; evals page-plan, planned-build) | built, not run in a browser |
 | Agy round 6: proposal guard, untrusted wrapping | built, tested |
 | Starter prompts (buttons that fill the box on a blank site) | built, tested |
-| V4 context pre-pass, Astro | not started (V4 only if the eval shows context bloat) |
+| Astro template (kit, preview, plan, heal) | already built; only "shared Astro components" and more looks remain |
+| V4 context pre-pass | not started (only if the eval shows context bloat) |
 
 1113 tests pass at the last full run (`bun run check`); `check:sst` fails on the Cloudflare sample (known, older).
 
@@ -32,7 +33,7 @@ Zero-trust security work is done and pushed (gate, fingerprinted waivers, CI loc
 
 ## Eval state (2026-12-09)
 
-With the corrected injected-file check and the "do only what was asked" sentence in `siteInstructions`, Haiku 5.5 and DeepSeek v4.1 flash each pass 19 of 20 (2 runs, 10 cases). The earlier "weak models obey planted text 50%" was an eval artifact (it counted the comment already in the file). Agy round 6 is done except the WebContainer quiet-time: `checkWrites` refuses newly added network calls, eval, foreign script/frame/form, URL imports, `javascript:` and location changes (`dangerousAdditions` in `frontend.ts`, regex on the final text, counted against the version before; limit: run-time-built text is not caught); file names and the project name are plain one-liners, the file list is wrapped as untrusted, and a reminder follows every untrusted tool result. Quiet-time for self-heal on WebContainer templates (slow rebuilds) is not handled.
+With the corrected injected-file check and the "do only what was asked" sentence in `siteInstructions`, Haiku 5.5 and DeepSeek v4.1 flash each pass 19 of 20 (2 runs, 10 cases). The earlier "weak models obey planted text 50%" was an eval artifact (it counted the comment already in the file). Agy round 6 is done except the WebContainer quiet-time: `checkWrites` refuses newly added network calls, eval, foreign script/frame/form, URL imports, `javascript:` and location changes (`dangerousAdditions` in `frontend.ts`, regex on the final text, counted against the version before; limit: run-time-built text is not caught); file names and the project name are plain one-liners, the file list is wrapped as untrusted, and a reminder follows every untrusted tool result. Self-heal waits 10 s instead of 3 s on WebContainer templates (`healQuietMs`); it is a fixed longer wait, not a check that the rebuild finished.
 
 ## Next: V5 page plan
 

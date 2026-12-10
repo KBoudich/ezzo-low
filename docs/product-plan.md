@@ -265,7 +265,7 @@ the preview's test user; file contents and errors stay untrusted data.
 2. ~~"Drop" button per proposed file~~ built: leaves one file out of the open proposal (`dropFile` in `Workbench.tsx`).
 3. ~~V5 page plan~~ built (the plan turn is also the prompt enhancer); next: the guard and wrapping from Agy round 6, V4, Astro.
 4. ~~Starter prompts~~ built: three buttons in the empty chat of a blank site fill the box (never send); `STARTERS` in `plan.ts`. Not run in a browser.
-5. Astro as a second template (cold start about 80 s).
+5. ~~Astro as a second template~~ already exists (see P3); the self-heal quiet time is now longer for WebContainer previews. Left: shared Astro components, more looks.
 6. V4 context pre-pass: only if the eval shows context bloat.
 
 **Known gaps in what is built**

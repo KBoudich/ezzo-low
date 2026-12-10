@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { errorSignature, HEAL_ROUNDS, healMessage, nextHeal } from "../src/heal";
+import {
+  errorSignature,
+  HEAL_QUIET_MS,
+  HEAL_ROUNDS,
+  healMessage,
+  healQuietMs,
+  nextHeal,
+} from "../src/heal";
 
 describe("nextHeal", () => {
   test("a clean preview ends the healing", () => {
@@ -51,5 +58,12 @@ describe("errorSignature, volatile numbers", () => {
     expect(errorSignature(["Error: id 4821 failed at 1733693211"])).toBe(
       errorSignature(["Error: id 77 failed at 1733693999"]),
     );
+  });
+});
+
+describe("quiet time", () => {
+  test("a dev server in a WebContainer waits longer than the in-page bundler", () => {
+    expect(healQuietMs("bundler")).toBe(HEAL_QUIET_MS);
+    expect(healQuietMs("node")).toBeGreaterThan(HEAL_QUIET_MS);
   });
 });

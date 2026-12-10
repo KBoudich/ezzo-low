@@ -8,7 +8,7 @@ import { api } from "./api";
 import { MessageView } from "./Chat";
 import { type ConversationHandle, message } from "./conversation";
 import { diffStat, lineDiff } from "./diff";
-import { errorSignature, HEAL_QUIET_MS, HEAL_ROUNDS, healMessage, nextHeal } from "./heal";
+import { errorSignature, HEAL_ROUNDS, healMessage, healQuietMs, nextHeal } from "./heal";
 import { buildRequest, changeRequest, isBlankSite, type PendingPlan, STARTERS } from "./plan";
 import { SettingsForm, useSettings } from "./settings";
 
@@ -397,7 +397,7 @@ export function Workbench({
       if (step.action === "stop") return cancelHeal();
       setArmed(false);
       void send(healMessage(step.round, errors.current.length), step.round);
-    }, HEAL_QUIET_MS);
+    }, healQuietMs(template.preview));
     return () => window.clearTimeout(timer);
   }, [armed, preview, busy, accepting, proposal, shown, files, messages, errorCount, draft]);
 

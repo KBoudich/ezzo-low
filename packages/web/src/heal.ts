@@ -5,6 +5,10 @@ export const HEAL_ROUNDS = 2;
 
 /** How long the preview must stay unchanged (files and errors) before it counts as settled. */
 export const HEAL_QUIET_MS = 3000;
+/** A dev server in a WebContainer rebuilds more slowly than the in-page bundler, so it gets a longer quiet time. */
+export const HEAL_QUIET_NODE_MS = 10000;
+export const healQuietMs = (preview: "node" | "bundler" | string): number =>
+  preview === "node" ? HEAL_QUIET_NODE_MS : HEAL_QUIET_MS;
 
 /** The same set of errors, whatever their order or repeats. */
 // Digits are dropped: a page that prints a counter or a random number in its error must not look like a new error each round.
