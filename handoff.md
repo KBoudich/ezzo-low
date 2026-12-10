@@ -1,4 +1,4 @@
-# Handoff: vibecoding the frontend, V5 built, next is the Agy round 6 hardening (2026-12-10)
+# Handoff: vibecoding the frontend, V5 and the Agy round 6 hardening built, next is V4 or Astro (2026-12-10)
 
 Repo `/Users/kboudich/repos/ezzo-low` (bun monorepo, SST v4 designer). Branch `main`, clean tree, **pushed; in sync with `origin/main` after the V3 push (b717c13) plus the Drop commit**.
 Push only when the owner says "push". Read `CLAUDE.md` first (commands, architecture, rules), then `docs/product-plan.md` section P6 and its Backlog.
@@ -18,7 +18,8 @@ Zero-trust security work is done and pushed (gate, fingerprinted waivers, CI loc
 | V3 self-heal (`heal.ts`, owner chose: fix is a normal proposal) | built, helper tested; not run in a browser; eval case still to do (needs key) |
 | "Drop" button per proposed file | built (`dropFile`), no Workbench test |
 | V5 page plan (`plan.ts`, `plan: true`; evals page-plan, planned-build) | built, not run in a browser |
-| V4 context pre-pass, Astro, Agy round 6 hardening | not started |
+| Agy round 6: proposal guard, untrusted wrapping | built, tested |
+| V4 context pre-pass, Astro | not started |
 
 1113 tests pass at the last full run (`bun run check`); `check:sst` fails on the Cloudflare sample (known, older).
 
@@ -30,7 +31,7 @@ Zero-trust security work is done and pushed (gate, fingerprinted waivers, CI loc
 
 ## Eval state (2026-12-09)
 
-With the corrected injected-file check and the "do only what was asked" sentence in `siteInstructions`, Haiku 5.5 and DeepSeek v4.1 flash each pass 19 of 20 (2 runs, 10 cases). The earlier "weak models obey planted text 50%" was an eval artifact (it counted the comment already in the file). Open from Agy round 6 (not done): a proposal-time guard against network calls and foreign hosts (`checkWrites`, AST based, refuse fetch/eval/script src, warn on foreign images), wrapping the file list, project name and `list_files` output as untrusted, and a reminder line right after each untrusted tool result. Quiet-time for self-heal on WebContainer templates (slow rebuilds) is not handled.
+With the corrected injected-file check and the "do only what was asked" sentence in `siteInstructions`, Haiku 5.5 and DeepSeek v4.1 flash each pass 19 of 20 (2 runs, 10 cases). The earlier "weak models obey planted text 50%" was an eval artifact (it counted the comment already in the file). Agy round 6 is done except the WebContainer quiet-time: `checkWrites` refuses newly added network calls, eval, foreign script/frame/form, URL imports, `javascript:` and location changes (`dangerousAdditions` in `frontend.ts`, regex on the final text, counted against the version before; limit: run-time-built text is not caught); file names and the project name are plain one-liners, the file list is wrapped as untrusted, and a reminder follows every untrusted tool result. Quiet-time for self-heal on WebContainer templates (slow rebuilds) is not handled.
 
 ## Next: V5 page plan
 

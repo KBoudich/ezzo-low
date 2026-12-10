@@ -93,6 +93,46 @@ export function applyEdits(text: string, edits: unknown): { text: string } | { e
   return { text: crlf ? current.replace(/\n/g, "\r\n") : current };
 }
 
+/** Code that sends data out, runs text as code or leaves the page: a site reaches its backend only through the generated client. */
+const DANGEROUS: [string, RegExp][] = [
+  [
+    "a direct network call (fetch, XMLHttpRequest, sendBeacon)",
+    /\b(?:fetch|sendBeacon)\s*\(|\bXMLHttpRequest\b/g,
+  ],
+  ["a WebSocket or EventSource", /\b(?:WebSocket|EventSource)\s*\(/g],
+  ["eval or new Function", /\beval\s*\(|\bnew\s+Function\s*\(|\bFunction\s*\(\s*["'`]/g],
+  [
+    "a script, frame or form that points to another site",
+    /<(?:script|iframe|form)\b[^>]*\b(?:src|action)\s*=\s*["'{`]?\s*(?:https?:)?\/\//gi,
+  ],
+  ["an import from a URL", /\b(?:from|import)\s*\(?\s*["'`]\s*(?:https?:)?\/\//g],
+  ["a javascript: URL", /javascript\s*:/gi],
+  [
+    "moving the page to another address",
+    /\b(?:window\.|document\.|self\.|top\.)?location(?:\.href)?\s*=[^=]|\blocation\.(?:assign|replace)\s*\(/g,
+  ],
+];
+
+/** The text without comments, so a comment that mentions fetch( is not a call. A rough strip: it is a guard, not a parser. */
+const withoutComments = (t: string) =>
+  t.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[\s;{}(,])\/\/[^\n]*/g, "$1");
+
+/**
+ * What this write adds that the site must not do. Counted against the version before, so a file that already had
+ * such a line (planted or not) can still be edited elsewhere; only more of it is refused.
+ * Honest limit: text built at run time ("fe" + "tch", globalThis[name]) is not caught; the preview sandbox and
+ * the person's Accept are the other layers.
+ */
+export function dangerousAdditions(before: string | undefined, after: string): string[] {
+  const a = withoutComments(after);
+  const b = before === undefined ? "" : withoutComments(before);
+  const count = (t: string, re: RegExp) => (t.match(re) ?? []).length;
+  return DANGEROUS.filter(([, re]) => count(a, re) > count(b, re)).map(([what]) => what);
+}
+
+const unsafe = (path: string, what: string[]) =>
+  `${path} would add ${what.join(" and ")}; a site reaches its backend only through the generated client, and the person did not ask for code like this`;
+
 /**
  * Keeps only writes the model is allowed to make for this template: no locked files, no path tricks. A file is given
  * whole (`contents`) or as `edits` to the version in `base` (what the site has now, plus anything already proposed).
@@ -118,8 +158,11 @@ export function checkWrites(raw: unknown, t: Template, base: Files = {}): Writes
     const inside = t.ai.writable.some((prefix) => path.startsWith(prefix));
     if (isLocked(t, path)) rejected.push(`${path} is locked`);
     else if (!inside) rejected.push(`${path} is outside ${t.ai.writable.join(", ")}`);
-    else if (typeof f.contents === "string") files[path] = f.contents;
-    else {
+    else if (typeof f.contents === "string") {
+      const bad = dangerousAdditions(base[path], f.contents);
+      if (bad.length) rejected.push(unsafe(path, bad));
+      else files[path] = f.contents;
+    } else {
       // An earlier entry for the same path in this call is what a later edit applies to.
       const before = Object.hasOwn(files, path) ? files[path] : base[path];
       if (before === undefined) {
@@ -128,7 +171,11 @@ export function checkWrites(raw: unknown, t: Template, base: Files = {}): Writes
       }
       const edited = applyEdits(before, f.edits);
       if ("error" in edited) rejected.push(`${path}: ${edited.error}`);
-      else files[path] = edited.text;
+      else {
+        const bad = dangerousAdditions(before, edited.text);
+        if (bad.length) rejected.push(unsafe(path, bad));
+        else files[path] = edited.text;
+      }
     }
   }
   return { files, rejected };
