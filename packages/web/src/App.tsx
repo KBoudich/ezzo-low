@@ -1835,6 +1835,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
+          <div className="palette-hint">Drag onto the canvas, or double-click to add.</div>
           <label className={`compat${selNode ? "" : " off"}`}>
             <input
               type="checkbox"
@@ -1916,6 +1917,14 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                               >
                                 <span className={`dot ${group}`} />
                                 <span className="item-label">{label(e.kind)}</span>
+                                {templateFor(e.kind) && (
+                                  <span
+                                    className="item-tag"
+                                    title="Has a workbench: a starter site you can edit with the assistant"
+                                  >
+                                    site
+                                  </span>
+                                )}
                               </button>
                             ))}
                           </div>
@@ -2036,6 +2045,16 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           else if (kind) addNode(kind, at);
         }}
       >
+        {graph.nodes.length === 0 && (
+          <div className="canvas-empty">
+            <strong>Start your stack</strong>
+            <p>
+              Drag a component from the left (or double-click one). Components tagged{" "}
+              <span className="item-tag">site</span> open an editor for the web pages.
+            </p>
+            <p>Or use Import… to turn an architecture picture into a stack.</p>
+          </div>
+        )}
         <div className="canvas-tools">
           <CloudsControl
             graph={graph}
