@@ -19,6 +19,7 @@ Zero-trust security work is done and pushed (gate, fingerprinted waivers, CI loc
 | "Drop" button per proposed file | built (`dropFile`), no Workbench test |
 | V5 page plan (`plan.ts`, `plan: true`; evals page-plan, planned-build) | built, not run in a browser |
 | Agy round 6: proposal guard, untrusted wrapping | built, tested |
+| Page plan survives a reload (derived from the saved chat: `metadata.plan`, `pendingPlanOf`) | built, tested, not run in a browser |
 | Starter prompts (buttons that fill the box on a blank site) | built, tested |
 | Astro template (kit, preview, plan, heal) | already built; only "shared Astro components" and more looks remain |
 | V4 context pre-pass | not started (only if the eval shows context bloat) |

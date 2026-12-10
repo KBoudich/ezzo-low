@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { reactVite } from "@ezzo-low/templates";
-import { buildRequest, changeRequest, isBlankSite, STARTERS } from "../src/plan";
+import { buildRequest, changeRequest, isBlankSite, pendingPlanOf, STARTERS } from "../src/plan";
 
 describe("page plan", () => {
   test("a site with the starter page is blank, one with a changed page is not", () => {
@@ -35,5 +35,36 @@ describe("starter prompts", () => {
       expect(s.text.length).toBeGreaterThan(20);
       expect(s.text).not.toMatch(/[$€£]\s?\d/);
     }
+  });
+});
+
+describe("a plan survives a reload", () => {
+  const say = (role: string, text: string, metadata: object = { focus: "n1" }) => ({
+    role,
+    parts: [{ type: "text", text }],
+    metadata,
+  });
+  const plan = say("assistant", "Sections: a", { focus: "n1", plan: "a list" });
+
+  test("the last message being a plan makes it pending", () => {
+    expect(pendingPlanOf([say("user", "a list"), plan], "n1")).toEqual({
+      request: "a list",
+      plan: "Sections: a",
+    });
+  });
+  test("once the person built or changed it, nothing is pending", () => {
+    expect(pendingPlanOf([plan, say("user", "Build this plan.")], "n1")).toBeUndefined();
+    expect(
+      pendingPlanOf([plan, say("user", "warmer"), say("assistant", "done")], "n1"),
+    ).toBeUndefined();
+  });
+  test("a build that failed brings the plan back", () => {
+    const err = say("assistant", "failed", { focus: "n1", error: true });
+    expect(pendingPlanOf([plan, say("user", "Build this plan."), err], "n1")?.request).toBe(
+      "a list",
+    );
+  });
+  test("another site's plan is not this one's", () => {
+    expect(pendingPlanOf([plan], "n2")).toBeUndefined();
   });
 });

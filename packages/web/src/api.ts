@@ -23,6 +23,7 @@ export type ChatMessage = {
     at?: string;
     error?: boolean;
     focus?: string;
+    plan?: string;
     usage?: { calls: number; input?: number; output?: number };
   };
 };

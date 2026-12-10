@@ -64,6 +64,8 @@ export const ChatMessage = z.object({
       error: z.boolean().optional(),
       /** The site node a workbench message was about; absent for the canvas. */
       focus: z.string().max(64).optional(),
+      /** Set on a page plan waiting for the person to confirm: what they first asked for (the plan is the text). */
+      plan: z.string().max(4000).optional(),
       /** What the answer cost: model calls and tokens, so spending on the person's key is visible. */
       usage: z
         .object({

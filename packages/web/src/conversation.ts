@@ -36,6 +36,8 @@ export function message(
     design?: Record<string, unknown>;
     error?: boolean;
     focus?: string;
+    /** Marks a page plan waiting to be confirmed; holds what the person first asked for. */
+    plan?: string;
     usage?: { calls: number; input?: number; output?: number };
   } = {},
 ): ChatMessage {
@@ -53,6 +55,7 @@ export function message(
       at: new Date().toISOString(),
       ...(options.error ? { error: true } : {}),
       ...(options.focus ? { focus: options.focus } : {}),
+      ...(options.plan ? { plan: options.plan } : {}),
       ...(options.usage ? { usage: options.usage } : {}),
     },
   };

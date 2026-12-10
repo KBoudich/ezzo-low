@@ -10,7 +10,7 @@ import { type ConversationHandle, message } from "./conversation";
 import { diffStat, lineDiff } from "./diff";
 import { keepDraft } from "./draft-files";
 import { errorSignature, HEAL_ROUNDS, healMessage, healQuietMs, nextHeal } from "./heal";
-import { buildRequest, changeRequest, isBlankSite, type PendingPlan, STARTERS } from "./plan";
+import { buildRequest, changeRequest, isBlankSite, pendingPlanOf, STARTERS } from "./plan";
 import { SettingsForm, useSettings } from "./settings";
 
 /** Files the assistant wants to write. Shown in the editor and the preview before being accepted. */
@@ -88,7 +88,7 @@ export function Workbench({
   const heal = useRef<{ round: number; last?: string }>(undefined);
   const [armed, setArmed] = useState(false);
   // V5: on a blank site the first request gets a short plan to confirm before any code is written.
-  const [pendingPlan, setPendingPlan] = useState<PendingPlan>();
+  const pendingPlan = pendingPlanOf(messages, node.id);
   const input = useRef<HTMLTextAreaElement>(null);
   const blank = isBlankSite(files, template);
   const cancelHeal = () => {
@@ -247,7 +247,6 @@ export function Workbench({
     const { append } = conversation.writer();
     const past = pastMessages(messages);
     append(message("user", mode === "build" ? "Build this plan." : typed, { focus }));
-    if (mode === "build") setPendingPlan(undefined);
     if (planning) {
       try {
         const result = await run(({ model, signal, onEvent }) =>
@@ -273,9 +272,9 @@ export function Workbench({
             steps: result.steps,
             focus,
             usage: result.usage,
+            ...(result.text ? { plan: waiting?.request ?? typed } : {}),
           }),
         );
-        if (result.text) setPendingPlan({ request: waiting?.request ?? typed, plan: result.text });
       } catch (err) {
         append(message("assistant", errorText(err), { error: true, focus }));
       } finally {
@@ -367,7 +366,6 @@ export function Workbench({
     } catch (err) {
       cancelHeal();
       // A build that failed leaves the plan to confirm again.
-      if (mode === "build" && text) setPendingPlan(waiting);
       if (previous) setProposal(previous);
       append(message("assistant", errorText(err), { error: true, focus }));
     } finally {

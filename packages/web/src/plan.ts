@@ -33,3 +33,30 @@ export const STARTERS: { label: string; text: string }[] = [
     text: "A dashboard that shows the numbers my API returns in cards, with a table of the latest rows.",
   },
 ];
+
+type Said = {
+  role: string;
+  parts: { type: string; text?: string }[];
+  metadata?: { focus?: string; plan?: string; error?: boolean };
+};
+const textOf = (m: Said) =>
+  m.parts.flatMap((p) => (p.type === "text" && p.text ? [p.text] : [])).join("\n");
+
+/**
+ * The plan still waiting for the person, read from the saved conversation so a reload keeps it: the last message
+ * about this site is a plan, or it is the error of a build that failed right after one.
+ */
+export function pendingPlanOf(messages: Said[], focus: string): PendingPlan | undefined {
+  const mine = messages.filter((m) => m.metadata?.focus === focus);
+  const last = mine.at(-1);
+  if (!last) return undefined;
+  const plan = (m: Said | undefined): PendingPlan | undefined =>
+    m?.role === "assistant" && m.metadata?.plan
+      ? { request: m.metadata.plan, plan: textOf(m) }
+      : undefined;
+  if (plan(last)) return plan(last);
+  const built = mine.at(-2);
+  if (last.metadata?.error && built?.role === "user" && textOf(built) === "Build this plan.")
+    return plan(mine.at(-3));
+  return undefined;
+}
