@@ -5,6 +5,7 @@ import { applyLook, kitUpgrade, LOOKS, lookOf, type Template } from "@ezzo-low/t
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorText, LiveView, pastMessages, useAgentTurn } from "./agentTurn";
 import { api } from "./api";
+import { Busy } from "./Busy";
 import { MessageView } from "./Chat";
 import { type ConversationHandle, message } from "./conversation";
 import { diffStat, lineDiff } from "./diff";
@@ -565,7 +566,7 @@ export function Workbench({
       <div className="wb-right">
         <div className="wb-preview">
           <div className="bar">
-            <span>Preview · {status}</span>
+            <span>Preview · {preview === "starting" ? <Busy label="Starting…" /> : status}</span>
             {errorCount > 0 && !busy && (
               <button
                 type="button"

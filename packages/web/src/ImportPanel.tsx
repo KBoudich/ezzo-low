@@ -1,3 +1,4 @@
+import { Busy } from "./Busy";
 import { ImportModelSelect, type ModelInfo, readsImages } from "./settings";
 
 /** An image waiting for the person's yes before it leaves this machine. */
@@ -93,7 +94,7 @@ export function ImportPanel({
               disabled={busy || sees === false}
               onClick={onSend}
             >
-              {busy ? "Reading and designing…" : "Read it"}
+              {busy ? <Busy label="Reading and designing…" /> : "Read it"}
             </button>
             <button type="button" disabled={busy} onClick={onCancel}>
               Cancel

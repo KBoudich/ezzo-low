@@ -1,6 +1,7 @@
 import { type AgentEvent, modelFrom, type PastMessage } from "@ezzo-low/ai";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatMessage } from "./api";
+import { Busy } from "./Busy";
 import { view } from "./conversation";
 import { designDigest } from "./designSession";
 import { useSettings } from "./settings";
@@ -89,7 +90,10 @@ export function LiveView({ live, idle }: { live: Live; idle: string }) {
           ))}
         </ul>
       )}
-      {live.text || (live.steps.length === 0 ? idle : "")}
+      {live.text}
+      <div className="live-status">
+        <Busy label={idle} />
+      </div>
     </div>
   );
 }

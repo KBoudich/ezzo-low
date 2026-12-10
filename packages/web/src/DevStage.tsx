@@ -8,6 +8,7 @@ import {
   type RunSummary,
   watchRun,
 } from "./api";
+import { Busy } from "./Busy";
 
 const PROFILE_KEY = "ezzo-low.awsProfile";
 const MAX_RENDERED_LINES = 3000;
@@ -373,9 +374,13 @@ export function DevStage({
       <div className="ds-log">
         <div className="bar">
           <span>
-            {run
-              ? `${KIND_LABEL[run.kind]} · ${run.status}${run.exitCode !== undefined ? ` (exit ${run.exitCode})` : ""}`
-              : "No run yet"}
+            {run?.status === "running" ? (
+              <Busy label={`${KIND_LABEL[run.kind]} running`} since={Date.parse(run.startedAt)} />
+            ) : run ? (
+              `${KIND_LABEL[run.kind]} · ${run.status}${run.exitCode !== undefined ? ` (exit ${run.exitCode})` : ""}`
+            ) : (
+              "No run yet"
+            )}
           </span>
           <span>{run ? new Date(run.startedAt).toLocaleTimeString() : ""}</span>
         </div>
