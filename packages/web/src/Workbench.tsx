@@ -8,6 +8,7 @@ import { api } from "./api";
 import { MessageView } from "./Chat";
 import { type ConversationHandle, message } from "./conversation";
 import { diffStat, lineDiff } from "./diff";
+import { keepDraft } from "./draft-files";
 import { errorSignature, HEAL_ROUNDS, healMessage, healQuietMs, nextHeal } from "./heal";
 import { buildRequest, changeRequest, isBlankSite, type PendingPlan, STARTERS } from "./plan";
 import { SettingsForm, useSettings } from "./settings";
@@ -29,12 +30,6 @@ async function createRuntime(template: Template): Promise<PreviewRuntime> {
   // Loaded only when a project needs a real dev server, so nobody else downloads it.
   const { WebContainerRuntime } = await import("@ezzo-low/preview/webcontainer");
   return new WebContainerRuntime((packageJson) => api.previewLockfile(packageJson));
-}
-
-function sameFiles(a: Files | undefined, b: Files): boolean {
-  if (!a) return Object.keys(b).length === 0;
-  const keys = Object.keys(b);
-  return keys.length === Object.keys(a).length && keys.every((k) => a[k] === b[k]);
 }
 
 export function Workbench({
@@ -306,7 +301,7 @@ export function Workbench({
           onEvent: (e) => {
             if (e.type !== "draft") return onEvent(e);
             setDrafting((prev) => ({
-              files: sameFiles(prev?.files, e.files) ? prev!.files : e.files,
+              files: keepDraft(prev?.files, e.files),
               ...(e.writing ? { writing: e.writing } : {}),
             }));
             // Follow the file being written, so the person watches the page appear; only when it changes,
