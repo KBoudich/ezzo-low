@@ -1,4 +1,4 @@
-# Handoff: vibecoding the frontend, next is V5 page plan (2026-12-08)
+# Handoff: vibecoding the frontend, V5 built, next is the Agy round 6 hardening (2026-12-10)
 
 Repo `/Users/kboudich/repos/ezzo-low` (bun monorepo, SST v4 designer). Branch `main`, clean tree, **pushed; in sync with `origin/main` after the V3 push (b717c13) plus the Drop commit**.
 Push only when the owner says "push". Read `CLAUDE.md` first (commands, architecture, rules), then `docs/product-plan.md` section P6 and its Backlog.
@@ -17,7 +17,8 @@ Zero-trust security work is done and pushed (gate, fingerprinted waivers, CI loc
 | V0 `bun run frontend-eval` | built; Sonnet 5.5 ran 10 cases once, all passed |
 | V3 self-heal (`heal.ts`, owner chose: fix is a normal proposal) | built, helper tested; not run in a browser; eval case still to do (needs key) |
 | "Drop" button per proposed file | built (`dropFile`), no Workbench test |
-| V5 page plan (**next**), V4 context pre-pass, Astro | not started |
+| V5 page plan (`plan.ts`, `plan: true`; evals page-plan, planned-build) | built, not run in a browser |
+| V4 context pre-pass, Astro, Agy round 6 hardening | not started |
 
 1113 tests pass at the last full run (`bun run check`); `check:sst` fails on the Cloudflare sample (known, older).
 

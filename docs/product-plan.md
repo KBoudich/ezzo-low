@@ -242,6 +242,7 @@ try**, not a feature checklist copied from bolt.
   Not yet run in a real browser; a `frontend-eval` case with a planted build error is still to do (needs the key).
 - **V4 Context.** Per-turn file selection by a cheap pre-pass when a site has many files, and a running summary of older turns.
 - **V5 Plan first.** For a blank site, one short page plan (sections, the routes it will call, the look) to confirm, then code.
+  **Built (2026-12-10):** on a blank site (starter page unchanged) the first request gets a plan turn with no tools (`plan: true` in `runAgent`, three lines: Sections, Calls, Look), shown as a chat message with "Build this plan" and "Change the plan"; a typed reply changes the plan, Build sends the confirmed plan as the request. Helpers in `packages/web/src/plan.ts`; evals `page-plan` and `planned-build` pass on Haiku 5.5 and DeepSeek v4.1 flash. Not run in a browser.
 
 **Held constant:** the agent never runs shell, deploys or pushes; packages are added through `package.json` so the server-made
 lockfile still works; WebContainer stays local-only (licence); pages that call signed-in routes use the generated auth client and
@@ -262,7 +263,7 @@ the preview's test user; file contents and errors stay untrusted data.
 **Vibecoding, in order**
 1. ~~V3 self-heal~~ built (see V3 above); remaining: a `frontend-eval` case for it.
 2. ~~"Drop" button per proposed file~~ built: leaves one file out of the open proposal (`dropFile` in `Workbench.tsx`).
-3. V5 a short page plan before code, with a small prompt enhancer.
+3. ~~V5 page plan~~ built (the plan turn is also the prompt enhancer); next: the guard and wrapping from Agy round 6, V4, Astro.
 4. Starter prompts, so the first screen is not blank.
 5. Astro as a second template (cold start about 80 s).
 6. V4 context pre-pass: only if the eval shows context bloat.

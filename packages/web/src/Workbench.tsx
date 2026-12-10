@@ -9,6 +9,7 @@ import { MessageView } from "./Chat";
 import { type ConversationHandle, message } from "./conversation";
 import { diffStat, lineDiff } from "./diff";
 import { errorSignature, HEAL_QUIET_MS, HEAL_ROUNDS, healMessage, nextHeal } from "./heal";
+import { buildRequest, changeRequest, isBlankSite, type PendingPlan } from "./plan";
 import { SettingsForm, useSettings } from "./settings";
 
 /** Files the assistant wants to write. Shown in the editor and the preview before being accepted. */
@@ -91,6 +92,10 @@ export function Workbench({
   const [fix, setFix] = useState<{ round: number; count: number; sig: string }>();
   const heal = useRef<{ round: number; last?: string }>(undefined);
   const [armed, setArmed] = useState(false);
+  // V5: on a blank site the first request gets a short plan to confirm before any code is written.
+  const [pendingPlan, setPendingPlan] = useState<PendingPlan>();
+  const input = useRef<HTMLTextAreaElement>(null);
+  const blank = isBlankSite(files, template);
   const cancelHeal = () => {
     heal.current = undefined;
     setArmed(false);
@@ -218,8 +223,13 @@ export function Workbench({
   const sending = useRef(false);
   // Same idea for Accept: two clicks in one frame must not keep two undo points.
   const acceptLock = useRef(false);
-  const send = async (text?: string, round?: number) => {
-    const request = (text ?? draft).trim();
+  /** `mode` "build" sends a confirmed plan as the request; otherwise a blank site gets a plan first. */
+  const send = async (text?: string, round?: number, mode?: "build") => {
+    const typed = (text ?? draft).trim();
+    const planning = round === undefined && mode !== "build" && blank && !proposal;
+    const waiting = blank ? pendingPlan : undefined;
+    const request = planning && waiting ? changeRequest(waiting, typed) : typed;
+    const label = mode === "build" && pendingPlan ? pendingPlan.request : typed;
     // A ref, not only `busy`: two sends in the same frame both see busy as false.
     if (!request || busy || accepting || sending.current) return;
     if (!settings.apiKey) return setShowSettings(true);
@@ -241,7 +251,43 @@ export function Workbench({
     const focus = node.id;
     const { append } = conversation.writer();
     const past = pastMessages(messages);
-    append(message("user", request, { focus }));
+    append(message("user", mode === "build" ? "Build this plan." : typed, { focus }));
+    if (mode === "build") setPendingPlan(undefined);
+    if (planning) {
+      try {
+        const result = await run(({ model, signal, onEvent }) =>
+          runAgent({
+            model,
+            graph,
+            focus: {
+              kind: "site",
+              name: node.name,
+              template,
+              files,
+              previewErrors: () => errors.current,
+            },
+            request,
+            history: past,
+            onEvent,
+            signal,
+            plan: true,
+          }),
+        );
+        append(
+          message("assistant", result.text || "No plan.", {
+            steps: result.steps,
+            focus,
+            usage: result.usage,
+          }),
+        );
+        if (result.text) setPendingPlan({ request: waiting?.request ?? typed, plan: result.text });
+      } catch (err) {
+        append(message("assistant", errorText(err), { error: true, focus }));
+      } finally {
+        sending.current = false;
+      }
+      return;
+    }
     try {
       const result = await run(({ model, signal, onEvent }) =>
         runAgent({
@@ -311,7 +357,8 @@ export function Workbench({
       if (proposed && changed.length > 0) {
         setProposal({
           ...proposed,
-          request: previous ? `${previous.request}, then: ${request}` : request,
+          // The undo point is named after what the person asked for, not the long plan text.
+          request: previous ? `${previous.request}, then: ${label}` : label,
           messageId: reply.id,
           base: Object.fromEntries(changed.map((p) => [p, files[p] ?? ""])),
         });
@@ -324,6 +371,8 @@ export function Workbench({
       append(reply);
     } catch (err) {
       cancelHeal();
+      // A build that failed leaves the plan to confirm again.
+      if (mode === "build" && text) setPendingPlan(waiting);
       if (previous) setProposal(previous);
       append(message("assistant", errorText(err), { error: true, focus }));
     } finally {
@@ -565,6 +614,21 @@ export function Workbench({
               <MessageView key={m.id} message={m} siteName={siteName} goBack={goBack(m.id)} />
             ))}
             {live && <LiveView live={live} idle="Writing…" />}
+            {blank && pendingPlan && !busy && !proposal && (
+              <div className="proposal">
+                <div className="sub">Nothing is written until you accept the page.</div>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => void send(buildRequest(pendingPlan), undefined, "build")}
+                >
+                  Build this plan
+                </button>
+                <button type="button" onClick={() => input.current?.focus()}>
+                  Change the plan
+                </button>
+              </div>
+            )}
             {proposal && (
               <div className="proposal">
                 {fix && (
@@ -636,6 +700,7 @@ export function Workbench({
             }}
           >
             <textarea
+              ref={input}
               aria-label="Message to the assistant"
               placeholder={
                 settings.apiKey ? "Describe a screen or a change" : "Add an API key first"

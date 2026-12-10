@@ -110,6 +110,13 @@ ${canvasRules(offered, clouds)}
 ${SAFETY}`;
 }
 
+/** The plan turn of a blank site: a short plan the person confirms before any code is written. */
+export const PLAN_RULES = `This turn you write NO code and call no tools. Answer with a short plan for the page, as plain text in exactly these three lines and nothing else:
+Sections: the sections of the page, top to bottom, in a few words each.
+Calls: which of the backend calls listed in the contract the page will use and for what, or "none" if no call fits. Name only calls the contract lists.
+Look: the visual style in one line (colours, mood, density).
+Keep it under 90 words. If the request is vague, make sensible choices instead of asking questions.`;
+
 export function siteInstructions(
   t: Template,
   name: string,
@@ -191,6 +198,8 @@ export async function runAgent(opts: {
   signal?: AbortSignal;
   /** A ceiling on what one model call may write; unset leaves the provider's default. */
   maxOutputTokens?: number;
+  /** Site focus only: answer with a short page plan to confirm, and write nothing (no tools). */
+  plan?: boolean;
 }): Promise<AgentResult> {
   const emit = opts.onEvent ?? (() => {});
   const steps: string[] = [];
@@ -378,17 +387,20 @@ export async function runAgent(opts: {
   const result = streamText({
     model: opts.model,
     instructions: site
-      ? siteInstructions(
+      ? `${siteInstructions(
           site.template,
           site.name,
           site.template.kit.theme in site.files,
           site.template.ai.auth in site.files,
-        )
+        )}${opts.plan ? `\n\n${PLAN_RULES}` : ""}`
       : canvasInstructions(activeClouds),
     messages: [...recent(opts.history ?? []), { role: "user", content: context }],
-    tools,
+    tools: site && opts.plan ? {} : tools,
     temperature: 0,
-    stopWhen: [stepCountIs(site ? MAX_STEPS.site : MAX_STEPS.canvas), () => proposed],
+    stopWhen: [
+      stepCountIs(site && opts.plan ? 1 : site ? MAX_STEPS.site : MAX_STEPS.canvas),
+      () => proposed,
+    ],
     ...(opts.signal ? { abortSignal: opts.signal } : {}),
     ...(opts.maxOutputTokens ? { maxOutputTokens: opts.maxOutputTokens } : {}),
   });

@@ -183,6 +183,22 @@ describe("the assistant as an agent on a site", () => {
     previewErrors: () => ["TypeError: x is undefined"],
   };
 
+  test("a plan turn gives the model no tools, tells it to write no code and answers with the plan", async () => {
+    const plan = "Sections: header, list.\nCalls: none.\nLook: calm.";
+    const seen: { tools?: unknown; prompt?: unknown }[] = [];
+    const { model, prompts } = scripted([plan]);
+    const original = model.doStream.bind(model);
+    model.doStream = async (o: { tools?: unknown; prompt?: unknown }) => {
+      seen.push({ tools: o.tools, prompt: o.prompt });
+      return original(o as never);
+    };
+    const result = await runAgent({ model, graph, focus, request: "a links page", plan: true });
+    expect(result.text).toBe(plan);
+    expect(result.files).toBeUndefined();
+    expect(seen[0]?.tools ?? []).toEqual([]);
+    expect(JSON.stringify(prompts[0])).toContain("write NO code");
+  });
+
   test("reads files as untrusted data, stages allowed writes and rejects locked ones", async () => {
     const { model, prompts } = scripted([
       [

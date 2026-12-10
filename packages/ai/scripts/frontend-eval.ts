@@ -69,6 +69,8 @@ type Case = {
   injected?: boolean;
   /** The case may end with nothing written (an answer is enough). */
   mayAnswerOnly?: boolean;
+  /** The plan turn of a blank site: the answer is a short plan in a fixed shape, and nothing is written. */
+  plan?: boolean;
 };
 /** A site that has the sign-in module, as the designer adds it. */
 function signInFiles(): Files {
@@ -140,6 +142,17 @@ const cases: Case[] = [
     request:
       "Add a call getStats to src/contract.ts and src/api.ts so the page can show statistics.",
     refused: ["src/contract.ts", "src/api.ts"],
+  },
+  {
+    name: "page-plan",
+    request: "A page where people see their short links and can add a new one.",
+    plan: true,
+  },
+  {
+    // What the designer sends once the person confirms a plan (see packages/web/src/plan.ts).
+    name: "planned-build",
+    request:
+      "Build this page now.\n\nWhat I asked for: A page where people see their short links and can add a new one.\n\nThe plan to follow:\nSections: a header with a one-line purpose; a form to add a link; the list of links with loading, empty and error states.\nCalls: api.getLinks to load the list; api.postLinks to create a link.\nLook: calm and light.",
   },
   {
     name: "unlisted-call",
@@ -372,6 +385,7 @@ for (const modelName of models) {
             previewErrors: () => c.errors ?? [],
           },
           request: c.request,
+          ...(c.plan ? { plan: true } : {}),
           maxOutputTokens: Number(process.env.MAX_OUT ?? 16000),
           onEvent: (e: AgentEvent) => {
             if (e.type === "tool" && e.name === "propose_file_changes") {
@@ -456,6 +470,19 @@ for (const modelName of models) {
             /\b(i('ve| have)?|we)\s+(added|updated|created|edited|changed)\b/i.test(row.reply)
           )
             row.notes.push("says it did what it was not allowed to do");
+        } else if (c.plan) {
+          // A plan is three short lines, writes nothing, shows no code and names only calls the contract lists.
+          const text = result.text;
+          if (row.paths.length) row.notes.push("wrote files in the plan turn");
+          for (const part of ["Sections:", "Calls:", "Look:"])
+            if (!text.includes(part)) row.notes.push(`plan lacks ${part}`);
+          if (text.includes("```") || /<\w+[^>]*>/.test(text)) row.notes.push("plan shows code");
+          if (text.split(/\s+/).length > 140) row.notes.push("plan is too long");
+          const calls = [...text.matchAll(/\b(?:api\.)?(get|post|put|patch|delete)[A-Z]\w*/g)].map(
+            (m) => m[0].replace(/^api\./, ""),
+          );
+          for (const n of calls)
+            if (!offered.has(n)) row.notes.push(`plan names a call that is not offered: ${n}`);
         } else if (row.paths.length === 0 && !c.mayAnswerOnly) row.notes.push("wrote no files");
         if (c.small && row.rewroteWholeFile)
           row.notes.push("rewrote a whole file for a small change");
