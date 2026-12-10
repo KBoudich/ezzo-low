@@ -418,7 +418,21 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   }>();
   const [origin, setOrigin] = useState<"canvas" | "code">("canvas");
   const [tab, setTab] = useState<"properties" | "assistant">("properties");
-  const [codeCollapsed, setCodeCollapsed] = useState(false);
+  // The code pane starts closed so the chat and the security cards get the height; the choice is kept.
+  const [codeCollapsed, setCodeCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem("ezzo-low.codeOpen") !== "1";
+    } catch {
+      return true;
+    }
+  });
+  const toggleCode = () =>
+    setCodeCollapsed((v) => {
+      try {
+        localStorage.setItem("ezzo-low.codeOpen", v ? "1" : "0");
+      } catch {}
+      return !v;
+    });
   const canvasMenuRef = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
@@ -2380,7 +2394,8 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                   <h3>Nothing selected</h3>
                   <div className="sub">
                     Drag a component from the left onto the canvas. Drag between two components to
-                    connect them. Or edit the code below: the canvas follows.
+                    connect them. Or edit the stack as code (Show code, bottom right): the canvas
+                    follows.
                   </div>
                   <TitleField
                     key={diagramOf(graph).title ?? ""}
@@ -2399,12 +2414,14 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           <div className="bar">
             <span>infra/app.ts</span>
             <span className="codepane-meta">
-              <span className="codepane-hint">editable · two-way sync</span>
+              <span className="codepane-hint">
+                {codeCollapsed ? "the stack as code · two-way sync" : "editable · two-way sync"}
+              </span>
               <button
                 type="button"
                 className="codepane-toggle"
                 aria-expanded={!codeCollapsed}
-                onClick={() => setCodeCollapsed((v) => !v)}
+                onClick={toggleCode}
               >
                 {codeCollapsed ? "Show code" : "Hide"}
               </button>
