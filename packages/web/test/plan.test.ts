@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { reactVite } from "@ezzo-low/templates";
-import { buildRequest, changeRequest, isBlankSite } from "../src/plan";
+import { buildRequest, changeRequest, isBlankSite, STARTERS } from "../src/plan";
 
 describe("page plan", () => {
   test("a site with the starter page is blank, one with a changed page is not", () => {
@@ -24,5 +24,16 @@ describe("page plan", () => {
     const c = changeRequest(p, "add a search box");
     expect(c).toContain("Sections: list");
     expect(c).toContain("add a search box");
+  });
+});
+
+describe("starter prompts", () => {
+  test("each one has a label and a request, and none names a price", () => {
+    expect(STARTERS.length).toBeGreaterThan(0);
+    for (const s of STARTERS) {
+      expect(s.label.length).toBeGreaterThan(0);
+      expect(s.text.length).toBeGreaterThan(20);
+      expect(s.text).not.toMatch(/[$€£]\s?\d/);
+    }
   });
 });

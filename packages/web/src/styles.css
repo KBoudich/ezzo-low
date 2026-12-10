@@ -529,3 +529,4 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .security-form { display: grid; gap: 4px; margin-top: 6px; }
 .security-form label { color: var(--muted); }
 .security button:focus-visible, .security select:focus-visible, .security input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.starters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }

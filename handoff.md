@@ -19,7 +19,8 @@ Zero-trust security work is done and pushed (gate, fingerprinted waivers, CI loc
 | "Drop" button per proposed file | built (`dropFile`), no Workbench test |
 | V5 page plan (`plan.ts`, `plan: true`; evals page-plan, planned-build) | built, not run in a browser |
 | Agy round 6: proposal guard, untrusted wrapping | built, tested |
-| V4 context pre-pass, Astro | not started |
+| Starter prompts (buttons that fill the box on a blank site) | built, tested |
+| V4 context pre-pass, Astro | not started (V4 only if the eval shows context bloat) |
 
 1113 tests pass at the last full run (`bun run check`); `check:sst` fails on the Cloudflare sample (known, older).
 

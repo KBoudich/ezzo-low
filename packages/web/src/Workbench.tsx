@@ -9,7 +9,7 @@ import { MessageView } from "./Chat";
 import { type ConversationHandle, message } from "./conversation";
 import { diffStat, lineDiff } from "./diff";
 import { errorSignature, HEAL_QUIET_MS, HEAL_ROUNDS, healMessage, nextHeal } from "./heal";
-import { buildRequest, changeRequest, isBlankSite, type PendingPlan } from "./plan";
+import { buildRequest, changeRequest, isBlankSite, type PendingPlan, STARTERS } from "./plan";
 import { SettingsForm, useSettings } from "./settings";
 
 /** Files the assistant wants to write. Shown in the editor and the preview before being accepted. */
@@ -608,6 +608,22 @@ export function Workbench({
                 Ask for a screen or a change, for example "a page that lists orders with a form to
                 add one". The assistant can call your API through the generated client, which has a
                 function per route on the canvas.
+                {blank && !busy && (
+                  <div className="starters">
+                    {STARTERS.map((st) => (
+                      <button
+                        key={st.label}
+                        type="button"
+                        onClick={() => {
+                          setDraft(st.text);
+                          input.current?.focus();
+                        }}
+                      >
+                        {st.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
             {messages.map((m) => (

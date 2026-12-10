@@ -17,3 +17,19 @@ export const buildRequest = (p: PendingPlan): string =>
 /** What is sent to change a plan: the person's reply is a change to it, not a new page. */
 export const changeRequest = (p: PendingPlan, change: string): string =>
   `What I asked for: ${p.request}\n\nYour plan so far:\n${p.plan}\n\nChange the plan like this: ${change}`;
+
+/** Ideas for a first request, shown on a blank site. They fill the box and are never sent by themselves. */
+export const STARTERS: { label: string; text: string }[] = [
+  {
+    label: "A list with a form",
+    text: "A page that lists items from my API, with a form to add one and a button to delete one.",
+  },
+  {
+    label: "A landing page",
+    text: "A landing page with a hero, three feature cards and a sign-up call to action.",
+  },
+  {
+    label: "A dashboard",
+    text: "A dashboard that shows the numbers my API returns in cards, with a table of the latest rows.",
+  },
+];
