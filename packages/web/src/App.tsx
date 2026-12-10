@@ -2387,6 +2387,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                       targetHandle: null,
                     })
                   }
+                  onRemove={() => void flow.deleteElements({ nodes: [{ id: selNode.id }] })}
                   openWorkbench={
                     templateFor(selNode.kind) && typeof selNode.props.path === "string"
                       ? () => setWorkbench(selNode.id)
@@ -2522,6 +2523,7 @@ function NodeInspector({
   update,
   connectTo,
   openWorkbench,
+  onRemove,
 }: {
   node: GNode;
   graph: Graph;
@@ -2530,6 +2532,8 @@ function NodeInspector({
   connectTo: (targetId: string) => Outcome;
   /** Set when this component is a frontend we have a starter for. */
   openWorkbench?: () => void;
+  /** Removes the component the way the Delete key does, with the same checks. */
+  onRemove?: () => void;
 }) {
   const [name, setName] = useState(node.name);
   const entry = entries.get(node.kind);
@@ -2678,6 +2682,16 @@ function NodeInspector({
             />
           ))}
         </details>
+      )}
+      {onRemove && (
+        <button
+          type="button"
+          className="danger remove-node"
+          title="Remove this component and its connections. The Delete key does the same."
+          onClick={onRemove}
+        >
+          Remove component
+        </button>
       )}
     </>
   );
