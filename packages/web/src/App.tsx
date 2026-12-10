@@ -14,6 +14,7 @@ import {
   DEFAULT_LINK_OUTPUTS,
   edgeProps,
   components as entries,
+  isFrontend,
   isPulumiKind,
   isSingle,
   label,
@@ -2528,6 +2529,12 @@ function NodeInspector({
         <button type="button" className="primary open-wb" onClick={openWorkbench}>
           Open workbench
         </button>
+      )}
+      {!openWorkbench && isFrontend(node.kind) && !templateFor(node.kind) && (
+        <div className="sub">
+          The workbench has a starter for Astro and Static site (Vite) only. {label(node.kind)} is
+          deployed as usual, but its pages are written outside the designer.
+        </div>
       )}
       <div
         className="field"
