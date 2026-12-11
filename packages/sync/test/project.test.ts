@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { sstVersion } from "@ezzo-low/catalog";
 import { emptyGraph, makeEdge } from "@ezzo-low/graph";
 import { sample } from "@ezzo-low/graph/sample";
+import { reactRouter } from "@ezzo-low/templates";
 import { Node, Project, SyntaxKind } from "ts-morph";
-import { INFRA_FILE, projectFiles } from "../src";
+import { INFRA_FILE, isManagedSite, projectFiles } from "../src";
 
 test("a graph becomes a complete SST project pinned to the catalog's SST version", () => {
   const files = projectFiles(sample);
@@ -513,5 +514,30 @@ describe("the contract the site's assistant reads", () => {
     expect(projectFiles(g)["packages/web/src/contract.ts"]).toContain('calls: "any"');
     g.edges = g.edges.filter((e) => e.kind !== "url");
     expect(projectFiles(g)["packages/web/src/contract.ts"]).toContain('calls: "none"');
+  });
+});
+
+describe("which sites the designer manages", () => {
+  const at = "packages/web";
+  test("a folder with no package.json is one it will seed", () => {
+    expect(isManagedSite({}, reactRouter, at)).toBe(true);
+    expect(isManagedSite({ "infra/app.ts": "" }, reactRouter, at)).toBe(true);
+  });
+  test("a site with its generated client, its contract or a src folder is managed", () => {
+    const pkg = { [`${at}/package.json`]: "{}" };
+    expect(isManagedSite({ ...pkg, [`${at}/src/api.ts`]: "" }, reactRouter, at)).toBe(true);
+    expect(isManagedSite({ ...pkg, [`${at}/src/contract.ts`]: "" }, reactRouter, at)).toBe(true);
+    expect(isManagedSite({ ...pkg, [`${at}/src/routes/x.tsx`]: "" }, reactRouter, at)).toBe(true);
+  });
+  test("a site written by hand elsewhere (app/ instead of src/) is not", () => {
+    const hand = { [`${at}/package.json`]: "{}", [`${at}/app/root.tsx`]: "" };
+    expect(isManagedSite(hand, reactRouter, at)).toBe(false);
+  });
+  test("a leading ./ or a trailing slash on the path makes no difference", () => {
+    const hand = { "web/package.json": "{}", "web/app/root.tsx": "" };
+    expect(isManagedSite(hand, reactRouter, "./web/")).toBe(false);
+    expect(
+      isManagedSite({ "web/package.json": "{}", "web/src/a.ts": "" }, reactRouter, "./web/"),
+    ).toBe(true);
   });
 });

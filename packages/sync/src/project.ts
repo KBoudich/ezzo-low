@@ -5,6 +5,7 @@ import {
   apiContractSource,
   authClientSource,
   filesAt,
+  type Template,
   templateFor,
 } from "@ezzo-low/templates";
 import { emitConfig, emitFile } from "./emit";
@@ -172,6 +173,23 @@ export async function ${exportName}(event: unknown) {
 }
 
 /**
+ * Whether the designer manages the site at `path`: one it would seed (no package.json yet), or one that has its
+ * generated client or contract, or a src folder. A site written by hand somewhere else (a React Router app under
+ * app/, say) is not: the designer neither rewrites its client nor offers its workbench.
+ */
+export function isManagedSite(existing: Files, template: Template, path: string): boolean {
+  const prefix = `${path.replace(/^\.?\/+|\/+$/g, "")}/`;
+  const client = filesAt({ ...template, files: { [template.ai.apiClient]: "" } }, path);
+  const contract = filesAt({ ...template, files: { [template.ai.contract]: "" } }, path);
+  return (
+    !(`${prefix}package.json` in existing) ||
+    Object.keys(client).some((p) => p in existing) ||
+    Object.keys(contract).some((p) => p in existing) ||
+    Object.keys(existing).some((p) => p.startsWith(`${prefix}src/`))
+  );
+}
+
+/**
  * The deployable SST project for a graph.
  * `existing` is what the project already contains: user-owned files in it are never overwritten,
  * and the infra file is passed through as-is because patching it is the sync engine's job.
@@ -302,18 +320,7 @@ export default {\n${methods.join(",\n")}\n};\n`,
     // connected to, so it is rewritten every time. Only on a site the designer manages: one it just
     // seeded, or one with its generated files or a src folder. A site written by hand somewhere else
     // (a React Router app under app/, say) is left alone.
-    const clientPath = Object.keys(
-      filesAt({ ...template, files: { [template.ai.apiClient]: "" } }, n.props.path),
-    )[0]!;
-    const contractPath = Object.keys(
-      filesAt({ ...template, files: { [template.ai.contract]: "" } }, n.props.path),
-    )[0]!;
-    const managed =
-      !(`${prefix}package.json` in existing) ||
-      clientPath in existing ||
-      contractPath in existing ||
-      Object.keys(existing).some((path) => path.startsWith(`${prefix}src/`));
-    if (!managed) continue;
+    if (!isManagedSite(existing, template, n.props.path)) continue;
     // The API among the site's URL connections (its sign-in server is one too).
     const api = g.edges.find(
       (e) =>

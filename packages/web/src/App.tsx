@@ -54,7 +54,15 @@ import {
   renamed,
   routeAllowed,
 } from "@ezzo-low/graph";
-import { INFRA_FILE, isLinked, parse, patch, projectFiles, providersOf } from "@ezzo-low/sync";
+import {
+  INFRA_FILE,
+  isLinked,
+  isManagedSite,
+  parse,
+  patch,
+  projectFiles,
+  providersOf,
+} from "@ezzo-low/sync";
 import { type Template, templateFor } from "@ezzo-low/templates";
 import {
   Background,
@@ -1672,6 +1680,11 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
 
   const selNode =
     selected?.type === "node" ? graph.nodes.find((n) => n.id === selected.id) : undefined;
+  // The workbench is for sites the designer manages; a folder written by hand is left to the person's editor.
+  const selTemplate = selNode ? templateFor(selNode.kind) : undefined;
+  const sitePath = typeof selNode?.props.path === "string" ? selNode.props.path : undefined;
+  const siteManaged =
+    selTemplate && sitePath ? isManagedSite(userFiles, selTemplate, sitePath) : false;
   const selShape =
     selected?.type === "node"
       ? diagramOf(graph).shapes.find((sh) => sh.id === selected.id)
@@ -2376,10 +2389,11 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                   }
                   onRemove={() => void flow.deleteElements({ nodes: [{ id: selNode.id }] })}
                   openWorkbench={
-                    templateFor(selNode.kind) && typeof selNode.props.path === "string"
+                    sitePath && selTemplate && siteManaged
                       ? () => setWorkbench(selNode.id)
                       : undefined
                   }
+                  handWritten={Boolean(sitePath && selTemplate && !siteManaged)}
                 />
               ) : selShape ? (
                 <ShapeInspector
@@ -2523,6 +2537,7 @@ function NodeInspector({
   update,
   connectTo,
   openWorkbench,
+  handWritten,
   onRemove,
 }: {
   node: GNode;
@@ -2532,6 +2547,8 @@ function NodeInspector({
   connectTo: (targetId: string) => Outcome;
   /** Set when this component is a frontend we have a starter for. */
   openWorkbench?: () => void;
+  /** A frontend with a starter whose folder was written by hand: no workbench, and the person is told why. */
+  handWritten?: boolean;
   /** Removes the component the way the Delete key does, with the same checks. */
   onRemove?: () => void;
 }) {
@@ -2569,6 +2586,12 @@ function NodeInspector({
         <button type="button" className="primary open-wb" onClick={openWorkbench}>
           Open workbench
         </button>
+      )}
+      {handWritten && (
+        <div className="sub">
+          This folder holds a site that was not made here, so the workbench does not open it. Edit
+          it in your own editor; it is deployed as it is.
+        </div>
       )}
       {!openWorkbench && isFrontend(node.kind) && !templateFor(node.kind) && (
         <div className="sub">
