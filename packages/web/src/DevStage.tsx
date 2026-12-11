@@ -9,6 +9,7 @@ import {
   watchRun,
 } from "./api";
 import { Busy } from "./Busy";
+import { blockedReason } from "./run-hint";
 
 const PROFILE_KEY = "ezzo-low.awsProfile";
 const MAX_RENDERED_LINES = 3000;
@@ -66,6 +67,7 @@ export function DevStage({
 
   const confirmed = !!identity && confirm.trim() === identity.account;
   const running = run?.status === "running";
+  const blocked = blockedReason({ profile, hasIdentity: !!identity, confirmed, running });
 
   const refreshView = useCallback(async () => {
     try {
@@ -299,6 +301,7 @@ export function DevStage({
               </button>
             )}
           </div>
+          {blocked && <p className="sub blocked-why">{blocked}</p>}
           <p className="sub fine">
             Deploy creates real resources in the account above, in a stage called dev, and the first
             deploy also sets up SST's own bucket there. Your cloud account is billed for them while
