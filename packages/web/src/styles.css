@@ -36,6 +36,7 @@ header button:focus-visible, .inspector button:focus-visible, .chat button:focus
 .palette-search-icon { position: absolute; left: 9px; color: var(--muted); pointer-events: none; flex: none; }
 .palette .palette-search input[type="search"] { width: 100%; margin: 0; padding: 6px 10px 6px 30px; font-size: 12.5px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--ink); transition: border-color 120ms ease, background-color 120ms ease; }
 .palette .palette-search input[type="search"]::placeholder { color: var(--muted); }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .palette .palette-search input[type="search"]:hover { border-color: color-mix(in srgb, var(--muted) 55%, var(--line)); }
 .palette .palette-search input[type="search"]:focus { outline: 2px solid var(--accent); outline-offset: -1px; background: var(--panel); border-color: transparent; }
 .palette-body { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 8px 6px 14px 8px; }
@@ -294,7 +295,7 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .pulumi-results .hit { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .pulumi-results .hit span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pulumi-results .hit small { color: var(--muted); font: 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pulumi-results .sub { padding: 4px 6px; font-size: 11.5px; line-height: 1.45; color: var(--muted); }
+.pulumi-results .sub { padding: 4px 6px; font-size: 12px; line-height: 1.45; color: var(--muted); }
 .pulumi-args details { margin: 6px 0; }
 .pulumi-args .req { color: var(--err); }
 .pulumi-args textarea { min-height: 140px; font: 12px/1.5 ui-monospace, monospace; resize: vertical; }
@@ -328,7 +329,9 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .palette .compat input { width: auto; margin: 2px 0 0; accent-color: var(--accent); flex: none; }
 .palette .compat span { min-width: 0; }
 .palette .compat small { display: block; color: var(--muted); font-size: 12px; margin-top: 1px; }
-.palette .compat.off { cursor: default; opacity: 0.68; }
+.palette .compat.off { cursor: default; }
+.palette .compat.off input { opacity: 0.5; }
+.palette .compat.off span { color: var(--muted); }
 
 /* The list that opens where a connection drag was let go on empty canvas. */
 .drop-picker { position: fixed; z-index: 30; width: 270px; max-height: 270px; overflow: auto; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 6px 24px rgb(0 0 0 / 0.25); }

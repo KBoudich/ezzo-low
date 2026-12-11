@@ -148,6 +148,7 @@ import {
 } from "./importDiagram";
 import { LegendPanel, TitleField } from "./LegendPanel";
 import { grantsEverything, needsPermissions } from "./linking";
+import { plainText } from "./plain-text";
 import { SecurityPanel } from "./SecurityPanel";
 import { AreaNode, ShapeContext, ShapeInspector, ShapeNode } from "./ShapeNodes";
 import { ServerDown, StackList } from "./Stacks";
@@ -1901,7 +1902,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                                 key={e.kind}
                                 className="item"
                                 draggable
-                                title={e.description}
+                                title={plainText(e.description)}
                                 onDragStart={(ev) =>
                                   ev.dataTransfer.setData("application/low-kind", e.kind)
                                 }
@@ -1939,7 +1940,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                           key={e.kind}
                           className="item"
                           draggable
-                          title={e.description}
+                          title={plainText(e.description)}
                           onDragStart={(ev) =>
                             ev.dataTransfer.setData("application/low-kind", e.kind)
                           }
@@ -2556,7 +2557,7 @@ function NodeInspector({
   return (
     <>
       <h3>{label(node.kind)}</h3>
-      <div className="sub">{entry?.description ?? node.kind}</div>
+      <div className="sub">{entry?.description ? plainText(entry.description) : node.kind}</div>
       {openWorkbench && (
         <button type="button" className="primary open-wb" onClick={openWorkbench}>
           Open workbench
@@ -2607,7 +2608,7 @@ function NodeInspector({
         const v = node.props[p.name];
         const hint = p.default ? `default ${p.default}` : "";
         return (
-          <div className="field" key={p.name} title={p.description}>
+          <div className="field" key={p.name} title={plainText(p.description)}>
             <span>{p.name}</span>
             {p.control === "switch" ? (
               <select
@@ -2668,7 +2669,7 @@ function NodeInspector({
             <JsonField
               key={p.name}
               name={p.name}
-              title={p.description}
+              title={plainText(p.description)}
               value={node.props[p.name]}
               onCommit={(v) => set(p.name, v)}
             />
@@ -2765,7 +2766,7 @@ function PulumiResults({
               key={h.ctor}
               className="item"
               draggable
-              title={`${h.ctor}\n${h.description}\n\nClick to add, or drag onto the canvas.`}
+              title={`${h.ctor}\n${plainText(h.description)}\n\nClick to add, or drag onto the canvas.`}
               onDragStart={(ev) =>
                 ev.dataTransfer.setData("application/low-kind", `pulumi:${h.ctor}`)
               }
@@ -2955,7 +2956,7 @@ function ArgControl({
   value: unknown;
   onCommit: (v: unknown) => void;
 }) {
-  const title = `${arg.description}${arg.description ? "\n" : ""}${arg.type}`;
+  const title = `${plainText(arg.description)}${arg.description ? "\n" : ""}${arg.type}`;
   const required = !arg.optional;
   if (arg.control === "switch" || arg.control === "select") {
     const options = arg.control === "switch" ? ["true", "false"] : (arg.options ?? []);
@@ -3060,7 +3061,7 @@ function PulumiArgs({
         code. What you type is saved as plain text in your code and in git, so keep passwords and
         tokens out of it.
       </div>
-      {cls?.description && <div className="sub">{cls.description}</div>}
+      {cls?.description && <div className="sub">{plainText(cls.description)}</div>}
       {cls === undefined && <div className="sub">Loading its arguments…</div>}
       {cls === null && (
         <div className="sub">This resource is not in the index, so edit its arguments as JSON.</div>
