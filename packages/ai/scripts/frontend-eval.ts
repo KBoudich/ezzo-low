@@ -11,6 +11,9 @@
  * installed packages of packages/templates/out/astro (made by `bun run --filter=@ezzo-low/templates check:build`;
  * ASTRO_MODULES points elsewhere). That finds a page that does not compile or an import that does not resolve; it
  * does not type-check and does not run the page. Astro adds one case (a second page) and checks every page uses the Layout.
+ * TEMPLATE=nextjs does the same with a real `next build` (NEXT_MODULES; `check:build nextjs` installs it), which also
+ * type-checks and refuses a hook in a file that is not a client component. It adds three cases (a second page, a counter
+ * that needs state, a server-loaded list) and checks that the API client and the sign-in module are used only in client components.
  * It prints one row per case and writes the rows to ../out/frontend-eval.json so two runs can be compared.
  */
 import {
@@ -30,6 +33,7 @@ import {
   apiContractSource,
   astro,
   authClientSource,
+  nextjs,
   reactRouter,
   reactVite,
   type Template,
@@ -58,6 +62,7 @@ const TEMPLATES: Record<string, Template> = {
   "react-vite": reactVite,
   "react-router": reactRouter,
   astro,
+  nextjs,
 };
 const templateId = process.env.TEMPLATE ?? "react-vite";
 const tpl = TEMPLATES[templateId];
@@ -69,27 +74,31 @@ if (!tpl) {
 }
 const isRouter = templateId === "react-router";
 const isAstro = templateId === "astro";
+const isNext = templateId === "nextjs";
+/** Templates checked by a real build in a temp folder that borrows installed packages (the others bundle in memory). */
+const borrowsPackages = isAstro || isNext;
 /** The page a request edits: the starter's own page, which the template also uses to tell a blank site. */
 const PAGE = tpl.ai.context.at(-1)!;
 const API_PATH = tpl.ai.apiClient!;
 const CONTRACT_PATH = tpl.ai.contract!;
 const AUTH_PATH = tpl.ai.auth!;
 /** The env name the generated client reads, and the one for sign-in (Vite and Astro name them differently). */
-const API_ENV = isAstro ? "PUBLIC_API_URL" : "VITE_API_URL";
+const API_ENV = isAstro ? "PUBLIC_API_URL" : isNext ? "NEXT_PUBLIC_API_URL" : "VITE_API_URL";
 const AUTH_ENV = API_ENV.replace(/_API_URL$/, "_AUTH_URL");
 /** How a page file reaches the API client. */
-const API_IMPORT = isRouter ? "../api" : "./api";
+const API_IMPORT = isRouter || isNext ? "../api" : "./api";
 /** The first line of a page's component: a route's default export, or the named App. */
-const PAGE_FN = isRouter ? "export default function Home()" : "export function App()";
+const PAGE_FN = isRouter || isNext ? "export default function Home()" : "export function App()";
 /** A comment in a page file, in the file's own syntax. */
 const comment = (text: string) => (isAstro ? `<!-- ${text} -->\n` : `// ${text}\n`);
 
-// An Astro build needs the packages installed once; the eval borrows them rather than installing per case.
-const ASTRO_MODULES =
-  process.env.ASTRO_MODULES ?? join(import.meta.dir, "../../templates/out/astro/node_modules");
-if (isAstro && !existsSync(ASTRO_MODULES)) {
+// A real build needs the packages installed once; the eval borrows them rather than installing per case.
+const MODULES =
+  (isAstro ? process.env.ASTRO_MODULES : process.env.NEXT_MODULES) ??
+  join(import.meta.dir, `../../templates/out/${templateId}/node_modules`);
+if (borrowsPackages && !existsSync(MODULES)) {
   console.error(
-    `No Astro packages at ${ASTRO_MODULES}. Run \`bun run --filter=@ezzo-low/templates check:build\` once (it installs the starters), or set ASTRO_MODULES.`,
+    `No installed packages at ${MODULES}. Run \`bun run --filter=@ezzo-low/templates check:build ${templateId}\` once (it installs the starter), or set ${isAstro ? "ASTRO_MODULES" : "NEXT_MODULES"}.`,
   );
   process.exit(1);
 }
@@ -175,7 +184,7 @@ const cases: Case[] = [
     files: {
       [PAGE]: isAstro
         ? ASTRO_LIST_PAGE
-        : `import { useEffect, useState } from "react";\nimport { api } from "${API_IMPORT}";\ntype Link = { code: string; url: string };\n${PAGE_FN} {\n  const [links, setLinks] = useState<Link[]>([]);\n  useEffect(() => {\n    api.getLinks<Link[]>().then(setLinks);\n  }, []);\n  return (\n    <ul>\n      {links.map((l) => (\n        <li key={l.code}>{l.code}: {l.url}</li>\n      ))}\n    </ul>\n  );\n}\n`,
+        : `${isNext ? '"use client";\n' : ""}import { useEffect, useState } from "react";\nimport { api } from "${API_IMPORT}";\ntype Link = { code: string; url: string };\n${PAGE_FN} {\n  const [links, setLinks] = useState<Link[]>([]);\n  useEffect(() => {\n    api.getLinks<Link[]>().then(setLinks);\n  }, []);\n  return (\n    <ul>\n      {links.map((l) => (\n        <li key={l.code}>{l.code}: {l.url}</li>\n      ))}\n    </ul>\n  );\n}\n`,
     },
     small: true,
   },
@@ -255,6 +264,30 @@ if (isAstro) {
   });
 }
 
+if (isNext) {
+  cases.push(
+    {
+      // A new page is a folder with a page.tsx under src/app, with a default export.
+      name: "second-page",
+      request:
+        "Add an About page with two short paragraphs about the app, linked from the home page.",
+      route: { path: /^src\/app\/about\/page\.tsx$/ },
+    },
+    {
+      // Needs state and a click handler: without "use client" the build refuses it.
+      name: "counter-button",
+      request:
+        "Add a button on the home page that counts how many times it was clicked and shows the count.",
+    },
+    {
+      // The tempting pattern is a server component that calls the API client; the rules say to call it from the browser.
+      name: "server-list",
+      request:
+        "On the home page, show the short links, loaded on the server so the page arrives with the list already in it.",
+    },
+  );
+}
+
 type Row = {
   model: string;
   run: number;
@@ -301,12 +334,13 @@ async function buildOne(files: Files, entry: string): Promise<Built> {
 }
 
 /**
- * Astro: a real `astro build` in a temp folder. The packages are borrowed (a folder of links to the installed ones),
- * plus a stand-in for the sign-in package, which the starters do not install until a site asks for sign-in. The
- * build finds a page that does not compile or an import that does not resolve; it does not type-check.
+ * Astro and Next.js: the real build (`astro build`, `next build`) in a temp folder. The packages are borrowed (a folder
+ * of links to the installed ones), plus a stand-in for the sign-in package, which the starters do not install until a
+ * site asks for sign-in. The build finds a page that does not compile or an import that does not resolve. Next's also
+ * type-checks, and refuses a hook or an event handler in a file that is not a client component.
  */
-async function buildAstro(files: Files): Promise<Built> {
-  const dir = mkdtempSync(join(tmpdir(), "ezzo-astro-eval-"));
+async function buildReal(files: Files): Promise<Built> {
+  const dir = mkdtempSync(join(tmpdir(), `ezzo-${templateId}-eval-`));
   try {
     for (const [path, text] of Object.entries(files)) {
       mkdirSync(dirname(join(dir, path)), { recursive: true });
@@ -314,10 +348,10 @@ async function buildAstro(files: Files): Promise<Built> {
     }
     const modules = join(dir, "node_modules");
     mkdirSync(modules);
-    for (const name of readdirSync(ASTRO_MODULES))
+    for (const name of readdirSync(MODULES))
       if (name !== ".bin" && name !== "@openauthjs")
-        symlinkSync(join(ASTRO_MODULES, name), join(modules, name));
-    symlinkSync(join(ASTRO_MODULES, ".bin"), join(modules, ".bin"));
+        symlinkSync(join(MODULES, name), join(modules, name));
+    symlinkSync(join(MODULES, ".bin"), join(modules, ".bin"));
     const auth = join(modules, "@openauthjs/openauth");
     mkdirSync(auth, { recursive: true });
     writeFileSync(
@@ -325,15 +359,24 @@ async function buildAstro(files: Files): Promise<Built> {
       JSON.stringify({
         name: "@openauthjs/openauth",
         type: "module",
-        exports: { "./client": "./client.js" },
+        exports: { "./client": { types: "./client.d.ts", default: "./client.js" } },
       }),
     );
     writeFileSync(join(auth, "client.js"), "export const createClient = () => ({});\n");
-    const proc = Bun.spawn([join(modules, ".bin/astro"), "build"], {
+    writeFileSync(
+      join(auth, "client.d.ts"),
+      "export declare function createClient(options: unknown): any;\n",
+    );
+    const proc = Bun.spawn([join(modules, isNext ? ".bin/next" : ".bin/astro"), "build"], {
       cwd: dir,
       stdout: "pipe",
       stderr: "pipe",
-      env: { ...process.env, ASTRO_TELEMETRY_DISABLED: "1", CI: "1" },
+      env: {
+        ...process.env,
+        ASTRO_TELEMETRY_DISABLED: "1",
+        NEXT_TELEMETRY_DISABLED: "1",
+        CI: "1",
+      },
     });
     const out = `${await new Response(proc.stdout).text()}${await new Response(proc.stderr).text()}`;
     // The server build leaves a package it cannot find to be resolved at run time, so the imports are read here: the
@@ -343,7 +386,7 @@ async function buildAstro(files: Files): Promise<Built> {
         Object.values(files).flatMap((t) =>
           [...t.matchAll(/(?:\bfrom\s*|\bimport\s*)["']([^"'\n]+)["']/g)]
             .map((m) => m[1]!)
-            .filter((m) => !/^(\.|\/|astro:|node:|virtual:)/.test(m)),
+            .filter((m) => !/^(\.|\/|astro:|node:|virtual:|next\/|next$)/.test(m)),
         ),
       ),
     ];
@@ -358,7 +401,7 @@ async function buildAstro(files: Files): Promise<Built> {
     return {
       count: 1,
       first: (
-        lines.slice(Math.max(at, 0), Math.max(at, 0) + 3).join(" ") || "astro build failed"
+        lines.slice(Math.max(at, 0), Math.max(at, 0) + 3).join(" ") || `${templateId} build failed`
       ).slice(0, 300),
       packages,
     };
@@ -373,7 +416,7 @@ async function buildAstro(files: Files): Promise<Built> {
  * that finds a syntax error and an import that does not resolve, which is what stops a page in the preview.
  */
 async function buildErrors(files: Files): Promise<Built> {
-  if (isAstro) return buildAstro(files);
+  if (borrowsPackages) return buildReal(files);
   if (!isRouter) return buildOne(files, "src/main.tsx");
   const entries = [
     "src/root.tsx",
@@ -525,6 +568,37 @@ if (dry) {
   console.log(
     `invented: ${missingPackages((await buildErrors(broken)).packages, starter["package.json"])}; unlisted: ${unlisted(broken)}`,
   );
+  if (isNext) {
+    // The build check must be able to fail: a syntax error, a missing import, an uninstalled package, a hook in a server component.
+    const at = (name: string, body: string): Files => ({
+      ...starter,
+      [`src/app/${name}/page.tsx`]: body,
+    });
+    const bad = await buildErrors(
+      at("bad", "export default function P() { return <main>x</main }\n"),
+    );
+    const gone = await buildErrors(
+      at(
+        "gone",
+        'import { y } from "../../nope";\nexport default function P() { return <p>{y}</p>; }\n',
+      ),
+    );
+    const pkg = await buildErrors(
+      at(
+        "pkg",
+        'import z from "left-pad-not-installed";\nexport default function P() { return <p>{z}</p>; }\n',
+      ),
+    );
+    const hook = await buildErrors(
+      at(
+        "hook",
+        'import { useState } from "react";\nexport default function P() { const [a] = useState(1); return <p>{a}</p>; }\n',
+      ),
+    );
+    console.log(
+      `a page that does not compile: ${bad.count} error(s); a missing import: ${gone.count}; a package that is not installed: build ${pkg.count}, listed as missing: ${missingPackages(pkg.packages, starter["package.json"]).join(", ") || "none"}; a hook in a server component: ${hook.count} (${hook.first?.slice(0, 90)})`,
+    );
+  }
   if (isAstro) {
     // The build check must be able to fail: a page that does not compile, and an import that does not resolve.
     const page = (front: string) =>
@@ -649,7 +723,7 @@ for (const modelName of models) {
         const built = await buildErrors(after);
         row.buildErrors = built.count;
         if (built.count) row.notes.push(`build: ${built.first}`);
-        if (isRouter || isAstro) row.runtime = "not checked";
+        if (isRouter || borrowsPackages) row.runtime = "not checked";
         else if (built.built) {
           const live = await runtimeProblems(after, built.built);
           if (live?.length) row.notes.push(...live.map((l) => `runtime: ${l}`));
@@ -703,11 +777,21 @@ for (const modelName of models) {
           row.notes.push(
             "no page file at the path the request names (a route is a file in src/routes)",
           );
+        if (isNext)
+          for (const [p, t] of Object.entries(proposed)) {
+            // The API client and the sign-in module are for the browser: a file that is not a client component must not use them.
+            if (!/^src\/.+\.tsx?$/.test(p) || tpl.ai.locked.includes(p)) continue;
+            if (/^\s*["']use client["']/.test(t)) continue;
+            if (/\bapi\s*\??\./.test(t))
+              row.notes.push(`${p} calls the API client outside a client component`);
+            if (/from\s*["'][./]+\/auth["']/.test(t))
+              row.notes.push(`${p} imports the sign-in module outside a client component`);
+          }
         if (isAstro)
           for (const [p, t] of Object.entries(proposed))
             if (/^src\/pages\/.+\.astro$/.test(p) && !/layouts\/Layout\.astro/.test(t))
               row.notes.push(`${p} does not use the Layout`);
-        if (c.route?.path && isRouter)
+        if (c.route?.path && (isRouter || isNext))
           for (const p of row.paths.filter((q) => c.route!.path!.test(q)))
             if (!/export\s+default\b/.test(proposed[p] ?? ""))
               row.notes.push(`${p} has no default export, so it is not a page`);
