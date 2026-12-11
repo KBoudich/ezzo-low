@@ -14,7 +14,7 @@ export const frontends: Readonly<Record<string, Frontend>> = {
   "aws.Astro": { framework: "Astro", env: "PUBLIC_API_URL", template: "astro" },
   "aws.Nextjs": { framework: "Next.js", env: "NEXT_PUBLIC_API_URL" },
   "aws.Nuxt": { framework: "Nuxt", env: "NUXT_PUBLIC_API_URL" },
-  "aws.React": { framework: "React Router", env: "VITE_API_URL" },
+  "aws.React": { framework: "React Router", env: "VITE_API_URL", template: "react-router" },
   "aws.Remix": { framework: "Remix", env: "VITE_API_URL" },
   "aws.SolidStart": { framework: "SolidStart", env: "VITE_API_URL" },
   "aws.SvelteKit": { framework: "SvelteKit", env: "PUBLIC_API_URL" },
@@ -32,6 +32,7 @@ export const frontends: Readonly<Record<string, Frontend>> = {
   },
   // Needs the Cloudflare adapter instead of astro-sst; no starter yet.
   "cloudflare.Astro": { framework: "Astro", env: "PUBLIC_API_URL" },
+  // Needs the Cloudflare adapter instead of SST's own server wrapper; no starter yet.
   "cloudflare.ReactRouter": { framework: "React Router", env: "VITE_API_URL" },
   "cloudflare.TanStackStart": { framework: "TanStack Start", env: "VITE_API_URL" },
 };

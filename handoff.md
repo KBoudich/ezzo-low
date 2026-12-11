@@ -22,6 +22,7 @@ Zero-trust security work is done and pushed (gate, fingerprinted waivers, CI loc
 | Page plan survives a reload (derived from the saved chat: `metadata.plan`, `pendingPlanOf`) | built, tested, not run in a browser |
 | Starter prompts (buttons that fill the box on a blank site) | built, tested |
 | Astro template (kit, preview, plan, heal) | already built; only "shared Astro components" and more looks remain |
+| React Router template (`aws.React`; app folder `src`, file routes, the React kit reused) | built; install and build checked (`check:build react-router`), dev server renders pages and picks up a new route file; not yet seen in the designer's WebContainer preview; no `frontend-eval` case (the eval is React + Vite only, as for Astro) |
 | V4 context pre-pass | not started (only if the eval shows context bloat) |
 
 1113 tests pass at the last full run (`bun run check`); `check:sst` fails on the Cloudflare sample (known, older).

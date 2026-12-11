@@ -1,6 +1,7 @@
 import { frontends } from "@ezzo-low/catalog";
 import type { Files } from "@ezzo-low/graph";
 import { astro } from "./astro";
+import { reactRouter } from "./react-router";
 import { reactVite } from "./react-vite";
 import type { Template } from "./types";
 
@@ -27,12 +28,14 @@ export {
   withFontDeps,
   withFontImports,
 } from "./design";
+export { reactRouter } from "./react-router";
 export { ordersScreen, reactVite } from "./react-vite";
 export type { Template } from "./types";
 
 export const templates: Readonly<Record<string, Template>> = {
   [reactVite.id]: reactVite,
   [astro.id]: astro,
+  [reactRouter.id]: reactRouter,
 };
 
 /** The starter for a frontend component kind, if we have one for its framework. */
