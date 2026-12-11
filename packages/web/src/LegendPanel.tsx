@@ -6,12 +6,35 @@ import { legendFor } from "./annotation";
  * What the colours and lines on this canvas mean: only the categories and kinds of connection that are on it. The icon
  * swatches use the same tokens as the tiles, the line samples the same classes as the connections.
  */
-export function LegendPanel({ graph }: { graph: Graph }) {
+export function LegendPanel({
+  graph,
+  open,
+  onToggle,
+}: {
+  graph: Graph;
+  open: boolean;
+  onToggle: () => void;
+}) {
   const legend = legendFor(graph);
   if (!legend.categories.length && !legend.edges.length) return null;
+  const toggle = (
+    <button
+      type="button"
+      className="legend-toggle"
+      aria-expanded={open}
+      title={open ? "Hide the legend" : "Show what the colours and lines mean"}
+      onClick={onToggle}
+    >
+      <span className="legend-chevron" aria-hidden="true">
+        {open ? "▾" : "▸"}
+      </span>
+      Legend
+    </button>
+  );
+  if (!open) return toggle;
   return (
     <section className="legend" aria-label="Legend">
-      <h4>Legend</h4>
+      {toggle}
       <ul>
         {legend.categories.map((c) => (
           <li key={c.category}>

@@ -2127,14 +2127,6 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                   />
                   Snap to grid
                 </label>
-                <label className="canvas-menu-check">
-                  <input
-                    type="checkbox"
-                    checked={showLegend}
-                    onChange={(e) => setShowLegend(e.target.checked)}
-                  />
-                  Legend
-                </label>
                 <label
                   className="canvas-menu-check"
                   title="Draw an AWS Cloud box around every AWS component"
@@ -2263,16 +2255,16 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                     />
                   ))}
                 </ViewportPortal>
-                {diagramOf(graph).title && (
-                  <Panel position="top-left" className="diagram-title">
-                    {diagramOf(graph).title}
-                  </Panel>
-                )}
-                {showLegend && (
-                  <Panel position="bottom-right" className="legend-panel">
-                    <LegendPanel graph={graph} />
-                  </Panel>
-                )}
+                <Panel position="top-left" className="canvas-corner">
+                  {diagramOf(graph).title && (
+                    <div className="diagram-title">{diagramOf(graph).title}</div>
+                  )}
+                  <LegendPanel
+                    graph={graph}
+                    open={showLegend}
+                    onToggle={() => setShowLegend(!showLegend)}
+                  />
+                </Panel>
                 <Controls showInteractive={false} />
               </ReactFlow>
             </DropMarks.Provider>
