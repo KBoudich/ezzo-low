@@ -1,5 +1,6 @@
 import type { Files } from "@ezzo-low/graph";
 import { type FileSystemTree, WebContainer, type WebContainerProcess } from "@webcontainer/api";
+import { DevErrorFilter } from "./dev-errors";
 import type { PreviewRuntime } from "./runtime";
 
 function tree(files: Files): FileSystemTree {
@@ -17,14 +18,21 @@ function tree(files: Files): FileSystemTree {
 }
 
 /** Process output as log lines, without terminal control codes and spinner frames. */
+/**
+ * The dev server's output. A line that is an error in the site is logged as "error in preview: …", the same
+ * words the bundler preview uses, which is how the assistant and the self-heal get to read it.
+ */
 function output(log: (line: string) => void) {
+  const errors = new DevErrorFilter();
   return new WritableStream<string>({
     write(chunk) {
       // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping ANSI escape codes is the point
       const text = chunk.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "");
       for (const line of text.split(/\r?\n/)) {
         const clean = line.trim();
-        if (clean.length > 1) log(clean.slice(0, 160));
+        if (clean.length <= 1) continue;
+        const shown = clean.slice(0, 160);
+        log(errors.feed(clean) ? `error in preview: ${shown}` : shown);
       }
     },
   });

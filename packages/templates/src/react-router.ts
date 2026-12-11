@@ -46,7 +46,12 @@ const files: Files = {
   "vite.config.ts": `import { reactRouter } from "@react-router/dev/vite";
 import { defineConfig } from "vite";
 
-export default defineConfig({ plugins: [reactRouter()] });
+// lucide-react is bundled up front: when Vite finds it later it re-bundles mid-session, and the page can end
+// up with two copies of React ("Cannot read properties of null (reading 'useContext')").
+export default defineConfig({
+  plugins: [reactRouter()],
+  optimizeDeps: { include: ["lucide-react"] },
+});
 `,
   // The app folder is src, as in the React + Vite starter, so the design kit sits in the same place.
   "react-router.config.ts": `import type { Config } from "@react-router/dev/config";
