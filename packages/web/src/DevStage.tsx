@@ -301,8 +301,8 @@ export function DevStage({
           </div>
           <p className="sub fine">
             Deploy creates real resources in the account above, in a stage called dev, and the first
-            deploy also sets up SST's own bucket there. Costs are usually cents while it runs.
-            Remove deletes what Deploy created.
+            deploy also sets up SST's own bucket there. Your cloud account is billed for them while
+            they exist. Remove deletes what Deploy created.
           </p>
           {running && (
             <button
