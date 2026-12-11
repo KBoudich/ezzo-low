@@ -135,6 +135,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .chat-convo { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
 .chat-convo select { flex: 1; min-width: 0; width: auto; }
 .chat-convo button { white-space: nowrap; }
+.convo-delete { display: flex; gap: 6px; margin-left: 6px; padding-left: 8px; border-left: 1px solid var(--line); }
 .chat-problem { padding: 4px 10px; }
 .msg-focus { display: inline-block; margin-right: 6px; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; font-size: 11px; color: var(--muted); }
 .chat-settings { flex: 0 1 auto; max-height: 44%; overflow-y: auto; display: grid; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--bg); }

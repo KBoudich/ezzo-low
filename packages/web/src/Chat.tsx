@@ -409,26 +409,30 @@ export function ConversationBar({
             Undo
           </button>
         )}
-        {listed &&
-          (confirming ? (
-            <>
-              <button type="button" className="danger" onClick={() => void conversation.remove()}>
-                Delete for good
+        {listed && (
+          <span className="convo-delete">
+            {confirming ? (
+              <>
+                <button type="button" className="danger" onClick={() => void conversation.remove()}>
+                  Delete for good
+                </button>
+                {/* Keep takes the place Delete had, so a double click backs out instead of deleting. */}
+                <button type="button" onClick={() => setConfirming(false)}>
+                  Keep
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirming(true)}
+                title="Delete this conversation"
+              >
+                Delete
               </button>
-              <button type="button" onClick={() => setConfirming(false)}>
-                Keep
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setConfirming(true)}
-              title="Delete this conversation"
-            >
-              Delete
-            </button>
-          ))}
+            )}
+          </span>
+        )}
       </div>
       {problem && <div className="sub chat-problem">{problem}</div>}
     </>
