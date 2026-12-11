@@ -182,12 +182,18 @@ describe("saving a stack", () => {
     await put("web/dist/index.html", "x");
     await put("web/.react-router/types/root.ts", "x");
     await put("web/.astro/types.d.ts", "x");
+    await put("web/.next/server/app.js", "x");
+    await put("web/.open-next/server-functions/default/index.mjs", "x");
+    await put("web/next-env.d.ts", "x");
     // No package.json beside it: this is somebody's source folder, not build output.
     await put("tools/build/make.ts", "export {}");
     const paths = Object.keys((await store.read(meta.id)).userFiles);
     expect(paths).toContain("web/src/root.tsx");
     expect(paths).toContain("tools/build/make.ts");
-    expect(paths.filter((p) => /^web\/(build|dist|\.react-router|\.astro)\//.test(p))).toEqual([]);
+    expect(
+      paths.filter((p) => /^web\/(build|dist|\.react-router|\.astro|\.next|\.open-next)\//.test(p)),
+    ).toEqual([]);
+    expect(paths).not.toContain("web/next-env.d.ts");
     // Saving what was read leaves the skipped files on disk.
     const read = await store.read(meta.id);
     await store.write(meta.id, { graph: read.graph, code: read.code, userFiles: read.userFiles });

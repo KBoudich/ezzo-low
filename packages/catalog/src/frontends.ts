@@ -12,7 +12,7 @@ export const frontends: Readonly<Record<string, Frontend>> = {
     template: "react-vite",
   },
   "aws.Astro": { framework: "Astro", env: "PUBLIC_API_URL", template: "astro" },
-  "aws.Nextjs": { framework: "Next.js", env: "NEXT_PUBLIC_API_URL" },
+  "aws.Nextjs": { framework: "Next.js", env: "NEXT_PUBLIC_API_URL", template: "nextjs" },
   "aws.Nuxt": { framework: "Nuxt", env: "NUXT_PUBLIC_API_URL" },
   "aws.React": { framework: "React Router", env: "VITE_API_URL", template: "react-router" },
   "aws.Remix": { framework: "Remix", env: "VITE_API_URL" },

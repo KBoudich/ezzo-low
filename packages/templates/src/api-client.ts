@@ -35,6 +35,15 @@ export function clientFunctions(routes: string[]): ClientFunction[] {
   return out;
 }
 
+/**
+ * How site code reads the variable that holds a URL. Vite and Astro put it on import.meta.env. Next.js replaces
+ * only a literal process.env.NEXT_PUBLIC_NAME when it builds (import.meta.env is undefined there, and reading a
+ * name from it would throw), so a Next site reads it that way.
+ */
+export function envRead(env: string): string {
+  return env.startsWith("NEXT_PUBLIC_") ? `process.env.${env}` : `import.meta.env.${env}`;
+}
+
 export function apiClientSource(
   routes: string[],
   env: string,
@@ -69,7 +78,7 @@ export function apiClientSource(
   return `// Generated from the routes on the canvas. Do not edit: it is rewritten when routes change.
 // Call the backend only through \`api\`.
 
-const base = import.meta.env.${env} as string | undefined;
+const base = ${envRead(env)} as string | undefined;
 
 // Set by the sign-in module (when the site has one), so every call carries the person's token.
 let tokenFor: (() => Promise<string | undefined>) | undefined;
@@ -133,7 +142,7 @@ import { signRequestsWith } from "${apiImport}";
 
 export type User = { id: string; email: string };
 
-const issuer = import.meta.env.${env} as string | undefined;
+const issuer = ${envRead(env)} as string | undefined;
 /** True in the designer's preview and before the first deploy: sign-in is faked with a test user. */
 export const fakeSignIn = !issuer;
 const client = issuer ? createClient({ clientID: "web", issuer }) : undefined;

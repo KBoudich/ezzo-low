@@ -2595,7 +2595,7 @@ function NodeInspector({
       )}
       {!openWorkbench && isFrontend(node.kind) && !templateFor(node.kind) && (
         <div className="sub">
-          The workbench has a starter for Astro, React Router and Static site (Vite) only.{" "}
+          The workbench has a starter for Astro, Next.js, React Router and Static site (Vite) only.{" "}
           {label(node.kind)} is deployed as usual, but its pages are written outside the designer.
         </div>
       )}

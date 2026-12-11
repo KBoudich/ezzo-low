@@ -86,4 +86,75 @@ describe("dev server errors", () => {
     const out = errorsIn(["[ERROR] boom", "20:59:36 [200] / 5ms", "this is not part of the error"]);
     expect(out).toEqual(["[ERROR] boom"]);
   });
+
+  describe("Next.js", () => {
+    // Lines as `next dev` 15.5 printed them, trimmed.
+    const syntax = [
+      "⨯ ./src/app/syn/page.tsx",
+      "Error:   x Expected '>', got '}'",
+      ",-[/site/src/app/syn/page.tsx:1:1]",
+      "1 | export default function P(){ return <main>oops</main }",
+      ":                                                      ^",
+      "`----",
+      "Caused by:",
+      "Syntax Error",
+      "Import trace for requested module:",
+      "./src/app/syn/page.tsx",
+    ];
+
+    test("a file that does not compile, printed three times for one request, counts once", () => {
+      const out = errorsIn([...syntax, ...syntax, ...syntax, "GET /syn 500 in 3006ms"], 50);
+      expect(out[0]).toBe("⨯ ./src/app/syn/page.tsx");
+      expect(out.join("\n")).toContain("Expected '>'");
+      expect(out.filter((l) => l === "⨯ ./src/app/syn/page.tsx").length).toBe(1);
+      expect(out.length).toBeLessThanOrEqual(5);
+    });
+
+    test("a page that throws while rendering, with the frame in the site's own code", () => {
+      const out = errorsIn([
+        "⨯ Error: boom in render",
+        "at P (src/app/boom/page.tsx:1:36)",
+        '> 1 | export default function P(){ throw new Error("boom in render"); }',
+        "|                                    ^",
+        "2 | {",
+        "digest: '1964318744'",
+        "GET /boom 500 in 736ms",
+      ]);
+      expect(out[0]).toBe("⨯ Error: boom in render");
+      expect(out).toContain("at P (src/app/boom/page.tsx:1:36)");
+      expect(out).not.toContain("GET /boom 500 in 736ms");
+    });
+
+    test("a TypeError, an unresolved import and a hook in a server component are errors", () => {
+      expect(
+        errorsIn(["⨯ TypeError: Cannot read properties of undefined (reading 'y')"]).length,
+      ).toBe(1);
+      expect(
+        errorsIn([
+          "⨯ ./src/app/missing/page.tsx:1:1",
+          "Module not found: Can't resolve '../../nope'",
+        ]).length,
+      ).toBe(2);
+      const hook = errorsIn([
+        "⨯ ./src/app/hook/page.tsx",
+        "Error:   x You're importing a component that needs `useState`. This React Hook only works in a Client Component.",
+      ]);
+      expect(hook.join("\n")).toContain("needs `useState`");
+    });
+
+    test("starting up, compiling, a 404 and a warning are not errors", () => {
+      expect(
+        errorsIn([
+          "▲ Next.js 15.5.29",
+          "✓ Ready in 2s",
+          "○ Compiling / ...",
+          "✓ Compiled / in 4s (621 modules)",
+          "GET / 200 in 4475ms",
+          "○ Compiling /_not-found ...",
+          "GET /nope 404 in 878ms",
+          "⚠ Warning: Next.js inferred your workspace root, but it may not be correct.",
+        ]),
+      ).toEqual([]);
+    });
+  });
 });

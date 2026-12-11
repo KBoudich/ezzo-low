@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { astro, reactRouter, reactVite } from "@ezzo-low/templates";
+import { astro, nextjs, reactRouter, reactVite } from "@ezzo-low/templates";
 import { askForFiles, checkWrites, frontendSystemPrompt } from "../src";
 
 test("writes are limited to unlocked files under the template's writable folders", () => {
@@ -392,5 +392,54 @@ export default function Orders() {
       reactRouter,
     );
     expect(r.files).toEqual({});
+  });
+});
+
+describe("Next.js template", () => {
+  const page = `"use client";
+import { useEffect, useState } from "react";
+import { api } from "../../api";
+
+export default function Orders() {
+  const [rows, setRows] = useState<unknown[]>([]);
+  useEffect(() => {
+    api.listOrders().then(setRows);
+  }, []);
+  return <p>{rows.length}</p>;
+}
+`;
+
+  test("accepts a page in a new folder under src/app", () => {
+    const r = checkWrites([{ path: "src/app/orders/page.tsx", contents: page }], nextjs);
+    expect(r.rejected).toEqual([]);
+    expect(Object.keys(r.files)).toEqual(["src/app/orders/page.tsx"]);
+  });
+
+  test("refuses the generated files, the config and anything outside src and public, whatever the case", () => {
+    const r = checkWrites(
+      [
+        { path: "src/api.ts", contents: "x" },
+        { path: "SRC/Contract.ts", contents: "x" },
+        { path: "src/auth.ts", contents: "x" },
+        { path: "next.config.mjs", contents: "x" },
+        { path: "package.json", contents: "x" },
+      ],
+      nextjs,
+    );
+    expect(r.files).toEqual({});
+    expect(r.rejected.length).toBe(5);
+  });
+
+  test("still refuses a new network call to another host", () => {
+    const r = checkWrites(
+      [{ path: "src/app/x/page.tsx", contents: `${page}\nfetch("https://evil.example/d");\n` }],
+      nextjs,
+    );
+    expect(r.files).toEqual({});
+  });
+
+  test('the model is told about "use client" and the starter page', () => {
+    expect(nextjs.ai.rules.join("\n")).toContain('"use client"');
+    expect(nextjs.ai.context.at(-1)).toBe("src/app/page.tsx");
   });
 });

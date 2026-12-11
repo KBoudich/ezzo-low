@@ -6,6 +6,7 @@ import {
   kitUpgrade,
   LOOKS,
   lookOf,
+  nextjs,
   reactRouter,
   reactVite,
   themeCss,
@@ -21,7 +22,7 @@ describe("the design brief and kit", () => {
   });
 
   test("new sites ship with the theme, the kit and the line that loads them", () => {
-    for (const t of [reactVite, astro, reactRouter]) {
+    for (const t of [reactVite, astro, reactRouter, nextjs]) {
       expect(t.files[t.kit.theme]).toContain("--accent");
       for (const path of Object.keys(t.kit.files)) expect(t.files[path]).toBe(t.kit.files[path]);
       expect(t.files[t.kit.entry.file]).toContain(t.kit.entry.line.split("\n")[0]!);
@@ -55,7 +56,7 @@ describe("the design brief and kit", () => {
   });
 
   test("no look loads anything from a third-party server: fonts are packages the site bundles", () => {
-    for (const t of [reactVite, astro, reactRouter])
+    for (const t of [reactVite, astro, reactRouter, nextjs])
       for (const text of Object.values(t.files)) expect(text).not.toContain("fonts.googleapis.com");
     const pkg = JSON.parse(reactVite.files["package.json"]!);
     expect(pkg.dependencies["@fontsource-variable/inter-tight"]).toBe("5.3.0");
