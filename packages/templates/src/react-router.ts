@@ -55,7 +55,7 @@ export default { appDirectory: "src", ssr: true } satisfies Config;
 `,
   "tsconfig.json": `${JSON.stringify(
     {
-      include: ["src/**/*", "vite.config.ts", "react-router.config.ts"],
+      include: ["src/**/*", "vite.config.ts", "react-router.config.ts", ".react-router/types/**/*"],
       compilerOptions: {
         lib: ["DOM", "DOM.Iterable", "ES2022"],
         types: ["vite/client"],
@@ -63,8 +63,8 @@ export default { appDirectory: "src", ssr: true } satisfies Config;
         module: "ES2022",
         moduleResolution: "bundler",
         jsx: "react-jsx",
+        rootDirs: [".", "./.react-router/types"],
         esModuleInterop: true,
-        verbatimModuleSyntax: true,
         noEmit: true,
         skipLibCheck: true,
         strict: true,
@@ -181,13 +181,14 @@ export const reactRouter: Template = {
   },
   ai: {
     summary:
-      "React Router 7 (framework mode) with server rendering, React 18, Tailwind CSS 3 and TypeScript. The app folder is src. Every file in src/routes is a page (_index.tsx is /, about.tsx is /about, orders.$id.tsx is /orders/:id). src/root.tsx is the HTML shell that loads the theme and styles.",
+      "React Router 7 (framework mode) with server rendering, React 18, Tailwind CSS 3 and TypeScript. The app folder is src. Every file in src/routes is a page (_index.tsx is /, about.tsx is /about, orders.$id.tsx is /orders/:id). src/root.tsx is the HTML shell that loads the theme and styles. Data is fetched in the browser, from effects and event handlers.",
     rules: [
       "Add a page by adding a file in src/routes whose default export is the page component. Do not edit src/routes.ts; routes register themselves from the file names.",
       "Use react, react-dom, react-router, lucide-react, Tailwind utility classes and the components in src/components/ui. Do not add npm packages.",
       "Build pages from the components in src/components/ui; change a component there only when the look itself must change.",
       'Link between pages with <Link to="/path"> from react-router. Change src/root.tsx only for a layout shared by every page, such as a header; keep its Layout and default export.',
-      "Call the backend only through the API client in src/api.ts, from a loader or an event handler. Sign-in functions in src/auth.ts use the browser, so call them from an effect or an event handler, never from a loader or while rendering.",
+      "Call the backend only through the API client in src/api.ts, and only from an effect or an event handler, so it runs in the browser. Do not call it from a loader, an action or while rendering: the server and the browser would each keep their own copy of its data, and the sign-in functions in src/auth.ts need the browser.",
+      "Every file in src/routes is a page, so put shared components in src/components, not in src/routes.",
       ...DESIGN_RULES.map((r) => r.replace("the theme file", "src/theme.css")),
     ],
     apiClient: "src/api.ts",

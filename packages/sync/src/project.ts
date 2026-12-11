@@ -299,7 +299,21 @@ export default {\n${methods.join(",\n")}\n};\n`,
       for (const [path, contents] of Object.entries(filesAt(template, n.props.path)))
         once(path, contents);
     // The API client is the exception: it follows the routes of the API the frontend is
-    // connected to, so it is rewritten every time.
+    // connected to, so it is rewritten every time. Only on a site the designer manages: one it just
+    // seeded, or one with its generated files or a src folder. A site written by hand somewhere else
+    // (a React Router app under app/, say) is left alone.
+    const clientPath = Object.keys(
+      filesAt({ ...template, files: { [template.ai.apiClient]: "" } }, n.props.path),
+    )[0]!;
+    const contractPath = Object.keys(
+      filesAt({ ...template, files: { [template.ai.contract]: "" } }, n.props.path),
+    )[0]!;
+    const managed =
+      !(`${prefix}package.json` in existing) ||
+      clientPath in existing ||
+      contractPath in existing ||
+      Object.keys(existing).some((path) => path.startsWith(`${prefix}src/`));
+    if (!managed) continue;
     // The API among the site's URL connections (its sign-in server is one too).
     const api = g.edges.find(
       (e) =>

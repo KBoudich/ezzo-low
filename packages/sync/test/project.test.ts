@@ -259,6 +259,32 @@ test("a site folder is seeded once; files a newer template adds are not dropped 
   expect(kept["packages/web/src/api.ts"]).toContain("Generated from the routes");
 });
 
+test("a React Router app written by hand under app/ gets no generated files; a seeded one does", () => {
+  const g = emptyGraph("t");
+  g.nodes.push({
+    id: "web",
+    kind: "aws.React",
+    name: "Web",
+    managed: true,
+    position: { x: 0, y: 0 },
+    props: { path: "packages/web" },
+  } as (typeof g.nodes)[number]);
+  const seeded = projectFiles(g);
+  expect(seeded["packages/web/src/routes/_index.tsx"]).toBeDefined();
+  expect(seeded["packages/web/src/api.ts"]).toContain("Generated from the routes");
+  const byHand = {
+    "packages/web/package.json": "{}\n",
+    "packages/web/app/root.tsx": "export default function Root() { return null; }\n",
+    "packages/web/app/routes.ts": "export default [];\n",
+  };
+  const kept = projectFiles(g, byHand);
+  expect(
+    Object.keys(kept)
+      .filter((p) => p.startsWith("packages/web/"))
+      .sort(),
+  ).toEqual(Object.keys(byHand).sort());
+});
+
 describe("sign-in with OpenAuth", () => {
   const node = (id: string, kind: string, name: string, props: Record<string, unknown>) => ({
     id,

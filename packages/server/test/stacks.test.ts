@@ -167,6 +167,33 @@ describe("saving a stack", () => {
     expect(existsSync(join(dir, "node_modules/pkg/index.js"))).toBe(true);
     expect(existsSync(join(dir, ".sst/state"))).toBe(true);
   });
+
+  test("leaves a site's build output and generated folders out, but reads a source folder of the same name", async () => {
+    const store = createStackStore(home);
+    const meta = await store.create("Orders", "sample");
+    const dir = store.projectDir(meta.id);
+    const put = async (path: string, text: string) => {
+      await mkdir(join(dir, path, ".."), { recursive: true });
+      await writeFile(join(dir, path), text);
+    };
+    await put("web/package.json", "{}");
+    await put("web/src/root.tsx", "export {}");
+    await put("web/build/server/index.js", "x");
+    await put("web/dist/index.html", "x");
+    await put("web/.react-router/types/root.ts", "x");
+    await put("web/.astro/types.d.ts", "x");
+    // No package.json beside it: this is somebody's source folder, not build output.
+    await put("tools/build/make.ts", "export {}");
+    const paths = Object.keys((await store.read(meta.id)).userFiles);
+    expect(paths).toContain("web/src/root.tsx");
+    expect(paths).toContain("tools/build/make.ts");
+    expect(paths.filter((p) => /^web\/(build|dist|\.react-router|\.astro)\//.test(p))).toEqual([]);
+    // Saving what was read leaves the skipped files on disk.
+    const read = await store.read(meta.id);
+    await store.write(meta.id, { graph: read.graph, code: read.code, userFiles: read.userFiles });
+    expect(existsSync(join(dir, "web/build/server/index.js"))).toBe(true);
+    expect(existsSync(join(dir, "web/.react-router/types/root.ts"))).toBe(true);
+  });
 });
 
 describe("paths", () => {
