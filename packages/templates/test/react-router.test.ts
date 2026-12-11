@@ -40,6 +40,15 @@ describe("react-router template", () => {
     }
   });
 
+  test("route types work in both import forms: no verbatimModuleSyntax, generated types in reach", () => {
+    // `import { type Route } from "./+types/x"` is kept as a runtime import under verbatimModuleSyntax,
+    // and the build then fails on a module that only exists as types.
+    const tsconfig = JSON.parse(reactRouter.files["tsconfig.json"]!);
+    expect(tsconfig.compilerOptions.verbatimModuleSyntax).toBeUndefined();
+    expect(tsconfig.compilerOptions.rootDirs).toContain("./.react-router/types");
+    expect(tsconfig.include).toContain(".react-router/types/**/*");
+  });
+
   test("its site component takes the folder as its path and builds with the project script", () => {
     expect(reactRouter.nodeProps("web")).toEqual({ path: "web" });
     expect(JSON.parse(reactRouter.files["package.json"]!).scripts.build).toBe("react-router build");
