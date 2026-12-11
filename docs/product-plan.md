@@ -266,7 +266,7 @@ the preview's test user; file contents and errors stay untrusted data.
 3. ~~V5 page plan~~ built (the plan turn is also the prompt enhancer); next: the guard and wrapping from Agy round 6, V4, Astro.
 4. ~~Starter prompts~~ built: three buttons in the empty chat of a blank site fill the box (never send); `STARTERS` in `plan.ts`. Not run in a browser.
 5. ~~Astro as a second template~~ already exists (see P3); the self-heal quiet time is now longer for WebContainer previews. Left: shared Astro components, more looks.
-6. React Router as a third template (SST's `aws.React`): built (`packages/templates/src/react-router.ts`). Uses `appDirectory: "src"` so the React kit is shared, and `flatRoutes()` so a new file in `src/routes` is a page. Left: a browser check in WebContainer, a `frontend-eval` case, `cloudflare.ReactRouter` (needs the Cloudflare adapter).
+6. React Router as a third template (SST's `aws.React`): built (`packages/templates/src/react-router.ts`). Uses `appDirectory: "src"` so the React kit is shared, and `flatRoutes()` so a new file in `src/routes` is a page. Seen booting in the designer's WebContainer preview. Left: a `frontend-eval` case (unmet rule from CLAUDE.md), `cloudflare.ReactRouter` (needs the Cloudflare adapter).
 6. V4 context pre-pass: only if the eval shows context bloat.
 
 **Known gaps in what is built**

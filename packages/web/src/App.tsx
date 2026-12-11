@@ -1918,14 +1918,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                               >
                                 <span className={`dot ${group}`} />
                                 <span className="item-label">{label(e.kind)}</span>
-                                {templateFor(e.kind) && (
-                                  <span
-                                    className="item-tag"
-                                    title="Has a workbench: a starter site you can edit with the assistant"
-                                  >
-                                    site
-                                  </span>
-                                )}
+                                <SiteTag kind={e.kind} />
                               </button>
                             ))}
                           </div>
@@ -1956,6 +1949,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                         >
                           <span className={`dot ${group}`} />
                           <span className="item-label">{label(e.kind)}</span>
+                          <SiteTag kind={e.kind} />
                         </button>
                       ))}
                     </div>
@@ -2507,6 +2501,19 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         />
       )}
     </div>
+  );
+}
+
+/** Marks a palette item that has a workbench: a starter site to edit with the assistant. */
+function SiteTag({ kind }: { kind: string }) {
+  if (!templateFor(kind)) return null;
+  return (
+    <span
+      className="item-tag"
+      title="Has a workbench: a starter site you can edit with the assistant"
+    >
+      site
+    </span>
   );
 }
 
