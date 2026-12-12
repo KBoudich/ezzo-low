@@ -433,6 +433,49 @@ before (D6 output, re-scored) → after.**
   - The only finding outside the design cases was an em dash in an empty table cell; the rule now ignores a lone
     dash.
 
+## 5d. Built (2026-12-12): placeholders for visitors, not notes to the owner
+
+- **The detector came first.** `owner-note` finds copy written to the owner:
+  - phrases: "edit it", "replace these times", "not filled in", "a starting point", "before you publish", "your real
+    hours";
+  - placeholders that describe what to write: "[One or two sentences about the bakery]".
+  - Short placeholders ("[Your address]") and ordinary copy ("on your own hours") do not count.
+  - Re-scoring the saved outputs, before the line:
+    - D3: 2/6 pages for each model.
+    - D6: DeepSeek 2/6. DeepSeek already did this before D3; D3 made Haiku start.
+- **The line:**
+  - Placeholders are short values in brackets ("[Your address]", "[Opening hours]").
+  - Every line is written for visitors: no note to the owner, and no placeholder that describes what to write
+    (leave that part out).
+
+**After (2026-12-12, same configuration: React + Vite, `RUNS=2`, the three design cases). Pages with the tell,
+D3 → now.**
+
+| Model | Passed | Owner note | Hero eyebrow | Em dash | Invented facts (hand count) | Card-sections | Our checks total |
+|---|---|---|---|---|---|---|---|
+| Haiku 5.5 | 6/6 → 6/6 | 2/6 → 0/6 | 1/6 → 0/6 | 0/6 → 0/6 | 1/6 → 0/6 | 4/6 → 0/6 | 14 → 0 |
+| DeepSeek v4.1 flash | 6/6 → 6/6 | 2/6 → 0/6 | 0/6 → 0/6 | 0/6 → 0/6 | 1/6 → 1/6 | 0/6 → 1/6 | 2 → 4 |
+
+- **impeccable still finds 0.**
+- **From the D0 baseline to here,** on the same cases and models, our checks went:
+  - Haiku: 14 → 0.
+  - DeepSeek: 30 → 4.
+  - Every page now uses the layout pieces.
+- **Haiku's card-sections went 1/6 → 4/6 → 0/6 over three runs,** with no card-related change in the last one. So
+  last round's rise was most likely noise. Six pages per model cannot tell a change of one or two pages from chance.
+- **What is left:**
+  - DeepSeek's "Open six days a week" (an invented fact, by hand count).
+  - One caps eyebrow on a section.
+  - One page of three literal cards.
+  - Haiku's "[Donation guidelines, such as accepted age ranges and formats]", a describing placeholder the rule does
+    not catch (it names no "sentence", "line" or "about").
+- **No regression.** Every case once on Haiku: 15/15 passed. The only findings were in the design cases (a hero
+  eyebrow and card-sections on two pages).
+- **Next:**
+  - More runs or more subjects before trusting differences of one page.
+  - D4, the server-side check, to take over the zero-measured lines.
+  - D2, the per-site `DESIGN.md` and hero recipes.
+
 ## 6. Not confirmed
 
 - impeccable's rule count differs by source (24, 41, 61); we only rely on what the pinned version reports.

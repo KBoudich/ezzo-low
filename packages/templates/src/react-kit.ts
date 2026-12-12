@@ -364,7 +364,8 @@ export const CONTENT_RULES = `Build page content from these; use cards only for 
 export const COPY_RULES = `Copy:
 - Start the page with its heading: no small label, badge or tagline above the h1.
 - Write plain sentences, without em dashes.
-- State only facts the request or the backend gives. Never invent addresses, phone numbers, emails or opening hours, nor anything else about the business (where it is, what it is registered as, the areas it serves, how fast it replies, features the backend does not offer): write a clearly marked placeholder such as "[Your address]" for the person to fill in.`;
+- State only facts the request or the backend gives. Never invent addresses, phone numbers, emails or opening hours, nor anything else about the business (where it is, what it is registered as, the areas it serves, how fast it replies, features the backend does not offer): write a short placeholder in brackets such as "[Your address]" or "[Opening hours]" for the person to fill in.
+- Write every line for the site's visitors. Never a note to the owner ("edit this list", "replace these times"), and no placeholder that describes what to write ("[A sentence about the bakery]"): leave that part out.`;
 
 /**
  * The layout pieces, told apart from the rest of the guide because sites made before them lack the file: the

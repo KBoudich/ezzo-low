@@ -239,6 +239,7 @@ describe("the layout pieces", () => {
       expect(t.kit.layout.guide).toContain("only for repeated items");
       expect(t.kit.guide).toContain("Never invent addresses");
       expect(t.kit.guide).toContain("no small label");
+      expect(t.kit.guide).toContain("Never a note to the owner");
     }
     expect(reactVite.files["src/components/ui/index.ts"]).toContain('from "./layout"');
   });

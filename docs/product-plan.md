@@ -158,6 +158,7 @@ theme). Baseline: no first-wave tells from Haiku 5.5 or DeepSeek v4.1 flash, but
 bakery and charity pages invent addresses, so the kit's layout pieces (D6) come next.
 Also done on 2026-12-12: the first slice of D6 (layout pieces `Section`, `Split`, `Prose` and `Media`, plus guide lines on cards and invented contact details, told only to sites that have the pieces). In the same eval as the baseline, slop fell from 14 to 3 (Haiku 5.5) and from 30 to 16 (DeepSeek v4.1 flash), invented contact details fell to 0, and every design page used the layout pieces (`docs/web-templates-anti-slop.md` §5b).
 Also done on 2026-12-12: D3, triaged to three copy lines (no label above the h1, no em dashes, only facts the request or backend gives); the other ban-list lines measured zero and moved to D4. Hero eyebrows fell from 10/12 pages to 1/12, em dashes from 4/12 to 0, invented facts from 5/12 to 2/12 (hand count); Haiku put more sections in cards (1/6 to 4/6), and the pages now carry notes to the owner as placeholders, the next thing to fix (§5c).
+Also done on 2026-12-12: placeholders are short bracketed values written for visitors, never notes to the owner (an `owner-note` check, then one line). Owner notes went from 4/12 pages to 0/12; from the D0 baseline, our checks went from 14 to 0 (Haiku 5.5) and from 30 to 4 (DeepSeek v4.1 flash), all pages building (§5d).
 
 This is the feature people will judge ezzo-low by.
 

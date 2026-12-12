@@ -87,6 +87,27 @@ const RULES: Record<string, (text: string, path: string) => number> = {
           .filter((line) => !/^\s*(\/\/|\/?\*)/.test(line))
           .map((line) => line.replace(/(["'`>])\s*(—|&mdash;)\s*(["'`<])/g, "$1$3"))
           .reduce((n, line) => n + count(line, /—|&mdash;/g), 0),
+  // Copy written to the site's owner instead of its visitors: "Edit this list", "Our times are not filled in yet", or
+  // a placeholder that says what to write ("[One or two sentences about the bakery]") instead of what goes there.
+  "owner-note": (t, p) =>
+    p.endsWith(".css")
+      ? 0
+      : t
+          .split("\n")
+          .filter((line) => !/^\s*(\/\/|\/?\*)/.test(line))
+          .reduce(
+            (n, line) =>
+              n +
+              count(
+                line,
+                /\b(edit|replace|swap|change|update) (this|these|it|them|the (bracketed|times|hours|list|text))\b|\bnot filled in\b|\bstarting point\b|\bbefore you publish\b|\byour (own|real) (list|times|details|text|opening)|\byour real hours/gi,
+              ) +
+              count(
+                line,
+                /\[[A-Z][^\]\n"'`{}]*\b(sentences?|lines?|paragraph|describ\w*|about (the|your|how|what))\b[^\]\n]*\]/g,
+              ),
+            0,
+          ),
   // The "SaaS-card kit": a page chopped into cards. A card is for a repeated item; three or more written out in one
   // file are sections dressed as cards (a card inside a .map() is a list item, so it counts once).
   "card-sections": (t) => {

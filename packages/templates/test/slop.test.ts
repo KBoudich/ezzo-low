@@ -59,6 +59,15 @@ describe("the static slop checks", () => {
     expect(eyebrow("<header><h1>Bread</h1><p>Baked daily.</p></header>")).toBe(0);
   });
 
+  test("copy written to the owner is a note; a short placeholder or ordinary copy is not", () => {
+    const notes = (t: string) => slopCounts(slopFindings({ "src/A.tsx": t }))["owner-note"] ?? 0;
+    expect(notes("<p>This list is a starting point. Edit it to match what you bake.</p>")).toBe(2);
+    expect(notes("<p>Replace these times with your real hours.</p>")).toBe(2);
+    expect(notes("<p>[One or two sentences about the bakery and how it started.]</p>")).toBe(1);
+    expect(notes("<p>[Your address]</p><p>[Opening hours]</p>")).toBe(0);
+    expect(notes("<p>Help with the accounts, from home, on your own hours.</p>")).toBe(0);
+  });
+
   test("an em dash in a comment is not copy", () => {
     expect(
       slopFindings({ "src/A.tsx": "// one — two\n/* three — four */\n<p>Plain.</p>" }),
