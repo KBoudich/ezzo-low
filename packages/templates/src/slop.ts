@@ -4,7 +4,7 @@
  * cards, hype copy, invented numbers. Used by `frontend-eval` to count, later by the server after an Accept.
  * See docs/web-templates-anti-slop.md (D0, D4).
  */
-import { OVERUSED_FONTS, oklch } from "./design";
+import { hasLayout, OVERUSED_FONTS, oklch } from "./design";
 
 export type SlopFinding = { rule: string; file: string; count: number };
 
@@ -164,4 +164,82 @@ export function layoutUses(files: Record<string, string>, paths?: string[]): num
     const text = files[path];
     return text !== undefined && /\.(tsx|jsx|astro)$/.test(path) && LAYOUT_PIECE.test(text);
   }).length;
+}
+
+/** What each finding means, in words a person and a cheap model both understand, with what to do instead. */
+const NOTE_TEXT: Record<string, string> = {
+  "gradient-text": "Text filled with a gradient. Use the ink or accent colour.",
+  "violet-gradient": "A purple, violet or indigo gradient. Use the theme's colours.",
+  glass: "A blurred, see-through panel. Use the surface colour.",
+  "emoji-icon": "Emoji used as icons. Use the icons the site already has, or none.",
+  "hype-copy": 'Sales words such as "seamless" or "supercharge". Say plainly what the site does.',
+  "invented-stat": "A figure nobody gave, such as user counts or uptime. Remove it.",
+  "hard-coded-colour":
+    "Colours written out instead of the theme's variables. Use var(--accent), var(--ink) and the others.",
+  "overused-font": "A font that most generated sites use. Keep the look's fonts.",
+  "caps-eyebrow": "A small, spaced-out capital label above a heading. Remove it.",
+  "arrow-on-links": "Arrows added to links and buttons. Remove them.",
+  "hero-eyebrow":
+    "A small label or badge above the page's main heading. Remove it; start with the heading.",
+  "em-dash": "Em dashes in the copy. Use plain sentences: a full stop, a comma or a colon.",
+  "owner-note":
+    "Notes to the site's owner in the page, or placeholders that describe what to write. Write for visitors; leave out what is unknown, or use a short placeholder such as [Your address].",
+  "card-sections":
+    "Sections of the page boxed as cards. Use the layout pieces for content (Section, Split, Prose; in Astro the section, split and prose classes), and cards only for repeated items in a list.",
+  "invented-detail":
+    "An address or phone number nobody gave. Replace it with a short placeholder such as [Your address].",
+  "no-reduced-motion":
+    "Animation with nothing for people who ask for less motion. Add a prefers-reduced-motion rule.",
+};
+
+/** One design note: what is wrong, where, and how often. */
+export type DesignNote = { rule: string; text: string; files: string[]; count: number };
+
+/** The findings as notes, one per rule, in a fixed order. */
+export function designNotes(findings: SlopFinding[]): DesignNote[] {
+  const by = new Map<string, DesignNote>();
+  for (const f of findings) {
+    const n = by.get(f.rule) ?? {
+      rule: f.rule,
+      text: NOTE_TEXT[f.rule] ?? f.rule,
+      files: [],
+      count: 0,
+    };
+    if (!n.files.includes(f.file)) n.files.push(f.file);
+    n.count += f.count;
+    by.set(f.rule, n);
+  }
+  return Object.keys(NOTE_TEXT).flatMap((rule) => by.get(rule) ?? []);
+}
+
+/** A file name as data inside a request: no quotes, angle brackets or line breaks. */
+const plainPath = (p: string) => p.replace(/["'`<>\r\n]/g, "_").slice(0, 120);
+
+/**
+ * The request the "Fix these" button sends, and the frontend-eval's design-fix case sends the same. It carries
+ * only our own sentences, file names and counts, never text from the page, so it holds nothing to obey.
+ */
+export function designFixRequest(notes: DesignNote[]): string {
+  const lines = notes.map(
+    (n) => `- ${n.text} (${n.count} in ${n.files.map(plainPath).join(", ")})`,
+  );
+  return `Design notes from ezzo-low's checks on the last change:\n${lines.join("\n")}\nFix only these, with edits to the files named. Keep the content, the calls and everything else as it is.`;
+}
+
+/**
+ * The design notes for an accepted change: only the files it wrote, so earlier pages and the person's own edits
+ * are not flagged again. A site without the kit styles with its own colours, so it gets none; a site without the
+ * layout pieces is not told to use them.
+ */
+export function changeNotes(
+  kit: { theme: string; layout: { file: string; marker: string } },
+  files: Record<string, string>,
+  written: Record<string, string>,
+): DesignNote[] {
+  const after = { ...files, ...written };
+  if (!(kit.theme in after)) return [];
+  const layout = hasLayout(kit, after);
+  return designNotes(
+    slopFindings(after, Object.keys(written)).filter((f) => layout || f.rule !== "card-sections"),
+  );
 }

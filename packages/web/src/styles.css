@@ -171,6 +171,8 @@ button:disabled { opacity: 0.5; cursor: default; }
 .wb-preview iframe { flex: 1; width: 100%; border: 0; background: #fff; }
 .wb-preview iframe.hidden { display: none; }
 .wb-note { padding: 14px; color: var(--muted); font-size: 12px; }
+.wb-notes { margin: 6px 0 10px; padding-left: 18px; font-size: 13px; line-height: 1.45; }
+.wb-notes li + li { margin-top: 4px; }
 .wb-log { position: absolute; left: 0; right: 0; bottom: 0; max-height: 60%; margin: 0; padding: 8px 10px; overflow: auto; background: var(--code-bg); color: var(--code-ink); font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
 
 /* ---- stack list and messages */

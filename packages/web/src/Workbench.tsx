@@ -3,7 +3,10 @@ import type { Files, Node as GNode, Graph } from "@ezzo-low/graph";
 import { BundlerRuntime, type PreviewRuntime } from "@ezzo-low/preview";
 import {
   applyLook,
+  changeNotes,
+  type DesignNote,
   dealLooks,
+  designFixRequest,
   hasLayout,
   kitUpgrade,
   LOOKS,
@@ -97,6 +100,8 @@ export function Workbench({
   const [fix, setFix] = useState<{ round: number; count: number; sig: string }>();
   const heal = useRef<{ round: number; last?: string }>(undefined);
   const [armed, setArmed] = useState(false);
+  // D4: what our design checks found in the files the last accepted change wrote. Shown, never fixed on its own.
+  const [notes, setNotes] = useState<DesignNote[]>();
   // V5: on a blank site the first request gets a short plan to confirm before any code is written.
   const pendingPlan = pendingPlanOf(messages, node.id);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -246,6 +251,7 @@ export function Workbench({
         : undefined;
     if (!healing) cancelHeal();
     setFix(undefined);
+    setNotes(undefined);
     // A follow-up refines what is proposed instead of throwing it away; if the turn fails it comes back as it was.
     const previous = proposal;
     setCarried(previous);
@@ -672,6 +678,32 @@ export function Workbench({
                 </button>
               </div>
             )}
+            {notes && notes.length > 0 && !proposal && !busy && (
+              <div className="proposal">
+                <div className="sub">
+                  Design notes on this change, from ezzo-low's own checks. Where your request asked
+                  for one of these, keep it.
+                </div>
+                <ul className="wb-notes">
+                  {notes.map((n) => (
+                    <li key={n.rule}>
+                      {n.text} <span className="sub">({n.files.join(", ")})</span>
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  className="primary"
+                  title="Asks the assistant for one change that fixes these. Shown as a change to accept."
+                  onClick={() => void send(designFixRequest(notes))}
+                >
+                  Fix these
+                </button>
+                <button type="button" onClick={() => setNotes(undefined)}>
+                  Dismiss
+                </button>
+              </div>
+            )}
             {proposal && (
               <div className="proposal">
                 {fix && (
@@ -706,6 +738,7 @@ export function Workbench({
                         setFix(undefined);
                         // Only the assistant's own proposals: a look or the kit (no message) is not for auto-fixing.
                         if (!accepted.messageId) return;
+                        setNotes(changeNotes(template.kit, files, accepted.files));
                         heal.current = chain
                           ? { round: chain.round, last: chain.sig }
                           : { round: 0 };

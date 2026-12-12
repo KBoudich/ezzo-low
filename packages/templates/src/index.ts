@@ -42,7 +42,16 @@ export {
 export { nextjs } from "./nextjs";
 export { reactRouter } from "./react-router";
 export { ordersScreen, reactVite } from "./react-vite";
-export { layoutUses, type SlopFinding, slopCounts, slopFindings } from "./slop";
+export {
+  changeNotes,
+  type DesignNote,
+  designFixRequest,
+  designNotes,
+  layoutUses,
+  type SlopFinding,
+  slopCounts,
+  slopFindings,
+} from "./slop";
 export type { Template } from "./types";
 
 export const templates: Readonly<Record<string, Template>> = {

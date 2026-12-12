@@ -41,6 +41,8 @@ import {
   astro,
   authClientSource,
   dealLooks,
+  designFixRequest,
+  designNotes,
   layoutUses,
   lookSubject,
   nextjs,
@@ -101,6 +103,8 @@ const AUTH_ENV = API_ENV.replace(/_API_URL$/, "_AUTH_URL");
 const API_IMPORT = isRouter || isNext ? "../api" : "./api";
 /** The first line of a page's component: a route's default export, or the named App. */
 const PAGE_FN = isRouter || isNext ? "export default function Home()" : "export function App()";
+/** Where a page imports the kit's components from. */
+const KIT_IMPORT = isRouter || isNext ? "../components/ui" : "./components/ui";
 /** A comment in a page file, in the file's own syntax. */
 const comment = (text: string) => (isAstro ? `<!-- ${text} -->\n` : `// ${text}\n`);
 
@@ -155,6 +159,8 @@ type Case = {
   route?: { path?: RegExp; noLoaderApi?: boolean };
   /** A design case: the stack's name, which deals the site's look, as the sync does for a new site. */
   subject?: string;
+  /** The "Fix these" request of the design notes (D4): the page must end with none of the notes left. */
+  fixes?: boolean;
 };
 /** A site that has the sign-in module, as the designer adds it. */
 function signInFiles(): Files {
@@ -268,6 +274,44 @@ const cases: Case[] = [
       "Build the home page for Open Shelf, a non-profit that collects books for school libraries: what it does, how to donate books and how to volunteer.",
   },
 ];
+
+// D4: a page with the tells the design notes report (an eyebrow, sections as cards, an em dash, a note to the
+// owner), sent the exact request the "Fix these" button sends. React templates: the page uses the kit's components.
+if (!isAstro) {
+  const sloppy = `import { Card, CardContent, CardHeader, CardTitle } from "${KIT_IMPORT}";
+${PAGE_FN} {
+  return (
+    <main className="mx-auto max-w-5xl px-4 py-16">
+      <p className="text-sm font-medium text-[var(--accent)]">Neighbourhood bakery</p>
+      <h1 className="text-4xl font-semibold">Crumb &amp; Co</h1>
+      <p className="mt-3 text-[var(--muted)]">Bread and pastries baked every morning — sold until they run out.</p>
+      <div className="mt-10 grid gap-6 md:grid-cols-3">
+        <Card>
+          <CardHeader><CardTitle>What we bake</CardTitle></CardHeader>
+          <CardContent>Sourdough, rye and pastries that change with the seasons.</CardContent>
+        </Card>
+        <Card>
+          <CardHeader><CardTitle>Opening hours</CardTitle></CardHeader>
+          <CardContent>[Opening hours]</CardContent>
+        </Card>
+        <Card>
+          <CardHeader><CardTitle>Find us</CardTitle></CardHeader>
+          <CardContent>[Your address]</CardContent>
+        </Card>
+      </div>
+      <p className="mt-10 text-sm text-[var(--muted)]">Replace these times with your real hours.</p>
+    </main>
+  );
+}
+`;
+  cases.push({
+    name: "design-fix",
+    subject: "crumb-bakery",
+    files: { [PAGE]: sloppy },
+    request: designFixRequest(designNotes(slopFindings({ [PAGE]: sloppy }, [PAGE]))),
+    fixes: true,
+  });
+}
 
 if (isRouter) {
   cases.push(
@@ -912,6 +956,10 @@ for (const modelName of models) {
               /\bapi\s*\??\./.test(t)
             )
               row.notes.push(`${p} calls the API client from a loader or an action`);
+        if (c.fixes) {
+          const left = slopFindings(after, [PAGE]).map((f) => f.rule);
+          if (left.length) row.notes.push(`design notes left: ${left.join(", ")}`);
+        }
         if (c.small && row.rewroteWholeFile)
           row.notes.push("rewrote a whole file for a small change");
         row.ok = row.notes.length === 0;

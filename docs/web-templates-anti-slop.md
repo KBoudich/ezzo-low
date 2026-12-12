@@ -245,7 +245,7 @@ ignores move to the server check (D4) instead of growing the prompt.
 | D5a | Motion tokens and the reduced-motion block in `themeCss()` | **Done**: unit tests; a real Astro build keeps it |
 | D3 | Ban list in `kit.guide` | **Done** (three lines, §5c): eyebrows, dashes and invented facts drop; build pass rate unchanged. The other lines measured zero and moved to D4 |
 | D2 | `DESIGN.md` plus the new `PLAN_RULES` lines | Two runs on different subjects pick different looks and signatures |
-| D4 | Server slop check (impeccable plus ours), Floor into self-heal, Taste as notes, `--kept` on restyle | Planted page reports both waves; a Floor finding produces one fix proposal that needs Accept |
+| D4 | Design notes after Accept, "Fix these" as one proposal (§5e) | **First slice done**: the fix case passes 6/6 on both cheap models with no notes left. impeccable, the automatic Floor loop and `--kept` are deferred |
 | D6 | Layout pieces, hero recipes, Motion in React kit | **First slice done**: every design page uses the layout pieces (§5b); hero recipes, `Stat`/`LogoRow` and Motion are still to do |
 | D7 | Reference to `DESIGN.md`, optional critique | Later, on request |
 
@@ -475,6 +475,56 @@ D3 → now.**
   - More runs or more subjects before trusting differences of one page.
   - D4, the server-side check, to take over the zero-measured lines.
   - D2, the per-site `DESIGN.md` and hero recipes.
+
+## 5e. Built (2026-12-12): D4, first slice, design notes in the workbench
+
+- **Triage first, as for D3.** Two parts of D4 as specified aim at things that measured zero. Both are deferred.
+  - **impeccable on the server.** It found 0 issues on all 36 design pages across four paid runs. Running it would
+    mean a server subprocess and `npx` fetching from npm when the person accepts a change. It comes back when it
+    first fires in the eval.
+  - **An automatic Floor loop.** Today it could never fire:
+    - `no-reduced-motion` cannot fire on a kit site, because every kit theme has the block;
+    - contrast, visible focus and phone width have no check;
+    - `invented-detail` has been 0 since D6.
+
+    An automatic chain would spend the person's tokens without asking, for nothing.
+  - **`--kept` on restyle.** The Look picker touches only the theme, fonts and `package.json`, so there is nothing
+    for it to protect yet. It belongs with a future restyle proposal.
+- **What is built:**
+  - **The notes.** After the person accepts an assistant proposal, the workbench runs our checks in the browser on
+    the files that proposal wrote (`changeNotes`).
+    - Only those files are checked, so earlier pages and the person's own edits are not flagged again, and the
+      brief's words still win.
+    - A site without the kit gets no notes: it styles with its own colours.
+    - A site without the layout pieces is not told to use them.
+  - **What a note looks like.** Each finding becomes one plain sentence that says what is wrong and what to do
+    instead (`designNotes`). The person sees the sentence, the files, and two buttons:
+    - **Fix these** sends one request, `designFixRequest`. It comes back as an ordinary proposal that needs Accept.
+    - **Dismiss** clears the notes.
+  - **What the request carries:** only our own sentences, file names (stripped of quotes and brackets) and counts,
+    never text from the page. So it has no injection surface. A test plants an order in a page and checks that it
+    does not reach the request.
+  - **Kept apart from the preview-error self-heal.** Notes never enter `nextHeal`. Any send clears them.
+- **The request is a prompt, so it was measured.**
+  - The `design-fix` case (React templates) starts from a bakery page using the kit, with:
+    - a label above the h1,
+    - three sections boxed as cards,
+    - an em dash,
+    - two notes to the owner.
+  - It sends the exact text the button sends, and passes only if the page builds with none of those findings left.
+
+**Result (2026-12-12, React + Vite, `RUNS=3`).**
+
+| Model | Passed | Notes left | Uses the layout pieces | Content kept | Edits or rewrite |
+|---|---|---|---|---|---|
+| Haiku 5.5 | 3/3 | 0 | 3/3 | 3/3 | rewrite 3/3 |
+| DeepSeek v4.1 flash | 3/3 | 0 | 3/3 | 3/3 (one reworded "[Opening hours]" to "[Your opening hours]") | rewrite 3/3 |
+
+- Both models **rewrote the whole page** despite "with edits". On a 25-line page whose structure changes (cards to
+  sections) a rewrite is reasonable, and the content survived each time. Not tuned.
+- **Not covered yet:**
+  - The notes panel has no browser test; it is a few lines over the tested `changeNotes`.
+  - The fix case does not run on Astro, because its page is React.
 
 ## 6. Not confirmed
 
