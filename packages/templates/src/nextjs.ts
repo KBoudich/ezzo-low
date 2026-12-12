@@ -8,7 +8,7 @@ import {
   motionPiece,
   themeCss,
 } from "./design";
-import { REACT_KIT_GUIDE, REACT_LAYOUT, reactKit } from "./react-kit";
+import { REACT_DATA, REACT_KIT_GUIDE, REACT_LAYOUT, reactKit } from "./react-kit";
 import type { Template } from "./types";
 
 /**
@@ -156,6 +156,7 @@ export const nextjs: Template = {
     guide: KIT_GUIDE,
     layout: REACT_LAYOUT,
     motion: motionPiece("src/theme.css"),
+    data: REACT_DATA,
     // layout.tsx loads the theme and holds the page's <html>.
     entry: { file: "src/app/layout.tsx", line: 'import "../theme.css";' },
     head: "src/app/layout.tsx",

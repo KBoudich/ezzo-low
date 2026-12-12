@@ -339,9 +339,38 @@ export function Media({
   );
 }
 `,
+  "src/components/ui/data.tsx": `import type { ReactNode } from "react";
+import { cn } from "../../lib/cn";
+
+/** A figure from the site's data, with what it counts. The value comes from the backend or the person, never made up. */
+export function Stat({ value, label, className }: { value: ReactNode; label: string; className?: string }) {
+  return (
+    <div className={cn("flex flex-col gap-1", className)}>
+      <span className="text-3xl font-semibold tracking-tight tabular-nums">{value}</span>
+      <span className="text-sm text-[var(--muted)]">{label}</span>
+    </div>
+  );
+}
+
+/** Names of partners or customers the person gave, as text: no logos nobody supplied. Nothing when there are none. */
+export function NameRow({ names, label, className }: { names: string[]; label?: string; className?: string }) {
+  if (names.length === 0) return null;
+  return (
+    <div className={cn("flex flex-col gap-3", className)}>
+      {label && <p className="text-sm text-[var(--muted)]">{label}</p>}
+      <ul className="flex flex-wrap gap-x-8 gap-y-2 font-medium text-[var(--muted)]">
+        {names.map((n) => (
+          <li key={n}>{n}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+`,
   "src/components/ui/index.ts": `export { Badge } from "./badge";
 export { Button } from "./button";
 export { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "./card";
+export { NameRow, Stat } from "./data";
 export { Alert, EmptyState, Spinner } from "./feedback";
 export { Field, Input, Label, Textarea } from "./input";
 export { Media, Prose, Section, Split } from "./layout";
@@ -396,4 +425,16 @@ export const REACT_LAYOUT = {
   file: "src/components/ui/layout.tsx",
   marker: "export function Split",
   guide: REACT_LAYOUT_GUIDE,
+};
+
+/** Shown with the data pieces: they exist for real figures and names, which is exactly what models invent. */
+export const DATA_RULES = `Use them only with real data: a value from the backend's response (a list's length, a total it returns) or from the person's request, and names the person gave. Never type in a figure, a customer or a logo yourself; leave the piece out when there is no such data.`;
+
+export const REACT_DATA = {
+  file: "src/components/ui/data.tsx",
+  marker: "export function Stat",
+  guide: `Data pieces in src/components/ui/data.tsx (import them from that file):
+- Stat({ value, label }): a figure with what it counts.
+- NameRow({ names, label? }): names of partners or customers, as text.
+${DATA_RULES}`,
 };

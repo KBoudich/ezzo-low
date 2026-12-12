@@ -44,6 +44,7 @@ describe("the static slop checks", () => {
       "hero-eyebrow",
       "hype-copy",
       "invented-detail",
+      "invented-names",
       "invented-stat",
       "overused-font",
       "violet-gradient",
@@ -88,6 +89,27 @@ describe("the static slop checks", () => {
       over(`${ok}<div className="reveal">d</div><div className="reveal-on-scroll">e</div>`),
     ).toBe(2);
     expect(over('<div className="animate-fade-up">x</div><p class="fade-in">y</p>')).toBe(2);
+  });
+
+  test("a Stat must be read from data; typed-in figures and names are invented", () => {
+    const rule = (t: string, r: string) => slopCounts(slopFindings({ "src/A.tsx": t }))[r] ?? 0;
+    expect(rule('<Stat value={links.length} label="Links" />', "invented-stat")).toBe(0);
+    expect(
+      rule(
+        '<Stat value="12,000" label="Books" /><Stat value={340} label="Schools" />',
+        "invented-stat",
+      ),
+    ).toBe(2);
+    expect(
+      rule('<div class="stat"><span class="stat-value">98%</span></div>', "invented-stat"),
+    ).toBe(1);
+    expect(rule("<NameRow names={partners} />", "invented-names")).toBe(0);
+    expect(
+      rule(
+        '<NameRow names={["Acme", "Globex"]} /><p>Trusted by teams everywhere</p>',
+        "invented-names",
+      ),
+    ).toBe(2);
   });
 
   test("an em dash in a comment is not copy", () => {

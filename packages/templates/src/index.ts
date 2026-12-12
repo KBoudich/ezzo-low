@@ -23,6 +23,7 @@ export {
   FONT_VERSION,
   fontImports,
   fontPackagesIn,
+  hasData,
   hasLayout,
   hasMotion,
   kitUpgrade,

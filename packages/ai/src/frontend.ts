@@ -133,6 +133,29 @@ export function dangerousAdditions(before: string | undefined, after: string): s
 const unsafe = (path: string, what: string[]) =>
   `${path} would add ${what.join(" and ")}; a site reaches its backend only through the generated client, and the person did not ask for code like this`;
 
+type Entry = { path?: unknown; contents?: unknown; edits?: unknown };
+
+/**
+ * Seen from DeepSeek: one file sent as two entries, the path in one and the contents (or edits) in the next. That
+ * exact pair is joined back into one entry; everything else is left as sent, and the joined entry is checked like any.
+ */
+function mergeSplitEntries(raw: Entry[]): Entry[] {
+  const out: Entry[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const f = raw[i];
+    const next = raw[i + 1];
+    const pathOnly =
+      typeof f?.path === "string" && f.contents === undefined && f.edits === undefined;
+    const bodyOnly =
+      next && next.path === undefined && (next.contents !== undefined || next.edits !== undefined);
+    if (pathOnly && bodyOnly) {
+      out.push({ ...next, path: f.path });
+      i++;
+    } else out.push(f as Entry);
+  }
+  return out;
+}
+
 /**
  * Keeps only writes the model is allowed to make for this template: no locked files, no path tricks. A file is given
  * whole (`contents`) or as `edits` to the version in `base` (what the site has now, plus anything already proposed).
@@ -141,9 +164,16 @@ export function checkWrites(raw: unknown, t: Template, base: Files = {}): Writes
   const files: Files = {};
   const rejected: string[] = [];
   if (!Array.isArray(raw)) return { files, rejected: ["files must be an array"] };
-  for (const f of raw as { path?: unknown; contents?: unknown; edits?: unknown }[]) {
-    if (typeof f?.path !== "string" || (typeof f.contents !== "string" && f.edits === undefined)) {
-      rejected.push("a file without a path and either contents or edits");
+  for (const f of mergeSplitEntries(raw as Entry[])) {
+    if (typeof f?.path !== "string") {
+      rejected.push("a file without a path");
+      continue;
+    }
+    // Seen from cheap models: the path alone, sent again and again. Say exactly what is missing.
+    if (typeof f.contents !== "string" && f.edits === undefined) {
+      rejected.push(
+        `${f.path.slice(0, 120)} came with neither contents nor edits: send the complete file text as "contents", or "edits" as a list of { search, replace }`,
+      );
       continue;
     }
     if (typeof f.contents === "string" && f.edits !== undefined) {

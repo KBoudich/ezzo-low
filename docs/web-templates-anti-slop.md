@@ -243,10 +243,11 @@ ignores move to the server check (D4) instead of growing the prompt.
 | D0 | Slop counts and 3 subject cases in `frontend-eval` | **Done**: baseline in §5a |
 | D1 | Look library (16+), tell-distance test, deal 3 by subject | **Done**: 18 looks; the tell test catches the old Studio, Midnight and `#6366f1` |
 | D5a | Motion tokens and the reduced-motion block in `themeCss()` | **Done**: unit tests; a real Astro build keeps it |
+| D5b | Motion pieces: one entrance, scroll reveals, view transitions (§5g) | **Done**: 9/9 written pages use one `reveal` and at most two scroll reveals; overuse 0, missing reduced motion 0 |
 | D3 | Ban list in `kit.guide` | **Done** (three lines, §5c): eyebrows, dashes and invented facts drop; build pass rate unchanged. The other lines measured zero and moved to D4 |
 | D2 | The plan turn names the site's real look (§5f) | **Done**: plans contradicting the look 7/12 → 0/12, theme rewritten 0/12. `DESIGN.md` and hero recipes deferred by measurement |
 | D4 | Design notes after Accept, "Fix these" as one proposal (§5e) | **First slice done**: the fix case passes 6/6 on both cheap models with no notes left. impeccable, the automatic Floor loop and `--kept` are deferred |
-| D6 | Layout pieces, hero recipes, Motion in React kit | **First slice done**: every design page uses the layout pieces (§5b); hero recipes, `Stat`/`LogoRow` and Motion are still to do |
+| D6 | Layout pieces, data pieces (§5b, §5h) | **Done**: every design page uses the layout pieces; `Stat`/`NameRow` used only with data (1 page, from the API), invented-stat and invented-names 0. Hero recipes and `Marquee` not built: measured not needed |
 | D7 | Reference to `DESIGN.md`, optional critique | Later, on request |
 
 D0, D1 and D5a do not touch prompts and can go first. D3 and D2 change prompts, so each needs a cheap-model eval
@@ -552,6 +553,79 @@ D3 → now.**
   - Theme rewritten 0/12.
   - Passed 19/20. The miss was one DeepSeek build turn that proposed nothing after 5 calls; rerun twice it passed
     both times, so it is not attributed to the change.
+
+## 5g. Built (2026-12-12): D5b, motion pieces in the theme
+
+- **Pure CSS in `theme.css` (`MOTION_CSS`), not components and not a package.** Every template gets them, including
+  Next.js server pages; there is no client boundary and nothing to install.
+  - `@keyframes reveal` has only a `from`. The resting style is the visible one, so with no animation (an old
+    theme, reduced motion, an unsupported browser) the content simply shows.
+  - `.reveal`: one entrance on load, on the motion values (`--dur-enter`, `--ease-out`).
+  - `.reveal-on-scroll`: only inside `@supports (animation-timeline: view())`.
+  - Cross-document view transitions: only inside `prefers-reduced-motion: no-preference`.
+  - The existing reduced-motion reset comes after them and ends any animation in its end state.
+- **Gated like the layout pieces.** The model is told about them only when the theme has them (`hasMotion`). "Update
+  the design kit" appends them to an older theme, once. The guide line: `reveal` on the one block that enters when
+  the page opens, `reveal-on-scroll` on at most two later blocks, nothing else animates on entry, no animation
+  libraries.
+- **Detector first:** `entrance-overuse` counts:
+  - more than one `reveal`,
+  - more than two scroll reveals,
+  - hand-made fade, slide and `animate-in` entrances.
+- **Changed from the plan:** no `Reveal` or `Presence` components and no `motion` package. Classes do the same with
+  no client code. The kit has no dialog or toast to give enter and exit motion to.
+- **Measured** (React + Vite, the three design cases, `RUNS=2`, both models):
+  - Every written page used exactly one `reveal` and 0–2 scroll reveals.
+  - entrance-overuse 0, no-reduced-motion 0, impeccable 0.
+  - Haiku's card-sections were 3 pages of 6 (0 in the previous run; this count has moved between 0 and 4 with no
+    card-related change, see §5d).
+- **A failure that is not motion.** DeepSeek wrote nothing on 3 of 6 design pages. The A/B option
+  `GUIDE_OFF=motion,data` showed it is not the new lines:
+  - with both guides off: 2 of 9 runs failed;
+  - with motion on: 1 of 9;
+  - with everything on: 1 of 9.
+
+  The rows now keep what the model tried (`tried`). DeepSeek sends `{"path": "src/App.tsx"}` with no contents or
+  edits, again and again. The refusal said only "a file without a path and either contents or edits". It now says
+  which file came with neither and what to send instead (measured in §5h).
+
+## 5h. Built (2026-12-13): the rest of D6, and a fix for split tool calls
+
+- **Data pieces**, gated like the others (`hasData`, appended by "Update the design kit"):
+  - React: `src/components/ui/data.tsx` with:
+    - `Stat({ value, label })`;
+    - `NameRow({ names, label? })`: partner or customer names as text, so there are never logos nobody supplied.
+  - Astro: `.stat`, `.stat-value`, `.stat-label` and `.name-row` classes.
+  - The guide: values come from the backend's response or the person's request, and names only from the person.
+    Never type in a figure, a customer or a logo; leave the piece out when there is no such data.
+- **Detectors first:**
+  - `invented-stat` now also counts a `Stat` whose value is typed in (a quoted or literal number), and an Astro
+    `stat-value` that starts with a digit.
+  - `invented-names` counts "trusted by", "as seen in" and similar lines, and literal name lists in `NameRow` or
+    `.name-row`.
+  - Re-scoring the latest saved pages gave 0 for both before the pieces existed.
+- **Measured.** Every case once on both models, plus the design cases on DeepSeek ×4: 37 written pages.
+  - One page used `Stat`, twice, both values computed from the API response (`rows.length`, a total).
+  - No `NameRow`. invented-stat 0, invented-names 0.
+  - Haiku passed 19/19 with all of today's guides on.
+- **Not built:**
+  - **Hero recipes:** the hero already follows the subject (§5f).
+  - **`Marquee`:** a moving row of names is the logo wall the rules forbid.
+- **The DeepSeek failures** (see §5g) are a tool-call shape problem, not a prompt one.
+  - The rows show `[{path}, {contents}]`: one file split over two entries. They also show the path alone, sent
+    again and again.
+  - **Two fixes in `checkWrites`:**
+    - That exact adjacent pair is joined back into one entry. Every path check still applies: a locked file stays
+      refused.
+    - An entry with a path but no body is now refused with what to send instead.
+  - **Also:** two dev-tool pages stopped at the eval's 16,000-token output cap (`MAX_OUT`) before finishing the call.
+    The product sets no cap.
+  - The same configuration gave DeepSeek 6/6 earlier on 2026-12-12; the failures appeared during this session with
+    the guides switched off too. So the cause is most likely on the provider's side.
+  - **After the fixes:** DeepSeek passed 13/15 (design cases, `design-fix`, `orders-table`, ×3), against 12/18 in
+    the design runs earlier on 2026-12-13.
+    - The 2 failures left are calls that carry the path alone, with no body at all, so there is nothing to join.
+    - That is outside what a server-side repair can do. A model choice the person makes, not a prompt to tune.
 
 ## 6. Not confirmed
 

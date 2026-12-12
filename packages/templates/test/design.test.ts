@@ -6,6 +6,7 @@ import {
   dealLooks,
   filesAt,
   fontPackagesIn,
+  hasData,
   hasLayout,
   hasMotion,
   kitUpgrade,
@@ -321,5 +322,28 @@ describe("the motion pieces", () => {
       expect(kitUpgrade(t.kit, after)[t.kit.theme]).toBeUndefined();
       expect(t.kit.motion.guide).toContain("at most two");
     }
+  });
+});
+
+describe("the data pieces", () => {
+  test("every starter has them, with the real-data rule", () => {
+    for (const t of [reactVite, reactRouter, nextjs, astro]) {
+      expect(hasData(t.kit, t.files)).toBe(true);
+      expect(t.kit.data.guide).toContain("Never type in a figure");
+    }
+  });
+
+  test("an older site gets them from the kit update: the React file, or the Astro classes appended", () => {
+    const react = { ...reactVite.files };
+    delete react["src/components/ui/data.tsx"];
+    expect(hasData(reactVite.kit, react)).toBe(false);
+    expect(hasData(reactVite.kit, { ...react, ...kitUpgrade(reactVite.kit, react) })).toBe(true);
+    const css = astro.files["src/styles/kit.css"]!;
+    const old = {
+      ...astro.files,
+      "src/styles/kit.css": css.slice(0, css.indexOf("/* Data:")).trimEnd(),
+    };
+    expect(hasData(astro.kit, old)).toBe(false);
+    expect(hasData(astro.kit, { ...old, ...kitUpgrade(astro.kit, old) })).toBe(true);
   });
 });

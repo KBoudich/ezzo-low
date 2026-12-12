@@ -7,6 +7,7 @@ import {
   type DesignNote,
   dealLooks,
   designFixRequest,
+  hasData,
   hasLayout,
   hasMotion,
   kitUpgrade,
@@ -475,16 +476,21 @@ export function Workbench({
         <span className="pill">{template.label}</span>
         <span className="pill">{String(node.props.path)}</span>
         <span className="wb-bar-end">
-          {hasKit && (!hasLayout(template.kit, files) || !hasMotion(template.kit, files)) && (
-            <button
-              type="button"
-              disabled={busy || accepting || !!proposal}
-              title="Adds the kit pieces this site was made without (layout pieces, motion classes). Shown as a change to accept."
-              onClick={() => proposeFiles(kitUpgrade(template.kit, files), "Update the design kit")}
-            >
-              Update the design kit
-            </button>
-          )}
+          {hasKit &&
+            (!hasLayout(template.kit, files) ||
+              !hasMotion(template.kit, files) ||
+              !hasData(template.kit, files)) && (
+              <button
+                type="button"
+                disabled={busy || accepting || !!proposal}
+                title="Adds the kit pieces this site was made without (layout pieces, motion classes, data pieces). Shown as a change to accept."
+                onClick={() =>
+                  proposeFiles(kitUpgrade(template.kit, files), "Update the design kit")
+                }
+              >
+                Update the design kit
+              </button>
+            )}
           {hasKit ? (
             <label className="wb-look">
               Look

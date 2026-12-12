@@ -29,6 +29,8 @@ export type Template = {
     layout: { file: string; marker: string; guide: string; css?: string };
     /** The motion classes, in the theme file; told to the model only when the theme has them (as `layout`). */
     motion: { file: string; marker: string; guide: string; css?: string };
+    /** The data pieces (Stat, NameRow), gated as `layout`. */
+    data: { file: string; marker: string; guide: string; css?: string };
     /** The file that must load the theme and kit, and the line that does it. */
     entry: { file: string; line: string };
     /** The file with the page's <head>, which loads the look's web font. */

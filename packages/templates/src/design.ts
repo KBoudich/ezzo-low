@@ -777,7 +777,16 @@ type KitShape = {
   head: string;
   layout?: { file: string; marker: string; css?: string };
   motion?: { file: string; marker: string; css?: string };
+  data?: { file: string; marker: string; css?: string };
 };
+
+/** Whether the site has the data pieces (Stat, NameRow). */
+export function hasData(
+  kit: { data: { file: string; marker: string } },
+  files: Record<string, string>,
+): boolean {
+  return files[kit.data.file]?.includes(kit.data.marker) ?? false;
+}
 
 /** The motion piece of a kit whose theme file is at `theme`: the classes live in the theme itself. */
 export const motionPiece = (theme: string) => ({
@@ -847,7 +856,7 @@ export function kitUpgrade(
   for (const [path, text] of Object.entries(kit.files)) if (!(path in files)) out[path] = text;
   // A file from before a piece (Astro's kit.css before the layout classes, a theme before the motion classes) is
   // given it at its end.
-  for (const piece of [kit.layout, kit.motion]) {
+  for (const piece of [kit.layout, kit.motion, kit.data]) {
     const old = piece?.css ? (out[piece.file] ?? files[piece.file]) : undefined;
     if (piece?.css && old !== undefined && !old.includes(piece.marker))
       out[piece.file] = `${old.trimEnd()}\n\n${piece.css}\n`;

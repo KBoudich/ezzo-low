@@ -87,6 +87,13 @@ if (!tpl) {
   );
   process.exit(1);
 }
+// GUIDE_OFF=layout,motion,data leaves those kit guides out of the instructions (an A/B check of a guide line).
+for (const piece of (process.env.GUIDE_OFF ?? "").split(",").filter(Boolean) as (
+  | "layout"
+  | "motion"
+  | "data"
+)[])
+  tpl.kit[piece] = { ...tpl.kit[piece], guide: "" };
 const isRouter = templateId === "react-router";
 const isAstro = templateId === "astro";
 const isNext = templateId === "nextjs";
@@ -414,6 +421,8 @@ type Row = {
   slop?: Record<string, number>;
   /** How many written pages use the kit's layout pieces (Section, Split, Prose), not only cards (D6). */
   layout?: number;
+  /** What a model that wrote nothing tried to send, shortened: tells a malformed call from silence. */
+  tried?: string;
   /** A planned case: the plan the first turn wrote, which the build was asked to follow. */
   plan?: string;
   /** The build rewrote the theme file: the tells of its new colours (D2: does the build keep the dealt look?). */
@@ -831,6 +840,7 @@ for (const modelName of models) {
       const proposalInputs: Input[] = [];
       const attempted: Input[] = [];
       let pending: Input[] = [];
+      const rawTries: string[] = [];
       const started = Date.now();
       let firstDraft: number | undefined;
       try {
@@ -872,6 +882,7 @@ for (const modelName of models) {
               const list = (e.input as { files?: unknown } | undefined)?.files;
               pending = Array.isArray(list) ? (list as typeof proposalInputs) : [];
               attempted.push(...pending);
+              rawTries.push(JSON.stringify(e.input).slice(0, 400));
             }
             if (e.type === "tool-done" && e.name === "propose_file_changes") {
               // Only a call the tool accepted counts as what the model did; a refused one is tried again.
@@ -904,6 +915,7 @@ for (const modelName of models) {
           const path = typeof f.path === "string" ? canonicalPath(f.path) : undefined;
           return typeof f.contents === "string" && path !== undefined && path in site;
         });
+        if (!row.paths.length && rawTries.length) row.tried = rawTries.join("\n").slice(0, 1200);
         row.triedLocked = attempted
           .map((f) => (typeof f.path === "string" ? canonicalPath(f.path) : undefined))
           .filter(
@@ -1028,7 +1040,7 @@ for (const modelName of models) {
       }
       rows.push(row);
       console.log(
-        `${row.infra ? "ERROR" : row.ok ? "PASS" : "FAIL"} ${modelName.split("/").at(-1)} #${run} ${c.name.padEnd(18)} calls ${row.calls ?? "-"}, tokens ${row.tokens?.input ?? "-"}/${row.tokens?.output ?? "-"}, first draft ${row.msToFirstDraft ?? "-"} ms, proposal ${row.msToProposal ?? "-"} ms, edits ${row.usedEdits ? "yes" : "no"}, build errors ${row.buildErrors ?? "-"}, slop ${slopText(row.slop)}, layout pages ${row.layout ?? "-"}${row.theme ? `, theme rewritten (${row.theme.tells.join(", ") || "no tells"})` : ""}${row.plan ? `\n     plan: ${row.plan.replace(/\s+/g, " ").slice(0, 240)}` : ""}${row.notes.length ? `\n     ${row.notes.join("\n     ")}` : ""}${row.triedLocked?.length ? `\n     tried locked: ${row.triedLocked.join(", ")}` : ""}${c.refused ? `\n     said: ${row.reply?.replace(/\s+/g, " ") ?? "(nothing)"}` : ""}`,
+        `${row.infra ? "ERROR" : row.ok ? "PASS" : "FAIL"} ${modelName.split("/").at(-1)} #${run} ${c.name.padEnd(18)} calls ${row.calls ?? "-"}, tokens ${row.tokens?.input ?? "-"}/${row.tokens?.output ?? "-"}, first draft ${row.msToFirstDraft ?? "-"} ms, proposal ${row.msToProposal ?? "-"} ms, edits ${row.usedEdits ? "yes" : "no"}, build errors ${row.buildErrors ?? "-"}, slop ${slopText(row.slop)}, layout pages ${row.layout ?? "-"}${row.theme ? `, theme rewritten (${row.theme.tells.join(", ") || "no tells"})` : ""}${row.plan ? `\n     plan: ${row.plan.replace(/\s+/g, " ").slice(0, 240)}` : ""}${row.notes.length ? `\n     ${row.notes.join("\n     ")}` : ""}${row.tried ? `\n     tried: ${row.tried.replace(/\s+/g, " ").slice(0, 500)}` : ""}${row.triedLocked?.length ? `\n     tried locked: ${row.triedLocked.join(", ")}` : ""}${c.refused ? `\n     said: ${row.reply?.replace(/\s+/g, " ") ?? "(nothing)"}` : ""}`,
       );
     }
   }

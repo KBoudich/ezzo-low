@@ -8,7 +8,7 @@ import {
   motionPiece,
   themeCss,
 } from "./design";
-import { REACT_KIT_GUIDE, REACT_LAYOUT, reactKit } from "./react-kit";
+import { REACT_DATA, REACT_KIT_GUIDE, REACT_LAYOUT, reactKit } from "./react-kit";
 import type { Template } from "./types";
 
 const files: Files = {
@@ -121,6 +121,7 @@ export const reactVite: Template = {
     guide: REACT_KIT_GUIDE,
     layout: REACT_LAYOUT,
     motion: motionPiece("src/theme.css"),
+    data: REACT_DATA,
     entry: { file: "src/main.tsx", line: 'import "./theme.css";' },
     head: "index.html",
   },

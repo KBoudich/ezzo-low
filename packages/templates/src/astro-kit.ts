@@ -1,4 +1,4 @@
-import { CONTENT_RULES, COPY_RULES } from "./react-kit";
+import { CONTENT_RULES, COPY_RULES, DATA_RULES } from "./react-kit";
 
 /**
  * The layout classes (D6 in docs/web-templates-anti-slop.md). Kept apart so an older site's kit.css can be given
@@ -21,6 +21,14 @@ export const ASTRO_LAYOUT_CSS = `/* Layout: bands of the page, text beside media
 .media { overflow: hidden; border-radius: var(--radius); background: var(--surface-2); aspect-ratio: 4 / 3; }
 .media img { width: 100%; height: 100%; object-fit: cover; }
 .media-placeholder { display: flex; align-items: center; justify-content: center; padding: 1rem; text-align: center; border: 1px dashed var(--line); color: var(--muted); font-size: 0.875rem; }
+`;
+
+/** The data classes (D6): a figure with its label, and a row of names given as text. */
+export const ASTRO_DATA_CSS = `/* Data: figures and names, only from the backend or the person. */
+.stat { display: flex; flex-direction: column; gap: 0.25rem; }
+.stat-value { font-size: 1.875rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.stat-label { font-size: 0.875rem; color: var(--muted); }
+.name-row { display: flex; flex-wrap: wrap; gap: 0.5rem 2rem; margin: 0; padding: 0; list-style: none; font-weight: 550; color: var(--muted); }
 `;
 
 /**
@@ -82,7 +90,8 @@ img, svg { display: block; max-width: 100%; }
 
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
-${ASTRO_LAYOUT_CSS}`;
+${ASTRO_LAYOUT_CSS}
+${ASTRO_DATA_CSS}`;
 
 export const ASTRO_KIT_GUIDE = `CSS classes in src/styles/kit.css (already loaded by the Layout):
 - Page frame: <div class="page"><header class="page-header"><div><h1 class="page-title">…</h1><p class="page-lead">…</p></div>…actions…</header>…</div>
@@ -101,3 +110,8 @@ export const ASTRO_LAYOUT_GUIDE = `Layout classes, also in kit.css:
 - media with an <img> inside and a real alt; with no image yet, div.media.media-placeholder holding a short label the person replaces. Never invent image URLs.
 A home or landing page can be sections inside the Layout instead of the page frame; the first section holds the h1.
 ${CONTENT_RULES}`;
+
+export const ASTRO_DATA_GUIDE = `Data classes, also in kit.css:
+- div.stat > span.stat-value + span.stat-label: a figure with what it counts.
+- ul.name-row > li: names of partners or customers, as text.
+${DATA_RULES}`;

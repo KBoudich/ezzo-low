@@ -9,6 +9,7 @@ import {
   nodeCloud,
 } from "@ezzo-low/graph";
 import {
+  hasData,
   hasLayout,
   hasMotion,
   type Look,
@@ -164,6 +165,7 @@ export function siteInstructions(
   hasAuth = false,
   withLayout = true,
   withMotion = true,
+  withData = true,
 ): string {
   return `You are the assistant of ezzo-low. Here the person is working on the web frontend "${plainName(name)}".
 Project: ${t.ai.summary}
@@ -177,7 +179,7 @@ ${
   hasKit
     ? `
 Design kit (already in the project; use it rather than reading it):
-${t.kit.guide}${withLayout ? `\n${t.kit.layout.guide}` : ""}${withMotion ? `\n${t.kit.motion.guide}` : ""}
+${t.kit.guide}${withLayout ? `\n${t.kit.layout.guide}` : ""}${withMotion ? `\n${t.kit.motion.guide}` : ""}${withData ? `\n${t.kit.data.guide}` : ""}
 `
     : `
 This site was made before the design kit existed: style it with plain CSS variables in ${t.kit.theme} (create it) and keep one consistent look.
@@ -436,6 +438,7 @@ export async function runAgent(opts: {
           site.template.ai.auth in site.files,
           hasLayout(site.template.kit, site.files),
           hasMotion(site.template.kit, site.files),
+          hasData(site.template.kit, site.files),
         )}${opts.plan ? `\n\n${planRules(siteLook(site.template, site.files))}` : ""}`
       : canvasInstructions(activeClouds),
     messages: [...recent(opts.history ?? []), { role: "user", content: context }],

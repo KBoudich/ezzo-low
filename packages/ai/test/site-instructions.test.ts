@@ -47,3 +47,12 @@ describe("the motion guide", () => {
     );
   });
 });
+
+describe("the data guide", () => {
+  test("is told only to a site that has the data pieces", () => {
+    expect(siteInstructions(reactVite, "Web")).toContain("NameRow({");
+    expect(siteInstructions(reactVite, "Web", true, false, true, true, false)).not.toContain(
+      "NameRow(",
+    );
+  });
+});

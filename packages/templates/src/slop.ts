@@ -47,7 +47,15 @@ const RULES: Record<string, (text: string, path: string) => number> = {
     count(
       t,
       /\b\d{1,3}(,\d{3})*(k|\+)+\s*(happy\s+)?(customers|users|teams|companies|developers|clients)\b|\b99\.9+\s*%|\b\d+x (faster|more)\b/gi,
-    ),
+    ) +
+    // A kit Stat whose value is typed in (a number in quotes or a number literal), not read from data.
+    count(t, /<Stat\b[^>]*\bvalue=(\{\s*)?["'`]?[\d$€£]/g) +
+    count(t, /class="stat-value"[^>]*>\s*[\d$€£]/g),
+  // Social proof nobody gave: a "trusted by" line, or a row of customer names written into the page.
+  "invented-names": (t) =>
+    count(t, /\b(trusted by|loved by|as seen (in|on)|used by teams at)\b/gi) +
+    count(t, /<NameRow\b[^>]*\bnames=\{\s*\[\s*["'`]/g) +
+    count(t, /<ul class="name-row">\s*<li>/g),
   "hard-coded-colour": (t, p) =>
     p.endsWith("theme.css")
       ? 0
@@ -182,7 +190,10 @@ const NOTE_TEXT: Record<string, string> = {
   glass: "A blurred, see-through panel. Use the surface colour.",
   "emoji-icon": "Emoji used as icons. Use the icons the site already has, or none.",
   "hype-copy": 'Sales words such as "seamless" or "supercharge". Say plainly what the site does.',
-  "invented-stat": "A figure nobody gave, such as user counts or uptime. Remove it.",
+  "invented-stat":
+    "A figure nobody gave, such as user counts, uptime or a typed-in Stat value. Show only figures read from the backend's data, or remove it.",
+  "invented-names":
+    'Customers, partners or a "trusted by" line nobody gave. Remove them, or use a short placeholder such as [Partner names].',
   "hard-coded-colour":
     "Colours written out instead of the theme's variables. Use var(--accent), var(--ink) and the others.",
   "overused-font": "A font that most generated sites use. Keep the look's fonts.",

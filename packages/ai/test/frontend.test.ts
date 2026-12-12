@@ -443,3 +443,34 @@ export default function Orders() {
     expect(nextjs.ai.context.at(-1)).toBe("src/app/page.tsx");
   });
 });
+
+describe("a write with nothing in it", () => {
+  test("is refused with what to send instead", () => {
+    const { rejected } = checkWrites([{ path: "src/App.tsx" }], reactVite);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]).toContain("src/App.tsx came with neither contents nor edits");
+    expect(rejected[0]).toContain("{ search, replace }");
+    expect(checkWrites([{ contents: "x" }], reactVite).rejected).toEqual(["a file without a path"]);
+  });
+});
+
+describe("a file split over two entries", () => {
+  test("is joined when a path is followed by its contents, and checked as usual", () => {
+    const ok = checkWrites(
+      [{ path: "src/App.tsx" }, { contents: "export function App() {}" }],
+      reactVite,
+    );
+    expect(ok.rejected).toEqual([]);
+    expect(ok.files["src/App.tsx"]).toBe("export function App() {}");
+    const locked = checkWrites([{ path: "src/api.ts" }, { contents: "x" }], reactVite);
+    expect(Object.keys(locked.files)).toEqual([]);
+    expect(locked.rejected[0]).toContain("locked");
+    // Two paths in a row are not a split file: the first is still refused as empty.
+    const two = checkWrites(
+      [{ path: "src/A.tsx" }, { path: "src/B.tsx", contents: "b" }],
+      reactVite,
+    );
+    expect(Object.keys(two.files)).toEqual(["src/B.tsx"]);
+    expect(two.rejected[0]).toContain("neither contents nor edits");
+  });
+});
