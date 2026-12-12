@@ -89,6 +89,7 @@ describe("the static slop checks", () => {
       over(`${ok}<div className="reveal">d</div><div className="reveal-on-scroll">e</div>`),
     ).toBe(2);
     expect(over('<div className="animate-fade-up">x</div><p class="fade-in">y</p>')).toBe(2);
+    expect(over("<p>We reveal the shortlist, then reveal the winner.</p>")).toBe(0);
   });
 
   test("a Stat must be read from data; typed-in figures and names are invented", () => {

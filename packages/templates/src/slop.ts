@@ -120,9 +120,16 @@ const RULES: Record<string, (text: string, path: string) => number> = {
   // hand-made fade and slide entrances (D5b: one entrance, at most two scroll reveals).
   "entrance-overuse": (t, p) => {
     if (p.endsWith(".css")) return 0;
-    const reveals = count(t, /\breveal(?![-\w])/g);
-    const scroll = count(t, /\breveal-on-scroll\b/g);
-    const handmade = count(t, /\banimate-(fade|slide|in|bounce)[\w-]*|\b(fade|slide)-(in|up)\b/g);
+    // Only class names count: the word "reveal" in a sentence is not an animation.
+    const classes = [...t.matchAll(/\bclass(?:Name)?=(?:"([^"]*)"|\{?`([^`]*)`)/g)]
+      .map((m) => m[1] ?? m[2] ?? "")
+      .join("\n");
+    const reveals = count(classes, /(?<![-\w])reveal(?![-\w])/g);
+    const scroll = count(classes, /(?<![-\w])reveal-on-scroll(?![-\w])/g);
+    const handmade = count(
+      classes,
+      /\banimate-(fade|slide|in|bounce)[\w-]*|\b(fade|slide)-(in|up)\b/g,
+    );
     return Math.max(0, reveals - 1) + Math.max(0, scroll - 2) + handmade;
   },
   // The "SaaS-card kit": a page chopped into cards. A card is for a repeated item; three or more written out in one
@@ -191,9 +198,9 @@ const NOTE_TEXT: Record<string, string> = {
   "emoji-icon": "Emoji used as icons. Use the icons the site already has, or none.",
   "hype-copy": 'Sales words such as "seamless" or "supercharge". Say plainly what the site does.',
   "invented-stat":
-    "A figure nobody gave, such as user counts, uptime or a typed-in Stat value. Show only figures read from the backend's data, or remove it.",
+    "A figure nobody gave, such as user counts, uptime or a typed-in Stat value. Show only figures read from the backend's data, or remove it; keep a figure my request gave.",
   "invented-names":
-    'Customers, partners or a "trusted by" line nobody gave. Remove them, or use a short placeholder such as [Partner names].',
+    'Customers, partners or a "trusted by" line nobody gave. Remove them, or use a short placeholder such as [Partner names]; keep names my request gave.',
   "hard-coded-colour":
     "Colours written out instead of the theme's variables. Use var(--accent), var(--ink) and the others.",
   "overused-font": "A font that most generated sites use. Keep the look's fonts.",

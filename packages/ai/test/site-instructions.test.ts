@@ -5,12 +5,12 @@ import { planRules, siteInstructions, siteLook } from "../src";
 describe("the site instructions", () => {
   test("name the layout pieces only for a site that has them", () => {
     expect(siteInstructions(reactVite, "Web")).toContain("Section({");
-    expect(siteInstructions(reactVite, "Web", true, false, false)).not.toContain("Section(");
-    expect(siteInstructions(astro, "Web", true, false, false)).not.toContain("split-media-start");
+    expect(siteInstructions(reactVite, "Web", { layout: false })).not.toContain("Section(");
+    expect(siteInstructions(astro, "Web", { layout: false })).not.toContain("split-media-start");
   });
 
   test("a site made before the kit hears about neither", () => {
-    const text = siteInstructions(reactVite, "Web", false);
+    const text = siteInstructions(reactVite, "Web", { kit: false });
     expect(text).not.toContain("Section(");
     expect(text).not.toContain("Card,");
   });
@@ -42,17 +42,13 @@ describe("the look a plan is told", () => {
 describe("the motion guide", () => {
   test("is told only to a site whose theme has the motion classes", () => {
     expect(siteInstructions(reactVite, "Web")).toContain("reveal-on-scroll");
-    expect(siteInstructions(reactVite, "Web", true, false, true, false)).not.toContain(
-      "reveal-on-scroll",
-    );
+    expect(siteInstructions(reactVite, "Web", { motion: false })).not.toContain("reveal-on-scroll");
   });
 });
 
 describe("the data guide", () => {
   test("is told only to a site that has the data pieces", () => {
     expect(siteInstructions(reactVite, "Web")).toContain("NameRow({");
-    expect(siteInstructions(reactVite, "Web", true, false, true, true, false)).not.toContain(
-      "NameRow(",
-    );
+    expect(siteInstructions(reactVite, "Web", { data: false })).not.toContain("NameRow(");
   });
 });

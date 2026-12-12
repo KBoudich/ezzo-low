@@ -141,9 +141,6 @@ ${lookLine}
 Keep it under 90 words. If the request is vague, make sensible choices instead of asking questions.`;
 }
 
-/** The plan rules of a site without a known look. */
-export const PLAN_RULES = planRules();
-
 /** The look a site's theme names, if it is one of the library's (a custom theme has none). */
 export function siteLook(t: Template, files: Record<string, string>): Look | undefined {
   const id = lookOf(files[t.kit.theme]);
@@ -158,15 +155,37 @@ export const buildRequest = (p: { request: string; plan: string }): string =>
 export const changeRequest = (p: { request: string; plan: string }, change: string): string =>
   `What I asked for: ${p.request}\n\nYour plan so far:\n${p.plan}\n\nChange the plan like this: ${change}`;
 
-export function siteInstructions(
-  t: Template,
-  name: string,
-  hasKit = true,
-  hasAuth = false,
-  withLayout = true,
-  withMotion = true,
-  withData = true,
-): string {
+/** What the site has, which decides what the instructions tell the model about. */
+export type SiteHas = {
+  /** The design kit (its theme file). Default true. */
+  kit?: boolean;
+  /** The sign-in module. Default false. */
+  auth?: boolean;
+  /** The kit pieces added later: told only when the site has them. Default true. */
+  layout?: boolean;
+  motion?: boolean;
+  data?: boolean;
+};
+
+/** What a site's files have, as `siteInstructions` wants it. */
+export function siteHas(t: Template, files: Record<string, string>): SiteHas {
+  return {
+    kit: t.kit.theme in files,
+    auth: t.ai.auth in files,
+    layout: hasLayout(t.kit, files),
+    motion: hasMotion(t.kit, files),
+    data: hasData(t.kit, files),
+  };
+}
+
+export function siteInstructions(t: Template, name: string, has: SiteHas = {}): string {
+  const {
+    kit: hasKit = true,
+    auth: hasAuth = false,
+    layout: withLayout = true,
+    motion: withMotion = true,
+    data: withData = true,
+  } = has;
   return `You are the assistant of ezzo-low. Here the person is working on the web frontend "${plainName(name)}".
 Project: ${t.ai.summary}
 Work like this: the file list is below, so read only the files you need with read_file (several in one reply), then write everything with one propose_file_changes call, with your short explanation in the same reply. Every extra step costs the person money. Do only what was asked: for a change to a page that exists, keep its structure, states and styling and add just the requested part, as a few edits; do not restyle it or add features that were not requested. Give a new file or a rewrite as complete contents, and a small change to an existing file as edits (never a fragment as contents). If the tool rejects a path, fix it and call it again. After a change, if the person reports a problem, read_preview_errors shows what the preview says.
@@ -431,15 +450,7 @@ export async function runAgent(opts: {
   const result = streamText({
     model: opts.model,
     instructions: site
-      ? `${siteInstructions(
-          site.template,
-          site.name,
-          site.template.kit.theme in site.files,
-          site.template.ai.auth in site.files,
-          hasLayout(site.template.kit, site.files),
-          hasMotion(site.template.kit, site.files),
-          hasData(site.template.kit, site.files),
-        )}${opts.plan ? `\n\n${planRules(siteLook(site.template, site.files))}` : ""}`
+      ? `${siteInstructions(site.template, site.name, siteHas(site.template, site.files))}${opts.plan ? `\n\n${planRules(siteLook(site.template, site.files))}` : ""}`
       : canvasInstructions(activeClouds),
     messages: [...recent(opts.history ?? []), { role: "user", content: context }],
     tools: site && opts.plan ? {} : tools,

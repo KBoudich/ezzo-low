@@ -572,6 +572,8 @@ D3 → now.**
   - more than one `reveal`,
   - more than two scroll reveals,
   - hand-made fade, slide and `animate-in` entrances.
+- **Builds:** `check:build` built all four starters for real (React + Vite, React Router, Astro, Next.js, which
+  type-checks) after the motion change, and again after the data pieces.
 - **Changed from the plan:** no `Reveal` or `Presence` components and no `motion` package. Classes do the same with
   no client code. The kit has no dialog or toast to give enter and exit motion to.
 - **Measured** (React + Vite, the three design cases, `RUNS=2`, both models):
@@ -608,6 +610,10 @@ D3 → now.**
   - One page used `Stat`, twice, both values computed from the API response (`rows.length`, a total).
   - No `NameRow`. invented-stat 0, invented-names 0.
   - Haiku passed 19/19 with all of today's guides on.
+- **Known limit:** the checks cannot see the request.
+  - A page that rightly writes figures or names the person supplied is still flagged.
+  - The note's sentence ends "keep a figure (or names) my request gave", so "Fix these" leaves supplied data in
+    place, and nothing changes without Accept.
 - **Not built:**
   - **Hero recipes:** the hero already follows the subject (§5f).
   - **`Marquee`:** a moving row of names is the logo wall the rules forbid.

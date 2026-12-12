@@ -11,6 +11,8 @@ export {
   type PastMessage,
   planRules,
   runAgent,
+  type SiteHas,
+  siteHas,
   siteInstructions,
   siteLook,
   untrusted,

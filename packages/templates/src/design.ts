@@ -615,12 +615,6 @@ const MOTION = {
 };
 
 /**
- * Less movement for people who ask for it. Durations go to almost zero rather than `animation: none`, which
- * would stop `animationend` from firing; an animation runs once and on time, not on scroll (a scroll-driven one
- * otherwise keeps moving); delays go so nothing waits hidden. Feedback that must move (a spinner) opts out with
- * data-motion="essential".
- */
-/**
  * The motion pieces (D5b in docs/web-templates-anti-slop.md), as plain CSS in the theme so every template has them,
  * a Next.js server page included, with no package. The keyframe only says where an entrance starts, so the resting
  * style is the visible one: with no animation (an old theme, reduced motion, no support) the content just shows.
@@ -648,6 +642,12 @@ export const MOTION_CSS = `/* Motion: one entrance when the page opens (.reveal)
 /** What the model is told about the motion pieces, for a site whose theme has them. */
 export const MOTION_GUIDE = `Motion (classes in the theme, for any element): reveal on the one block that enters when the page opens (usually the first section), and reveal-on-scroll on at most two later blocks. Nothing else animates on entry: no fade or slide on every section, no animation libraries. Both already stop for people who ask for less motion.`;
 
+/**
+ * Less movement for people who ask for it. Durations go to almost zero rather than `animation: none`, which
+ * would stop `animationend` from firing; an animation runs once and on time, not on scroll (a scroll-driven one
+ * otherwise keeps moving); delays go so nothing waits hidden. Feedback that must move (a spinner) opts out with
+ * data-motion="essential".
+ */
 export const REDUCED_MOTION = `@media (prefers-reduced-motion: reduce) {
   *:not([data-motion="essential"]),
   *:not([data-motion="essential"])::before,
@@ -780,13 +780,20 @@ type KitShape = {
   data?: { file: string; marker: string; css?: string };
 };
 
+type Piece = { file: string; marker: string };
+/** A kit piece is there when its file holds its marker: the model is told about a piece only then. */
+const hasPiece = (piece: Piece, files: Record<string, string>) =>
+  files[piece.file]?.includes(piece.marker) ?? false;
+
+/** Whether the site has the layout pieces (Section, Split, Prose, Media). */
+export const hasLayout = (kit: { layout: Piece }, files: Record<string, string>) =>
+  hasPiece(kit.layout, files);
+/** Whether the site's theme has the motion classes. */
+export const hasMotion = (kit: { motion: Piece }, files: Record<string, string>) =>
+  hasPiece(kit.motion, files);
 /** Whether the site has the data pieces (Stat, NameRow). */
-export function hasData(
-  kit: { data: { file: string; marker: string } },
-  files: Record<string, string>,
-): boolean {
-  return files[kit.data.file]?.includes(kit.data.marker) ?? false;
-}
+export const hasData = (kit: { data: Piece }, files: Record<string, string>) =>
+  hasPiece(kit.data, files);
 
 /** The motion piece of a kit whose theme file is at `theme`: the classes live in the theme itself. */
 export const motionPiece = (theme: string) => ({
@@ -795,22 +802,6 @@ export const motionPiece = (theme: string) => ({
   guide: MOTION_GUIDE,
   css: MOTION_CSS,
 });
-
-/** Whether the site's theme has the motion classes, so the model may be told about them. */
-export function hasMotion(
-  kit: { motion: { file: string; marker: string } },
-  files: Record<string, string>,
-): boolean {
-  return files[kit.motion.file]?.includes(kit.motion.marker) ?? false;
-}
-
-/** Whether the site has the layout pieces (Section, Split, Prose, Media), so the model may be told about them. */
-export function hasLayout(
-  kit: { layout: { file: string; marker: string } },
-  files: Record<string, string>,
-): boolean {
-  return files[kit.layout.file]?.includes(kit.layout.marker) ?? false;
-}
 
 /** The files a change of look touches: the theme, the font imports, the font packages, any old font link. */
 function fontChanges(
