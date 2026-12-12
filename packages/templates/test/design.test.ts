@@ -2,13 +2,18 @@ import { describe, expect, test } from "bun:test";
 import {
   applyLook,
   astro,
+  contrast,
+  dealLooks,
+  filesAt,
   fontPackagesIn,
   kitUpgrade,
   LOOKS,
   lookOf,
   nextjs,
+  OVERUSED_FONTS,
   reactRouter,
   reactVite,
+  tellsOf,
   themeCss,
 } from "../src";
 
@@ -44,7 +49,7 @@ describe("the design brief and kit", () => {
     ]);
     expect(lookOf(add["src/styles/theme.css"])).toBe("midnight");
     expect(add["src/layouts/Layout.astro"]).toStartWith(
-      '---\nimport "@fontsource-variable/sora"; // theme font\nimport "../styles/theme.css";\nimport "../styles/kit.css";\nimport "../styles/global.css";',
+      '---\nimport "@fontsource-variable/onest"; // theme font\nimport "../styles/theme.css";\nimport "../styles/kit.css";\nimport "../styles/global.css";',
     );
     expect(add["src/styles/global.css"]).toBeUndefined();
   });
@@ -59,12 +64,12 @@ describe("the design brief and kit", () => {
     for (const t of [reactVite, astro, reactRouter, nextjs])
       for (const text of Object.values(t.files)) expect(text).not.toContain("fonts.googleapis.com");
     const pkg = JSON.parse(reactVite.files["package.json"]!);
-    expect(pkg.dependencies["@fontsource-variable/inter-tight"]).toBe("5.3.0");
+    expect(pkg.dependencies["@fontsource-variable/instrument-sans"]).toBe("5.3.0");
     expect(fontPackagesIn(reactVite.files["src/main.tsx"])).toEqual([
-      "@fontsource-variable/inter-tight",
+      "@fontsource-variable/instrument-sans",
     ]);
     expect(fontPackagesIn(astro.files["src/layouts/Layout.astro"])).toEqual([
-      "@fontsource-variable/inter-tight",
+      "@fontsource-variable/instrument-sans",
     ]);
   });
 
@@ -77,7 +82,7 @@ describe("the design brief and kit", () => {
       "@fontsource-variable/public-sans",
     ]);
     const deps = JSON.parse(changed["package.json"]!).dependencies;
-    expect(deps["@fontsource-variable/inter-tight"]).toBeUndefined();
+    expect(deps["@fontsource-variable/instrument-sans"]).toBeUndefined();
     expect(deps["@fontsource-variable/newsreader"]).toBe("5.3.0");
     expect(deps.react).toBe("^18.3.1");
     // Switching back restores the original files exactly.
@@ -115,5 +120,109 @@ describe("the design brief and kit", () => {
     expect(JSON.parse(add["package.json"]!).dependencies["@fontsource-variable/figtree"]).toBe(
       "5.3.0",
     );
+  });
+});
+
+describe("the look library", () => {
+  const hex = (look: (typeof LOOKS)[number], name: string) => look.vars[`--${name}`]!;
+
+  test("there are enough looks to deal from, each with its own id and accent", () => {
+    expect(LOOKS.length).toBeGreaterThanOrEqual(16);
+    expect(new Set(LOOKS.map((l) => l.id)).size).toBe(LOOKS.length);
+    expect(new Set(LOOKS.map((l) => hex(l, "accent"))).size).toBe(LOOKS.length);
+  });
+
+  test("no look sits on a published tell of AI-made pages", () => {
+    for (const l of LOOKS)
+      expect([l.id, ...tellsOf(hex(l, "bg"), hex(l, "accent"))]).toEqual([l.id]);
+  });
+
+  test("the tell check catches the looks it was written against", () => {
+    // The old Studio (cream and burnt orange) and the old Midnight (near-black and indigo), and the Tailwind default.
+    expect(tellsOf("#f6f4ef", "#c2410c")).toEqual([
+      "terracotta or clay accent",
+      "warm cream background",
+    ]);
+    expect(tellsOf("#0d1017", "#7c83ff")).toEqual([
+      "indigo, violet or purple accent",
+      "tinted near-black background",
+    ]);
+    expect(tellsOf("#ffffff", "#6366f1")).toEqual(["indigo, violet or purple accent"]);
+    expect(tellsOf("#0b0b0b", "#c6ff3d")).toContain("acid green or vermilion on a dark background");
+    expect(tellsOf("#16202a", "#22d3ee")).toEqual(["cyan on a dark background"]);
+  });
+
+  test("every look is readable: text, muted text, buttons and states pass WCAG contrast", () => {
+    for (const l of LOOKS) {
+      const on = (fg: string, bg: string, min: number) =>
+        expect([l.id, fg, bg, contrast(hex(l, fg), hex(l, bg)) >= min]).toEqual([
+          l.id,
+          fg,
+          bg,
+          true,
+        ]);
+      on("ink", "bg", 7);
+      on("ink", "surface", 7);
+      on("muted", "bg", 4.5);
+      on("muted", "surface", 4.5);
+      on("accent-ink", "accent", 4.5);
+      on("accent", "bg", 3);
+      on("danger", "bg", 4.5);
+      on("ok", "bg", 4.5);
+    }
+  });
+
+  test("no look uses a face so common it reads as a default", () => {
+    for (const l of LOOKS)
+      for (const f of l.fonts) expect([l.id, OVERUSED_FONTS.test(f.family)]).toEqual([l.id, false]);
+  });
+
+  test("looks are dealt by subject: the same subject the same looks, different subjects different ones", () => {
+    const ids = (s: string) => dealLooks(s).map((l) => l.id);
+    expect(ids("crumb-bakery Web")).toHaveLength(3);
+    expect(new Set(ids("crumb-bakery Web")).size).toBe(3);
+    expect(ids("crumb-bakery Web")).toEqual(ids("crumb-bakery Web"));
+    expect(ids("crumb-bakery Web")[0]).toBe("crumb");
+    expect(ids("url-shortening Web")).toContain("signal");
+    expect(ids("open-shelf charity Site")).toContain("grove");
+    expect(ids("tinder Web")).toContain("kin");
+    // Subjects no tag matches still get different looks, so there is no default everyone lands on.
+    const firsts = new Set(
+      ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"].map((s) => ids(s)[0]),
+    );
+    expect(firsts.size).toBeGreaterThan(2);
+  });
+
+  test("a new site is seeded in the look it is given, fonts and packages included", () => {
+    const files = filesAt(reactVite, "packages/web", "crumb");
+    expect(lookOf(files["packages/web/src/theme.css"])).toBe("crumb");
+    expect(fontPackagesIn(files["packages/web/src/main.tsx"])).toEqual([
+      "@fontsource-variable/bricolage-grotesque",
+      "@fontsource-variable/karla",
+    ]);
+    expect(
+      JSON.parse(files["packages/web/package.json"]!).dependencies["@fontsource-variable/karla"],
+    ).toBe("5.3.0");
+  });
+});
+
+describe("motion", () => {
+  test("every theme carries the motion values and the reduced-motion block", () => {
+    for (const l of LOOKS) {
+      const css = themeCss(l.id);
+      for (const v of ["--dur-fast", "--dur-ui", "--dur-enter", "--ease-out", "--ease-in"])
+        expect(css).toContain(`${v}:`);
+      expect(css).toContain("@media (prefers-reduced-motion: reduce)");
+      // Not `animation: none` (no animationend) and a scroll-driven animation must stop following the scroll.
+      expect(css).not.toMatch(/animation:\s*none/);
+      expect(css).toContain("animation-timeline: auto !important");
+      expect(css).toContain("::view-transition-group(*)");
+      expect(css).not.toMatch(/bounce|cubic-bezier\([^)]*-\d/);
+    }
+  });
+
+  test("feedback that has to move opts out: the kit's spinner", () => {
+    expect(reactVite.files["src/components/ui/feedback.tsx"]).toContain('data-motion="essential"');
+    expect(themeCss("studio")).toContain(':not([data-motion="essential"])');
   });
 });

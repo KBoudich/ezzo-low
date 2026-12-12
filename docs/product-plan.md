@@ -148,6 +148,15 @@ use only for now; free alternatives (Wasmer SDK, unkernel, both MIT) are compare
 
 Not done: shared Astro components (beyond CSS classes) and more looks.
 
+Next (2026-12-12): three of the four looks match published tells of AI-made pages (Studio's cream and terracotta,
+Midnight's indigo, Editorial's broadsheet), and impeccable's detector finds 0 issues on a Studio site, so a linter
+alone is not enough. Research and the plan (look library dealt by subject, a short `DESIGN.md` per site, a ban list,
+a server-side slop check feeding self-heal, CSS-first motion) are in [web-templates-anti-slop.md](web-templates-anti-slop.md).
+Done on 2026-12-12: D0 (slop counts and three design cases in `frontend-eval`), D1 (18 looks dealt by subject, held to the
+tells by a test; new sites are seeded in the first dealt look) and D5a (motion values and a reduced-motion block in every
+theme). Baseline: no first-wave tells from Haiku 5.5 or DeepSeek v4.1 flash, but every page is a grid of cards and the
+bakery and charity pages invent addresses, so the kit's layout pieces (D6) come next.
+
 This is the feature people will judge ezzo-low by.
 
 - **A curated kit in the React-Vite template:** shadcn-style components copied into `src/components/ui/`

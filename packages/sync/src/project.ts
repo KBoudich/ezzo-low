@@ -4,7 +4,9 @@ import {
   apiClientSource,
   apiContractSource,
   authClientSource,
+  dealLooks,
   filesAt,
+  lookSubject,
   type Template,
   templateFor,
 } from "@ezzo-low/templates";
@@ -314,7 +316,10 @@ export default {\n${methods.join(",\n")}\n};\n`,
     // newer template adds, one by one (they would sit there unused); the designer offers those as a change.
     const prefix = `${n.props.path.replace(/^\.?\/+|\/+$/g, "")}/`;
     if (!(`${prefix}package.json` in existing))
-      for (const [path, contents] of Object.entries(filesAt(template, n.props.path)))
+      // In the look dealt for its subject, not one default for every site (the average reads as AI-made).
+      for (const [path, contents] of Object.entries(
+        filesAt(template, n.props.path, dealLooks(lookSubject(g.app.name, n.name))[0]!.id),
+      ))
         once(path, contents);
     // The API client is the exception: it follows the routes of the API the frontend is
     // connected to, so it is rewritten every time. Only on a site the designer manages: one it just

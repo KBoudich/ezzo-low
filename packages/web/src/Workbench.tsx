@@ -1,7 +1,15 @@
 import { type Draft, runAgent } from "@ezzo-low/ai";
 import type { Files, Node as GNode, Graph } from "@ezzo-low/graph";
 import { BundlerRuntime, type PreviewRuntime } from "@ezzo-low/preview";
-import { applyLook, kitUpgrade, LOOKS, lookOf, type Template } from "@ezzo-low/templates";
+import {
+  applyLook,
+  dealLooks,
+  kitUpgrade,
+  LOOKS,
+  lookOf,
+  lookSubject,
+  type Template,
+} from "@ezzo-low/templates";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorText, LiveView, pastMessages, useAgentTurn } from "./agentTurn";
 import { api } from "./api";
@@ -427,6 +435,11 @@ export function Workbench({
   };
   const hasKit = template.kit.theme in files;
   const look = lookOf(files[template.kit.theme]);
+  // The looks dealt for this site's subject, as the sync seeded it: offered first.
+  const suggested = useMemo(
+    () => dealLooks(lookSubject(graph.app.name, node.name)),
+    [graph.app.name, node.name],
+  );
 
   const before = files[open] ?? "";
   const diff = useMemo(
@@ -468,11 +481,20 @@ export function Workbench({
                 }
               >
                 {!look && <option value="">Custom</option>}
-                {LOOKS.map((l) => (
-                  <option key={l.id} value={l.id} title={l.description}>
-                    {l.label}
-                  </option>
-                ))}
+                <optgroup label="Suggested for this site">
+                  {suggested.map((l) => (
+                    <option key={l.id} value={l.id} title={l.description}>
+                      {l.label}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="All looks">
+                  {LOOKS.filter((l) => !suggested.includes(l)).map((l) => (
+                    <option key={l.id} value={l.id} title={l.description}>
+                      {l.label}
+                    </option>
+                  ))}
+                </optgroup>
               </select>
             </label>
           ) : (

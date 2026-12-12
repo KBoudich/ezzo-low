@@ -39,7 +39,7 @@ export function Button({
   return (
     <button
       className={cn(
-        "inline-flex items-center justify-center gap-2 rounded-[var(--radius)] font-medium transition",
+        "inline-flex items-center justify-center gap-2 rounded-[var(--radius-control)] font-medium transition",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]",
         "disabled:pointer-events-none disabled:opacity-50",
         variants[variant],
@@ -90,7 +90,7 @@ export function CardFooter({ className, ...props }: HTMLAttributes<HTMLDivElemen
 import { cn } from "../../lib/cn";
 
 const field =
-  "w-full rounded-[var(--radius)] border border-[var(--line)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] transition focus:border-[var(--accent)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-soft)] disabled:opacity-50";
+  "w-full rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] transition focus:border-[var(--accent)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-soft)] disabled:opacity-50";
 
 export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
   return <input className={cn(field, "h-10", className)} {...props} />;
@@ -163,7 +163,7 @@ export function Table({ className, ...props }: HTMLAttributes<HTMLTableElement>)
 export function Th({ className, ...props }: ThHTMLAttributes<HTMLTableCellElement>) {
   return (
     <th
-      className={cn("border-b border-[var(--line)] px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-[var(--muted)]", className)}
+      className={cn("border-b border-[var(--line)] px-4 py-3 text-left text-sm font-medium text-[var(--muted)]", className)}
       {...props}
     />
   );
@@ -177,7 +177,7 @@ import type { ReactNode } from "react";
 import { cn } from "../../lib/cn";
 
 export function Spinner({ className }: { className?: string }) {
-  return <Loader2 aria-hidden className={cn("size-4 animate-spin", className)} />;
+  return <Loader2 aria-hidden data-motion="essential" className={cn("size-4 animate-spin", className)} />;
 }
 
 /** A message in the flow of the page: an error, or a success. */

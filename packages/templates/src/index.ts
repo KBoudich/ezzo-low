@@ -1,6 +1,7 @@
 import { frontends } from "@ezzo-low/catalog";
 import type { Files } from "@ezzo-low/graph";
 import { astro } from "./astro";
+import { applyLook } from "./design";
 import { nextjs } from "./nextjs";
 import { reactRouter } from "./react-router";
 import { reactVite } from "./react-vite";
@@ -16,7 +17,9 @@ export { apiContractSource, type ContractRoute } from "./api-contract";
 export { astro } from "./astro";
 export {
   applyLook,
+  contrast,
   DEFAULT_LOOK,
+  dealLooks,
   FONT_VERSION,
   fontImports,
   fontPackagesIn,
@@ -25,6 +28,12 @@ export {
   type Look,
   lookById,
   lookOf,
+  lookSubject,
+  OVERUSED_FONTS,
+  oklch,
+  REDUCED_MOTION,
+  TELLS,
+  tellsOf,
   themeCss,
   withFontDeps,
   withFontImports,
@@ -32,6 +41,7 @@ export {
 export { nextjs } from "./nextjs";
 export { reactRouter } from "./react-router";
 export { ordersScreen, reactVite } from "./react-vite";
+export { type SlopFinding, slopCounts, slopFindings } from "./slop";
 export type { Template } from "./types";
 
 export const templates: Readonly<Record<string, Template>> = {
@@ -47,10 +57,13 @@ export function templateFor(kind: string): Template | undefined {
   return id ? templates[id] : undefined;
 }
 
-/** A template's files placed under the site's folder in the project. */
-export function filesAt(template: Template, path: string): Files {
+/** A template's files placed under the site's folder in the project, in the given look if there is one. */
+export function filesAt(template: Template, path: string, look?: string): Files {
   const root = path.replace(/^\.?\/+|\/+$/g, "");
+  const files = look
+    ? { ...template.files, ...applyLook(template.kit, template.files, look) }
+    : template.files;
   return Object.fromEntries(
-    Object.entries(template.files).map(([p, contents]) => [root ? `${root}/${p}` : p, contents]),
+    Object.entries(files).map(([p, contents]) => [root ? `${root}/${p}` : p, contents]),
   );
 }

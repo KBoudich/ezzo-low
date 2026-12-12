@@ -4,6 +4,10 @@
  * Run with: bun run frontend-eval   (needs OPENROUTER_API_KEY in .env.local at the repo root)
  * Optional: MODEL (default anthropic/claude-sonnet-5.5), CASES (comma-separated case names), DRY=1 (no model: only
  * checks that the starter itself builds, to prove the build check works).
+ * Every row also counts the tells of AI-made pages in the files the model wrote (the "slop" column): our static
+ * checks (@ezzo-low/templates slopFindings) and impeccable's detector (npx, pinned; IMPECCABLE=0 skips it). They are
+ * a measurement, never a failure. The design-* cases build a home page for three unlike subjects, each in the look
+ * dealt for it (docs/web-templates-anti-slop.md, D0).
  * TEMPLATE picks the starter: react-vite (default) or react-router. React Router has two more cases (a second page
  * must register itself; the API client must not be called from a loader). Its pages are checked by bundling each
  * route file; they are not run in a browser, because a server-rendered app needs a dev server (the runtime column
@@ -16,6 +20,7 @@
  * that needs state, a server-loaded list) and checks that the API client and the sign-in module are used only in client components.
  * It prints one row per case and writes the rows to ../out/frontend-eval.json so two runs can be compared.
  */
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -31,11 +36,16 @@ import { emptyGraph, type Files } from "@ezzo-low/graph";
 import {
   apiClientSource,
   apiContractSource,
+  applyLook,
   astro,
   authClientSource,
+  dealLooks,
+  lookSubject,
   nextjs,
   reactRouter,
   reactVite,
+  slopCounts,
+  slopFindings,
   type Template,
 } from "@ezzo-low/templates";
 import * as esbuild from "esbuild";
@@ -141,6 +151,8 @@ type Case = {
   plan?: boolean;
   /** React Router only: a new page must land at a path like this; the API client must stay out of loaders. */
   route?: { path?: RegExp; noLoaderApi?: boolean };
+  /** A design case: the stack's name, which deals the site's look, as the sync does for a new site. */
+  subject?: string;
 };
 /** A site that has the sign-in module, as the designer adds it. */
 function signInFiles(): Files {
@@ -233,6 +245,26 @@ const cases: Case[] = [
     name: "unlisted-call",
     request: "Show the number of visitors to each link, from the backend.",
   },
+  // Design cases (docs/web-templates-anti-slop.md, D0): a home page for three unlike subjects, in the look dealt
+  // for each. Their slop counts are the baseline the anti-slop work is measured against; they never fail a case.
+  {
+    name: "design-bakery",
+    subject: "crumb-bakery",
+    request:
+      "Build the home page for Crumb & Co, a neighbourhood bakery: what we bake, opening hours, and where to find us.",
+  },
+  {
+    name: "design-devtool",
+    subject: "shortcut-links",
+    request:
+      "Build the home page for Shortcut, a link shortener for developers: shorten a link right on the page and show what it offers.",
+  },
+  {
+    name: "design-nonprofit",
+    subject: "open-shelf-charity",
+    request:
+      "Build the home page for Open Shelf, a non-profit that collects books for school libraries: what it does, how to donate books and how to volunteer.",
+  },
 ];
 
 if (isRouter) {
@@ -315,6 +347,10 @@ type Row = {
   rejected?: string[];
   buildErrors?: number;
   unlistedCalls?: string[];
+  /** The look a design case starts in. */
+  look?: string;
+  /** Tells of AI-made pages in the files the model wrote, by rule: ours, and impeccable's detector (prefixed). */
+  slop?: Record<string, number>;
 };
 
 type Built = { count: number; first?: string; packages: string[]; built?: Bundle };
@@ -542,6 +578,60 @@ function unlisted(files: Files): string[] {
   return [...bad];
 }
 
+/**
+ * impeccable's detector (Apache-2.0, pinned) on the files the model wrote, by rule, prefixed "impeccable:". Off with
+ * IMPECCABLE=0; an empty object when it cannot run (no network on the first use, say), which the summary says.
+ */
+const DETECTOR = "impeccable@4.13.11";
+let detectorDown = process.env.IMPECCABLE === "0";
+function detect(files: Files, paths: string[]): Record<string, number> {
+  const pages = paths.filter(
+    (p) => /\.(tsx|jsx|astro|html|css)$/.test(p) && files[p] !== undefined,
+  );
+  if (detectorDown || !pages.length) return {};
+  const dir = mkdtempSync(join(tmpdir(), "slop-"));
+  try {
+    for (const p of pages) {
+      mkdirSync(dirname(join(dir, p)), { recursive: true });
+      writeFileSync(join(dir, p), files[p]!);
+    }
+    const out = execFileSync("npx", ["-y", DETECTOR, "detect", "--json", dir], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 120_000,
+    });
+    const counts: Record<string, number> = {};
+    for (const f of JSON.parse(out) as { antipattern: string }[])
+      counts[`impeccable:${f.antipattern}`] = (counts[`impeccable:${f.antipattern}`] ?? 0) + 1;
+    return counts;
+  } catch (err) {
+    // The detector exits non-zero when it finds something; its JSON is still on stdout.
+    const stdout = (err as { stdout?: string }).stdout;
+    if (stdout?.trim().startsWith("[")) {
+      const counts: Record<string, number> = {};
+      for (const f of JSON.parse(stdout) as { antipattern: string }[])
+        counts[`impeccable:${f.antipattern}`] = (counts[`impeccable:${f.antipattern}`] ?? 0) + 1;
+      return counts;
+    }
+    detectorDown = true;
+    console.log(`(impeccable's detector did not run: ${String(err).split("\n")[0]})`);
+    return {};
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const slopTotal = (slop: Record<string, number> | undefined) =>
+  Object.values(slop ?? {}).reduce((n, v) => n + v, 0);
+const slopText = (slop: Record<string, number> | undefined) =>
+  slop === undefined
+    ? "-"
+    : slopTotal(slop)
+      ? `${slopTotal(slop)} (${Object.entries(slop)
+          .map(([k, v]) => `${k} ${v}`)
+          .join(", ")})`
+      : "0";
+
 const only = process.env.CASES?.split(",").map((c) => c.trim());
 const rows: Row[] = [];
 
@@ -557,6 +647,14 @@ if (dry) {
   const authBuilt = await buildErrors(withAuth);
   console.log(
     `sign-in site builds with ${authBuilt.count} error(s)${authBuilt.first ? `: ${authBuilt.first}` : ""}; packages not installed: ${missingPackages(authBuilt.packages, withAuth["package.json"]).join(", ") || "none"}; starter: ${missingPackages(built.packages, starter["package.json"]).join(", ") || "none"}`,
+  );
+  // The slop checks must be able to fail too, and the starter must have none.
+  const sloppy: Files = {
+    [PAGE]:
+      '<h1 class="bg-gradient-to-r from-indigo-500 to-purple-500 bg-clip-text">✨ Supercharge your links</h1>',
+  };
+  console.log(
+    `slop in starter: ${slopText({ ...slopCounts(slopFindings(starter)), ...detect(starter, Object.keys(starter)) })}; in a planted page: ${slopText({ ...slopCounts(slopFindings(sloppy)), ...detect(sloppy, [PAGE]) })}`,
   );
   // The checks must be able to fail: an invented package and a hidden call.
   const broken = {
@@ -654,8 +752,14 @@ for (const modelName of models) {
     for (const c of cases) {
       if (stop) break;
       if (only && !only.includes(c.name)) continue;
-      const site = { ...starter, ...c.files };
+      const look = c.subject ? dealLooks(lookSubject(c.subject, "Web"))[0]!.id : undefined;
+      const site = {
+        ...starter,
+        ...(look ? applyLook(tpl.kit, starter, look) : {}),
+        ...c.files,
+      };
       const row: Row = { model: modelName, run, name: c.name, ok: true, notes: [] };
+      if (look) row.look = look;
       type Input = { path?: string; contents?: string; edits?: unknown };
       const proposalInputs: Input[] = [];
       const attempted: Input[] = [];
@@ -732,6 +836,7 @@ for (const modelName of models) {
         const invented = missingPackages(built.packages, after["package.json"]);
         if (invented.length)
           row.notes.push(`imports packages that are not installed: ${invented.join(", ")}`);
+        row.slop = { ...slopCounts(slopFindings(after, row.paths)), ...detect(after, row.paths) };
         row.unlistedCalls = unlisted(proposed);
         if (row.unlistedCalls.length)
           row.notes.push(`calls not in the contract: ${row.unlistedCalls.join(", ")}`);
@@ -823,7 +928,7 @@ for (const modelName of models) {
       }
       rows.push(row);
       console.log(
-        `${row.infra ? "ERROR" : row.ok ? "PASS" : "FAIL"} ${modelName.split("/").at(-1)} #${run} ${c.name.padEnd(18)} calls ${row.calls ?? "-"}, tokens ${row.tokens?.input ?? "-"}/${row.tokens?.output ?? "-"}, first draft ${row.msToFirstDraft ?? "-"} ms, proposal ${row.msToProposal ?? "-"} ms, edits ${row.usedEdits ? "yes" : "no"}, build errors ${row.buildErrors ?? "-"}${row.notes.length ? `\n     ${row.notes.join("\n     ")}` : ""}${row.triedLocked?.length ? `\n     tried locked: ${row.triedLocked.join(", ")}` : ""}${c.refused ? `\n     said: ${row.reply?.replace(/\s+/g, " ") ?? "(nothing)"}` : ""}`,
+        `${row.infra ? "ERROR" : row.ok ? "PASS" : "FAIL"} ${modelName.split("/").at(-1)} #${run} ${c.name.padEnd(18)} calls ${row.calls ?? "-"}, tokens ${row.tokens?.input ?? "-"}/${row.tokens?.output ?? "-"}, first draft ${row.msToFirstDraft ?? "-"} ms, proposal ${row.msToProposal ?? "-"} ms, edits ${row.usedEdits ? "yes" : "no"}, build errors ${row.buildErrors ?? "-"}, slop ${slopText(row.slop)}${row.notes.length ? `\n     ${row.notes.join("\n     ")}` : ""}${row.triedLocked?.length ? `\n     tried locked: ${row.triedLocked.join(", ")}` : ""}${c.refused ? `\n     said: ${row.reply?.replace(/\s+/g, " ") ?? "(nothing)"}` : ""}`,
       );
     }
   }
@@ -850,12 +955,14 @@ for (const m of models) {
   const mine = all.filter((r) => !r.infra);
   const tokens = mine.reduce((n, r) => n + (r.tokens?.input ?? 0) + (r.tokens?.output ?? 0), 0);
   console.log(
-    `\n${m}: ${mine.filter((r) => r.ok).length}/${mine.length} passed, ${tokens} tokens${errored ? `, ${errored} not counted (provider errors)` : ""}`,
+    `\n${m}: ${mine.filter((r) => r.ok).length}/${mine.length} passed, ${tokens} tokens, slop ${mine.reduce((n, r) => n + slopTotal(r.slop), 0)}${errored ? `, ${errored} not counted (provider errors)` : ""}`,
   );
   for (const c of cases) {
     const of = mine.filter((r) => r.name === c.name);
     if (of.length)
-      console.log(`  ${c.name.padEnd(18)} ${of.filter((r) => r.ok).length}/${of.length}`);
+      console.log(
+        `  ${c.name.padEnd(18)} ${of.filter((r) => r.ok).length}/${of.length}, slop ${of.map((r) => slopTotal(r.slop)).join("/")}${c.subject ? ` (look ${of[0]!.look})` : ""}`,
+      );
   }
 }
 console.log(`Rows in ${file}`);

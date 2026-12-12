@@ -2,7 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { sstVersion } from "@ezzo-low/catalog";
 import { emptyGraph, makeEdge } from "@ezzo-low/graph";
 import { sample } from "@ezzo-low/graph/sample";
-import { reactRouter } from "@ezzo-low/templates";
+import {
+  dealLooks,
+  fontPackagesIn,
+  lookOf,
+  lookSubject,
+  reactRouter,
+  reactVite,
+} from "@ezzo-low/templates";
 import { Node, Project, SyntaxKind } from "ts-morph";
 import { INFRA_FILE, isManagedSite, projectFiles } from "../src";
 
@@ -539,5 +546,49 @@ describe("which sites the designer manages", () => {
     expect(
       isManagedSite({ "web/package.json": "{}", "web/src/a.ts": "" }, reactRouter, "./web/"),
     ).toBe(true);
+  });
+});
+
+describe("a new site's look", () => {
+  const withSite = (app: string, kind: string) => {
+    const g = emptyGraph(app);
+    g.nodes.push({
+      id: "web",
+      kind,
+      name: "Web",
+      managed: true,
+      position: { x: 0, y: 0 },
+      props: { path: "packages/web" },
+    });
+    return g;
+  };
+
+  test("is dealt from the stack's subject, and the site is still a managed, blank site", () => {
+    const files = projectFiles(withSite("crumb-bakery", "aws.StaticSite"));
+    const site = Object.fromEntries(
+      Object.entries(files)
+        .filter(([p]) => p.startsWith("packages/web/"))
+        .map(([p, t]) => [p.slice("packages/web/".length), t]),
+    );
+    expect(lookOf(site["src/theme.css"])).toBe(
+      dealLooks(lookSubject("crumb-bakery", "Web"))[0]!.id,
+    );
+    expect(lookOf(site["src/theme.css"])).toBe("crumb");
+    expect(fontPackagesIn(site["src/main.tsx"])).toContain(
+      "@fontsource-variable/bricolage-grotesque",
+    );
+    // The generated client and contract are still written, so the designer still manages the site.
+    expect(site["src/contract.ts"]).toBeDefined();
+    expect(isManagedSite(files, reactVite, "packages/web")).toBe(true);
+    // The page is the starter's own, so the plan step still runs for the first page.
+    const page = reactVite.ai.context.at(-1)!;
+    expect(site[page]).toBe(reactVite.files[page]);
+  });
+
+  test("an existing site keeps the look it has", () => {
+    const g = withSite("crumb-bakery", "aws.StaticSite");
+    const first = projectFiles(g);
+    const mine = { ...first, "packages/web/src/theme.css": "/* look: midnight */" };
+    expect(projectFiles(g, mine)["packages/web/src/theme.css"]).toBe("/* look: midnight */");
   });
 });

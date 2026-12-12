@@ -1,0 +1,116 @@
+/**
+ * Static checks for the tells of AI-made pages that a reader of the source can see, without a browser or a model.
+ * They complement impeccable's detector (run by the eval), which misses some of them: emoji used as icons, glass
+ * cards, hype copy, invented numbers. Used by `frontend-eval` to count, later by the server after an Accept.
+ * See docs/web-templates-anti-slop.md (D0, D4).
+ */
+import { OVERUSED_FONTS, oklch } from "./design";
+
+export type SlopFinding = { rule: string; file: string; count: number };
+
+/** Markup and style files a page is made of. */
+const PAGE_FILE = /\.(tsx|jsx|astro|html|css|vue|svelte)$/;
+
+/** Hex colours in the indigo, violet or purple region (the same region the looks must stay out of). */
+const isViolet = (hex: string) => {
+  const full =
+    hex.length === 4
+      ? `#${hex
+          .slice(1)
+          .split("")
+          .map((c) => c + c)
+          .join("")}`
+      : hex.slice(0, 7);
+  const { c, h } = oklch(full);
+  return c >= 0.1 && h >= 268 && h <= 325;
+};
+
+const count = (text: string, re: RegExp) => (text.match(re) ?? []).length;
+
+/** Each rule: how many times it occurs in one file. */
+const RULES: Record<string, (text: string, path: string) => number> = {
+  "gradient-text": (t) => count(t, /\bbg-clip-text\b|background-clip:\s*text/g),
+  "violet-gradient": (t) =>
+    count(t, /\b(from|via|to)-(indigo|violet|purple|fuchsia)-\d{2,3}\b/g) +
+    [...t.matchAll(/(?:linear|radial|conic)-gradient\(([^;]*)\)/g)].filter((m) =>
+      (m[1]!.match(/#[0-9a-f]{6}\b|#[0-9a-f]{3}\b/gi) ?? []).some(isViolet),
+    ).length,
+  glass: (t) => count(t, /\bbackdrop-blur(-\w+)?\b|backdrop-filter:\s*blur/g),
+  "emoji-icon": (t, p) =>
+    p.endsWith(".css") ? 0 : count(t, /\p{Extended_Pictographic}️?/gu) - count(t, /[©®™]/g),
+  "hype-copy": (t) =>
+    count(
+      t,
+      /\b(supercharge[sd]?|unlock(s|ing)? (the|your)|seamless(ly)?|next-level|revolutioni[sz]e[sd]?|game-?changer|elevate your|effortless(ly)?|cutting-edge|world-class|empower(s|ing)?|unleash)\b/gi,
+    ),
+  "invented-stat": (t) =>
+    count(
+      t,
+      /\b\d{1,3}(,\d{3})*(k|\+)+\s*(happy\s+)?(customers|users|teams|companies|developers|clients)\b|\b99\.9+\s*%|\b\d+x (faster|more)\b/gi,
+    ),
+  "hard-coded-colour": (t, p) =>
+    p.endsWith("theme.css")
+      ? 0
+      : count(t, /#[0-9a-f]{6}\b|#[0-9a-f]{3}\b(?![\w-])/gi) +
+        count(
+          t,
+          /\b(bg|text|border|from|via|to|ring|fill|stroke)-(slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}\b/g,
+        ),
+  "overused-font": (t) =>
+    [...t.matchAll(/font-family:[^;]+|@fontsource(-variable)?\/[\w-]+|font-\[[^\]]+\]/g)].filter(
+      (m) => OVERUSED_FONTS.test(m[0].replace(/[-_]/g, " ")),
+    ).length,
+  // A tracked-out all-caps label; a table header is the one place it is ordinary.
+  "caps-eyebrow": (t) =>
+    t
+      .split("\n")
+      .filter((line) => !/<th\b|<Th\b/.test(line))
+      .filter(
+        (line) =>
+          (/\buppercase\b/.test(line) && /\btracking-(wide|wider|widest|\[)/.test(line)) ||
+          (/text-transform:\s*uppercase/.test(line) && /letter-spacing/.test(line)),
+      ).length,
+  "arrow-on-links": (t) => count(t, /→|&rarr;/g),
+  // The "SaaS-card kit": a page chopped into cards. A card is for a repeated item; three or more written out in one
+  // file are sections dressed as cards (a card inside a .map() is a list item, so it counts once).
+  "card-sections": (t) => {
+    const cards = count(t, /<Card\b|class(Name)?="[^"]*\bcard\b/g);
+    return cards >= 3 ? cards : 0;
+  },
+  // Contact details a model made up: a street address or a phone number nobody gave it.
+  "invented-detail": (t) =>
+    count(
+      t,
+      /\b\d{1,4}\s+[A-Z][a-z]+(\s+[A-Z][a-z]+)?\s+(Street|St\.|Road|Rd\.|Avenue|Ave\.|Lane|Way|Boulevard|Blvd\.|Square|Place)\b|\(\d{3}\)\s?\d{3}-\d{4}|\+\d{1,3}[\s-]\(?\d{1,4}\)?[\s-]\d{2,4}[\s-]\d{2,4}/g,
+    ),
+};
+
+/**
+ * The findings in the given files (all page files when `paths` is not given). One more check looks at the whole
+ * site: a site that animates must say what happens when someone asks for less motion.
+ */
+export function slopFindings(files: Record<string, string>, paths?: string[]): SlopFinding[] {
+  const out: SlopFinding[] = [];
+  for (const path of paths ?? Object.keys(files)) {
+    const text = files[path];
+    if (text === undefined || !PAGE_FILE.test(path)) continue;
+    for (const [rule, check] of Object.entries(RULES)) {
+      const n = check(text, path);
+      if (n > 0) out.push({ rule, file: path, count: n });
+    }
+  }
+  const all = Object.entries(files).filter(([p]) => PAGE_FILE.test(p));
+  const animates = all.find(([, t]) =>
+    /@keyframes|\banimate-(?!spin)\w|<motion\.|animation:/.test(t),
+  );
+  if (animates && !all.some(([, t]) => t.includes("prefers-reduced-motion")))
+    out.push({ rule: "no-reduced-motion", file: animates[0], count: 1 });
+  return out;
+}
+
+/** Findings summed by rule. */
+export function slopCounts(findings: SlopFinding[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const f of findings) out[f.rule] = (out[f.rule] ?? 0) + f.count;
+  return out;
+}

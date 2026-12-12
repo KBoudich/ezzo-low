@@ -18,17 +18,17 @@ describe("bundling a generated frontend without Node in the browser", () => {
     expect(b.css).toContain("@tailwind base");
     expect(b.css).toContain("--accent");
     // The look's font is a package: not imported as a module, and linked in the preview at its pinned version.
-    expect(b.fonts).toEqual(["@fontsource-variable/inter-tight"]);
+    expect(b.fonts).toEqual(["@fontsource-variable/instrument-sans"]);
     const html = previewHtml(starter, b);
     expect(html).toContain(
-      'href="https://cdn.jsdelivr.net/npm/@fontsource-variable/inter-tight@5.3.0/index.css"',
+      'href="https://cdn.jsdelivr.net/npm/@fontsource-variable/instrument-sans@5.3.0/index.css"',
     );
     expect(html).not.toContain("fonts.googleapis.com");
     // A version that is not a plain version string never reaches the page's markup.
     const odd = {
       ...starter,
       "package.json": JSON.stringify({
-        dependencies: { "@fontsource-variable/inter-tight": '1"><script>x()</script>' },
+        dependencies: { "@fontsource-variable/instrument-sans": '1"><script>x()</script>' },
       }),
     };
     expect(previewHtml(odd, b)).not.toContain("<script>x()");

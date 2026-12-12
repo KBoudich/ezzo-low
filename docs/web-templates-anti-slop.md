@@ -1,0 +1,337 @@
+# Web templates without AI slop: research and proposal (2026-12-12)
+
+Goal: a site the assistant builds in ezzo-low should not be recognisable as AI-made. This note covers what was found
+(Tavily research plus reading the repositories themselves), what our own templates do today, and a plan in small,
+measured steps that fit the rules in CLAUDE.md: no shell for the agent, cheap BYOK models, fonts bundled, packages only
+through `package.json`, and a proposal saved only on Accept.
+
+## 1. Where we stand: our default look is a known tell
+
+Published lists of the looks that generated pages converge on include three of our four looks
+(`packages/templates/src/design.ts`) or come close to them:
+
+| Look | Ours | Published tell |
+|---|---|---|
+| **Studio** (the default) | paper `#f6f4ef`, burnt-orange accent `#c2410c` | Anthropic's `frontend-design` skill: "warm cream background (near #F4F1EA) … terracotta or warm-clay accent (near #D97757)" |
+| **Midnight** | dark slate, indigo accent `#7c83ff` | The indigo/violet accent: Anthropic's frontend-design blog post ("purple gradients"), the Tailwind `bg-indigo-500` history, and impeccable's `ai-color-palette` rule |
+| **Editorial** | off-white, serif headings, fine rules, 6px radius | `frontend-design` skill: "broadsheet-style layout with hairline rules … dense newspaper-like columns" (close, not exact) |
+| Fresh | white, emerald accent, 16px radius | not listed; but one radius and one shadow on everything is the "SaaS-card kit" |
+
+The kit also pushes toward the card tell: the guide offers `Page` and `Card*` as the only layout pieces, so every section
+becomes a card.
+
+**Detector baseline.** `npx impeccable detect --json` (impeccable's deterministic engine, no model, no key):
+
+- On the four starters (`packages/templates/out/*/src`): 0 findings.
+- On a planted page with the first-wave tells (Inter, violet gradient hero, gradient text, emoji icons, side-tab
+  cards, bounce easing): it reports side-tab, gradient text, overused font and AI colour palette. So it works.
+- On the one site the assistant built (`url-shortening`, Studio look, Astro): **0 findings** (a literal `[]`, no
+  error). Its `theme.css` alone: also `[]`.
+- The detector does read our formats. The same tells planted in a copy of that `index.astro` (gradient text) and in
+  a `.tsx` written as Tailwind classes (`from-indigo-500 … bg-clip-text`, `rounded-2xl border-l-4`) were reported.
+  It did **not** flag emoji used as icons or `backdrop-blur` cards.
+
+So the linter catches the first wave of tells and misses the second wave, including our own default palette. A linter
+is necessary but not enough. The look itself has to change, and the checks have to know about the look.
+
+## 2. What the research found
+
+**The tells come in two waves.** First wave: Inter or Roboto only, indigo/violet gradients, a centred hero with one
+CTA, three identical feature cards with emoji or small icons, glass cards, `rgba(0,0,0,.1)` shadows, and the same
+radius everywhere. The indigo has a traced origin: Tailwind UI's `bg-indigo-500` buttons, for which Adam Wathan
+apologised in August 2025. Second wave (after the first was banned): cream plus serif plus terracotta; near-black plus
+one acid-green or vermilion accent; the broadsheet look; and template chrome. Template chrome means all-caps eyebrows
+over every heading, `A · B · C` meta strings, `WORD — fragment` labels, `#0B0B0B` instead of black, monospace small
+labels, and `→` on every link. The cause is the same each time: with no decision made, the model returns the
+statistical centre of its training data, and the shadcn defaults ship unchanged. One write-up puts it as "the absence
+of decisions". Copy is part of it: "Supercharge your team's productivity" fits any product.
+
+**The tools that work all do three things:**
+
+1. **Direction before code.** A brief or token plan is written first and reviewed against the brief. Anthropic's skill
+   asks for 4–6 named hex values, typefaces with roles, an ASCII layout and one principle, then "revise anything that
+   reads like the generic default".
+2. **A short list of named bans.** The list is specific, not "make it beautiful".
+3. **A deterministic check after the build.** This is a linter or a real-browser render at several widths. Its
+   failures are fixed, not argued with.
+
+| Tool | Mechanism | Useful to us | Licence |
+|---|---|---|---|
+| [impeccable](https://github.com/pbakaus/impeccable) | Skill plus a standalone detector (Rust engine, `npx impeccable detect`, JSON, scans files or a URL) | **Yes: run the detector on the local server** | Apache-2.0 (NOTICE asks for attribution) |
+| [taste-skill](https://github.com/Leonxlnx/taste-skill) | Deals a palette, a font pairing and one of 11 tested hero layouts; finish gate and copy linter in headless Chrome at 5 widths | The idea of *dealing* from a vetted set; the copy linter rules. Its fonts are Google Fonts, so they must be remapped to Fontsource | MIT |
+| [Hallmark](https://github.com/Nutlope/hallmark) | Markdown skill: a 16-rule "Floor" that never ships, "Reflex" gates, 50 themes (≤8 KB each), `sloplint` at 8 widths, `--before/--kept` for redesigns | The Floor/Reflex split; `--kept` (a restyle must not drop a link, field or handler) fits our Look picker | MIT |
+| [UI UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) | Local BM25 search over 80 styles, 192 palettes, 74 font pairings, with anti-patterns per product type | A source of data for the look library (pick by product type) | MIT; one bundled subskill has mixed MIT/Apache texts (issue #544), so do not vendor it |
+| [awesome-design-md](https://github.com/VoltAgent/awesome-design-md) | `DESIGN.md` files in a 9-section format | **The format only**, not the brand files. Copying Stripe's or Linear's look into a user's site is an impersonation and trademark risk | MIT |
+| [Motion Design Skill](https://github.com/LottieFiles/motion-design-skill) | Timing and easing tables, motion personalities, choreography rules | Motion tokens (durations, curves) as numbers | MIT |
+| [GSAP](https://github.com/greensock/GSAP) | Animation library, free with all plugins since 2025 | Opt-in only, see §4 | Proprietary "No Charge" licence |
+| Motion (framer-motion) | React animation, `useReducedMotion()` | Default for React templates | MIT |
+| Lenis | Smooth scroll; respects reduced motion by default from 1.3.26 | Opt-in | MIT |
+
+**How the builders do it.**
+
+- **v0** stores a design system as a "skill" and applies tokens to the shadcn theme before generating.
+- **Lovable** keeps a `.lovable/design-system.json` with rules rendered from it and read on every generation.
+- **bolt.new** has Plan Mode and pre-loaded design systems. Its own sample prompt still asks for a blue-to-purple
+  gradient hero.
+
+None of the three checks the output.
+
+**Detection beyond lint.** A vision-model critique loop works: capture at 375, 768 and 1440 px, then critique against
+a rubric file with ranked findings, then fix tokens rather than pixels. Critique and fix must be separate steps.
+UI-Bench (300 sites, 4,000+ expert pairwise judgments) found that image metrics such as CLIP and FID rank design
+badly. So human or model pairwise judgment is the real eval; automated scores are diagnostics.
+
+**Motion, as of December 2026.** CSS scroll-driven animations are Baseline (Chromium 115, Safari 26, Firefox 159).
+View Transitions work across documents in Chrome 126+ and Safari 18.2+. Firefox 162 (8 Dec 2026) is reported to add
+them; that is one source, not checked against the release notes. For reduced motion, the correct reset uses
+`animation-duration: .01ms` (not `animation: none`, which breaks `animationend`), `animation-iteration-count: 1` and
+`scroll-behavior: auto`. Scroll-driven animations also need **`animation-timeline: none`**, or the compositor keeps
+driving them. Reduced motion means less movement, not no feedback: spinners stay.
+
+## 3. The list you sent, sorted
+
+| Keep as a dependency or tool | Borrow the ideas, write our own | Out of scope for web templates |
+|---|---|---|
+| impeccable detector (server side), Motion, Fontsource (already), Lenis (opt-in) | taste-skill (dealing, copy lint), Hallmark (Floor/Reflex, `--kept`), UI UX Pro Max (palette and pairing data, rewritten), awesome-design-md (format), Motion Design Skill (tokens), frontend-design (direction step, tells) | **Video and film tools:** Motionmaxxing, mg-styles-15, Cinetic, Remotion, HyperFrames, EffectCraft, Huashu Art Motion, Reanimate. **Heavy 3D:** Three.js, three.quarks, react-postprocessing (an opt-in "3D hero" recipe later at most, never a default). **Input tools:** Open Design, screenshot-to-code, Figma-Context-MCP (see D7) |
+
+Tweakpane (MIT) is a possible control panel for the "tune the look" sliders in the designer (D6). It is not needed in
+the templates.
+
+## 4. Proposal: art direction as data, checked by the server
+
+The idea in one line: **a site's look is a decision recorded in a file, made from the subject before any code, and
+checked by the server after every Accept.** No skill gets pasted into the prompt (too long for cheap models). The
+agent gets a short brief and a short ban list, and the server does the checking.
+
+### D0. Measure first (extends `frontend-eval`)
+
+- After each case, run the slop checks (D4) on the proposal and record the counts per rule beside build/runtime.
+- Add 3 design cases with different subjects (a bakery, a dev tool, a non-profit). Also record whether two runs pick
+  different looks: sameness across subjects is itself the tell.
+- Optional, costs money: a pairwise judge (two sites, which looks less generic and why) on a strong model, run by
+  hand, never in `check`.
+- Acceptance: a baseline table in this doc for Haiku 5.5 and DeepSeek v4.1 flash, the two models in the last evals.
+
+### D1. Replace the looks with a library, and deal one from the subject
+
+- Retire Studio's cream and terracotta, and Midnight's indigo, as defaults. Keep them in the library only with the
+  accent moved off the tell hues. Old sites keep their file; the Look picker offers the new ones.
+- About 16–24 looks, each a small record in `design.ts`:
+  - palette (5–6 named colours with roles),
+  - a Fontsource pairing taken from a list that **excludes** the overused faces (Inter, Roboto, Geist, Space Grotesk,
+    Plus Jakarta Sans, Fraunces, per impeccable's list),
+  - radius **by level** (control, card, section), not one value,
+  - shadow style, density, and
+  - `fitsFor` tags (food, finance, dev tools, health, culture …).
+  - Seeds: UI UX Pro Max's data and Hallmark's themes, both MIT, rewritten as our records with credit.
+- **Deal, don't default.** When a site is created, pick the 3 looks whose tags best match the stack's subject and
+  offer them as the Look choice, with a preview swatch. This is taste-skill's and Hallmark's mechanism: the model
+  never sees an empty slot it fills with the average.
+- A unit test fails if any look's accent is within a small colour distance of a listed tell hue. Same idea as the
+  "no hardcoded prices" rule: a known-bad value cannot come back.
+
+### D2. A design brief per site: `DESIGN.md`, short
+
+- Next to `theme.css`, write `DESIGN.md` in a cut-down awesome-design-md format, about 40 lines:
+  - theme and mood,
+  - colours with roles,
+  - type scale,
+  - radius and elevation per level,
+  - layout principle (alignment, grid),
+  - **one signature element** (the one bold thing),
+  - do and don't, and
+  - motion tokens.
+- `PLAN_RULES` changes its free-text `Look:` line to: the chosen look id, the signature element in one line, and the
+  hero form (headline, image, live demo, form). These are three short answers a cheap model can give.
+- On the first build the agent writes `DESIGN.md` from the plan. Later turns read it (it is one small file) instead of
+  reinventing the look. "Make it warmer" stays a change to `theme.css` plus one line of `DESIGN.md`.
+- Locked or writable: writable, so the person and the agent can evolve it. The server reads it in D4.
+
+### D3. The ban list in the kit guide (≤ 12 lines, measured)
+
+Added to every template's `kit.guide`. Each line is a concrete ban the server can check, not an adjective:
+
+1. No gradient text, no purple, violet or indigo gradients, no glass or blurred cards.
+2. Not every section is a card: use `Section`, `Split`, `Prose` and `Stat` for content, and cards only for things
+   that are repeated items.
+3. No emoji as icons; use lucide.
+4. No all-caps eyebrow above every heading, no `01 / 02 / 03` unless it is a real sequence, no `→` on every link.
+5. One accent colour; text and buttons meet contrast (4.5:1 for text).
+6. Copy says what this product does for this person: no "supercharge", "unlock", "seamless", "next-level", and no
+   invented numbers, logos or testimonials (PRODUCT.md already forbids fabricated evidence).
+7. One orchestrated entrance at most; no fade-up on every section.
+8. Headings: no single accented word.
+
+Each line must survive a `frontend-eval` run on the cheap models before it ships (CLAUDE.md rule). Lines a model
+ignores move to the server check (D4) instead of growing the prompt.
+
+### D4. A server-side slop check that feeds self-heal
+
+- After an Accept, the local server runs, on the site folder:
+  - **impeccable's detector** (Apache-2.0; pin the version; call the binary, do not vendor its rules; attribution in
+    our NOTICE). It catches the first-wave tells and general quality issues.
+  - **Our own look checks**, which the detector misses:
+    - The accent and background against the tell hues.
+    - Fonts against the overused list, including through CSS variables.
+    - Emoji used as icons and `backdrop-blur` / glass cards (checked: the detector reports neither).
+    - Card count against section count.
+    - Banned copy words and invented-stat patterns in the JSX/Astro text.
+    - `prefers-reduced-motion` present whenever motion is used, and `animation-timeline: none` inside it.
+- Findings fall into two classes, after Hallmark:
+  - **Floor:** contrast, focus visible, reduced motion, invented facts, broken phone width. These go to the V3
+    self-heal loop exactly like preview errors: shown, one proposal per round, needs Accept, at most 2 rounds.
+  - **Taste:** everything else. Shown as a "Design notes" list with a "Fix these" button. Never automatic, because
+    the person's brief wins ("the brief's own words win, even when it asks for one of these looks").
+- No shell for the agent: the server runs the check; the agent only receives the findings as untrusted data, like
+  preview errors.
+- Redesign safety (Hallmark's `--kept`): when the Look picker or a "restyle" proposal changes a page, check that every
+  link, form field, handler and API call that was there is still there before offering Accept.
+
+### D5. Motion layer, CSS first
+
+- **Motion tokens** in `theme.css`:
+  - durations: `--dur-fast` .15s, `--dur-ui` .25s, `--dur-enter` .5s;
+  - curves: `--ease-out` decelerating, `--ease-in` accelerating, no bounce.
+  - Exits run at about half the entrance time; stagger at most 6 items.
+  - These are taken from the LottieFiles skill and the kinomo rules, written as numbers so a cheap model does not
+    guess.
+- **A reduced-motion block in every `theme.css`**, with the correct reset from §2 including
+  `animation-timeline: none`. It is checked by D4 and covered by a unit test on `themeCss()`.
+- **React templates:** `motion` (MIT) preinstalled, plus two kit pieces, `Reveal` (one orchestrated entrance,
+  reduced-motion aware through `useReducedMotion`) and `Presence` (enter/exit for dialogs and toasts). The guide
+  says "use these, not your own".
+- **Astro:** CSS scroll-driven `view()` reveals and cross-document View Transitions (`@view-transition`), both
+  progressive enhancement with no JavaScript. This matches Astro's static-first nature.
+- **GSAP:** not in the templates. Its licence permits AI-written GSAP code on any site (its FAQ: AI-generated code
+  "is not a Prohibited Use"). It prohibits GSAP in tools that let users build animations visually without code in
+  competition with Webflow. ezzo-low is a visual builder, so we stay clear of that line: **no GSAP-driven visual
+  animation editor in the designer, ever.** If a person asks for GSAP, the agent may add it through `package.json`
+  like any package.
+- **Lenis:** opt-in recipe for long marketing pages only; it respects reduced motion by default.
+
+### D6. A kit that is not only cards
+
+- Add layout pieces to the React kit and the Astro classes:
+  - `Section` (with tone and width),
+  - `Split` (text plus media, either side),
+  - `Prose` (measured line length, under 75 characters),
+  - `Stat` (number plus label, only with real data from the API),
+  - `Media` (image with aspect ratio and a real alt text), and
+  - `Marquee` or `LogoRow`, only fed by real data.
+- **Hero anatomies** as named recipes the plan turn chooses from (taste-skill deals 11; start with 5): headline-only,
+  split with media, form-first (the url-shortener's case: the form *is* the hero), live data, and full-bleed image.
+- Images: no invented brand logos and no fake people. Offer a set of openly licensed photos per subject later
+  (Hallmark ships 755; check each licence before bundling) and otherwise use a neutral placeholder the person
+  replaces.
+- Optional, in the designer: a "Tune the look" panel (Tweakpane or our own plain-CSS sliders) for accent hue, radius,
+  density and motion intensity. It writes `theme.css` as a proposal with a diff, as the Look picker does today.
+
+### D7. Later: reference in, critique out (uses what we have)
+
+- **Reference to brief:** `vision.ts` already reads diagram images for import. The same path can read a screenshot or
+  a URL the person likes and write a `DESIGN.md` (tokens, type, layout principle) from it, not a copy of the page.
+  This is screenshot-to-code's idea, limited to the brief.
+- **Vision critique:** when the person's model accepts images, an optional "Critique" button renders the preview at
+  375, 768 and 1440 px and asks for ranked findings against `DESIGN.md` and the ban list. Separate from fixing. It
+  costs the person tokens, so it is never automatic.
+- Figma-Context-MCP: only if Figma import is asked for. Not part of this work.
+
+## 5. Order of work
+
+| Step | What | Done when |
+|---|---|---|
+| D0 | Slop counts and 3 subject cases in `frontend-eval` | **Done**: baseline in §5a |
+| D1 | Look library (16+), tell-distance test, deal 3 by subject | **Done**: 18 looks; the tell test catches the old Studio, Midnight and `#6366f1` |
+| D5a | Motion tokens and the reduced-motion block in `themeCss()` | **Done**: unit tests; a real Astro build keeps it |
+| D3 | Ban list in `kit.guide` | Eval slop counts drop, build pass rate unchanged |
+| D2 | `DESIGN.md` plus the new `PLAN_RULES` lines | Two runs on different subjects pick different looks and signatures |
+| D4 | Server slop check (impeccable plus ours), Floor into self-heal, Taste as notes, `--kept` on restyle | Planted page reports both waves; a Floor finding produces one fix proposal that needs Accept |
+| D6 | Layout pieces, hero recipes, Motion in React kit | Eval cases use `Section` and `Split`, not only `Card` |
+| D7 | Reference to `DESIGN.md`, optional critique | Later, on request |
+
+D0, D1 and D5a do not touch prompts and can go first. D3 and D2 change prompts, so each needs a cheap-model eval
+before it is trusted.
+
+## 5a. Built (2026-12-12): D0, D1, D5a
+
+- **D1 – looks.** `design.ts` now has 18 looks, each with tags and its own fonts (Fontsource 5.3.0, none from the
+  overused list).
+  - Studio and Midnight were retuned off their tells:
+    - **Studio:** cool grey-white with a teal accent, Instrument Sans.
+    - **Midnight:** blue-green night with a sky-blue accent, Onest.
+  - The in-between colours (second surface, lines, soft accent) are mixed from the main ones with `color-mix`, so a
+    person edits fewer values.
+  - Cards and controls have separate radii (`--radius`, `--radius-control`); the kits' buttons and inputs use the
+    second one.
+  - `TELLS` describes the tells as OKLCH regions, not single colours, because every near-white background is "near"
+    cream by distance:
+    - indigo, violet or purple accent,
+    - terracotta or clay accent,
+    - warm cream background,
+    - tinted near-black background,
+    - acid green or vermilion on dark,
+    - cyan on dark.
+  - Tests hold every look to: no tell; WCAG contrast (ink ≥ 7, muted, danger and ok ≥ 4.5 on background and
+    surface, accent ≥ 3); no overused face. The tell test catches the old Studio, the old Midnight and Tailwind's
+    `#6366f1`.
+  - `dealLooks(subject)` ranks the looks by tags matched in the stack's and site's names. Ties are broken by a hash of
+    the subject, so names with no match still spread over the library.
+  - The sync seeds a **new** site in the first dealt look. Existing sites keep their theme file.
+  - The workbench's Look picker shows the 3 dealt looks first ("Suggested for this site").
+- **D5a – motion.** Every theme file has:
+  - motion values (`--dur-fast` 150ms, `--dur-ui` 250ms, `--dur-enter` 500ms, `--ease-out`, `--ease-in`,
+    `--ease-in-out`; no bounce),
+  - a reduced-motion block: durations 0.01ms, delays 0, one iteration, `animation-timeline: auto`, transitions and
+    view transitions covered.
+  - `auto` was chosen over `none`: with `none` the animation becomes inactive, and an element whose resting style is
+    hidden would stay hidden. With `auto` it finishes at once in its end state.
+  - The kit's spinner opts out with `data-motion="essential"`.
+  - The kit's table headers lost their tracked capitals (sentence case), so the starters pass our own eyebrow check.
+  - Checked in a real `astro build`: the built CSS keeps the block, the variables and the bundled `.woff2` files.
+- **No prompt text changed.** The kits use the new variables (`--radius-control`, `--dur-*`, `--ease-*`) inside their
+  own components, but the model is not told about them yet, because a site made before today has a theme without
+  them. Telling the model belongs in D3/D6, with `var()` fallbacks and a full eval.
+- **Checked:** `bun run check` passes, and `check:build` builds all four starters for real (Next type-checks). A sync
+  test seeds a bakery stack's new site in Crumb and checks that it stays managed and blank, so the plan step still
+  runs.
+- **D0 – measure.** `packages/templates/src/slop.ts` holds the static checks (gradient text, violet gradient, glass,
+  emoji icons, hype copy, invented stats, hard-coded colour, overused font, caps eyebrow, arrows, missing reduced
+  motion). The starters have none; a planted page trips them all.
+  - `frontend-eval` adds a slop column per row: ours plus impeccable's detector, pinned at 4.13.11, `IMPECCABLE=0`
+    to skip. The column is never a failure.
+  - Three design cases, a bakery, a dev tool and a non-profit, each start in the look dealt for its subject.
+  - `DRY=1` proves both checks fire.
+
+**Baseline (2026-12-12, React + Vite, `RUNS=2`, the three design cases).**
+
+| Model | Passed | Our checks | impeccable | By rule |
+|---|---|---|---|---|
+| Haiku 5.5 | 5/6: one non-profit page did not build (it no longer exported `App`), a failure that has nothing to do with design | 14 | 0 | card-sections 12, invented-detail 2 |
+| DeepSeek v4.1 flash | 6/6 | 30 | 0 | card-sections 24, invented-detail 5, caps-eyebrow 1 |
+
+- The dealt looks were crumb (bakery), signal (dev tool) and grove (non-profit), so the three subjects no longer
+  share one look.
+- **What this says:**
+  - The first-wave tells are already gone: no gradients, no violet, no emoji, no hype copy, 0 detector findings.
+    This was measured after D1 with no run before it, so it does not say whether the looks or the kit cause it.
+  - What is left is **structural**. 12 of 12 pages are `Page` plus a 3-column grid of `Card`s, the "SaaS-card kit"
+    tell.
+  - The bakery and non-profit pages **invent addresses and phone numbers** ("12 Mill Street").
+- The first scoring missed both. `card-sections` and `invented-detail` were added after reading the pages; the
+  numbers above come from re-scoring the saved outputs, with no new model calls.
+- **So the next steps that matter:**
+  - **D6:** layout pieces other than `Card`, plus hero recipes. The kit guide offers only `Page` and `Card` today.
+  - **D3's line 2:** cards only for repeated items.
+  - **A line on not inventing contact details** (use a clear placeholder the person fills in).
+  - A ban list aimed at gradients would change nothing that was measured.
+
+## 6. Not confirmed
+
+- impeccable's rule count differs by source (24, 41, 61); we only rely on what the pinned version reports.
+- Firefox support dates for cross-document View Transitions (162) and scroll-driven animations (159) come from single
+  secondary sources.
+- How sameness across subjects should be measured (D0) is a choice to make when the eval is built.
+
+Sources: Tavily research run of 2026-12-12; the repositories' READMEs and licence files read directly (impeccable
+LICENSE and NOTICE, taste-skill, Hallmark, awesome-design-md, UI UX Pro Max, LottieFiles, Motionmaxxing, mg-styles-15);
+`anthropics/skills` frontend-design SKILL.md; gsap.com/standard-license.
