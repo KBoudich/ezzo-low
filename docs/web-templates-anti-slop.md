@@ -246,9 +246,9 @@ ignores move to the server check (D4) instead of growing the prompt.
 | D5b | Motion pieces: one entrance, scroll reveals, view transitions (§5g) | **Done**: 9/9 written pages use one `reveal` and at most two scroll reveals; overuse 0, missing reduced motion 0 |
 | D3 | Ban list in `kit.guide` | **Done** (three lines, §5c): eyebrows, dashes and invented facts drop; build pass rate unchanged. The other lines measured zero and moved to D4 |
 | D2 | The plan turn names the site's real look (§5f) | **Done**: plans contradicting the look 7/12 → 0/12, theme rewritten 0/12. `DESIGN.md` and hero recipes deferred by measurement |
-| D4 | Design notes after Accept, "Fix these" as one proposal (§5e) | **First slice done**: the fix case passes 6/6 on both cheap models with no notes left. impeccable, the automatic Floor loop and `--kept` are deferred |
+| D4 | Design notes after Accept, "Fix these" as one proposal (§5e, §5i) | **Done**: the fix case passes 6/6. impeccable on the server, the automatic Floor loop and `--kept` stay deferred, with the evidence in §5i |
 | D6 | Layout pieces, data pieces (§5b, §5h) | **Done**: every design page uses the layout pieces; `Stat`/`NameRow` used only with data (1 page, from the API), invented-stat and invented-names 0. Hero recipes and `Marquee` not built: measured not needed |
-| D7 | Reference to `DESIGN.md`, optional critique | Later, on request |
+| D7 | Reference to `DESIGN.md`, optional critique | **Deferred by decision** (§5i): on request only; reopen triggers listed |
 
 D0, D1 and D5a do not touch prompts and can go first. D3 and D2 change prompts, so each needs a cheap-model eval
 before it is trusted.
@@ -626,6 +626,40 @@ D3 → now.**
     the design runs earlier on 2026-12-13.
     - The 2 failures left are calls that carry the path alone, with no body at all, so there is nothing to join.
     - That is outside what a server-side repair can do. A model choice the person makes, not a prompt to tune.
+
+## 5i. Closed (2026-12-13): what stays deferred, and why
+
+- **impeccable on the server (D4):** 0 findings in 151 scored eval rows across every run of 2026-12-12 and
+  2026-12-13. The detector itself works: `DRY=1` shows it catching the planted page's gradient text and AI palette.
+  Running it on the person's machine at each Accept (a subprocess, `npx` fetching from npm) buys nothing measured.
+  - **Reopen when** a design row shows an `impeccable:` finding our own checks miss.
+- **The automatic Floor loop (D4):** none of its rules can fire on a kit site.
+  - `no-reduced-motion` is satisfied by every kit theme, which now also holds the motion classes and their reset.
+  - `invented-detail` has been 0 since D6.
+  - Contrast, focus and phone width have no static check; the looks' contrast is held by unit tests instead.
+  - **Reopen when** a Floor rule fires in the eval, or a contrast check on written pages exists.
+- **`--kept` on restyle (D4):** the only restyle is the Look picker, which writes the theme, font imports and
+  `package.json`, never a page.
+  - **Reopen with** a "restyle this page" proposal.
+- **`DESIGN.md` (D2):** no case has shown later turns reinventing the look. The plan now names the real look (§5f),
+  and the theme file is the brief.
+  - **Reopen when** a follow-up case (add a section to a designed page) shows colours, fonts or card-sections
+    drifting.
+- **D7, reference to brief and vision critique:** kept "on request" by decision.
+  - Both need a model that reads images, and they cost the person tokens on every use.
+  - Nothing measured asks for them: the eval's slop totals are 0–4 per 6 pages on both cheap models.
+  - **Reopen when** a person asks to match a site they like, or for a critique; the doc's D7 entry is the plan.
+
+**The backlog, end to end (D0 → here), on the same three subjects and the same two cheap models:**
+
+| | D0 baseline | Now |
+|---|---|---|
+| Our checks, Haiku 5.5 (6 pages) | 14 | 0–4 per run (card-sections only) |
+| Our checks, DeepSeek v4.1 flash (6 pages) | 30 | 0–4 per run |
+| Pages built only from cards | 12/12 | 0 |
+| Invented addresses, phones, stats, names | 7 | 0 |
+| Plans describing colours the site lacks | not measured | 0/12 (was 7/12) |
+| impeccable findings | 0 | 0 (151 rows) |
 
 ## 6. Not confirmed
 
