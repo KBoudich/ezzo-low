@@ -108,6 +108,15 @@ const RULES: Record<string, (text: string, path: string) => number> = {
               ),
             0,
           ),
+  // More than one orchestrated entrance: the load reveal on several blocks, scroll reveals on most sections, or
+  // hand-made fade and slide entrances (D5b: one entrance, at most two scroll reveals).
+  "entrance-overuse": (t, p) => {
+    if (p.endsWith(".css")) return 0;
+    const reveals = count(t, /\breveal(?![-\w])/g);
+    const scroll = count(t, /\breveal-on-scroll\b/g);
+    const handmade = count(t, /\banimate-(fade|slide|in|bounce)[\w-]*|\b(fade|slide)-(in|up)\b/g);
+    return Math.max(0, reveals - 1) + Math.max(0, scroll - 2) + handmade;
+  },
   // The "SaaS-card kit": a page chopped into cards. A card is for a repeated item; three or more written out in one
   // file are sections dressed as cards (a card inside a .map() is a list item, so it counts once).
   "card-sections": (t) => {
@@ -190,6 +199,8 @@ const NOTE_TEXT: Record<string, string> = {
     "An address or phone number nobody gave. Replace it with a short placeholder such as [Your address].",
   "no-reduced-motion":
     "Animation with nothing for people who ask for less motion. Add a prefers-reduced-motion rule.",
+  "entrance-overuse":
+    "Too many entrance animations. Keep reveal on one block at the top and reveal-on-scroll on at most two others; remove the rest.",
 };
 
 /** One design note: what is wrong, where, and how often. */

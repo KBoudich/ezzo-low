@@ -5,6 +5,7 @@ import {
   FONT_VERSION,
   fontImports,
   lookById,
+  motionPiece,
   themeCss,
 } from "./design";
 import { REACT_KIT_GUIDE, REACT_LAYOUT, reactKit } from "./react-kit";
@@ -119,6 +120,7 @@ export const reactVite: Template = {
     files: reactKit,
     guide: REACT_KIT_GUIDE,
     layout: REACT_LAYOUT,
+    motion: motionPiece("src/theme.css"),
     entry: { file: "src/main.tsx", line: 'import "./theme.css";' },
     head: "index.html",
   },

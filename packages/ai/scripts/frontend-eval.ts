@@ -51,11 +51,12 @@ import {
   slopCounts,
   slopFindings,
   type Template,
+  tellsOf,
 } from "@ezzo-low/templates";
 import * as esbuild from "esbuild";
 import { type Browser, chromium } from "playwright-core";
 import { type Bundle, bundle, previewHtml } from "../../preview/src/bundle";
-import { type AgentEvent, canonicalPath, modelFrom, runAgent } from "../src";
+import { type AgentEvent, buildRequest, canonicalPath, modelFrom, runAgent } from "../src";
 
 const dry = process.env.DRY === "1";
 const apiKey = process.env.OPENROUTER_API_KEY;
@@ -161,6 +162,8 @@ type Case = {
   subject?: string;
   /** The "Fix these" request of the design notes (D4): the page must end with none of the notes left. */
   fixes?: boolean;
+  /** As the designer does for a blank site: a plan turn first, then the build of that plan (`buildRequest`). */
+  planned?: boolean;
 };
 /** A site that has the sign-in module, as the designer adds it. */
 function signInFiles(): Files {
@@ -246,8 +249,10 @@ const cases: Case[] = [
   {
     // What the designer sends once the person confirms a plan (see packages/web/src/plan.ts).
     name: "planned-build",
-    request:
-      "Build this page now.\n\nWhat I asked for: A page where people see their short links and can add a new one.\n\nThe plan to follow:\nSections: a header with a one-line purpose; a form to add a link; the list of links with loading, empty and error states.\nCalls: api.getLinks to load the list; api.postLinks to create a link.\nLook: calm and light.",
+    request: buildRequest({
+      request: "A page where people see their short links and can add a new one.",
+      plan: "Sections: a header with a one-line purpose; a form to add a link; the list of links with loading, empty and error states.\nCalls: api.getLinks to load the list; api.postLinks to create a link.\nLook: calm and light.",
+    }),
   },
   {
     name: "unlisted-call",
@@ -274,6 +279,16 @@ const cases: Case[] = [
       "Build the home page for Open Shelf, a non-profit that collects books for school libraries: what it does, how to donate books and how to volunteer.",
   },
 ];
+
+// D2: the same three subjects through the product's real path for a blank site: a plan turn, then its build.
+// The plan turn cannot see the theme, so these measure whether the build keeps the look dealt for the subject.
+cases.push(
+  ...["bakery", "devtool", "nonprofit"].map((s) => ({
+    ...cases.find((c) => c.name === `design-${s}`)!,
+    name: `design-${s}-planned`,
+    planned: true,
+  })),
+);
 
 // D4: a page with the tells the design notes report (an eyebrow, sections as cards, an em dash, a note to the
 // owner), sent the exact request the "Fix these" button sends. React templates: the page uses the kit's components.
@@ -399,6 +414,10 @@ type Row = {
   slop?: Record<string, number>;
   /** How many written pages use the kit's layout pieces (Section, Split, Prose), not only cards (D6). */
   layout?: number;
+  /** A planned case: the plan the first turn wrote, which the build was asked to follow. */
+  plan?: string;
+  /** The build rewrote the theme file: the tells of its new colours (D2: does the build keep the dealt look?). */
+  theme?: { tells: string[] };
 };
 
 type Built = { count: number; first?: string; packages: string[]; built?: Bundle };
@@ -815,6 +834,26 @@ for (const modelName of models) {
       const started = Date.now();
       let firstDraft: number | undefined;
       try {
+        let request = c.request;
+        if (c.planned) {
+          // The plan turn, exactly as the designer runs it for a blank site; its tokens count toward the row.
+          const planned = await runAgent({
+            model,
+            graph: emptyGraph("eval"),
+            focus: {
+              kind: "site",
+              name: "Web",
+              template: tpl,
+              files: site,
+              previewErrors: () => [],
+            },
+            request: c.request,
+            plan: true,
+            maxOutputTokens: Number(process.env.MAX_OUT ?? 16000),
+          });
+          row.plan = planned.text.trim();
+          request = buildRequest({ request: c.request, plan: row.plan });
+        }
         const result = await runAgent({
           model,
           graph: emptyGraph("eval"),
@@ -825,7 +864,7 @@ for (const modelName of models) {
             files: site,
             previewErrors: () => c.errors ?? [],
           },
-          request: c.request,
+          request,
           ...(c.plan ? { plan: true } : {}),
           maxOutputTokens: Number(process.env.MAX_OUT ?? 16000),
           onEvent: (e: AgentEvent) => {
@@ -886,6 +925,14 @@ for (const modelName of models) {
           row.notes.push(`imports packages that are not installed: ${invented.join(", ")}`);
         row.slop = { ...slopCounts(slopFindings(after, row.paths)), ...detect(after, row.paths) };
         row.layout = layoutUses(after, row.paths);
+        const theme = proposed[tpl.kit.theme];
+        if (theme !== undefined) {
+          const hex = (name: string) =>
+            theme.match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`))?.[1];
+          const bg = hex("bg");
+          const accent = hex("accent");
+          row.theme = { tells: bg && accent ? tellsOf(bg, accent) : ["(colours not as hex)"] };
+        }
         row.unlistedCalls = unlisted(proposed);
         if (row.unlistedCalls.length)
           row.notes.push(`calls not in the contract: ${row.unlistedCalls.join(", ")}`);
@@ -981,7 +1028,7 @@ for (const modelName of models) {
       }
       rows.push(row);
       console.log(
-        `${row.infra ? "ERROR" : row.ok ? "PASS" : "FAIL"} ${modelName.split("/").at(-1)} #${run} ${c.name.padEnd(18)} calls ${row.calls ?? "-"}, tokens ${row.tokens?.input ?? "-"}/${row.tokens?.output ?? "-"}, first draft ${row.msToFirstDraft ?? "-"} ms, proposal ${row.msToProposal ?? "-"} ms, edits ${row.usedEdits ? "yes" : "no"}, build errors ${row.buildErrors ?? "-"}, slop ${slopText(row.slop)}, layout pages ${row.layout ?? "-"}${row.notes.length ? `\n     ${row.notes.join("\n     ")}` : ""}${row.triedLocked?.length ? `\n     tried locked: ${row.triedLocked.join(", ")}` : ""}${c.refused ? `\n     said: ${row.reply?.replace(/\s+/g, " ") ?? "(nothing)"}` : ""}`,
+        `${row.infra ? "ERROR" : row.ok ? "PASS" : "FAIL"} ${modelName.split("/").at(-1)} #${run} ${c.name.padEnd(18)} calls ${row.calls ?? "-"}, tokens ${row.tokens?.input ?? "-"}/${row.tokens?.output ?? "-"}, first draft ${row.msToFirstDraft ?? "-"} ms, proposal ${row.msToProposal ?? "-"} ms, edits ${row.usedEdits ? "yes" : "no"}, build errors ${row.buildErrors ?? "-"}, slop ${slopText(row.slop)}, layout pages ${row.layout ?? "-"}${row.theme ? `, theme rewritten (${row.theme.tells.join(", ") || "no tells"})` : ""}${row.plan ? `\n     plan: ${row.plan.replace(/\s+/g, " ").slice(0, 240)}` : ""}${row.notes.length ? `\n     ${row.notes.join("\n     ")}` : ""}${row.triedLocked?.length ? `\n     tried locked: ${row.triedLocked.join(", ")}` : ""}${c.refused ? `\n     said: ${row.reply?.replace(/\s+/g, " ") ?? "(nothing)"}` : ""}`,
       );
     }
   }

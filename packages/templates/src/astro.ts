@@ -6,6 +6,7 @@ import {
   FONT_VERSION,
   fontImports,
   lookById,
+  motionPiece,
   themeCss,
 } from "./design";
 import type { Template } from "./types";
@@ -125,6 +126,7 @@ export const astro: Template = {
       guide: ASTRO_LAYOUT_GUIDE,
       css: ASTRO_LAYOUT_CSS,
     },
+    motion: motionPiece("src/styles/theme.css"),
     entry: {
       file: "src/layouts/Layout.astro",
       line: 'import "../styles/theme.css";\nimport "../styles/kit.css";',

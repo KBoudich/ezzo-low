@@ -78,6 +78,18 @@ describe("the static slop checks", () => {
     expect(notes("<p>Help with the accounts, from home, on your own hours.</p>")).toBe(0);
   });
 
+  test("one entrance and two scroll reveals are fine; more is overuse", () => {
+    const over = (t: string) =>
+      slopCounts(slopFindings({ "src/A.tsx": t }))["entrance-overuse"] ?? 0;
+    const ok =
+      '<Section className="reveal">a</Section><div className="reveal-on-scroll">b</div><div className="reveal-on-scroll">c</div>';
+    expect(over(ok)).toBe(0);
+    expect(
+      over(`${ok}<div className="reveal">d</div><div className="reveal-on-scroll">e</div>`),
+    ).toBe(2);
+    expect(over('<div className="animate-fade-up">x</div><p class="fade-in">y</p>')).toBe(2);
+  });
+
   test("an em dash in a comment is not copy", () => {
     expect(
       slopFindings({ "src/A.tsx": "// one — two\n/* three — four */\n<p>Plain.</p>" }),

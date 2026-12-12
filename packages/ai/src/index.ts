@@ -1,14 +1,18 @@
 export {
   type AgentEvent,
   type AgentResult,
+  buildRequest,
   type CanvasProposal,
   canvasInstructions,
+  changeRequest,
   type FilesProposal,
   type Focus,
   modelFrom,
   type PastMessage,
+  planRules,
   runAgent,
   siteInstructions,
+  siteLook,
   untrusted,
 } from "./agent";
 export { describeChange } from "./describe";

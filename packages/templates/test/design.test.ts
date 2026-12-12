@@ -7,10 +7,12 @@ import {
   filesAt,
   fontPackagesIn,
   hasLayout,
+  hasMotion,
   kitUpgrade,
   LOOKS,
   layoutUses,
   lookOf,
+  MOTION_CSS,
   nextjs,
   OVERUSED_FONTS,
   reactRouter,
@@ -280,5 +282,44 @@ describe("the layout pieces", () => {
     };
     expect(layoutUses(files)).toBe(2);
     expect(layoutUses(files, ["src/Cards.tsx"])).toBe(0);
+  });
+});
+
+describe("the motion pieces", () => {
+  test("every theme has them, before the reduced-motion reset, and their resting style is visible", () => {
+    for (const l of LOOKS) {
+      const css = themeCss(l.id);
+      expect(css.indexOf("@keyframes reveal")).toBeGreaterThan(0);
+      expect(css.indexOf("@keyframes reveal")).toBeLessThan(
+        css.indexOf("prefers-reduced-motion: reduce"),
+      );
+    }
+    // Only a "from": with no animation at all, the element rests at full opacity, in place.
+    const frames = MOTION_CSS.slice(
+      MOTION_CSS.indexOf("@keyframes reveal"),
+      MOTION_CSS.indexOf(".reveal {"),
+    );
+    expect(frames).toContain("from");
+    expect(frames).not.toContain("to {");
+    const rules = MOTION_CSS.match(/^\s*\.reveal(-on-scroll)? \{[^}]*\}/gm) ?? [];
+    expect(rules).toHaveLength(2);
+    for (const r of rules) expect(r).not.toContain("opacity");
+    // Scroll reveals only where view timelines exist; page transitions only for people who did not ask for less.
+    expect(MOTION_CSS).toMatch(
+      /@supports \(animation-timeline: view\(\)\)\s*\{\s*\.reveal-on-scroll/,
+    );
+    expect(MOTION_CSS).toMatch(/no-preference\)\s*\{\s*@view-transition/);
+  });
+
+  test("an older theme lacks them until the kit is updated, which appends them once", () => {
+    for (const t of [reactVite, astro]) {
+      const theme = t.files[t.kit.theme]!.replace(MOTION_CSS, "");
+      const old = { ...t.files, [t.kit.theme]: theme };
+      expect(hasMotion(t.kit, old)).toBe(false);
+      const after = { ...old, ...kitUpgrade(t.kit, old) };
+      expect(hasMotion(t.kit, after)).toBe(true);
+      expect(kitUpgrade(t.kit, after)[t.kit.theme]).toBeUndefined();
+      expect(t.kit.motion.guide).toContain("at most two");
+    }
   });
 });

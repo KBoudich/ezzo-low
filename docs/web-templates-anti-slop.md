@@ -244,7 +244,7 @@ ignores move to the server check (D4) instead of growing the prompt.
 | D1 | Look library (16+), tell-distance test, deal 3 by subject | **Done**: 18 looks; the tell test catches the old Studio, Midnight and `#6366f1` |
 | D5a | Motion tokens and the reduced-motion block in `themeCss()` | **Done**: unit tests; a real Astro build keeps it |
 | D3 | Ban list in `kit.guide` | **Done** (three lines, §5c): eyebrows, dashes and invented facts drop; build pass rate unchanged. The other lines measured zero and moved to D4 |
-| D2 | `DESIGN.md` plus the new `PLAN_RULES` lines | Two runs on different subjects pick different looks and signatures |
+| D2 | The plan turn names the site's real look (§5f) | **Done**: plans contradicting the look 7/12 → 0/12, theme rewritten 0/12. `DESIGN.md` and hero recipes deferred by measurement |
 | D4 | Design notes after Accept, "Fix these" as one proposal (§5e) | **First slice done**: the fix case passes 6/6 on both cheap models with no notes left. impeccable, the automatic Floor loop and `--kept` are deferred |
 | D6 | Layout pieces, hero recipes, Motion in React kit | **First slice done**: every design page uses the layout pieces (§5b); hero recipes, `Stat`/`LogoRow` and Motion are still to do |
 | D7 | Reference to `DESIGN.md`, optional critique | Later, on request |
@@ -525,6 +525,33 @@ D3 → now.**
 - **Not covered yet:**
   - The notes panel has no browser test; it is a few lines over the tested `changeNotes`.
   - The fix case does not run on Astro, because its page is React.
+
+## 5f. Built (2026-12-12): D2, measured down to one line
+
+- **What D2 was for, checked against the pages first:**
+  - **Different looks per subject:** D1's dealing already does it (crumb, signal, grove).
+  - **Hero variety:** the hero already follows the subject. The dev tool opened with its form 11 of 12 times; the
+    bakery and the non-profit mostly with text beside an image (rough classifier, indicative).
+  - **`DESIGN.md`** would fix "later turns reinvent the look", which no case has shown. It is deferred, and
+    reopened if a follow-up case shows drift.
+- **The real gap: every design case skipped the plan turn,** and every new site goes through it.
+  - The plan turn has no tools, so it cannot see the theme, yet it was asked for "colours, mood, density".
+  - The eval now runs that path: `design-*-planned` sends the plan turn, then `buildRequest(plan)`.
+    `buildRequest` and `changeRequest` moved into `@ezzo-low/ai`, so the eval and the designer send the same text.
+  - Each row reports whether the build rewrote the theme, and with which tells.
+- **Baseline** (`RUNS=2`, both models): all 12 built.
+  - Theme rewritten 0/12. Slop is card-sections only: 6 for Haiku, 7 for DeepSeek.
+  - **But 7 of 12 plans described colours the site does not have:** "cream and soft brown" for Crumb (blush white
+    and cherry red), "warm, cream background" for Grove (pale sage and moss).
+  - The build ignored those words, but the person confirms that plan and then sees a different page.
+- **The line:** `planRules(look)`. The Look line now says the look is already set, names it with its description,
+  forbids choosing colours or fonts, and asks how the page uses it. A site without a library look keeps the old
+  line. Tests cover both cases.
+- **After** (`RUNS=2`, both models, plus `page-plan` and `planned-build`):
+  - Plans naming or matching the real look: 12/12. Plans contradicting it: 0/12.
+  - Theme rewritten 0/12.
+  - Passed 19/20. The miss was one DeepSeek build turn that proposed nothing after 5 calls; rerun twice it passed
+    both times, so it is not attributed to the change.
 
 ## 6. Not confirmed
 

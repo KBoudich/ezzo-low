@@ -620,6 +620,34 @@ const MOTION = {
  * otherwise keeps moving); delays go so nothing waits hidden. Feedback that must move (a spinner) opts out with
  * data-motion="essential".
  */
+/**
+ * The motion pieces (D5b in docs/web-templates-anti-slop.md), as plain CSS in the theme so every template has them,
+ * a Next.js server page included, with no package. The keyframe only says where an entrance starts, so the resting
+ * style is the visible one: with no animation (an old theme, reduced motion, no support) the content just shows.
+ * Scroll reveals only where the browser supports view timelines; page-to-page transitions only for people who have
+ * not asked for less motion.
+ */
+export const MOTION_CSS = `/* Motion: one entrance when the page opens (.reveal), a few on scroll (.reveal-on-scroll). */
+@keyframes reveal {
+  from { opacity: 0; transform: translateY(12px); }
+}
+.reveal {
+  animation: reveal var(--dur-enter) var(--ease-out) both;
+}
+@supports (animation-timeline: view()) {
+  .reveal-on-scroll {
+    animation: reveal linear both;
+    animation-timeline: view();
+    animation-range: entry 0% cover 30%;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+}`;
+
+/** What the model is told about the motion pieces, for a site whose theme has them. */
+export const MOTION_GUIDE = `Motion (classes in the theme, for any element): reveal on the one block that enters when the page opens (usually the first section), and reveal-on-scroll on at most two later blocks. Nothing else animates on entry: no fade or slide on every section, no animation libraries. Both already stop for people who ask for less motion.`;
+
 export const REDUCED_MOTION = `@media (prefers-reduced-motion: reduce) {
   *:not([data-motion="essential"]),
   *:not([data-motion="essential"])::before,
@@ -670,6 +698,8 @@ h1, h2, h3, h4 {
   font-family: var(--font-heading);
   letter-spacing: -0.015em;
 }
+
+${MOTION_CSS}
 
 ${REDUCED_MOTION}
 `;
@@ -746,7 +776,24 @@ type KitShape = {
   /** A file that may still hold a Google Fonts link from an earlier version; it is removed. */
   head: string;
   layout?: { file: string; marker: string; css?: string };
+  motion?: { file: string; marker: string; css?: string };
 };
+
+/** The motion piece of a kit whose theme file is at `theme`: the classes live in the theme itself. */
+export const motionPiece = (theme: string) => ({
+  file: theme,
+  marker: "@keyframes reveal",
+  guide: MOTION_GUIDE,
+  css: MOTION_CSS,
+});
+
+/** Whether the site's theme has the motion classes, so the model may be told about them. */
+export function hasMotion(
+  kit: { motion: { file: string; marker: string } },
+  files: Record<string, string>,
+): boolean {
+  return files[kit.motion.file]?.includes(kit.motion.marker) ?? false;
+}
 
 /** Whether the site has the layout pieces (Section, Split, Prose, Media), so the model may be told about them. */
 export function hasLayout(
@@ -798,11 +845,13 @@ export function kitUpgrade(
   const out: Record<string, string> = {};
   if (!(kit.theme in files)) out[kit.theme] = themeCss(id);
   for (const [path, text] of Object.entries(kit.files)) if (!(path in files)) out[path] = text;
-  // A kit file from before the layout pieces (Astro's kit.css) is given them at its end.
-  const layout = kit.layout;
-  const old = layout?.css ? files[layout.file] : undefined;
-  if (layout?.css && old !== undefined && !old.includes(layout.marker))
-    out[layout.file] = `${old.trimEnd()}\n\n${layout.css}`;
+  // A file from before a piece (Astro's kit.css before the layout classes, a theme before the motion classes) is
+  // given it at its end.
+  for (const piece of [kit.layout, kit.motion]) {
+    const old = piece?.css ? (out[piece.file] ?? files[piece.file]) : undefined;
+    if (piece?.css && old !== undefined && !old.includes(piece.marker))
+      out[piece.file] = `${old.trimEnd()}\n\n${piece.css}\n`;
+  }
   Object.assign(out, fontChanges(kit, files, id));
   const entry = out[kit.entry.file] ?? files[kit.entry.file];
   const first = kit.entry.line.split("\n")[0]!;

@@ -10,13 +10,8 @@ export function isBlankSite(files: Files, template: Template): boolean {
   return entry !== undefined && files[entry] === template.files[entry];
 }
 
-/** What is sent to build a confirmed plan. */
-export const buildRequest = (p: PendingPlan): string =>
-  `Build this page now.\n\nWhat I asked for: ${p.request}\n\nThe plan to follow:\n${p.plan}`;
-
-/** What is sent to change a plan: the person's reply is a change to it, not a new page. */
-export const changeRequest = (p: PendingPlan, change: string): string =>
-  `What I asked for: ${p.request}\n\nYour plan so far:\n${p.plan}\n\nChange the plan like this: ${change}`;
+// The texts sent for a plan live with the agent, so the frontend-eval sends exactly what the designer sends.
+export { buildRequest, changeRequest } from "@ezzo-low/ai";
 
 /** Ideas for a first request, shown on a blank site. They fill the box and are never sent by themselves. */
 export const STARTERS: { label: string; text: string }[] = [

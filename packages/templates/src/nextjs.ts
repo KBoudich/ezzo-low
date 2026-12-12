@@ -5,6 +5,7 @@ import {
   FONT_VERSION,
   fontImports,
   lookById,
+  motionPiece,
   themeCss,
 } from "./design";
 import { REACT_KIT_GUIDE, REACT_LAYOUT, reactKit } from "./react-kit";
@@ -154,6 +155,7 @@ export const nextjs: Template = {
     files: reactKit,
     guide: KIT_GUIDE,
     layout: REACT_LAYOUT,
+    motion: motionPiece("src/theme.css"),
     // layout.tsx loads the theme and holds the page's <html>.
     entry: { file: "src/app/layout.tsx", line: 'import "../theme.css";' },
     head: "src/app/layout.tsx",

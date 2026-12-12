@@ -8,7 +8,14 @@ import {
   type Graph,
   nodeCloud,
 } from "@ezzo-low/graph";
-import { hasLayout, type Template } from "@ezzo-low/templates";
+import {
+  hasLayout,
+  hasMotion,
+  type Look,
+  lookById,
+  lookOf,
+  type Template,
+} from "@ezzo-low/templates";
 import {
   jsonSchema,
   type LanguageModel,
@@ -117,12 +124,38 @@ ${canvasRules(offered, clouds)}
 ${SAFETY}`;
 }
 
-/** The plan turn of a blank site: a short plan the person confirms before any code is written. */
-export const PLAN_RULES = `This turn you write NO code and call no tools. Answer with a short plan for the page, as plain text in exactly these three lines and nothing else:
+/**
+ * The plan turn of a blank site: a short plan the person confirms before any code is written. The turn cannot read
+ * the theme, so it is told the look the site already has (D2 in docs/web-templates-anti-slop.md): without it,
+ * plans described colours the site does not have ("cream and soft brown" for a blush-and-cherry look).
+ */
+export function planRules(look?: { label: string; description: string }): string {
+  const lookLine = look
+    ? `Look: the site's look is already set: ${look.label} (${look.description}). Do not choose colours or fonts; say in one line how the page uses this look (density, imagery, mood).`
+    : "Look: the visual style in one line (colours, mood, density).";
+  return `This turn you write NO code and call no tools. Answer with a short plan for the page, as plain text in exactly these three lines and nothing else:
 Sections: the sections of the page, top to bottom, in a few words each.
 Calls: which of the backend calls listed in the contract the page will use and for what, or "none" if no call fits. Name only calls the contract lists.
-Look: the visual style in one line (colours, mood, density).
+${lookLine}
 Keep it under 90 words. If the request is vague, make sensible choices instead of asking questions.`;
+}
+
+/** The plan rules of a site without a known look. */
+export const PLAN_RULES = planRules();
+
+/** The look a site's theme names, if it is one of the library's (a custom theme has none). */
+export function siteLook(t: Template, files: Record<string, string>): Look | undefined {
+  const id = lookOf(files[t.kit.theme]);
+  return id ? lookById(id) : undefined;
+}
+
+/** What is sent to build a confirmed plan: the designer's button and the frontend-eval send the same text. */
+export const buildRequest = (p: { request: string; plan: string }): string =>
+  `Build this page now.\n\nWhat I asked for: ${p.request}\n\nThe plan to follow:\n${p.plan}`;
+
+/** What is sent to change a plan: the person's reply is a change to it, not a new page. */
+export const changeRequest = (p: { request: string; plan: string }, change: string): string =>
+  `What I asked for: ${p.request}\n\nYour plan so far:\n${p.plan}\n\nChange the plan like this: ${change}`;
 
 export function siteInstructions(
   t: Template,
@@ -130,6 +163,7 @@ export function siteInstructions(
   hasKit = true,
   hasAuth = false,
   withLayout = true,
+  withMotion = true,
 ): string {
   return `You are the assistant of ezzo-low. Here the person is working on the web frontend "${plainName(name)}".
 Project: ${t.ai.summary}
@@ -143,7 +177,7 @@ ${
   hasKit
     ? `
 Design kit (already in the project; use it rather than reading it):
-${t.kit.guide}${withLayout ? `\n${t.kit.layout.guide}` : ""}
+${t.kit.guide}${withLayout ? `\n${t.kit.layout.guide}` : ""}${withMotion ? `\n${t.kit.motion.guide}` : ""}
 `
     : `
 This site was made before the design kit existed: style it with plain CSS variables in ${t.kit.theme} (create it) and keep one consistent look.
@@ -401,7 +435,8 @@ export async function runAgent(opts: {
           site.template.kit.theme in site.files,
           site.template.ai.auth in site.files,
           hasLayout(site.template.kit, site.files),
-        )}${opts.plan ? `\n\n${PLAN_RULES}` : ""}`
+          hasMotion(site.template.kit, site.files),
+        )}${opts.plan ? `\n\n${planRules(siteLook(site.template, site.files))}` : ""}`
       : canvasInstructions(activeClouds),
     messages: [...recent(opts.history ?? []), { role: "user", content: context }],
     tools: site && opts.plan ? {} : tools,
