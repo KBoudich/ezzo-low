@@ -237,7 +237,8 @@ describe("the layout pieces", () => {
     for (const t of all) {
       expect(hasLayout(t.kit, t.files)).toBe(true);
       expect(t.kit.layout.guide).toContain("only for repeated items");
-      expect(t.kit.layout.guide).toContain("Never invent addresses");
+      expect(t.kit.guide).toContain("Never invent addresses");
+      expect(t.kit.guide).toContain("no small label");
     }
     expect(reactVite.files["src/components/ui/index.ts"]).toContain('from "./layout"');
   });

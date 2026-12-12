@@ -354,8 +354,17 @@ export { Table, Td, Th } from "./table";
  * Two rules on what a page is made of, told only with the layout pieces (D6 in docs/web-templates-anti-slop.md):
  * the eval found every page built as a stack of cards, with invented addresses and phone numbers.
  */
-export const CONTENT_RULES = `Build page content from these; use cards only for repeated items in a list (products, posts, people).
-Never invent addresses, phone numbers, emails or opening hours: write a clearly marked placeholder such as "[Your address]" for the person to fill in.`;
+export const CONTENT_RULES = `Build page content from these; use cards only for repeated items in a list (products, posts, people).`;
+
+/**
+ * The ban list (D3 in docs/web-templates-anti-slop.md), told to every site with the kit. Only lines aimed at
+ * what the eval still found on the models' pages; the tells they no longer write (gradients, emoji, hype words)
+ * are left to the checks.
+ */
+export const COPY_RULES = `Copy:
+- Start the page with its heading: no small label, badge or tagline above the h1.
+- Write plain sentences, without em dashes.
+- State only facts the request or the backend gives. Never invent addresses, phone numbers, emails or opening hours, nor anything else about the business (where it is, what it is registered as, the areas it serves, how fast it replies, features the backend does not offer): write a clearly marked placeholder such as "[Your address]" for the person to fill in.`;
 
 /**
  * The layout pieces, told apart from the rest of the guide because sites made before them lack the file: the
@@ -379,7 +388,8 @@ export const REACT_KIT_GUIDE = `Components in src/components/ui (import from "./
 - Badge({ tone?: "neutral" | "accent" | "ok" | "danger" }).
 - Alert({ tone?: "danger" | "ok", title, children? }), EmptyState({ title, description?, action? }), Spinner.
 Icons: lucide-react (e.g. import { Link2, Copy } from "lucide-react"); size them with className="size-4".
-For colours in your own markup use the variables, e.g. text-[var(--muted)], bg-[var(--surface)], border-[var(--line)].`;
+For colours in your own markup use the variables, e.g. text-[var(--muted)], bg-[var(--surface)], border-[var(--line)].
+${COPY_RULES}`;
 
 export const REACT_LAYOUT = {
   file: "src/components/ui/layout.tsx",

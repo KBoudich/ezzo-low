@@ -243,7 +243,7 @@ ignores move to the server check (D4) instead of growing the prompt.
 | D0 | Slop counts and 3 subject cases in `frontend-eval` | **Done**: baseline in §5a |
 | D1 | Look library (16+), tell-distance test, deal 3 by subject | **Done**: 18 looks; the tell test catches the old Studio, Midnight and `#6366f1` |
 | D5a | Motion tokens and the reduced-motion block in `themeCss()` | **Done**: unit tests; a real Astro build keeps it |
-| D3 | Ban list in `kit.guide` | Eval slop counts drop, build pass rate unchanged |
+| D3 | Ban list in `kit.guide` | **Done** (three lines, §5c): eyebrows, dashes and invented facts drop; build pass rate unchanged. The other lines measured zero and moved to D4 |
 | D2 | `DESIGN.md` plus the new `PLAN_RULES` lines | Two runs on different subjects pick different looks and signatures |
 | D4 | Server slop check (impeccable plus ours), Floor into self-heal, Taste as notes, `--kept` on restyle | Planted page reports both waves; a Floor finding produces one fix proposal that needs Accept |
 | D6 | Layout pieces, hero recipes, Motion in React kit | **First slice done**: every design page uses the layout pieces (§5b); hero recipes, `Stat`/`LogoRow` and Motion are still to do |
@@ -376,6 +376,62 @@ before it is trusted.
   - D3's remaining lines, each measured the same way.
   - Making card-sections tell a list of items from a page of cards.
   - D2 with hero recipes.
+
+## 5c. Built (2026-12-12): D3, the ban list, triaged
+
+- **Triage first.** Each of the 8 planned lines was held against the 12 pages the models wrote after D6.
+  - **Lines 1, 3, 5 and 7 measured zero:** gradients, violet, glass, emoji, hype words, a second accent, entrance
+    motion. Per the rule above, they move to the server check (D4) instead of growing the prompt.
+  - **Line 8 (an accented word in a heading):** 0 of 12 pages. Also moved to D4.
+  - **Line 2 (cards) and the contact half of line 6:** already shipped in D6.
+  - **What the pages still did, and no check saw:**
+    - a small label straight above the h1, in sentence case ("Neighbourhood bakery", "For developers"): 10 of 12
+      pages;
+    - em dashes in the copy: 4 of DeepSeek's 6 pages;
+    - facts nobody gave, which moved out of the contact fields into the prose ("the corner with the red awning",
+      "Registered non-profit", "Pickups across the region", a click count the backend does not offer): 5 of
+      DeepSeek's 6 pages, by hand count.
+- **Detectors before lines.** Two rules were added to `slop.ts`:
+  - `hero-eyebrow`: a short element straight before `<h1`, in any case.
+  - `em-dash`: dashes in copy; comments and a lone dash (an empty table cell) do not count.
+  - The saved D6 output was re-scored with them, with no new calls, to give the "before" column.
+  - Invented facts have no rule; they were counted by reading the pages, and are marked as a hand count.
+- **Three lines** in `COPY_RULES`, sent to every site that has the kit (they name no kit piece):
+  1. Start the page with its heading: no label, badge or tagline above the h1.
+  2. Plain sentences, without em dashes.
+  3. State only facts the request or the backend gives. Anything else about the business (where it is, what it is
+     registered as, areas served, reply times, features the backend lacks) becomes a marked placeholder. This line
+     absorbs D6's contact-details line.
+
+**After D3 (2026-12-12, same configuration: React + Vite, `RUNS=2`, the three design cases). Pages with the tell,
+before (D6 output, re-scored) → after.**
+
+| Model | Passed | Hero eyebrow | Em dash | Invented facts (hand count) | Card-sections | Our checks total |
+|---|---|---|---|---|---|---|
+| Haiku 5.5 | 5/6 → 6/6 | 5/6 → 1/6 | 0/6 → 0/6 | 0/6 → 1/6 | 1/6 → **4/6** | 8 → 14 |
+| DeepSeek v4.1 flash | 6/6 → 6/6 | 5/6 → 0/6 | 4/6 → 0/6 | 5/6 → 1/6 | 4/6 → 0/6 | 30 → 2 |
+
+- **The three lines work** on both models.
+  - The one invented fact left on each: DeepSeek's "nobody is paid, the books are never sold"; Haiku's "we work with
+    the schools to find out which books they need".
+  - impeccable still finds 0.
+- **Haiku's card-sections went up**, from 1 to 4 pages. These are not invented content:
+  - the bakery puts "Opening hours" and "Find us" in cards, which is a real sections-as-cards tell;
+  - the dev tool and the non-profit write out 3–4 feature or step cards, which is close to what the guide allows.
+  - With 6 pages per model this may be noise. It may also be a side effect of the heading line, since the hero lost
+    its label but nothing replaced it. Not tuned here.
+- **A new tell the lines caused: instructions to the owner in the visitor's copy.**
+  - DeepSeek: "This list is a starting point. Edit it to match what you actually bake." "Our times are not filled in
+    yet."
+  - Haiku: whole sentences as placeholders: "[One or two sentences about the bakery and how it started.]"
+  - Both are better than invented facts, but they are a tell of their own.
+  - **Next:**
+    - say that placeholders are short bracketed values, never notes to the owner;
+    - a rule that finds "edit this", "replace these", "not filled in" in copy.
+- **No regression.**
+  - Every case once on Haiku: 15/15 passed.
+  - The only finding outside the design cases was an em dash in an empty table cell; the rule now ignores a lone
+    dash.
 
 ## 6. Not confirmed
 

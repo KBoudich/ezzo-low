@@ -1,4 +1,4 @@
-import { CONTENT_RULES } from "./react-kit";
+import { CONTENT_RULES, COPY_RULES } from "./react-kit";
 
 /**
  * The layout classes (D6 in docs/web-templates-anti-slop.md). Kept apart so an older site's kit.css can be given
@@ -91,7 +91,8 @@ export const ASTRO_KIT_GUIDE = `CSS classes in src/styles/kit.css (already loade
 - Forms: field > label.label + input.input (or textarea.textarea) + p.hint; aria-invalid="true" marks an error.
 - badge, badge-accent; alert (error) and alert alert-ok; empty (empty state).
 - Tables: div.table-wrap > table.table.
-For colours in your own CSS use the variables, e.g. color: var(--muted); background: var(--surface).`;
+For colours in your own CSS use the variables, e.g. color: var(--muted); background: var(--surface).
+${COPY_RULES}`;
 
 export const ASTRO_LAYOUT_GUIDE = `Layout classes, also in kit.css:
 - section (add section-muted or section-accent for a tinted band) > div.section-inner (add narrow or wide): one band of the page.

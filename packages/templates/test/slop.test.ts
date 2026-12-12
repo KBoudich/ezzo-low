@@ -12,7 +12,7 @@ const PLANTED = `export function App() {
       <div className="text-gray-500">🚀 Trusted by 10,000+ happy customers</div>
       <a href="/start">Get started →</a>
       <Card>One</Card><Card>Two</Card><Card>Three</Card>
-      <p>Visit us at 12 Mill Street or call (555) 123-4567.</p>
+      <p>Visit us at 12 Mill Street or call (555) 123-4567 — any day.</p>
       <style>{".x { font-family: Inter, sans-serif; background: linear-gradient(90deg, #8b5cf6, #fff); }"}</style>
     </section>
   );
@@ -26,10 +26,12 @@ describe("the static slop checks", () => {
       "arrow-on-links",
       "caps-eyebrow",
       "card-sections",
+      "em-dash",
       "emoji-icon",
       "glass",
       "gradient-text",
       "hard-coded-colour",
+      "hero-eyebrow",
       "hype-copy",
       "invented-detail",
       "invented-stat",
@@ -39,6 +41,29 @@ describe("the static slop checks", () => {
     expect(counts["violet-gradient"]).toBe(3); // from-indigo, to-purple, and the hex gradient
     expect(counts["emoji-icon"]).toBe(2);
     expect(counts["invented-detail"]).toBe(2); // the street and the phone number
+  });
+
+  test("a label straight above the h1 is an eyebrow in any case; a heading on its own is not", () => {
+    const eyebrow = (t: string) =>
+      slopCounts(slopFindings({ "src/A.tsx": t }))["hero-eyebrow"] ?? 0;
+    expect(
+      eyebrow(
+        '<p className="text-sm text-[var(--accent)]">Neighbourhood bakery</p>\n<h1>Bread</h1>',
+      ),
+    ).toBe(1);
+    expect(
+      eyebrow(
+        '<Badge tone="accent">\n<Link2 aria-hidden />\nFor developers\n</Badge>\n<h1>Links</h1>',
+      ),
+    ).toBe(1);
+    expect(eyebrow("<header><h1>Bread</h1><p>Baked daily.</p></header>")).toBe(0);
+  });
+
+  test("an em dash in a comment is not copy", () => {
+    expect(
+      slopFindings({ "src/A.tsx": "// one — two\n/* three — four */\n<p>Plain.</p>" }),
+    ).toEqual([]);
+    expect(slopFindings({ "src/A.tsx": '<Td>{row.total ?? "—"}</Td>\n<td>—</td>' })).toEqual([]);
   });
 
   test("cards for a list are fine; a page made of cards is not", () => {

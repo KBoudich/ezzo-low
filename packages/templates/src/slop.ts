@@ -71,6 +71,22 @@ const RULES: Record<string, (text: string, path: string) => number> = {
           (/text-transform:\s*uppercase/.test(line) && /letter-spacing/.test(line)),
       ).length,
   "arrow-on-links": (t) => count(t, /→|&rarr;/g),
+  // A small label straight above the page's main heading ("Neighbourhood bakery"), in any case: the hero eyebrow.
+  "hero-eyebrow": (t) =>
+    count(
+      t,
+      /<(p|span|div|small|Badge)\b[^>]*>(\s*<[A-Z]\w*[^>]*\/>)?[^<{]{2,60}<\/(p|span|div|small|Badge)>\s*<h1\b/g,
+    ),
+  // The em dash, the commonest mark of machine-written copy. Comments are not copy, and a dash alone (an empty
+  // table cell, {x ?? "—"}) is not a sentence.
+  "em-dash": (t, p) =>
+    p.endsWith(".css")
+      ? 0
+      : t
+          .split("\n")
+          .filter((line) => !/^\s*(\/\/|\/?\*)/.test(line))
+          .map((line) => line.replace(/(["'`>])\s*(—|&mdash;)\s*(["'`<])/g, "$1$3"))
+          .reduce((n, line) => n + count(line, /—|&mdash;/g), 0),
   // The "SaaS-card kit": a page chopped into cards. A card is for a repeated item; three or more written out in one
   // file are sections dressed as cards (a card inside a .map() is a list item, so it counts once).
   "card-sections": (t) => {
