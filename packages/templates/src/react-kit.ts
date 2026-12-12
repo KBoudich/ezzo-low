@@ -260,15 +260,114 @@ export function Page({
   );
 }
 `,
+  "src/components/ui/layout.tsx": `import { ImageIcon } from "lucide-react";
+import type { HTMLAttributes, ReactNode } from "react";
+import { cn } from "../../lib/cn";
+
+const tones = {
+  plain: "",
+  muted: "bg-[var(--surface-2)]",
+  accent: "bg-[var(--accent-soft)]",
+};
+const widths = { prose: "max-w-3xl", normal: "max-w-5xl", wide: "max-w-7xl" };
+
+/** One band of a page: a full-width background, with the content centred at a width. */
+export function Section({
+  tone = "plain",
+  width = "normal",
+  className,
+  children,
+  ...props
+}: HTMLAttributes<HTMLElement> & { tone?: keyof typeof tones; width?: keyof typeof widths }) {
+  return (
+    <section className={cn("w-full py-16 sm:py-24", tones[tone], className)} {...props}>
+      <div className={cn("mx-auto w-full px-4 sm:px-6", widths[width])}>{children}</div>
+    </section>
+  );
+}
+
+/** Text beside media, stacked on phones. The media goes on the end side unless side is "start". */
+export function Split({
+  media,
+  side = "end",
+  className,
+  children,
+}: {
+  media: ReactNode;
+  side?: "start" | "end";
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={cn("grid items-center gap-8 md:grid-cols-2 md:gap-12", className)}>
+      <div className={cn("flex flex-col gap-4", side === "start" && "md:order-2")}>{children}</div>
+      <div className={cn(side === "start" && "md:order-1")}>{media}</div>
+    </div>
+  );
+}
+
+/** Running text at a width that stays easy to read. */
+export function Prose({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+  return <div className={cn("flex max-w-[65ch] flex-col gap-4 leading-relaxed", className)} {...props} />;
+}
+
+const ratios = { square: "aspect-square", video: "aspect-video", portrait: "aspect-[3/4]", landscape: "aspect-[4/3]" };
+
+/** An image at a fixed shape. Without src it is a placeholder, labelled with the alt text, for the person to replace. */
+export function Media({
+  src,
+  alt,
+  ratio = "landscape",
+  className,
+}: {
+  src?: string;
+  alt: string;
+  ratio?: keyof typeof ratios;
+  className?: string;
+}) {
+  return (
+    <div className={cn("overflow-hidden rounded-[var(--radius)] bg-[var(--surface-2)]", ratios[ratio], className)}>
+      {src ? (
+        <img src={src} alt={alt} className="h-full w-full object-cover" />
+      ) : (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-2 border border-dashed border-[var(--line)] rounded-[var(--radius)] p-4 text-center text-sm text-[var(--muted)]">
+          <ImageIcon aria-hidden className="size-6" />
+          <span>{alt}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+`,
   "src/components/ui/index.ts": `export { Badge } from "./badge";
 export { Button } from "./button";
 export { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "./card";
 export { Alert, EmptyState, Spinner } from "./feedback";
 export { Field, Input, Label, Textarea } from "./input";
+export { Media, Prose, Section, Split } from "./layout";
 export { Page } from "./page";
 export { Table, Td, Th } from "./table";
 `,
 };
+
+/**
+ * Two rules on what a page is made of, told only with the layout pieces (D6 in docs/web-templates-anti-slop.md):
+ * the eval found every page built as a stack of cards, with invented addresses and phone numbers.
+ */
+export const CONTENT_RULES = `Build page content from these; use cards only for repeated items in a list (products, posts, people).
+Never invent addresses, phone numbers, emails or opening hours: write a clearly marked placeholder such as "[Your address]" for the person to fill in.`;
+
+/**
+ * The layout pieces, told apart from the rest of the guide because sites made before them lack the file: the
+ * model is told about them only when the file is there (see `hasLayout`).
+ */
+export const REACT_LAYOUT_GUIDE = `Layout pieces in src/components/ui/layout.tsx (import them from that file):
+- Section({ tone?: "plain" | "muted" | "accent", width?: "prose" | "normal" | "wide", children }): one band of the page.
+- Split({ media, side?: "start" | "end", children }): text beside media, stacked on phones.
+- Prose({ children }): running text at a readable width.
+- Media({ src?, alt, ratio?: "square" | "video" | "portrait" | "landscape" }): an image; without src a placeholder the person replaces. Never invent image URLs.
+A home or landing page can be a <main> holding Sections instead of a Page; the first Section holds the h1.
+${CONTENT_RULES}`;
 
 /** What the model is told about the kit, so it can use it without spending a call to read the files. */
 export const REACT_KIT_GUIDE = `Components in src/components/ui (import from "./components/ui" in src/App.tsx):
@@ -281,3 +380,9 @@ export const REACT_KIT_GUIDE = `Components in src/components/ui (import from "./
 - Alert({ tone?: "danger" | "ok", title, children? }), EmptyState({ title, description?, action? }), Spinner.
 Icons: lucide-react (e.g. import { Link2, Copy } from "lucide-react"); size them with className="size-4".
 For colours in your own markup use the variables, e.g. text-[var(--muted)], bg-[var(--surface)], border-[var(--line)].`;
+
+export const REACT_LAYOUT = {
+  file: "src/components/ui/layout.tsx",
+  marker: "export function Split",
+  guide: REACT_LAYOUT_GUIDE,
+};

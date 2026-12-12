@@ -4,6 +4,7 @@ import { BundlerRuntime, type PreviewRuntime } from "@ezzo-low/preview";
 import {
   applyLook,
   dealLooks,
+  hasLayout,
   kitUpgrade,
   LOOKS,
   lookOf,
@@ -467,6 +468,16 @@ export function Workbench({
         <span className="pill">{template.label}</span>
         <span className="pill">{String(node.props.path)}</span>
         <span className="wb-bar-end">
+          {hasKit && !hasLayout(template.kit, files) && (
+            <button
+              type="button"
+              disabled={busy || accepting || !!proposal}
+              title="Adds the layout pieces (sections, text beside media, readable text, images) this site was made without. Shown as a change to accept."
+              onClick={() => proposeFiles(kitUpgrade(template.kit, files), "Update the design kit")}
+            >
+              Update the design kit
+            </button>
+          )}
           {hasKit ? (
             <label className="wb-look">
               Look

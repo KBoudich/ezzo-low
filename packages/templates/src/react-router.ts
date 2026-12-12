@@ -7,7 +7,7 @@ import {
   lookById,
   themeCss,
 } from "./design";
-import { REACT_KIT_GUIDE, reactKit } from "./react-kit";
+import { REACT_KIT_GUIDE, REACT_LAYOUT, reactKit } from "./react-kit";
 import type { Template } from "./types";
 
 const RR = "^7.18.7";
@@ -180,6 +180,7 @@ export const reactRouter: Template = {
     theme: "src/theme.css",
     files: reactKit,
     guide: KIT_GUIDE,
+    layout: REACT_LAYOUT,
     // root.tsx loads the theme and holds the page's <head>.
     entry: { file: "src/root.tsx", line: 'import "./theme.css";' },
     head: "src/root.tsx",

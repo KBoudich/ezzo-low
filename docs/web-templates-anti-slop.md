@@ -246,7 +246,7 @@ ignores move to the server check (D4) instead of growing the prompt.
 | D3 | Ban list in `kit.guide` | Eval slop counts drop, build pass rate unchanged |
 | D2 | `DESIGN.md` plus the new `PLAN_RULES` lines | Two runs on different subjects pick different looks and signatures |
 | D4 | Server slop check (impeccable plus ours), Floor into self-heal, Taste as notes, `--kept` on restyle | Planted page reports both waves; a Floor finding produces one fix proposal that needs Accept |
-| D6 | Layout pieces, hero recipes, Motion in React kit | Eval cases use `Section` and `Split`, not only `Card` |
+| D6 | Layout pieces, hero recipes, Motion in React kit | **First slice done**: every design page uses the layout pieces (§5b); hero recipes, `Stat`/`LogoRow` and Motion are still to do |
 | D7 | Reference to `DESIGN.md`, optional critique | Later, on request |
 
 D0, D1 and D5a do not touch prompts and can go first. D3 and D2 change prompts, so each needs a cheap-model eval
@@ -324,6 +324,58 @@ before it is trusted.
   - **D3's line 2:** cards only for repeated items.
   - **A line on not inventing contact details** (use a clear placeholder the person fills in).
   - A ban list aimed at gradients would change nothing that was measured.
+
+## 5b. Built (2026-12-12): D6, first slice
+
+- **Layout pieces.**
+  - **React kit:** a new file, `src/components/ui/layout.tsx`, with:
+    - `Section` (a full-width band with a tone and a width),
+    - `Split` (text beside media, stacked on phones),
+    - `Prose` (text at 65ch),
+    - `Media` (an image at a fixed shape; with no `src`, a dashed placeholder labelled with its alt text).
+  - **Astro kit:** the same pieces as classes at the end of `kit.css`.
+  - All of them hold no state, so Next.js server pages can use them.
+- **Two guide lines**, sent only together with the layout pieces, so their effect can be traced to them:
+  - Use cards only for repeated items.
+  - Never invent addresses, phone numbers, emails or opening hours; write a marked placeholder instead.
+  - The rest of D3's ban list is not added yet.
+- **Older sites.** The model is told about the pieces only when the site has them (`hasLayout`: the file holds its
+  marker).
+  - Otherwise a site made before today would be told to import a file it lacks, and its build would break.
+  - For such sites the workbench shows **Update the design kit**:
+    - `kitUpgrade` adds the missing file (React) or appends the classes to `kit.css` (Astro).
+    - The change is shown as a proposal to accept.
+  - Tests cover both template kinds and both kinds of instructions.
+- **Left out on purpose:**
+  - `Stat`, `LogoRow` and `Marquee` invite the invented numbers and logos just measured.
+  - `Reveal` and Motion need a client component and a new package in three templates.
+  - Hero recipes belong with the plan turn (D2).
+- **Eval:** a new "layout pages" column counts the written pages that use `Section`, `Split` or `Prose`.
+- **Checked:**
+  - `bun run check` passes, with 1207 tests.
+  - `check:build` builds all four starters for real.
+  - `DRY=1` gives slop 0 in the starter, and the planted page is still caught.
+
+**After D6 (2026-12-12, same configuration as the baseline: React + Vite, `RUNS=2`, the three design cases).**
+
+| Model | Passed | Our checks (baseline) | impeccable | By rule | Pages using layout pieces |
+|---|---|---|---|---|---|
+| Haiku 5.5 | 5/6: one bakery page did not build (no `App` export, the same failure as in the baseline; it wrote the page without reading it first) | 3 (14) | 0 | card-sections 3 | 6/6 |
+| DeepSeek v4.1 flash | 6/6 | 16 (30) | 0 | card-sections 14, caps-eyebrow 2 | 6/6 |
+
+- **Invented addresses and phone numbers:** gone. invented-detail went from 2 and 5 to 0 for both models.
+- **Pages built only from cards:** gone. Every page now has sections and a split.
+  - The remaining card-sections findings are grids of 3 to 5 cards inside a section, mostly the dev tool's and the
+    non-profit's "what we offer" lists.
+  - Some of these are what the guide allows (repeated items), so the rule now over-counts somewhat. DeepSeek uses
+    them more than Haiku.
+- **No regression on the other cases.**
+  - Every case once on Haiku: 15/15 passed, slop 3 in total.
+  - The app-screen cases still use `Page` and no layout pieces, which is right for screens.
+- **Next:**
+  - D3's remaining lines, each measured the same way.
+  - Making card-sections tell a list of items from a page of cards.
+  - D2 with hero recipes.
 
 ## 6. Not confirmed
 

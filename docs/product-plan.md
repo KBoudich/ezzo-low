@@ -156,6 +156,7 @@ Done on 2026-12-12: D0 (slop counts and three design cases in `frontend-eval`), 
 tells by a test; new sites are seeded in the first dealt look) and D5a (motion values and a reduced-motion block in every
 theme). Baseline: no first-wave tells from Haiku 5.5 or DeepSeek v4.1 flash, but every page is a grid of cards and the
 bakery and charity pages invent addresses, so the kit's layout pieces (D6) come next.
+Also done on 2026-12-12: the first slice of D6 (layout pieces `Section`, `Split`, `Prose` and `Media`, plus guide lines on cards and invented contact details, told only to sites that have the pieces). In the same eval as the baseline, slop fell from 14 to 3 (Haiku 5.5) and from 30 to 16 (DeepSeek v4.1 flash), invented contact details fell to 0, and every design page used the layout pieces (`docs/web-templates-anti-slop.md` §5b).
 
 This is the feature people will judge ezzo-low by.
 

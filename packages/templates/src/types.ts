@@ -22,6 +22,11 @@ export type Template = {
     files: Files;
     /** What the model is told about the kit, so it need not read it. */
     guide: string;
+    /**
+     * The layout pieces (Section, Split, Prose, Media), which sites made before them lack. The model is told
+     * `guide` only when `file` holds `marker`; `css`, when given, is appended to an existing `file` that lacks it.
+     */
+    layout: { file: string; marker: string; guide: string; css?: string };
     /** The file that must load the theme and kit, and the line that does it. */
     entry: { file: string; line: string };
     /** The file with the page's <head>, which loads the look's web font. */

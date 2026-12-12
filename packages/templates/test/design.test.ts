@@ -6,8 +6,10 @@ import {
   dealLooks,
   filesAt,
   fontPackagesIn,
+  hasLayout,
   kitUpgrade,
   LOOKS,
+  layoutUses,
   lookOf,
   nextjs,
   OVERUSED_FONTS,
@@ -16,6 +18,7 @@ import {
   tellsOf,
   themeCss,
 } from "../src";
+import { REACT_KIT_GUIDE } from "../src/react-kit";
 
 describe("the design brief and kit", () => {
   test("every look defines the same variables, and the theme file names its look", () => {
@@ -224,5 +227,56 @@ describe("motion", () => {
   test("feedback that has to move opts out: the kit's spinner", () => {
     expect(reactVite.files["src/components/ui/feedback.tsx"]).toContain('data-motion="essential"');
     expect(themeCss("studio")).toContain(':not([data-motion="essential"])');
+  });
+});
+
+describe("the layout pieces", () => {
+  const all = [reactVite, reactRouter, nextjs, astro];
+
+  test("every starter has them, and the model is told how to use them", () => {
+    for (const t of all) {
+      expect(hasLayout(t.kit, t.files)).toBe(true);
+      expect(t.kit.layout.guide).toContain("only for repeated items");
+      expect(t.kit.layout.guide).toContain("Never invent addresses");
+    }
+    expect(reactVite.files["src/components/ui/index.ts"]).toContain('from "./layout"');
+  });
+
+  test("the React Router and Next.js guides still say where their pages are", () => {
+    for (const t of [reactRouter, nextjs]) expect(t.kit.guide).not.toBe(REACT_KIT_GUIDE);
+  });
+
+  test("an older React site lacks them until the kit is updated, which adds the file", () => {
+    const old = { ...reactVite.files };
+    delete old["src/components/ui/layout.tsx"];
+    expect(hasLayout(reactVite.kit, old)).toBe(false);
+    const up = kitUpgrade(reactVite.kit, old);
+    expect(Object.keys(up)).toContain("src/components/ui/layout.tsx");
+    expect(hasLayout(reactVite.kit, { ...old, ...up })).toBe(true);
+  });
+
+  test("an older Astro site's kit.css is given the classes at its end, once", () => {
+    const css = astro.files["src/styles/kit.css"]!;
+    const before = css.slice(0, css.indexOf("/* Layout:")).trimEnd();
+    const old = { ...astro.files, "src/styles/kit.css": before };
+    expect(hasLayout(astro.kit, old)).toBe(false);
+    const up = kitUpgrade(astro.kit, old);
+    expect(up["src/styles/kit.css"]!.startsWith(before)).toBe(true);
+    const after = { ...old, ...up };
+    expect(hasLayout(astro.kit, after)).toBe(true);
+    expect(kitUpgrade(astro.kit, after)["src/styles/kit.css"]).toBeUndefined();
+  });
+
+  test("pages that use them are counted; a page of cards is not", () => {
+    const files = {
+      "src/App.tsx":
+        '<main><Section tone="muted"><Split media={<Media alt="Bread" />}>hi</Split></Section></main>',
+      "src/pages/index.astro":
+        '<section class="section"><div class="section-inner">hi</div></section>',
+      "src/Cards.tsx": "<Card /><Card /><Card />",
+      "src/theme.css": ".section {}",
+    };
+    expect(layoutUses(files)).toBe(2);
+    expect(layoutUses(files, ["src/Cards.tsx"])).toBe(0);
   });
 });

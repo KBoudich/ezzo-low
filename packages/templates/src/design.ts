@@ -745,7 +745,16 @@ type KitShape = {
   entry: { file: string; line: string };
   /** A file that may still hold a Google Fonts link from an earlier version; it is removed. */
   head: string;
+  layout?: { file: string; marker: string; css?: string };
 };
+
+/** Whether the site has the layout pieces (Section, Split, Prose, Media), so the model may be told about them. */
+export function hasLayout(
+  kit: { layout: { file: string; marker: string } },
+  files: Record<string, string>,
+): boolean {
+  return files[kit.layout.file]?.includes(kit.layout.marker) ?? false;
+}
 
 /** The files a change of look touches: the theme, the font imports, the font packages, any old font link. */
 function fontChanges(
@@ -776,8 +785,9 @@ export function applyLook(
 }
 
 /**
- * What an older site needs to get the design kit: the theme and kit files it lacks, the entry file loading them
- * and the look's fonts, and the font packages. Files the site already has are otherwise left alone.
+ * What an older site needs to get the design kit: the theme and kit files it lacks, the layout classes its kit.css
+ * lacks, the entry file loading them and the look's fonts, and the font packages. Files the site already has are
+ * otherwise left alone.
  */
 export function kitUpgrade(
   kit: KitShape,
@@ -788,6 +798,11 @@ export function kitUpgrade(
   const out: Record<string, string> = {};
   if (!(kit.theme in files)) out[kit.theme] = themeCss(id);
   for (const [path, text] of Object.entries(kit.files)) if (!(path in files)) out[path] = text;
+  // A kit file from before the layout pieces (Astro's kit.css) is given them at its end.
+  const layout = kit.layout;
+  const old = layout?.css ? files[layout.file] : undefined;
+  if (layout?.css && old !== undefined && !old.includes(layout.marker))
+    out[layout.file] = `${old.trimEnd()}\n\n${layout.css}`;
   Object.assign(out, fontChanges(kit, files, id));
   const entry = out[kit.entry.file] ?? files[kit.entry.file];
   const first = kit.entry.line.split("\n")[0]!;

@@ -114,3 +114,17 @@ export function slopCounts(findings: SlopFinding[]): Record<string, number> {
   for (const f of findings) out[f.rule] = (out[f.rule] ?? 0) + f.count;
   return out;
 }
+
+/** A page built from the kit's layout pieces: the React components, or the Astro classes. */
+const LAYOUT_PIECE = /<(Section|Split|Prose)\b|class(Name)?="[^"]*\b(section|split|prose)\b/;
+
+/**
+ * How many of the given page files use the layout pieces (Section, Split or Prose): the measure that pages are
+ * not only stacks of cards (D6 in docs/web-templates-anti-slop.md).
+ */
+export function layoutUses(files: Record<string, string>, paths?: string[]): number {
+  return (paths ?? Object.keys(files)).filter((path) => {
+    const text = files[path];
+    return text !== undefined && /\.(tsx|jsx|astro)$/.test(path) && LAYOUT_PIECE.test(text);
+  }).length;
+}

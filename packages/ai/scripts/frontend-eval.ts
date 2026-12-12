@@ -7,7 +7,8 @@
  * Every row also counts the tells of AI-made pages in the files the model wrote (the "slop" column): our static
  * checks (@ezzo-low/templates slopFindings) and impeccable's detector (npx, pinned; IMPECCABLE=0 skips it). They are
  * a measurement, never a failure. The design-* cases build a home page for three unlike subjects, each in the look
- * dealt for it (docs/web-templates-anti-slop.md, D0).
+ * dealt for it (docs/web-templates-anti-slop.md, D0). "layout pages" counts the written pages that use the kit's
+ * Section, Split or Prose (D6), the sign that a page is more than a stack of cards.
  * TEMPLATE picks the starter: react-vite (default) or react-router. React Router has two more cases (a second page
  * must register itself; the API client must not be called from a loader). Its pages are checked by bundling each
  * route file; they are not run in a browser, because a server-rendered app needs a dev server (the runtime column
@@ -40,6 +41,7 @@ import {
   astro,
   authClientSource,
   dealLooks,
+  layoutUses,
   lookSubject,
   nextjs,
   reactRouter,
@@ -351,6 +353,8 @@ type Row = {
   look?: string;
   /** Tells of AI-made pages in the files the model wrote, by rule: ours, and impeccable's detector (prefixed). */
   slop?: Record<string, number>;
+  /** How many written pages use the kit's layout pieces (Section, Split, Prose), not only cards (D6). */
+  layout?: number;
 };
 
 type Built = { count: number; first?: string; packages: string[]; built?: Bundle };
@@ -837,6 +841,7 @@ for (const modelName of models) {
         if (invented.length)
           row.notes.push(`imports packages that are not installed: ${invented.join(", ")}`);
         row.slop = { ...slopCounts(slopFindings(after, row.paths)), ...detect(after, row.paths) };
+        row.layout = layoutUses(after, row.paths);
         row.unlistedCalls = unlisted(proposed);
         if (row.unlistedCalls.length)
           row.notes.push(`calls not in the contract: ${row.unlistedCalls.join(", ")}`);
@@ -928,7 +933,7 @@ for (const modelName of models) {
       }
       rows.push(row);
       console.log(
-        `${row.infra ? "ERROR" : row.ok ? "PASS" : "FAIL"} ${modelName.split("/").at(-1)} #${run} ${c.name.padEnd(18)} calls ${row.calls ?? "-"}, tokens ${row.tokens?.input ?? "-"}/${row.tokens?.output ?? "-"}, first draft ${row.msToFirstDraft ?? "-"} ms, proposal ${row.msToProposal ?? "-"} ms, edits ${row.usedEdits ? "yes" : "no"}, build errors ${row.buildErrors ?? "-"}, slop ${slopText(row.slop)}${row.notes.length ? `\n     ${row.notes.join("\n     ")}` : ""}${row.triedLocked?.length ? `\n     tried locked: ${row.triedLocked.join(", ")}` : ""}${c.refused ? `\n     said: ${row.reply?.replace(/\s+/g, " ") ?? "(nothing)"}` : ""}`,
+        `${row.infra ? "ERROR" : row.ok ? "PASS" : "FAIL"} ${modelName.split("/").at(-1)} #${run} ${c.name.padEnd(18)} calls ${row.calls ?? "-"}, tokens ${row.tokens?.input ?? "-"}/${row.tokens?.output ?? "-"}, first draft ${row.msToFirstDraft ?? "-"} ms, proposal ${row.msToProposal ?? "-"} ms, edits ${row.usedEdits ? "yes" : "no"}, build errors ${row.buildErrors ?? "-"}, slop ${slopText(row.slop)}, layout pages ${row.layout ?? "-"}${row.notes.length ? `\n     ${row.notes.join("\n     ")}` : ""}${row.triedLocked?.length ? `\n     tried locked: ${row.triedLocked.join(", ")}` : ""}${c.refused ? `\n     said: ${row.reply?.replace(/\s+/g, " ") ?? "(nothing)"}` : ""}`,
       );
     }
   }
@@ -961,7 +966,7 @@ for (const m of models) {
     const of = mine.filter((r) => r.name === c.name);
     if (of.length)
       console.log(
-        `  ${c.name.padEnd(18)} ${of.filter((r) => r.ok).length}/${of.length}, slop ${of.map((r) => slopTotal(r.slop)).join("/")}${c.subject ? ` (look ${of[0]!.look})` : ""}`,
+        `  ${c.name.padEnd(18)} ${of.filter((r) => r.ok).length}/${of.length}, slop ${of.map((r) => slopTotal(r.slop)).join("/")}, layout pages ${of.map((r) => r.layout ?? "-").join("/")}${c.subject ? ` (look ${of[0]!.look})` : ""}`,
       );
   }
 }

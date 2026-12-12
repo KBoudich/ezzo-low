@@ -7,7 +7,7 @@ import {
   lookById,
   themeCss,
 } from "./design";
-import { REACT_KIT_GUIDE, reactKit } from "./react-kit";
+import { REACT_KIT_GUIDE, REACT_LAYOUT, reactKit } from "./react-kit";
 import type { Template } from "./types";
 
 const files: Files = {
@@ -118,6 +118,7 @@ export const reactVite: Template = {
     theme: "src/theme.css",
     files: reactKit,
     guide: REACT_KIT_GUIDE,
+    layout: REACT_LAYOUT,
     entry: { file: "src/main.tsx", line: 'import "./theme.css";' },
     head: "index.html",
   },

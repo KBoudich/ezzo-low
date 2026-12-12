@@ -1,5 +1,5 @@
 import type { Files } from "@ezzo-low/graph";
-import { ASTRO_KIT_CSS, ASTRO_KIT_GUIDE } from "./astro-kit";
+import { ASTRO_KIT_CSS, ASTRO_KIT_GUIDE, ASTRO_LAYOUT_CSS, ASTRO_LAYOUT_GUIDE } from "./astro-kit";
 import {
   DEFAULT_LOOK,
   DESIGN_RULES,
@@ -119,6 +119,12 @@ export const astro: Template = {
     theme: "src/styles/theme.css",
     files: { "src/styles/kit.css": ASTRO_KIT_CSS },
     guide: ASTRO_KIT_GUIDE,
+    layout: {
+      file: "src/styles/kit.css",
+      marker: ".split {",
+      guide: ASTRO_LAYOUT_GUIDE,
+      css: ASTRO_LAYOUT_CSS,
+    },
     entry: {
       file: "src/layouts/Layout.astro",
       line: 'import "../styles/theme.css";\nimport "../styles/kit.css";',

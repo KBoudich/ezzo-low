@@ -7,7 +7,7 @@ import {
   lookById,
   themeCss,
 } from "./design";
-import { REACT_KIT_GUIDE, reactKit } from "./react-kit";
+import { REACT_KIT_GUIDE, REACT_LAYOUT, reactKit } from "./react-kit";
 import type { Template } from "./types";
 
 /**
@@ -153,6 +153,7 @@ export const nextjs: Template = {
     theme: "src/theme.css",
     files: reactKit,
     guide: KIT_GUIDE,
+    layout: REACT_LAYOUT,
     // layout.tsx loads the theme and holds the page's <html>.
     entry: { file: "src/app/layout.tsx", line: 'import "../theme.css";' },
     head: "src/app/layout.tsx",

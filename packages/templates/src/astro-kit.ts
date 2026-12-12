@@ -1,3 +1,28 @@
+import { CONTENT_RULES } from "./react-kit";
+
+/**
+ * The layout classes (D6 in docs/web-templates-anti-slop.md). Kept apart so an older site's kit.css can be given
+ * them, and so the model is told about them only when they are there (see `hasLayout`).
+ */
+export const ASTRO_LAYOUT_CSS = `/* Layout: bands of the page, text beside media, running text, images. */
+.section { padding: 4rem 0; }
+@media (min-width: 640px) { .section { padding: 6rem 0; } }
+.section-muted { background: var(--surface-2); }
+.section-accent { background: var(--accent-soft); }
+.section-inner { width: 100%; max-width: 64rem; margin: 0 auto; padding: 0 1rem; }
+@media (min-width: 640px) { .section-inner { padding: 0 1.5rem; } }
+.section-inner.narrow { max-width: 48rem; }
+.section-inner.wide { max-width: 80rem; }
+.split { display: grid; gap: 2rem; align-items: center; }
+@media (min-width: 768px) { .split { grid-template-columns: 1fr 1fr; gap: 3rem; } .split-media-start > :first-child { order: 2; } }
+.prose { max-width: 65ch; line-height: 1.7; }
+.prose > * { margin: 0; }
+.prose > * + * { margin-top: 1rem; }
+.media { overflow: hidden; border-radius: var(--radius); background: var(--surface-2); aspect-ratio: 4 / 3; }
+.media img { width: 100%; height: 100%; object-fit: cover; }
+.media-placeholder { display: flex; align-items: center; justify-content: center; padding: 1rem; text-align: center; border: 1px dashed var(--line); color: var(--muted); font-size: 0.875rem; }
+`;
+
 /**
  * The Astro template's kit: the same look as the React components, as plain CSS classes, because Astro pages
  * here use no UI framework. It reads the theme's variables.
@@ -56,7 +81,8 @@ img, svg { display: block; max-width: 100%; }
 .table td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--line); }
 
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-`;
+
+${ASTRO_LAYOUT_CSS}`;
 
 export const ASTRO_KIT_GUIDE = `CSS classes in src/styles/kit.css (already loaded by the Layout):
 - Page frame: <div class="page"><header class="page-header"><div><h1 class="page-title">…</h1><p class="page-lead">…</p></div>…actions…</header>…</div>
@@ -66,3 +92,11 @@ export const ASTRO_KIT_GUIDE = `CSS classes in src/styles/kit.css (already loade
 - badge, badge-accent; alert (error) and alert alert-ok; empty (empty state).
 - Tables: div.table-wrap > table.table.
 For colours in your own CSS use the variables, e.g. color: var(--muted); background: var(--surface).`;
+
+export const ASTRO_LAYOUT_GUIDE = `Layout classes, also in kit.css:
+- section (add section-muted or section-accent for a tinted band) > div.section-inner (add narrow or wide): one band of the page.
+- split (add split-media-start to put the media first): text beside media, stacked on phones.
+- prose: running text at a readable width.
+- media with an <img> inside and a real alt; with no image yet, div.media.media-placeholder holding a short label the person replaces. Never invent image URLs.
+A home or landing page can be sections inside the Layout instead of the page frame; the first section holds the h1.
+${CONTENT_RULES}`;

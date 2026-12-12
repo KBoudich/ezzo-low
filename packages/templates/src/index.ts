@@ -23,6 +23,7 @@ export {
   FONT_VERSION,
   fontImports,
   fontPackagesIn,
+  hasLayout,
   kitUpgrade,
   LOOKS,
   type Look,
@@ -41,7 +42,7 @@ export {
 export { nextjs } from "./nextjs";
 export { reactRouter } from "./react-router";
 export { ordersScreen, reactVite } from "./react-vite";
-export { type SlopFinding, slopCounts, slopFindings } from "./slop";
+export { layoutUses, type SlopFinding, slopCounts, slopFindings } from "./slop";
 export type { Template } from "./types";
 
 export const templates: Readonly<Record<string, Template>> = {
