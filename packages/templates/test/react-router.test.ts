@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { fontPackagesIn, reactRouter, templateFor } from "../src";
 
 describe("react-router template", () => {
-  test("is the starter for SST's React component only", () => {
+  test("is the starter for SST's React component; Cloudflare's has its own variant", () => {
     expect(templateFor("aws.React")).toBe(reactRouter);
-    expect(templateFor("cloudflare.ReactRouter")).toBeUndefined();
+    expect(templateFor("cloudflare.ReactRouter")?.id).toBe("react-router-cloudflare");
   });
 
   test("every file it points the model at exists", () => {

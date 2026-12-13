@@ -4,6 +4,10 @@ Repo `/Users/kboudich/repos/ezzo-low` (bun monorepo, SST v4 designer). Branch `m
 Push only when the owner says "push". Read `CLAUDE.md` first (commands, architecture, rules), then `docs/product-plan.md` section P6 and its Backlog.
 (This file replaces the 2026-11-30 handoff, which is in git history.)
 
+## Starters for every SST web component (2026-12-13, ralph run)
+
+Four new starters: `astro-cloudflare`, `react-router-cloudflare`, `tanstack-start`, `tanstack-start-cloudflare`; Remix points to React Router; other languages are out of scope by design. Details, checks and eval numbers: `docs/product-plan.md`, Backlog item 7. The OpenRouter key reached its $5.00 limit mid-eval: DeepSeek on three of the four is partial. Left: the four in the designer's WebContainer preview, a real deploy, and why DeepSeek sometimes sends paths without contents on route-file templates.
+
 ## State
 
 Zero-trust security work is done and pushed (gate, fingerprinted waivers, CI lock v2). The vibecoding work, in order of the plan (P6):

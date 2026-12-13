@@ -49,6 +49,28 @@ describe("dev server errors", () => {
     ).toBe(3);
   });
 
+  test("TanStack Start: a page that throws, and a route file that does not compile (captured from vite dev)", () => {
+    const thrown = errorsIn([
+      "Error in renderToReadableStream: ReferenceError: error is not defined",
+      "at Home (/home/projects/web/src/routes/index.tsx:4:17)",
+      "at Object.react_stack_bottom_frame (/home/projects/web/node_modules/react-dom/cjs/react-dom-server.node.development.js:10956:18)",
+    ]);
+    expect(thrown).toEqual([
+      "Error in renderToReadableStream: ReferenceError: error is not defined",
+    ]);
+    const syntax = errorsIn([
+      'Error: Error transforming route file /home/projects/web/src/routes/index.tsx: SyntaxError: Unexpected token, expected "," (2:0)',
+      "at file:///home/projects/web/node_modules/@tanstack/router-generator/dist/esm/generator.js:144:13",
+      "2:46:55 PM [vite] (ssr) hmr update /src/index.css",
+      'Error [SyntaxError]: Unexpected token, expected "," (2:0)',
+      "at constructor (/home/projects/web/node_modules/@babel/parser/lib/index.js:369:19)",
+    ]);
+    expect(syntax).toEqual([
+      'Error: Error transforming route file /home/projects/web/src/routes/index.tsx: SyntaxError: Unexpected token, expected "," (2:0)',
+      'Error [SyntaxError]: Unexpected token, expected "," (2:0)',
+    ]);
+  });
+
   test("an unknown URL is not a bug", () => {
     expect(
       errorsIn([

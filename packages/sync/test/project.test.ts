@@ -9,6 +9,7 @@ import {
   lookSubject,
   reactRouter,
   reactVite,
+  tanstackStart,
 } from "@ezzo-low/templates";
 import { Node, Project, SyntaxKind } from "ts-morph";
 import { INFRA_FILE, isManagedSite, projectFiles } from "../src";
@@ -539,6 +540,13 @@ describe("which sites the designer manages", () => {
   test("a site written by hand elsewhere (app/ instead of src/) is not", () => {
     const hand = { [`${at}/package.json`]: "{}", [`${at}/app/root.tsx`]: "" };
     expect(isManagedSite(hand, reactRouter, at)).toBe(false);
+  });
+  test("a TanStack Start site follows the same rule", () => {
+    const pkg = { [`${at}/package.json`]: "{}" };
+    expect(isManagedSite({ ...pkg, [`${at}/src/api.ts`]: "" }, tanstackStart, at)).toBe(true);
+    expect(isManagedSite({ ...pkg, [`${at}/app/routes/index.tsx`]: "" }, tanstackStart, at)).toBe(
+      false,
+    );
   });
   test("a leading ./ or a trailing slash on the path makes no difference", () => {
     const hand = { "web/package.json": "{}", "web/app/root.tsx": "" };

@@ -6,7 +6,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { templates } from "../src";
+import { templates, wranglerConfigFor } from "../src";
 
 const only = process.argv[2];
 let failed = false;
@@ -18,8 +18,17 @@ for (const t of Object.values(templates)) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), contents);
   }
+  // A Cloudflare site builds against the wrangler config SST writes for a deploy (a Worker entry, its default
+  // compatibility date and nodejs_compat), passed in SST_WRANGLER_PATH. Written outside the site, as SST does.
+  const env = { ...process.env };
+  const config = wranglerConfigFor(t.id, dir);
+  if (config) {
+    const wrangler = join(dir, "..", `${t.id}.wrangler.json`);
+    writeFileSync(wrangler, JSON.stringify(config));
+    env.SST_WRANGLER_PATH = wrangler;
+  }
   const run = (cmd: string, args: string[]) =>
-    execFileSync(cmd, args, { cwd: dir, encoding: "utf8", stdio: "pipe" });
+    execFileSync(cmd, args, { cwd: dir, encoding: "utf8", stdio: "pipe", env });
   const started = Date.now();
   try {
     run("npm", ["install", "--no-audit", "--no-fund"]);

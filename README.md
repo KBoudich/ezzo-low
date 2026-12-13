@@ -97,7 +97,7 @@ Run the pieces separately with `bun run dev:server` and `bun run dev:web`.
 | `@ezzo-low/catalog` | The component catalog, extracted from SST's own sources, plus connection rules. |
 | `@ezzo-low/sync` | Graph to SST code and back. Rewrites only what it manages; hand-written code is left alone. |
 | `@ezzo-low/ai` | What a model may do: typed canvas operations and checked file writes, with an OpenAI-compatible client. |
-| `@ezzo-low/templates` | Starter projects per frontend framework (React + Vite, Astro, React Router, Next.js) and what the AI may do in each. |
+| `@ezzo-low/templates` | Starter projects per frontend framework (React + Vite, Astro, React Router, Next.js, TanStack Start; Astro, React Router and TanStack Start also on Cloudflare) and what the AI may do in each. React and Astro only, by design: Remix points to React Router, and SvelteKit, Nuxt, SolidStart and Analog sites are deployed but written elsewhere. |
 | `@ezzo-low/preview` | Runs a generated frontend in the browser. |
 | `@ezzo-low/state` | Reads `sst state export` and Pulumi event logs; maps canvas components to deployed resources and reports drift. Browser-safe. |
 | `@ezzo-low/collab` | Real-time collaboration on a Cloudflare Durable Object (Yjs). Spike; runs locally on `workerd`. |

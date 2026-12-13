@@ -1,10 +1,12 @@
 import { frontends } from "@ezzo-low/catalog";
 import type { Files } from "@ezzo-low/graph";
 import { astro } from "./astro";
+import { astroCloudflare, reactRouterCloudflare, tanstackStartCloudflare } from "./cloudflare";
 import { applyLook } from "./design";
 import { nextjs } from "./nextjs";
 import { reactRouter } from "./react-router";
 import { reactVite } from "./react-vite";
+import { tanstackStart } from "./tanstack-start";
 import type { Template } from "./types";
 
 export {
@@ -15,6 +17,15 @@ export {
 } from "./api-client";
 export { apiContractSource, type ContractRoute } from "./api-contract";
 export { astro } from "./astro";
+export {
+  astroCloudflare,
+  reactRouterCloudflare,
+  SST_WRANGLER_CHECK,
+  tanstackStartCloudflare,
+  WORKERS_RULE,
+  WRANGLER_MAIN,
+  wranglerConfigFor,
+} from "./cloudflare";
 export {
   applyLook,
   contrast,
@@ -55,6 +66,7 @@ export {
   slopCounts,
   slopFindings,
 } from "./slop";
+export { tanstackStart } from "./tanstack-start";
 export type { Template } from "./types";
 
 export const templates: Readonly<Record<string, Template>> = {
@@ -62,6 +74,10 @@ export const templates: Readonly<Record<string, Template>> = {
   [astro.id]: astro,
   [reactRouter.id]: reactRouter,
   [nextjs.id]: nextjs,
+  [astroCloudflare.id]: astroCloudflare,
+  [reactRouterCloudflare.id]: reactRouterCloudflare,
+  [tanstackStart.id]: tanstackStart,
+  [tanstackStartCloudflare.id]: tanstackStartCloudflare,
 };
 
 /** The starter for a frontend component kind, if we have one for its framework. */

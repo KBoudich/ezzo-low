@@ -1,12 +1,14 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   components,
   connectionRule,
+  frontends,
   isSingle,
   kindByCtor,
   label,
+  noStarterNote,
   rulesFor,
   sstVersion,
 } from "../src";
@@ -96,3 +98,25 @@ test.if(existsSync(SST_CLOUDFLARE))(
     expect(shipped.filter((name) => !inCatalog.has(name))).toEqual([]);
   },
 );
+
+describe("frontends without a starter", () => {
+  test("Remix points to React Router; other languages are out of scope by design", () => {
+    expect(noStarterNote("aws.Remix")).toContain("React Router");
+    for (const kind of ["aws.SvelteKit", "aws.Nuxt", "aws.SolidStart", "aws.Analog"])
+      expect(noStarterNote(kind)).toContain("React and Astro sites only");
+  });
+  test("a frontend with a starter, or a kind that is not a frontend, has no note", () => {
+    for (const kind of [
+      "aws.Astro",
+      "cloudflare.Astro",
+      "aws.TanStackStart",
+      "cloudflare.ReactRouter",
+    ])
+      expect(noStarterNote(kind)).toBeUndefined();
+    expect(noStarterNote("aws.Function")).toBeUndefined();
+  });
+  test("every SST frontend has a starter or a reason", () => {
+    for (const f of Object.values(frontends))
+      expect(Boolean(f.template) !== Boolean(f.instead)).toBe(true);
+  });
+});

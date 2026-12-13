@@ -14,13 +14,13 @@ import {
   DEFAULT_LINK_OUTPUTS,
   edgeProps,
   components as entries,
-  isFrontend,
   isPulumiKind,
   isSingle,
   label,
   linkableOutputs,
   loadProviderClass,
   looksSecret,
+  noStarterNote,
   namespace as ns,
   PROVIDER_ORDER,
   PROVIDER_REGISTRY,
@@ -2593,11 +2593,8 @@ function NodeInspector({
           it in your own editor; it is deployed as it is.
         </div>
       )}
-      {!openWorkbench && isFrontend(node.kind) && !templateFor(node.kind) && (
-        <div className="sub">
-          The workbench has a starter for Astro, Next.js, React Router and Static site (Vite) only.{" "}
-          {label(node.kind)} is deployed as usual, but its pages are written outside the designer.
-        </div>
+      {!openWorkbench && noStarterNote(node.kind) && (
+        <div className="sub">{noStarterNote(node.kind)}</div>
       )}
       <div
         className="field"

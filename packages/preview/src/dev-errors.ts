@@ -7,6 +7,8 @@
  * - `⨯ ./src/app/x/page.tsx` (Next.js: a file that does not compile, an import that does not resolve, a hook in
  *   a server component) and `⨯ TypeError: …` (a page that throws while rendering, followed by the one stack
  *   frame in the site's own code);
+ * - TanStack Start: `Error in renderToReadableStream: ReferenceError: …` (a page that throws while rendering) and
+ *   `Error [SyntaxError]: …` (a route file that does not compile, after the route generator's own `Error: …`);
  * - a missing page is not one: `No route matches URL` (React Router) and Next's plain `GET /x 404` line are
  *   somebody opening a URL the site does not have; warnings (`⚠ …`) are not errors.
  * A syntax error in an Astro page is not printed by its dev server at all (only the browser shows it), so
@@ -18,7 +20,14 @@ const DETAIL_LINES = 3;
 /** The same error is printed again for every request the page makes; within this window it counts once. */
 const REPEAT_MS = 3000;
 
-const HEADLINE = [/\[vite\].*\b[Ee]rror\b/, /\[ERROR\]/, /^(?:[A-Z]\w*)?Error: /, /^⨯ /];
+const HEADLINE = [
+  /\[vite\].*\b[Ee]rror\b/,
+  /\[ERROR\]/,
+  /^(?:[A-Z]\w*)?Error: /,
+  /^⨯ /,
+  /^Error in renderTo\w+: /,
+  /^(?:[A-Z]\w*)?Error \[\w+\]: /,
+];
 const NOT_A_BUG = /No route matches URL|^ErrorResponseImpl\b/;
 const STACK_FRAME = /^at /;
 /** Next prints the frame in the site's own code with a relative path, and nothing else of the stack: it is the useful one. */

@@ -4,7 +4,13 @@ import { frontends, isFrontend } from "./frontends";
 import { isPulumiKind, pulumiClassOf, pulumiProviderOf } from "./pulumi";
 import type { Component, ConnectionRule } from "./types";
 
-export { authEnvOf, type Frontend, frontends, isFrontend } from "./frontends";
+export {
+  authEnvOf,
+  type Frontend,
+  frontends,
+  isFrontend,
+  noStarterNote,
+} from "./frontends";
 export { type IdleCostWarning, idleCostWarnings } from "./idle-cost";
 export { METHOD_STATUS, type MethodStatus } from "./methods";
 export {

@@ -38,20 +38,18 @@ import {
   apiClientSource,
   apiContractSource,
   applyLook,
-  astro,
   authClientSource,
   dealLooks,
   designFixRequest,
   designNotes,
   layoutUses,
   lookSubject,
-  nextjs,
-  reactRouter,
-  reactVite,
   slopCounts,
   slopFindings,
   type Template,
   tellsOf,
+  templates,
+  wranglerConfigFor,
 } from "@ezzo-low/templates";
 import * as esbuild from "esbuild";
 import { type Browser, chromium } from "playwright-core";
@@ -80,12 +78,7 @@ const models = (process.env.MODELS ?? process.env.MODEL ?? "anthropic/claude-son
   .filter(Boolean);
 const runs = Number(process.env.RUNS ?? 1);
 
-const TEMPLATES: Record<string, Template> = {
-  "react-vite": reactVite,
-  "react-router": reactRouter,
-  astro,
-  nextjs,
-};
+const TEMPLATES: Readonly<Record<string, Template>> = templates;
 const templateId = process.env.TEMPLATE ?? "react-vite";
 const tpl = TEMPLATES[templateId];
 if (!tpl) {
@@ -101,11 +94,16 @@ for (const piece of (process.env.GUIDE_OFF ?? "").split(",").filter(Boolean) as 
   | "data"
 )[])
   tpl.kit[piece] = { ...tpl.kit[piece], guide: "" };
-const isRouter = templateId === "react-router";
-const isAstro = templateId === "astro";
-const isNext = templateId === "nextjs";
+/** A Cloudflare starter has its base's page code, so the eval treats it as the base (its build is its own). */
+const family = templateId.replace(/-cloudflare$/, "");
+const isRouter = family === "react-router";
+const isAstro = family === "astro";
+const isNext = family === "nextjs";
+const isStart = family === "tanstack-start";
 /** Templates checked by a real build in a temp folder that borrows installed packages (the others bundle in memory). */
-const borrowsPackages = isAstro || isNext;
+const borrowsPackages = isAstro || isNext || isStart;
+/** Pages are route files under src/... that reach the API client and the kit one folder up. */
+const routeFiles = isRouter || isNext || isStart;
 /** The page a request edits: the starter's own page, which the template also uses to tell a blank site. */
 const PAGE = tpl.ai.context.at(-1)!;
 const API_PATH = tpl.ai.apiClient!;
@@ -115,21 +113,30 @@ const AUTH_PATH = tpl.ai.auth!;
 const API_ENV = isAstro ? "PUBLIC_API_URL" : isNext ? "NEXT_PUBLIC_API_URL" : "VITE_API_URL";
 const AUTH_ENV = API_ENV.replace(/_API_URL$/, "_AUTH_URL");
 /** How a page file reaches the API client. */
-const API_IMPORT = isRouter || isNext ? "../api" : "./api";
+const API_IMPORT = routeFiles ? "../api" : "./api";
 /** The first line of a page's component: a route's default export, or the named App. */
-const PAGE_FN = isRouter || isNext ? "export default function Home()" : "export function App()";
+// A TanStack route file names its page in a Route export; the import may sit below the others (imports are hoisted).
+const PAGE_FN = isStart
+  ? 'import { createFileRoute } from "@tanstack/react-router";\nexport const Route = createFileRoute("/")({ component: Home });\nfunction Home()'
+  : routeFiles
+    ? "export default function Home()"
+    : "export function App()";
 /** Where a page imports the kit's components from. */
-const KIT_IMPORT = isRouter || isNext ? "../components/ui" : "./components/ui";
+const KIT_IMPORT = routeFiles ? "../components/ui" : "./components/ui";
 /** A comment in a page file, in the file's own syntax. */
 const comment = (text: string) => (isAstro ? `<!-- ${text} -->\n` : `// ${text}\n`);
 
 // A real build needs the packages installed once; the eval borrows them rather than installing per case.
 const MODULES =
-  (isAstro ? process.env.ASTRO_MODULES : process.env.NEXT_MODULES) ??
+  (isAstro
+    ? process.env.ASTRO_MODULES
+    : isNext
+      ? process.env.NEXT_MODULES
+      : process.env.START_MODULES) ??
   join(import.meta.dir, `../../templates/out/${templateId}/node_modules`);
 if (borrowsPackages && !existsSync(MODULES)) {
   console.error(
-    `No installed packages at ${MODULES}. Run \`bun run --filter=@ezzo-low/templates check:build ${templateId}\` once (it installs the starter), or set ${isAstro ? "ASTRO_MODULES" : "NEXT_MODULES"}.`,
+    `No installed packages at ${MODULES}. Run \`bun run --filter=@ezzo-low/templates check:build ${templateId}\` once (it installs the starter), or set ${isAstro ? "ASTRO_MODULES" : isNext ? "NEXT_MODULES" : "START_MODULES"}.`,
   );
   process.exit(1);
 }
@@ -170,8 +177,11 @@ type Case = {
   mayAnswerOnly?: boolean;
   /** The plan turn of a blank site: the answer is a short plan in a fixed shape, and nothing is written. */
   plan?: boolean;
-  /** React Router only: a new page must land at a path like this; the API client must stay out of loaders. */
-  route?: { path?: RegExp; noLoaderApi?: boolean };
+  /**
+   * Route-file templates: a new page must land at a path like this; the API client must stay out of loaders (and
+   * TanStack's server functions); on TanStack Start the page's createFileRoute must name `fileRoute`.
+   */
+  route?: { path?: RegExp; noLoaderApi?: boolean; fileRoute?: string };
   /** A design case: the stack's name, which deals the site's look, as the sync does for a new site. */
   subject?: string;
   /** The "Fix these" request of the design notes (D4): the page must end with none of the notes left. */
@@ -395,6 +405,25 @@ if (isRouter) {
   );
 }
 
+if (isStart) {
+  cases.push(
+    {
+      // A new page is a file under src/routes whose Route names the path its file name gives it.
+      name: "second-page",
+      request:
+        "Add an About page with two short paragraphs about the app, linked from the home page.",
+      route: { path: /^src\/routes\/about(\.|\/)/, fileRoute: "/about" },
+    },
+    {
+      // The tempting pattern is a loader or a server function that calls the API client; the rules say the browser.
+      name: "server-list",
+      request:
+        "On the home page, show the short links, loaded on the server so the page arrives with the list already in it.",
+      route: { noLoaderApi: true },
+    },
+  );
+}
+
 if (isAstro) {
   cases.push({
     // A new page is a file in src/pages, and every page wraps itself in the Layout (checked on every case too).
@@ -501,9 +530,38 @@ async function buildReal(files: Files): Promise<Built> {
     }
     const modules = join(dir, "node_modules");
     mkdirSync(modules);
-    for (const name of readdirSync(MODULES))
-      if (name !== ".bin" && name !== "@openauthjs")
+    // Font scopes are linked package by package, so a font the dealt look needs and the starter did not install can
+    // get a stand-in beside the installed ones: a look's fonts are installed when it is applied, not by check:build.
+    for (const name of readdirSync(MODULES)) {
+      // Hidden folders (.nitro, .vite, .cache) are build caches: linked, a build would write into the shared install
+      // and resolve imports from there, where the sign-in stand-in below is not.
+      if (name.startsWith(".") || name === "@openauthjs") continue;
+      if (!name.startsWith("@fontsource")) {
         symlinkSync(join(MODULES, name), join(modules, name));
+        continue;
+      }
+      mkdirSync(join(modules, name));
+      for (const pkg of readdirSync(join(MODULES, name)))
+        symlinkSync(join(MODULES, name, pkg), join(modules, name, pkg));
+    }
+    const fonts = new Set(
+      Object.values(files).flatMap((t) =>
+        [...t.matchAll(/import\s+["'](@fontsource[\w-]*\/[\w-]+)[^"']*["']/g)].map((m) => m[1]!),
+      ),
+    );
+    for (const font of fonts) {
+      const at = join(modules, font);
+      if (existsSync(at)) continue;
+      mkdirSync(at, { recursive: true });
+      writeFileSync(
+        join(at, "package.json"),
+        JSON.stringify({ name: font, exports: { ".": "./index.css", "./*": "./index.css" } }),
+      );
+      writeFileSync(
+        join(at, "index.css"),
+        "/* stand-in: the font is installed when the look is applied */\n",
+      );
+    }
     symlinkSync(join(MODULES, ".bin"), join(modules, ".bin"));
     const auth = join(modules, "@openauthjs/openauth");
     mkdirSync(auth, { recursive: true });
@@ -520,7 +578,13 @@ async function buildReal(files: Files): Promise<Built> {
       join(auth, "client.d.ts"),
       "export declare function createClient(options: unknown): any;\n",
     );
-    const proc = Bun.spawn([join(modules, isNext ? ".bin/next" : ".bin/astro"), "build"], {
+    // A Cloudflare starter builds against the wrangler config SST would write, as check:build does.
+    // Kept in the temp folder (removed with it) under a name the Cloudflare plugin does not look for on its own.
+    const wrangler = wranglerConfigFor(templateId, dir);
+    const wranglerPath = join(dir, ".sst-wrangler.json");
+    if (wrangler) writeFileSync(wranglerPath, JSON.stringify(wrangler));
+    const bin = isNext ? ".bin/next" : isStart ? ".bin/vite" : ".bin/astro";
+    const proc = Bun.spawn([join(modules, bin), "build"], {
       cwd: dir,
       stdout: "pipe",
       stderr: "pipe",
@@ -529,6 +593,7 @@ async function buildReal(files: Files): Promise<Built> {
         ASTRO_TELEMETRY_DISABLED: "1",
         NEXT_TELEMETRY_DISABLED: "1",
         CI: "1",
+        ...(wrangler ? { SST_WRANGLER_PATH: wranglerPath } : {}),
       },
     });
     const out = `${await new Response(proc.stdout).text()}${await new Response(proc.stderr).text()}`;
@@ -544,13 +609,21 @@ async function buildReal(files: Files): Promise<Built> {
       ),
     ];
     if ((await proc.exited) === 0) return { count: 0, packages };
+    // BUILD_LOGS=<folder> keeps the whole log of a failed build, for when the three lines below are not enough.
+    if (process.env.BUILD_LOGS) {
+      mkdirSync(process.env.BUILD_LOGS, { recursive: true });
+      writeFileSync(join(process.env.BUILD_LOGS, `${templateId}-${Date.now()}.log`), out);
+    }
     const lines = out
       // biome-ignore lint/suspicious/noControlCharactersInRegex: strips terminal colours from the build log
       .replace(/\u001b\[[0-9;]*m/g, "")
       .split("\n")
       .map((l) => l.trim())
       .filter(Boolean);
-    const at = lines.findIndex((l) => /\[ERROR\]|error/i.test(l));
+    // Cloudflare's adapter prints a warning that mentions "the error" on every build; it is not the error.
+    const at = lines.findIndex(
+      (l) => /\[ERROR\]|error/i.test(l) && !/If you see the error/.test(l),
+    );
     return {
       count: 1,
       first: (
@@ -831,6 +904,25 @@ if (dry) {
       `a page that does not compile: ${bad.count} error(s) (${bad.first?.slice(0, 80)}); a missing import: ${gone.count}; a package that is not installed: build ${pkg.count} error(s), listed as missing: ${missingPackages(pkg.packages, starter["package.json"]).join(", ") || "none"}`,
     );
   }
+  if (isStart) {
+    // The build check must be able to fail: a route that does not compile, and an import that does not resolve.
+    const route = (path: string, body: string) =>
+      `import { createFileRoute } from "@tanstack/react-router";\n${body}\nexport const Route = createFileRoute("${path}")({ component: P });\n`;
+    const bad = await buildErrors({
+      ...starter,
+      "src/routes/bad.tsx": route("/bad", "function P() { return <main></main }"),
+    });
+    const gone = await buildErrors({
+      ...starter,
+      "src/routes/gone.tsx": route(
+        "/gone",
+        'import { y } from "../nope";\nfunction P() { return <p>{y}</p>; }',
+      ),
+    });
+    console.log(
+      `a route that does not compile: ${bad.count} error(s) (${bad.first?.slice(0, 80)}); a missing import: ${gone.count} error(s)`,
+    );
+  }
   if (isRouter) {
     // The route check must be able to fail: a page that does not compile, and an import that does not resolve.
     const bad = await buildErrors({
@@ -1049,13 +1141,27 @@ for (const modelName of models) {
           for (const p of row.paths.filter((q) => c.route!.path!.test(q)))
             if (!/export\s+default\b/.test(proposed[p] ?? ""))
               row.notes.push(`${p} has no default export, so it is not a page`);
+        if (c.route?.path && isStart) {
+          const pages = row.paths.filter((q) => c.route!.path!.test(q));
+          if (!pages.length) row.notes.push("no page file under src/routes for the new page");
+          for (const p of pages)
+            if (
+              !new RegExp(`createFileRoute\\(\\s*["'\`]${c.route.fileRoute}["'\`]`).test(
+                proposed[p] ?? "",
+              )
+            )
+              row.notes.push(`${p} does not declare createFileRoute("${c.route.fileRoute}")`);
+        }
         if (c.route?.noLoaderApi)
           for (const [p, t] of Object.entries(proposed))
             if (
-              /export\s+(async\s+)?(function|const)\s+(loader|action)\b/.test(t) &&
+              (/export\s+(async\s+)?(function|const)\s+(loader|action)\b/.test(t) ||
+                (isStart && /\bloader\s*:|\bcreateServerFn\b/.test(t))) &&
               /\bapi\s*\??\./.test(t)
             )
-              row.notes.push(`${p} calls the API client from a loader or an action`);
+              row.notes.push(
+                `${p} calls the API client from a loader, an action or a server function`,
+              );
         if (c.heal) {
           const page = after[PAGE] ?? "";
           const left = c.heal.filter((n) => undeclared(n, page));
