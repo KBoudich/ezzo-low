@@ -1,3 +1,4 @@
+import type { Preview24hEstimate, RateBundle } from "@ezzo-low/finops";
 import type { Files, Graph } from "@ezzo-low/graph";
 
 /** Mirrors the local server's answers. Kept here, not imported, so the browser bundle never touches server code. */
@@ -114,6 +115,7 @@ export type PreviewState = {
   preview: PreviewInfo | null;
   view: DevView | null;
   warnings: { name: string; kind: string; reason: string }[];
+  previewCost?: Preview24hEstimate;
 };
 
 /** An answer from the server that was not a success. `status` 0 means the server could not be reached. */
@@ -152,6 +154,8 @@ const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.strin
 
 export const api = {
   health: () => request<{ ok: boolean; stage: string; homeDir: string }>("/api/health"),
+  pricing: (region: string, refresh = false) =>
+    request<RateBundle>(`/api/pricing/${encodeURIComponent(region)}${refresh ? "?refresh=1" : ""}`),
   listStacks: () => request<{ stacks: StackMeta[] }>("/api/stacks").then((r) => r.stacks),
   createStack: (name: string, starter: Starter = "orders") =>
     request<{ stack: StackMeta }>("/api/stacks", post({ name, starter })).then((r) => r.stack),

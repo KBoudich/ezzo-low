@@ -12,6 +12,7 @@ import {
   searchProviders,
   securityFindings,
 } from "@ezzo-low/catalog";
+import { estimateScaleMatrix } from "@ezzo-low/finops";
 import { ALL_CLOUDS, type Cloud, emptyGraph, type Graph, nodeCloud } from "@ezzo-low/graph";
 import { z } from "zod";
 import { OPENROUTER } from "./model";
@@ -620,9 +621,20 @@ async function runTool(
     const kinds = Array.isArray(args.kinds) ? args.kinds.map(String) : [];
     const warnings = idleCostWarnings(kinds.map((kind, i) => ({ kind, name: `${kind}#${i}` })));
     const always = new Set(warnings.map((w) => w.kind));
+    const synthetic = emptyGraph("estimate", "eu-west-1");
+    synthetic.nodes = kinds.map((kind, i) => ({
+      id: `n${i + 1}`,
+      kind,
+      name: `Node${i + 1}`,
+      props: {},
+      position: { x: 0, y: 0 },
+      managed: true,
+    }));
+    const matrix = estimateScaleMatrix(synthetic);
+    const scaleLine = `Estimated monthly range (${matrix.region}): Idle $${matrix.tiers.idle.totalMonthlyUsd.expected.toFixed(2)} · MVP $${matrix.tiers.mvp.totalMonthlyUsd.expected.toFixed(2)} · Startup $${matrix.tiers.startup.totalMonthlyUsd.expected.toFixed(2)} · 10x $${matrix.tiers.growth.totalMonthlyUsd.expected.toFixed(2)}.`;
     return warnings.length
-      ? `Bills while idle (${always.size} kinds):\n${[...always].map((k) => `- ${k}: ${warnings.find((w) => w.kind === k)?.reason}`).join("\n")}\nEverything else pay-per-use (a Router WAF has fixed monthly fees; a Vpc bills only if NAT is on).`
-      : "Nothing here bills while idle. All pay-per-use.";
+      ? `Bills while idle (${always.size} kinds):\n${[...always].map((k) => `- ${k}: ${warnings.find((w) => w.kind === k)?.reason}`).join("\n")}\nEverything else pay-per-use (a Router WAF has fixed monthly fees; a Vpc bills only if NAT is on).\n${scaleLine}`
+      : `Nothing here bills while idle. All pay-per-use.\n${scaleLine}`;
   }
   if (name === "check_connection") {
     const from = String(args.from ?? "");

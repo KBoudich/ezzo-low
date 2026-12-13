@@ -6,6 +6,7 @@ import {
   type Graph,
   type Node,
   pruneDiagram,
+  pruneFinOps,
   varOf,
 } from "@ezzo-low/graph";
 import { Node as N, Project, type SourceFile, type Statement, SyntaxKind } from "ts-morph";
@@ -153,7 +154,7 @@ export type Parsed = { graph: Graph; segments: Segment[] };
  */
 export function parse(
   code: string,
-  previous: Pick<Graph, "app" | "nodes"> & Pick<Partial<Graph>, "diagram" | "security">,
+  previous: Pick<Graph, "app" | "nodes"> & Pick<Partial<Graph>, "diagram" | "security" | "finops">,
 ): Parsed {
   const file = sourceFile(code);
   const prevById = new Map(previous.nodes.map((n) => [n.id, n]));
@@ -552,10 +553,13 @@ export function parse(
     (w) => ids.has(w.target) || w.target.startsWith("file:"),
   );
   const withSecurity: Graph = waivers.length ? { ...graph, security: { waivers } } : graph;
+  const withFinops: Graph = previous.finops
+    ? pruneFinOps({ ...withSecurity, finops: previous.finops })
+    : withSecurity;
   return {
     graph: previous.diagram
-      ? pruneDiagram({ ...withSecurity, diagram: previous.diagram })
-      : withSecurity,
+      ? pruneDiagram({ ...withFinops, diagram: previous.diagram })
+      : withFinops,
     segments,
   };
 }

@@ -552,3 +552,56 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .canvas-empty p { margin: 6px 0 0; color: var(--muted); }
 .remove-node { margin-top: 14px; }
 .blocked-why { margin: 8px 0 0; }
+
+/* ---- FinOps panel & cost delta ---- */
+.finops-panel { display: grid; gap: 12px; }
+.finops-scale-bar { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; border: 0; margin: 0; padding: 0; }
+.finops-scale-bar button { padding: 4px 2px; font-size: 11px; text-align: center; }
+.finops-scale-bar button.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.finops-custom { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.finops-custom label { display: grid; gap: 3px; font-size: 11px; color: var(--muted); }
+.finops-custom input, .finops-budget input, .finops-overrides input { font: inherit; font-size: 12px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--ink); width: 100%; }
+.finops-summary { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.finops-total-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.finops-total { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
+.finops-total.over-budget { color: var(--err); }
+.finops-unit { font-size: 12px; font-weight: 500; color: var(--muted); margin-left: 2px; }
+.finops-range { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.finops-coverage { font-size: 11px; padding: 2px 7px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.finops-bar { height: 5px; border-radius: 99px; background: color-mix(in srgb, var(--accent) 22%, var(--line)); overflow: hidden; }
+.finops-bar-fixed { height: 100%; background: var(--accent); }
+.finops-controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+.finops-check { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+.finops-budget { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+.finops-budget input { width: 70px; }
+.finops-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: var(--muted); }
+.finops-meta button { font-size: 11px; padding: 2px 7px; }
+.finops-curve { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.finops-curve-head { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+.finops-svg { width: 100%; height: auto; display: block; color: var(--accent); }
+.finops-line-proposed { color: var(--ok); }
+.finops-dot { fill: var(--panel); stroke: var(--accent); stroke-width: 1.5; }
+.finops-dot.active { fill: var(--accent); }
+.finops-axis-label { font-size: 9px; fill: var(--muted); }
+.finops-section { display: grid; gap: 6px; }
+.finops-section h4 { margin: 0; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+.finops-nodes, .finops-findings, .finops-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.finops-node { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); overflow: hidden; }
+.finops-node-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; }
+.finops-node-name { display: grid; text-align: left; border: 0; background: transparent; padding: 0; cursor: pointer; min-width: 0; }
+.finops-node-kind { font-size: 11px; color: var(--muted); }
+.finops-node-cost { font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 5px; padding: 2px 6px; }
+.finops-node-share { font-size: 10px; font-weight: 500; color: var(--muted); }
+.finops-node-details { padding: 6px 8px 8px; border-top: 1px solid var(--line); background: var(--bg); display: grid; gap: 6px; font-size: 11px; }
+.finops-items li { display: flex; justify-content: space-between; gap: 8px; }
+.finops-tag { font-style: normal; font-size: 10px; color: var(--muted); margin-left: 3px; }
+.finops-assumptions { color: var(--muted); font-size: 11px; }
+.finops-overrides { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.finops-overrides label { display: grid; gap: 2px; color: var(--muted); }
+.finops-finding { padding: 8px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 6px; background: var(--panel); display: grid; gap: 6px; font-size: 12px; }
+.finops-finding.sev-budget { border-left-color: var(--err); }
+.finops-finding.sev-savings { border-left-color: var(--ok); }
+.finops-finding-actions { display: flex; gap: 6px; }
+.cost-delta { font-size: 12px; font-weight: 600; padding: 4px 8px; border-radius: 6px; margin-bottom: 6px; border: 1px solid var(--line); }
+.cost-delta.cheaper { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); }
+.cost-delta.pricier { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }

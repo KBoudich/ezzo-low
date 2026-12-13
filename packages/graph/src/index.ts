@@ -119,6 +119,45 @@ export const ALL_CLOUDS = ["aws", "cloudflare"] as const;
 export const Cloud = z.enum(ALL_CLOUDS);
 export type Cloud = z.infer<typeof Cloud>;
 
+/** Built-in traffic/usage scale presets for FinOps cost estimation. */
+export const SCALE_PRESETS = ["idle", "mvp", "startup", "growth", "scale", "custom"] as const;
+export const ScalePreset = z.enum(SCALE_PRESETS);
+export type ScalePreset = z.infer<typeof ScalePreset>;
+
+export const UsageProfile = z.object({
+  monthlyRequests: z.number().nonnegative(),
+  avgDurationMs: z.number().positive(),
+  avgPayloadKb: z.number().nonnegative(),
+  storageGb: z.number().nonnegative(),
+  egressGb: z.number().nonnegative(),
+  activeHoursPerDay: z.number().min(0).max(24),
+  peakMultiplier: z.number().min(1).default(3),
+});
+export type UsageProfile = z.infer<typeof UsageProfile>;
+
+export const NodeUsageOverride = z.object({
+  monthlyRequests: z.number().nonnegative().optional(),
+  avgDurationMs: z.number().positive().optional(),
+  storageGb: z.number().nonnegative().optional(),
+  egressGb: z.number().nonnegative().optional(),
+  writeRatio: z.number().min(0).max(1).optional(),
+  avgCapacity: z.number().nonnegative().optional(),
+});
+export type NodeUsageOverride = z.infer<typeof NodeUsageOverride>;
+
+/**
+ * FinOps assumptions and budget target kept with the stack. Canvas/designer-only: `emit` never writes it
+ * and `parse` passes it through untouched (pruning overrides for deleted nodes).
+ */
+export const FinOpsConfig = z.object({
+  preset: ScalePreset.default("startup"),
+  custom: UsageProfile.optional(),
+  includeFreeTier: z.boolean().default(false),
+  monthlyBudgetUsd: z.number().positive().optional(),
+  overrides: z.record(z.string(), NodeUsageOverride).default({}),
+});
+export type FinOpsConfig = z.infer<typeof FinOpsConfig>;
+
 export const Graph = z.object({
   version: z.literal(1),
   app: z.object({
@@ -137,6 +176,8 @@ export const Graph = z.object({
   diagram: Diagram.optional(),
   /** Findings a person accepted on purpose. Absent in a stack with none. */
   security: z.object({ waivers: z.array(SecurityWaiver).default([]) }).optional(),
+  /** FinOps usage profile, overrides and budget target. Absent in a stack with defaults. */
+  finops: FinOpsConfig.optional(),
 });
 export type Graph = z.infer<typeof Graph>;
 
@@ -190,6 +231,16 @@ export function pruneDiagram(g: Graph): Graph {
     return rest;
   }
   return { ...g, diagram: next };
+}
+
+/** Drops per-node FinOps overrides for nodes that no longer exist. */
+export function pruneFinOps(g: Graph): Graph {
+  if (!g.finops) return g;
+  const nodes = new Set(g.nodes.map((n) => n.id));
+  const overrides = Object.fromEntries(
+    Object.entries(g.finops.overrides).filter(([id]) => nodes.has(id)),
+  );
+  return { ...g, finops: { ...g.finops, overrides } };
 }
 
 export function emptyGraph(name = "my-app", region = "eu-west-1"): Graph {

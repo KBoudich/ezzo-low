@@ -12,6 +12,7 @@
     "@dagrejs/dagre": "^3.1.4",
     "@ezzo-low/ai": "workspace:*",
     "@ezzo-low/catalog": "workspace:*",
+    "@ezzo-low/finops": "workspace:*",
     "@ezzo-low/graph": "workspace:*",
     "@ezzo-low/preview": "workspace:*",
     "@ezzo-low/sync": "workspace:*",

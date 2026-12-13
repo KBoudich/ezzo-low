@@ -1,12 +1,20 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { blockingFindings, REPAIRABLE, securityFindings } from "@ezzo-low/catalog";
 import {
+  type CostDelta,
+  costDelta,
+  estimateScaleMatrix,
+  finopsFindings,
+  type RateBundle,
+} from "@ezzo-low/finops";
+import {
   ALL_CLOUDS,
   type Cloud,
   cloudsOf,
   type Files,
   type Graph,
   nodeCloud,
+  type ScalePreset,
 } from "@ezzo-low/graph";
 import {
   hasData,
@@ -71,6 +79,8 @@ export type CanvasProposal = {
   skipped: string[];
   /** Things the change leaves unfinished. */
   incomplete: string[];
+  /** Estimated monthly cost impact of accepting this proposal. */
+  costDelta?: CostDelta;
 };
 export type FilesProposal = { files: Files; rejected: string[] };
 
@@ -89,7 +99,7 @@ export type AgentResult = {
  * files read), so the person's key pays for every step. Canvas work needs a proposal and at most one fix; a
  * site needs a few reads, a proposal and a fix.
  */
-const MAX_STEPS = { canvas: 3, site: 5 } as const;
+const MAX_STEPS = { canvas: 5, site: 5 } as const;
 const MAX_FILE_CHARS = 20_000;
 /** All file reads in one turn together. */
 const MAX_READ_CHARS = 50_000;
@@ -118,7 +128,8 @@ export function canvasInstructions(clouds: readonly Cloud[] = ALL_CLOUDS): strin
   ];
   return `You are the assistant of ezzo-low, a designer for SST apps. Here the person is looking at the canvas: the system's components and connections.
 You change the canvas only through the tool propose_canvas_changes. Send the full list of operations for the change in one call, and put your one- or two-line explanation in the same reply as the call. If the tool answers with errors, call it again with the corrected full list. You never write code here.
-If the person only asks a question, answer it without calling the tool.
+For cost, sizing, scaling, or architecture trade-off questions, call estimate_stack_cost (or compare_stack_variants to compare 2-3 options side by side). Never invent or guess dollar prices from memory: only quote numbers returned by those tools, together with the scale tier and region.
+If the person only asks a question, answer it without calling propose_canvas_changes.
 
 ${canvasRules(offered, clouds)}
 
@@ -265,6 +276,8 @@ export async function runAgent(opts: {
   history?: PastMessage[];
   /** Which clouds are enabled on the stack; defaults to `cloudsOf(opts.graph)`. */
   clouds?: readonly Cloud[];
+  /** Live or cached regional rate bundle for FinOps cost tools. */
+  rates?: RateBundle;
   onEvent?: (event: AgentEvent) => void;
   signal?: AbortSignal;
   /** A ceiling on what one model call may write; unset leaves the provider's default. */
@@ -312,14 +325,161 @@ export async function runAgent(opts: {
         .map((f) => `zero trust: ${f.message} ${f.fix}`);
       const problems = [...errors, ...result.incomplete, ...exposed];
       // The latest attempt is the proposal; one that changes nothing withdraws an earlier one.
+      const delta =
+        summary.length > 0 ? costDelta(opts.graph, next, { rates: opts.rates }) : undefined;
       canvas =
         summary.length > 0
-          ? { graph: next, summary, skipped: errors, incomplete: result.incomplete }
+          ? {
+              graph: next,
+              summary,
+              skipped: errors,
+              incomplete: result.incomplete,
+              ...(delta ? { costDelta: delta } : {}),
+            }
           : undefined;
       if (problems.length === 0 && summary.length > 0) proposed = true;
       return problems.length === 0
-        ? { ok: true, change: summary }
+        ? {
+            ok: true,
+            change: summary,
+            ...(delta
+              ? {
+                  costImpact: {
+                    preset: delta.preset,
+                    beforeUsd: delta.before.expected,
+                    afterUsd: delta.after.expected,
+                    diffUsd: delta.diffExpected,
+                    idleDiffUsd: delta.idleDiff,
+                  },
+                }
+              : {}),
+          }
         : { ok: false, change: summary, fixThese: problems };
+    },
+  });
+
+  const estimateCostTool = tool({
+    description:
+      "Estimate monthly cloud cost of the current stack (or a dry-run with proposedOps) across Idle, MVP, Startup, Growth (10x), and Scale (100x) tiers, including top cost drivers and right-sizing recommendations.",
+    inputSchema: jsonSchema<{ preset?: ScalePreset; proposedOps?: unknown[] }>({
+      type: "object",
+      properties: {
+        preset: {
+          type: "string",
+          enum: ["idle", "mvp", "startup", "growth", "scale"],
+          description: "Optional focus scale tier (defaults to the stack's active preset).",
+        },
+        proposedOps: {
+          type: "array",
+          description:
+            "Optional list of canvas operations to dry-run and price without changing the canvas.",
+          items: { type: "object" },
+        },
+      },
+    }),
+    execute: async ({ preset, proposedOps }) => {
+      let target = opts.graph;
+      let opErrors: string[] = [];
+      if (Array.isArray(proposedOps) && proposedOps.length > 0) {
+        const dry = applyOps(opts.graph, proposedOps);
+        target = dry.graph;
+        opErrors = dry.errors;
+      }
+      const matrix = estimateScaleMatrix(target, { rates: opts.rates, preset });
+      const active = matrix.active;
+      const topDrivers = [...active.nodes]
+        .sort((a, b) => b.totalMonthlyUsd.expected - a.totalMonthlyUsd.expected)
+        .slice(0, 5)
+        .map((n) => ({
+          name: n.name,
+          kind: n.kind,
+          fixedUsd: n.fixedMonthlyUsd,
+          expectedUsd: n.totalMonthlyUsd.expected,
+          status: n.status,
+        }));
+      const findings = finopsFindings(target, active, opts.rates).map((f) => ({
+        target: f.name,
+        severity: f.severity,
+        message: f.message,
+        ...(f.estimatedSavingsMonthlyUsd ? { savesUsd: f.estimatedSavingsMonthlyUsd } : {}),
+      }));
+      return {
+        region: matrix.region,
+        rateSource: `${active.rateInfo.awsSource} (${active.rateInfo.awsFetchedAt.slice(0, 10)})`,
+        activePreset: active.preset,
+        scaleMatrixUsd: {
+          idle: matrix.tiers.idle.totalMonthlyUsd.expected,
+          mvp: matrix.tiers.mvp.totalMonthlyUsd.expected,
+          startup: matrix.tiers.startup.totalMonthlyUsd.expected,
+          growth: matrix.tiers.growth.totalMonthlyUsd.expected,
+          scale: matrix.tiers.scale.totalMonthlyUsd.expected,
+        },
+        activeRangeUsd: active.totalMonthlyUsd,
+        fixedIdleUsd: active.fixedMonthlyUsd,
+        topDrivers,
+        findings,
+        coverage: `${active.coverage.estimated}/${active.coverage.total} components priced`,
+        ...(opErrors.length ? { opErrors } : {}),
+      };
+    },
+  });
+
+  const compareVariantsTool = tool({
+    description:
+      "Compare up to 3 candidate stack adaptations side by side (e.g. Lambda vs Fargate vs Cloudflare) across Idle, Startup, and Growth scales using real regional rates, without modifying the canvas.",
+    inputSchema: jsonSchema<{
+      preset?: ScalePreset;
+      variants: { label: string; operations: unknown[] }[];
+    }>({
+      type: "object",
+      required: ["variants"],
+      properties: {
+        preset: { type: "string", enum: ["idle", "mvp", "startup", "growth", "scale"] },
+        variants: {
+          type: "array",
+          maxItems: 3,
+          items: {
+            type: "object",
+            required: ["label", "operations"],
+            properties: {
+              label: { type: "string" },
+              operations: { type: "array", items: { type: "object" } },
+            },
+          },
+        },
+      },
+    }),
+    execute: async ({ preset, variants }) => {
+      const list = Array.isArray(variants) ? variants.slice(0, 3) : [];
+      const current = estimateScaleMatrix(opts.graph, { rates: opts.rates, preset });
+      const results = list.map((v) => {
+        const dry = applyOps(opts.graph, v.operations);
+        const m = estimateScaleMatrix(dry.graph, { rates: opts.rates, preset });
+        const sec = blockingFindings(securityFindings(dry.graph)).length;
+        return {
+          label: v.label,
+          valid: dry.errors.length === 0,
+          errors: dry.errors,
+          idleUsd: m.tiers.idle.totalMonthlyUsd.expected,
+          mvpUsd: m.tiers.mvp.totalMonthlyUsd.expected,
+          startupUsd: m.tiers.startup.totalMonthlyUsd.expected,
+          growthUsd: m.tiers.growth.totalMonthlyUsd.expected,
+          scaleUsd: m.tiers.scale.totalMonthlyUsd.expected,
+          activeExpectedUsd: m.active.totalMonthlyUsd.expected,
+          securityFindings: sec,
+        };
+      });
+      return {
+        region: current.region,
+        activePreset: current.active.preset,
+        baseline: {
+          idleUsd: current.tiers.idle.totalMonthlyUsd.expected,
+          startupUsd: current.tiers.startup.totalMonthlyUsd.expected,
+          growthUsd: current.tiers.growth.totalMonthlyUsd.expected,
+          activeExpectedUsd: current.active.totalMonthlyUsd.expected,
+        },
+        variants: results,
+      };
     },
   });
 
@@ -438,16 +598,30 @@ export async function runAgent(opts: {
     }),
   };
 
-  const tools = site ? siteTools! : { propose_canvas_changes: proposeCanvas };
+  const tools = site
+    ? siteTools!
+    : {
+        propose_canvas_changes: proposeCanvas,
+        estimate_stack_cost: estimateCostTool,
+        compare_stack_variants: compareVariantsTool,
+      };
 
   const label = (name: string, input: unknown): string => {
-    const i = (input ?? {}) as { path?: string; files?: unknown[]; operations?: unknown[] };
+    const i = (input ?? {}) as {
+      path?: string;
+      files?: unknown[];
+      operations?: unknown[];
+      variants?: unknown[];
+    };
     if (name === "read_file") return `Read ${i.path ?? "a file"}`;
     if (name === "list_files") return "Listed the files";
     if (name === "read_preview_errors") return "Checked the preview for errors";
     if (name === "propose_file_changes") return `Proposed ${i.files?.length ?? 0} file(s)`;
     if (name === "propose_canvas_changes")
       return `Proposed ${i.operations?.length ?? 0} canvas operation(s)`;
+    if (name === "estimate_stack_cost") return "Estimated stack cost across scales";
+    if (name === "compare_stack_variants")
+      return `Compared ${i.variants?.length ?? 0} stack variant(s)`;
     return name;
   };
 
