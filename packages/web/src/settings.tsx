@@ -50,6 +50,7 @@ export function useSettings(): Settings {
       return () => listeners.delete(l);
     },
     () => current,
+    () => current,
   );
 }
 

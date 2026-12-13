@@ -9,6 +9,7 @@ import {
   designFixRequest,
   kitUpgrade,
   LOOKS,
+  lookById,
   lookOf,
   lookSubject,
   type Template,
@@ -26,7 +27,7 @@ import { buildRequest, changeRequest, isBlankSite, pendingPlanOf, STARTERS } fro
 import { SettingsForm, useSettings } from "./settings";
 
 /** Files the assistant wants to write. Shown in the editor and the preview before being accepted. */
-type FileProposal = {
+export type FileProposal = {
   files: Files;
   rejected: string[];
   request: string;
@@ -36,6 +37,35 @@ type FileProposal = {
   base: Files;
 };
 type PreviewState = "idle" | "starting" | "running" | "failed";
+
+/**
+ * Layer a toolbar change (switching the look, adding or updating the kit) onto whatever is on screen.
+ * Any file put back to what is already saved in `saved` drops out; if nothing differs from `saved`,
+ * the open proposal clears (`undefined`).
+ */
+export function mergeToolbarProposal(
+  saved: Files,
+  current: FileProposal | undefined,
+  changed: Files,
+  request: string,
+): FileProposal | undefined {
+  const merged: Files = { ...current?.files, ...changed };
+  for (const p of Object.keys(merged)) {
+    if (merged[p] === saved[p]) delete merged[p];
+  }
+  const paths = Object.keys(merged);
+  if (paths.length === 0) return undefined;
+  const keepRequest =
+    current !== undefined &&
+    (current.messageId !== undefined || !current.request.startsWith("Switch the look to "));
+  return {
+    files: merged,
+    rejected: current?.rejected ?? [],
+    request: keepRequest ? current.request : request,
+    ...(current?.messageId ? { messageId: current.messageId } : {}),
+    base: Object.fromEntries(paths.map((p) => [p, saved[p] ?? ""])),
+  };
+}
 
 async function createRuntime(template: Template): Promise<PreviewRuntime> {
   if (template.preview === "bundler") return new BundlerRuntime();
@@ -87,6 +117,7 @@ export function Workbench({
   const [accepting, setAccepting] = useState(false);
   const [showSettings, setShowSettings] = useState(() => !settings.apiKey);
   const [preview, setPreview] = useState<PreviewState>("idle");
+  const [updating, setUpdating] = useState(false);
   const [log, setLog] = useState<string[]>([]);
 
   // What the editor and the preview show: the project plus anything proposed and not yet decided.
@@ -141,6 +172,7 @@ export function Workbench({
   // ---- preview
   const frame = useRef<HTMLIFrameElement>(null);
   const runtime = useRef<PreviewRuntime>(undefined);
+  const runId = useRef(0);
   const sent = useRef<Files>({});
   const latest = useRef(shown);
   latest.current = shown;
@@ -170,20 +202,30 @@ export function Workbench({
 
   const start = useCallback(async () => {
     if (!frame.current) return;
+    const id = ++runId.current;
     // Restarting the preview ends an automatic chain.
     heal.current = undefined;
     setArmed(false);
+    setUpdating(false);
     setPreview("starting");
     setLog([]);
     errors.current = [];
     setErrorCount(0);
     try {
       await runtime.current?.stop();
-      runtime.current = await createRuntime(template);
+      if (runId.current !== id) return;
+      const next = await createRuntime(template);
+      if (runId.current !== id) {
+        void next.stop();
+        return;
+      }
+      runtime.current = next;
       sent.current = { ...latest.current };
-      await runtime.current.start(sent.current, frame.current, addLog);
+      await next.start(sent.current, frame.current, addLog);
+      if (runId.current !== id) return;
       setPreview("running");
     } catch (err) {
+      if (runId.current !== id) return;
       addLog(String(err));
       addError(String(err).slice(0, 2000));
       setPreview("failed");
@@ -194,12 +236,15 @@ export function Workbench({
   // server takes a while and downloads a runtime, so that waits for the user to ask.
   useEffect(() => {
     if (template.preview === "bundler") void start();
-    return () => void runtime.current?.stop();
+    return () => {
+      runId.current++;
+      void runtime.current?.stop();
+    };
   }, [template, start]);
 
   // Push edits (typed or proposed) into the running preview shortly after they stop.
   useEffect(() => {
-    if (preview !== "running") return;
+    if (preview !== "running" || updating) return;
     const timer = window.setTimeout(() => {
       const changed: Files = {};
       for (const [path, contents] of Object.entries(shown)) {
@@ -210,17 +255,27 @@ export function Workbench({
       const resync = dropped.current && !drafted.current;
       if (Object.keys(changed).length === 0 && removed.length === 0 && !resync) return;
       if (!drafted.current) dropped.current = false;
+      const id = runId.current;
+      const active = runtime.current;
+      if (!active) return;
       sent.current = { ...shown };
       // The errors shown are about what the preview runs now, not about an earlier state of it.
       errors.current = [];
       setErrorCount(0);
-      runtime.current?.update(changed, removed).catch((err) => {
-        addLog(String(err).split("\n")[0]!);
-        addError(String(err).slice(0, 2000));
-      });
+      setUpdating(true);
+      active
+        .update(changed, removed)
+        .catch((err) => {
+          if (runId.current !== id) return;
+          addLog(String(err).split("\n")[0]!);
+          addError(String(err).slice(0, 2000));
+        })
+        .finally(() => {
+          if (runId.current === id) setUpdating(false);
+        });
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [shown, preview, addLog, addError]);
+  }, [shown, preview, updating, addLog, addError]);
 
   // ---- assistant
   const end = useRef<HTMLDivElement>(null);
@@ -395,7 +450,16 @@ export function Workbench({
   // then let the assistant propose a fix, a bounded number of times. The fix is a proposal like any other.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `send` is read at fire time; the listed values restart the quiet time
   useEffect(() => {
-    if (!armed || preview !== "running" || busy || accepting || proposal || sending.current) return;
+    if (
+      !armed ||
+      preview !== "running" ||
+      updating ||
+      busy ||
+      accepting ||
+      proposal ||
+      sending.current
+    )
+      return;
     // Do not take the text the person is typing: a round clears the box.
     if (draft.trim()) return;
     const timer = window.setTimeout(() => {
@@ -407,7 +471,19 @@ export function Workbench({
       void send(healMessage(step.round, errors.current.length), step.round);
     }, healQuietMs(template.preview));
     return () => window.clearTimeout(timer);
-  }, [armed, preview, busy, accepting, proposal, shown, files, messages, errorCount, draft]);
+  }, [
+    armed,
+    preview,
+    updating,
+    busy,
+    accepting,
+    proposal,
+    shown,
+    files,
+    messages,
+    errorCount,
+    draft,
+  ]);
 
   /** Take one file out of the open proposal (the model cannot revert a file it has carried); the rest stays. */
   const dropFile = (path: string) => {
@@ -428,21 +504,26 @@ export function Workbench({
 
   /** A change from the toolbar (a look, the kit): shown as a proposal like the assistant's, to accept or not. */
   const proposeFiles = (changed: Files, request: string) => {
-    const paths = Object.keys(changed).filter((p) => files[p] !== changed[p]);
-    if (paths.length === 0) return;
-    setProposal({
-      files: Object.fromEntries(paths.map((p) => [p, changed[p]!])),
-      rejected: [],
-      request,
-      base: Object.fromEntries(paths.map((p) => [p, files[p] ?? ""])),
-    });
-    setOpen(paths.includes(template.kit.theme) ? template.kit.theme : paths[0]!);
+    const next = mergeToolbarProposal(files, proposal, changed, request);
+    if (!next) {
+      cancelHeal();
+      setFix(undefined);
+      setProposal(undefined);
+      return;
+    }
+    setProposal(next);
+    const nextPaths = Object.keys(next.files);
+    if (template.kit.theme in changed && template.kit.theme in next.files) {
+      setOpen(template.kit.theme);
+    } else if (!(open in next.files)) {
+      setOpen(nextPaths[0]!);
+    }
     setShowDiff(true);
   };
-  const hasKit = template.kit.theme in files;
+  const hasKit = template.kit.theme in shown;
   // The kit pieces added after a site was made; any missing one offers "Update the design kit".
-  const pieces = siteHas(template, files);
-  const look = lookOf(files[template.kit.theme]);
+  const pieces = siteHas(template, shown);
+  const look = lookOf(shown[template.kit.theme]);
   // The looks dealt for this site's subject, as the sync seeded it: offered first.
   const suggested = useMemo(
     () => dealLooks(lookSubject(graph.app.name, node.name)),
@@ -480,7 +561,7 @@ export function Workbench({
               type="button"
               disabled={busy || accepting || !!proposal}
               title="Adds the kit pieces this site was made without (layout pieces, motion classes, data pieces). Shown as a change to accept."
-              onClick={() => proposeFiles(kitUpgrade(template.kit, files), "Update the design kit")}
+              onClick={() => proposeFiles(kitUpgrade(template.kit, shown), "Update the design kit")}
             >
               Update the design kit
             </button>
@@ -490,13 +571,15 @@ export function Workbench({
               Look
               <select
                 value={look ?? ""}
-                disabled={busy || accepting || !!proposal}
-                onChange={(e) =>
+                disabled={busy || accepting}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  if (!id) return;
                   proposeFiles(
-                    applyLook(template.kit, files, e.target.value),
-                    `Switch the look to ${e.target.value}`,
-                  )
-                }
+                    applyLook(template.kit, shown, id),
+                    `Switch the look to ${lookById(id).label}`,
+                  );
+                }}
               >
                 {!look && <option value="">Custom</option>}
                 <optgroup label="Suggested for this site">
@@ -606,7 +689,16 @@ export function Workbench({
       <div className="wb-right">
         <div className="wb-preview">
           <div className="bar">
-            <span>Preview · {preview === "starting" ? <Busy label="Starting…" /> : status}</span>
+            <span>
+              Preview ·{" "}
+              {preview === "starting" ? (
+                <Busy label="Starting…" />
+              ) : preview === "running" && updating ? (
+                <Busy label="Updating…" />
+              ) : (
+                status
+              )}
+            </span>
             {errorCount > 0 && !busy && (
               <button
                 type="button"
@@ -707,6 +799,7 @@ export function Workbench({
             )}
             {proposal && (
               <div className="proposal">
+                {!proposal.messageId && <div className="sub">{proposal.request}</div>}
                 {fix && (
                   <div className="sub">
                     Fix for {fix.count} preview error{fix.count > 1 ? "s" : ""}, round {fix.round}{" "}
