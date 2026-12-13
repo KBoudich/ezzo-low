@@ -7,6 +7,8 @@ export {
   changeRequest,
   type FilesProposal,
   type Focus,
+  HEAL_ROUNDS,
+  healMessage,
   modelFrom,
   type PastMessage,
   planRules,

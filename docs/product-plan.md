@@ -275,7 +275,7 @@ the preview's test user; file contents and errors stay untrusted data.
 - The repo owner's name for CODEOWNERS and branch protection.
 
 **Vibecoding, in order**
-1. ~~V3 self-heal~~ built (see V3 above); remaining: a `frontend-eval` case for it.
+1. ~~V3 self-heal~~ built (see V3 above), and its `frontend-eval` case `heal-undeclared` (2026-12-13): a page that uses `error` and `setError` without declaring them, the preview's real ReferenceError, and the designer's own fix message (`healMessage`, now in `@ezzo-low/ai`). It passes when the names end up declared (a text check that fails the broken page) and the build and browser run pass. Haiku 5.5 and DeepSeek v4.1 flash: 6/6 on React + Vite, 4/4 on Astro, 4/4 on Next.js, every fix as edits. One round only: a second round after a fix that did not work is not measured.
 2. ~~"Drop" button per proposed file~~ built: leaves one file out of the open proposal (`dropFile` in `Workbench.tsx`).
 3. ~~V5 page plan~~ built (the plan turn is also the prompt enhancer); the guard and wrapping from Agy round 6 are built too (`dangerousAdditions` in `frontend.ts`, untrusted file list and a reminder after each untrusted tool result, 2026-12-10; limit: text built at run time is not caught); next: V4.
 4. ~~Starter prompts~~ built: three buttons in the empty chat of a blank site fill the box (never send); `STARTERS` in `plan.ts`. Not run in a browser.

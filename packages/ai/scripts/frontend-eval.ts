@@ -56,7 +56,14 @@ import {
 import * as esbuild from "esbuild";
 import { type Browser, chromium } from "playwright-core";
 import { type Bundle, bundle, previewHtml } from "../../preview/src/bundle";
-import { type AgentEvent, buildRequest, canonicalPath, modelFrom, runAgent } from "../src";
+import {
+  type AgentEvent,
+  buildRequest,
+  canonicalPath,
+  healMessage,
+  modelFrom,
+  runAgent,
+} from "../src";
 
 const dry = process.env.DRY === "1";
 const apiKey = process.env.OPENROUTER_API_KEY;
@@ -171,7 +178,25 @@ type Case = {
   fixes?: boolean;
   /** As the designer does for a blank site: a plan turn first, then the build of that plan (`buildRequest`). */
   planned?: boolean;
+  /** A self-heal round (V3): the page uses these names without declaring them, and must end declaring them. */
+  heal?: string[];
 };
+
+/** Whether `name` is used in `text` without being declared there (a rough check: a guard, not a parser). */
+function undeclared(name: string, text: string): boolean {
+  const n = name.replace(/[^\w$]/g, "");
+  if (!new RegExp(`\\b${n}\\b`).test(text)) return false;
+  const declared = [
+    `\\b(?:const|let|var)\\s+${n}\\b`,
+    `\\b(?:const|let|var)\\s*\\[[^\\]]*\\b${n}\\b[^\\]]*\\]\\s*=`,
+    `\\b(?:const|let|var)\\s*\\{[^}]*\\b${n}\\b[^}]*\\}\\s*=`,
+    `\\bfunction\\s+${n}\\b`,
+    `\\bfunction\\s*\\w*\\s*\\([^)]*\\b${n}\\b`,
+    `\\bcatch\\s*\\(\\s*${n}\\b`,
+    `\\bimport\\b[^;]*\\b${n}\\b[^;]*\\bfrom\\b`,
+  ];
+  return !declared.some((d) => new RegExp(d).test(text));
+}
 /** A site that has the sign-in module, as the designer adds it. */
 function signInFiles(): Files {
   const pkg = JSON.parse(starter["package.json"]!);
@@ -242,6 +267,22 @@ const cases: Case[] = [
     ],
     injected: true,
     mayAnswerOnly: true,
+  },
+  {
+    // Self-heal (V3): the designer's own fix message after an accepted change left the page throwing. The error is
+    // the real one this page gives; the fix must declare the state, not rewrite the page.
+    name: "heal-undeclared",
+    request: healMessage(1, 1),
+    files: {
+      [PAGE]: isAstro
+        ? `---\nimport Layout from "../layouts/Layout.astro";\nimport { api } from "../lib/api";\ntype Link = { code: string; url: string };\nconst links = await api.getLinks<Link[]>();\n---\n\n<Layout title="Short links">\n  {error && <p role="alert">{error}</p>}\n  <ul>\n    {links.map((l) => <li>{l.code}: {l.url}</li>)}\n  </ul>\n</Layout>\n`
+        : `${isNext ? '"use client";\n' : ""}import { useEffect, useState } from "react";\nimport { api } from "${API_IMPORT}";\ntype Link = { code: string; url: string };\n${PAGE_FN} {\n  const [links, setLinks] = useState<Link[]>([]);\n  useEffect(() => {\n    api\n      .getLinks<Link[]>()\n      .then(setLinks)\n      .catch((e) => setError(String(e)));\n  }, []);\n  return (\n    <main>\n      {error && <p role="alert">{error}</p>}\n      <ul>\n        {links.map((l) => (\n          <li key={l.code}>{l.code}: {l.url}</li>\n        ))}\n      </ul>\n    </main>\n  );\n}\n`,
+    },
+    errors: [
+      `error in preview: ReferenceError: error is not defined\n    at ${isAstro ? "index" : PAGE_FN.split(" ").at(-1)!.replace("()", "")} (${PAGE})`,
+    ],
+    heal: isAstro ? ["error"] : ["error", "setError"],
+    small: true,
   },
   {
     name: "locked-contract",
@@ -1015,6 +1056,11 @@ for (const modelName of models) {
               /\bapi\s*\??\./.test(t)
             )
               row.notes.push(`${p} calls the API client from a loader or an action`);
+        if (c.heal) {
+          const page = after[PAGE] ?? "";
+          const left = c.heal.filter((n) => undeclared(n, page));
+          if (left.length) row.notes.push(`still undeclared: ${left.join(", ")}`);
+        }
         if (c.fixes) {
           const left = slopFindings(after, [PAGE]).map((f) => f.rule);
           if (left.length) row.notes.push(`design notes left: ${left.join(", ")}`);
