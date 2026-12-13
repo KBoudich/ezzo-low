@@ -10,11 +10,18 @@ import {
   type WorkspaceSlotContext,
 } from "@ezzo-low/web/workspaceBackend";
 import { useEffect, useState } from "react";
+import { ControlPlaneClient } from "./controlPlaneClient";
 import { MultiplayerCursors, PresenceAvatars } from "./PresenceOverlay";
+import { TeamSidebar } from "./TeamSidebar";
+import type { GovernanceSubscription } from "./useTeamState";
 
 export interface CloudWorkspaceOptions {
   /** Base URL of the Cloudflare Workers `ProjectRoom` edge endpoint. */
   roomBaseUrl: string;
+  /** Base URL of the Cloudflare Workers Control Plane API (`ee/control-plane`). */
+  controlPlaneBaseUrl?: string;
+  /** Optional auth header supplier for Control Plane HTTPS requests. */
+  getControlPlaneHeaders?: () => Promise<Record<string, string>> | Record<string, string>;
   /** Function that fetches a short-lived Ed25519 Room JWT from `ee/control-plane` (`POST /rpc/rooms/token`). */
   fetchRoomToken: (stackId: string, branch?: string) => Promise<{ token: string; roomId: string }>;
   /** Local user's display presence metadata. */
@@ -34,6 +41,7 @@ interface SharedRoomEntry {
   refCount: number;
   snapshot: RoomSnapshot;
   listeners: Set<(snapshot: RoomSnapshot) => void>;
+  governanceListeners: Set<(event: GovernanceEvent) => void>;
   connection: ProjectConnection | null;
   cancelled: boolean;
   cleanup: () => void;
@@ -44,26 +52,48 @@ class SharedRoomPool {
 
   constructor(private readonly options: CloudWorkspaceOptions) {}
 
-  subscribe(stackId: string, listener: (snapshot: RoomSnapshot) => void): () => void {
+  private ensureEntry(stackId: string): SharedRoomEntry {
     let entry = this.entries.get(stackId);
     if (!entry) {
       entry = this.createEntry(stackId);
       this.entries.set(stackId, entry);
     }
+    return entry;
+  }
+
+  private release(stackId: string): void {
+    const current = this.entries.get(stackId);
+    if (!current) return;
+    current.refCount -= 1;
+    if (current.refCount <= 0) {
+      current.cancelled = true;
+      current.cleanup();
+      this.entries.delete(stackId);
+    }
+  }
+
+  subscribe(stackId: string, listener: (snapshot: RoomSnapshot) => void): () => void {
+    const entry = this.ensureEntry(stackId);
     entry.refCount += 1;
     entry.listeners.add(listener);
     listener(entry.snapshot);
-
     return () => {
-      const current = this.entries.get(stackId);
-      if (!current) return;
-      current.listeners.delete(listener);
-      current.refCount -= 1;
-      if (current.refCount <= 0) {
-        current.cancelled = true;
-        current.cleanup();
-        this.entries.delete(stackId);
-      }
+      entry.listeners.delete(listener);
+      this.release(stackId);
+    };
+  }
+
+  governanceBus(stackId: string): GovernanceSubscription {
+    return {
+      subscribeGovernance: (listener) => {
+        const entry = this.ensureEntry(stackId);
+        entry.refCount += 1;
+        entry.governanceListeners.add(listener);
+        return () => {
+          entry.governanceListeners.delete(listener);
+          this.release(stackId);
+        };
+      },
     };
   }
 
@@ -72,6 +102,7 @@ class SharedRoomPool {
       refCount: 0,
       snapshot: { status: "connecting", peers: [] },
       listeners: new Set(),
+      governanceListeners: new Set(),
       connection: null,
       cancelled: false,
       cleanup: () => {},
@@ -102,13 +133,14 @@ class SharedRoomPool {
         const unsubPeers = conn.onPeersChange((peers) =>
           notify({ status: entry.snapshot.status, peers }),
         );
-        const unsubGov = this.options.onGovernanceEvent
-          ? conn.onGovernanceEvent(this.options.onGovernanceEvent)
-          : undefined;
+        const unsubGov = conn.onGovernanceEvent((event) => {
+          this.options.onGovernanceEvent?.(event);
+          for (const listener of entry.governanceListeners) listener(event);
+        });
         entry.cleanup = () => {
           unsubStatus();
           unsubPeers();
-          unsubGov?.();
+          unsubGov();
           conn.disconnect();
         };
       })
@@ -147,10 +179,16 @@ function CloudCanvasOverlay({ ctx, pool }: { ctx: WorkspaceSlotContext; pool: Sh
 /**
  * Builds the commercial `CloudWorkspaceBackend` mounted into `@ezzo-low/web`'s
  * `<WorkspaceBackendProvider>` without modifying any MIT core components.
- * Uses a single ref-counted `SharedRoomPool` so header avatars and canvas cursors share one WebSocket.
+ * Uses a single ref-counted `SharedRoomPool` so header avatars, canvas cursors, and
+ * the real-time Team sidebar all share one WebSocket per stack.
  */
 export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): WorkspaceBackend {
   const pool = new SharedRoomPool(options);
+  const client = new ControlPlaneClient({
+    baseUrl: options.controlPlaneBaseUrl ?? options.roomBaseUrl,
+    ...(options.getControlPlaneHeaders ? { getHeaders: options.getControlPlaneHeaders } : {}),
+  });
+
   return {
     mode: "cloud",
     capabilities: {
@@ -167,6 +205,9 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
         <CloudHeaderExtras ctx={ctx} pool={pool} onFollowPeer={options.onFollowPeer} />
       ),
       renderCanvasOverlay: (ctx) => <CloudCanvasOverlay ctx={ctx} pool={pool} />,
+      renderRightPanelExtras: (ctx) => (
+        <TeamSidebar ctx={ctx} client={client} governanceBus={pool.governanceBus(ctx.stackId)} />
+      ),
     },
   };
 }

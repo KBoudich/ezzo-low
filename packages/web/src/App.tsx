@@ -429,7 +429,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     side: "source" | "target";
   }>();
   const [origin, setOrigin] = useState<"canvas" | "code">("canvas");
-  const [tab, setTab] = useState<"properties" | "cost" | "assistant">("properties");
+  const [tab, setTab] = useState<"properties" | "cost" | "assistant" | "team">("properties");
   const [rates, setRates] = useState<RateBundle>(() => defaultRateBundle(graph.app.region));
   const [refreshingRates, setRefreshingRates] = useState(false);
   const [chatPrefill, setChatPrefill] = useState<string>();
@@ -2403,8 +2403,27 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             >
               Assistant
             </button>
+            {backend.slots?.renderRightPanelExtras && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "team"}
+                onClick={() => setTab("team")}
+              >
+                Team
+              </button>
+            )}
           </div>
-          {tab === "assistant" ? (
+          {tab === "team" && backend.slots?.renderRightPanelExtras ? (
+            <div className="inspector">
+              {backend.slots.renderRightPanelExtras({
+                stackId: initial.meta.id,
+                graph,
+                ...(selNode ? { selectedNodeId: selNode.id } : {}),
+                ...(selEdge ? { selectedEdgeId: selEdge.id } : {}),
+              })}
+            </div>
+          ) : tab === "assistant" ? (
             <Chat
               conversation={conversation}
               graph={graph}

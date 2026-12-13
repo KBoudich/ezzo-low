@@ -20,6 +20,8 @@ export type WorkspaceApi = typeof api & {
 export interface WorkspaceSlotContext {
   stackId: string;
   graph: Graph;
+  selectedNodeId?: string;
+  selectedEdgeId?: string;
 }
 
 /**
