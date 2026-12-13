@@ -1,0 +1,81 @@
+import type { Graph } from "@ezzo-low/graph";
+import { createContext, type ReactNode, useContext } from "react";
+import { api, watchRun } from "./api";
+
+export type WorkspaceMode = "local" | "cloud";
+
+export interface WorkspaceCapabilities {
+  multiplayer: boolean;
+  comments: boolean;
+  proposals: boolean;
+  challenges: boolean;
+  voting: boolean;
+  remotePreviews: boolean;
+}
+
+export type WorkspaceApi = typeof api & {
+  watchRun: typeof watchRun;
+};
+
+export interface WorkspaceSlotContext {
+  stackId: string;
+  graph: Graph;
+}
+
+/**
+ * Optional UI extension slots mounted by the paid `ee/*` collaborative shell (`CloudWorkspaceBackend`).
+ * Left undefined in the MIT solo `LocalLoopbackBackend` so zero login or cloud UI appears locally.
+ */
+export interface CollabExtensionSlots {
+  /** Org/workspace switcher, presence avatar stack, Share/Invite actions inside `<header>`. */
+  renderHeaderExtras?: (ctx: WorkspaceSlotContext) => ReactNode;
+  /** Remote cursors, selection rings, comment pin badges, and visual diff overlays inside `<ViewportPortal>`. */
+  renderCanvasOverlay?: (ctx: WorkspaceSlotContext) => ReactNode;
+  /** Anchored discussions, Challenges, Proposals, and Voting panels. */
+  renderRightPanelExtras?: (ctx: WorkspaceSlotContext) => ReactNode;
+}
+
+export interface WorkspaceBackend {
+  readonly mode: WorkspaceMode;
+  readonly capabilities: WorkspaceCapabilities;
+  readonly api: WorkspaceApi;
+  readonly slots?: CollabExtensionSlots;
+}
+
+/**
+ * Default MIT local-first backend talking to `@ezzo-low/server` on `127.0.0.1`.
+ * Zero account, zero paywalls, full solo functionality.
+ */
+export const LocalLoopbackBackend: WorkspaceBackend = {
+  mode: "local",
+  capabilities: {
+    multiplayer: false,
+    comments: false,
+    proposals: false,
+    challenges: false,
+    voting: false,
+    remotePreviews: false,
+  },
+  api: {
+    ...api,
+    watchRun,
+  },
+};
+
+const WorkspaceBackendContext = createContext<WorkspaceBackend>(LocalLoopbackBackend);
+
+export function WorkspaceBackendProvider({
+  backend = LocalLoopbackBackend,
+  children,
+}: {
+  backend?: WorkspaceBackend;
+  children: ReactNode;
+}) {
+  return (
+    <WorkspaceBackendContext.Provider value={backend}>{children}</WorkspaceBackendContext.Provider>
+  );
+}
+
+export function useWorkspaceBackend(): WorkspaceBackend {
+  return useContext(WorkspaceBackendContext);
+}

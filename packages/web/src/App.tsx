@@ -166,6 +166,7 @@ import { saveSettings, useModelCatalog, useSettings } from "./settings";
 import { filesAfterStackRestore, filesUnder, replaceSite } from "./siteScope";
 import { tidyLayout, wouldMove } from "./tidy";
 import { Workbench } from "./Workbench";
+import { useWorkspaceBackend } from "./workspaceBackend";
 
 const PALETTE_OPEN_KEY = "ezzo-low.palette.open";
 const PALETTE_CATEGORIES: readonly Category[] = [
@@ -1797,6 +1798,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
 
   const selEdge =
     selected?.type === "edge" ? graph.edges.find((e) => e.id === selected.id) : undefined;
+  const backend = useWorkspaceBackend();
   const lockedCount = graph.nodes.filter((n) => !n.managed).length;
 
   return (
@@ -1838,6 +1840,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         >
           Dev stage
         </button>
+        {backend.slots?.renderHeaderExtras?.({ stackId: initial.meta.id, graph })}
         <span
           className="status"
           title={`${graph.nodes.length} components · ${graph.edges.length} connections · ${lockedCount} locked · last change from ${origin}`}
@@ -2292,6 +2295,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                       }
                     />
                   ))}
+                  {backend.slots?.renderCanvasOverlay?.({ stackId: initial.meta.id, graph })}
                 </ViewportPortal>
                 <Panel position="top-left" className="canvas-corner">
                   {diagramOf(graph).title && (

@@ -1,0 +1,478 @@
+import { emptyGraph, type Graph } from "@ezzo-low/graph";
+import type {
+  Anchor,
+  ChallengeLens,
+  ChallengeSeverity,
+  ChallengeStatus,
+  EntitlementStatus,
+  PlanTier,
+  PolicyDefaults,
+  ProposalStatus,
+  VoteBallot,
+  WorkspaceRole,
+} from "./db/schema";
+import type { ProposalImpactCard } from "./impact";
+
+export interface OrgRecord {
+  id: string;
+  slug: string;
+  name: string;
+  githubInstallationId?: number;
+}
+
+export interface EntitlementRecord {
+  orgId: string;
+  plan: PlanTier;
+  status: EntitlementStatus;
+  stripeCustomerId?: string;
+  stripeSubscriptionId?: string;
+  seatLimit: number;
+  policyDefaults: PolicyDefaults;
+}
+
+export interface MembershipRecord {
+  orgId: string;
+  userId: string;
+  role: WorkspaceRole;
+}
+
+export interface StackRecord {
+  id: string;
+  orgId: string;
+  workspaceId: string;
+  slug: string;
+  name: string;
+  protectedMain: boolean;
+  headGraph?: Graph;
+  githubRepoFullName?: string;
+  githubPrMirrorEnabled: boolean;
+}
+
+export interface ProposalRecord {
+  id: string;
+  stackId: string;
+  authorId: string;
+  title: string;
+  description: string;
+  parentChallengeId?: string;
+  status: ProposalStatus;
+  baseGraph: Graph;
+  headGraph: Graph;
+  headHash: string;
+  impact?: ProposalImpactCard;
+  githubPrNumber?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChallengeRecord {
+  id: string;
+  stackId: string;
+  proposalId: string;
+  authorId: string;
+  lens: ChallengeLens;
+  severity: ChallengeSeverity;
+  status: ChallengeStatus;
+  summary: string;
+  anchor?: Anchor;
+  resolutionNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VoteRecord {
+  proposalId: string;
+  userId: string;
+  ballot: VoteBallot;
+  rationale: string;
+  evaluatedHeadHash: string;
+  createdAt: string;
+}
+
+export interface CommentRecord {
+  id: string;
+  threadId: string;
+  authorId: string;
+  authorName: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface CommentThreadRecord {
+  id: string;
+  stackId: string;
+  proposalId?: string;
+  authorId: string;
+  anchor: Anchor;
+  status: "open" | "resolved";
+  createdAt: string;
+  updatedAt: string;
+  comments: CommentRecord[];
+}
+
+export interface AuditLogEntry {
+  id: string;
+  orgId: string;
+  actorId: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface ControlPlaneStore {
+  getStack(stackId: string): Promise<StackRecord | null>;
+  updateStackHeadGraph(stackId: string, graph: Graph): Promise<StackRecord | null>;
+  listStacksForOrg(orgId: string): Promise<StackRecord[]>;
+  listProposals(stackId: string): Promise<ProposalRecord[]>;
+  getProposal(proposalId: string): Promise<ProposalRecord | null>;
+  createProposal(input: {
+    stackId: string;
+    authorId: string;
+    title: string;
+    description?: string;
+    parentChallengeId?: string;
+    baseGraph: Graph;
+    headGraph: Graph;
+    headHash: string;
+    impact?: ProposalImpactCard;
+  }): Promise<ProposalRecord>;
+  updateProposal(
+    proposalId: string,
+    patch: Partial<
+      Pick<
+        ProposalRecord,
+        "title" | "description" | "status" | "headGraph" | "headHash" | "impact" | "githubPrNumber"
+      >
+    >,
+  ): Promise<ProposalRecord | null>;
+  listChallenges(proposalId: string): Promise<ChallengeRecord[]>;
+  getChallenge(challengeId: string): Promise<ChallengeRecord | null>;
+  createChallenge(input: {
+    stackId: string;
+    proposalId: string;
+    authorId: string;
+    lens: ChallengeLens;
+    severity: ChallengeSeverity;
+    summary: string;
+    anchor?: Anchor;
+  }): Promise<ChallengeRecord>;
+  updateChallenge(
+    challengeId: string,
+    patch: Partial<Pick<ChallengeRecord, "status" | "resolutionNote">>,
+  ): Promise<ChallengeRecord | null>;
+  listVotes(proposalId: string): Promise<VoteRecord[]>;
+  upsertVote(input: Omit<VoteRecord, "createdAt">): Promise<VoteRecord>;
+  nextAdrSequence(stackId: string): Promise<number>;
+  getMembership(orgId: string, userId: string): Promise<MembershipRecord | null>;
+  listMemberships(orgId: string): Promise<MembershipRecord[]>;
+  deleteMembership(orgId: string, userId: string): Promise<boolean>;
+  getEntitlement(orgId: string): Promise<EntitlementRecord | null>;
+  upsertEntitlement(record: EntitlementRecord): Promise<EntitlementRecord>;
+  listThreads(stackId: string, proposalId?: string): Promise<CommentThreadRecord[]>;
+  getThread(threadId: string): Promise<CommentThreadRecord | null>;
+  createThread(input: {
+    stackId: string;
+    proposalId?: string;
+    authorId: string;
+    authorName: string;
+    anchor: Anchor;
+    body: string;
+  }): Promise<CommentThreadRecord>;
+  addComment(input: {
+    threadId: string;
+    authorId: string;
+    authorName: string;
+    body: string;
+  }): Promise<CommentRecord | null>;
+  setThreadStatus(
+    threadId: string,
+    status: "open" | "resolved",
+  ): Promise<CommentThreadRecord | null>;
+  appendAuditLog(entry: Omit<AuditLogEntry, "id" | "createdAt">): Promise<AuditLogEntry>;
+}
+
+/**
+ * Zero-dependency in-memory `ControlPlaneStore` for fast unit/integration tests and local prototyping.
+ * Production Cloudflare Workers swap this for the Drizzle PostgreSQL implementation against Neon/Hyperdrive.
+ */
+export class MemoryControlPlaneStore implements ControlPlaneStore {
+  readonly orgs = new Map<string, OrgRecord>();
+  readonly entitlements = new Map<string, EntitlementRecord>();
+  readonly memberships = new Map<string, MembershipRecord>();
+  readonly stacks = new Map<string, StackRecord>();
+  readonly proposals = new Map<string, ProposalRecord>();
+  readonly challenges = new Map<string, ChallengeRecord>();
+  readonly votes = new Map<string, VoteRecord>();
+  readonly threads = new Map<string, CommentThreadRecord>();
+  readonly adrCounters = new Map<string, number>();
+  readonly auditLogs: AuditLogEntry[] = [];
+
+  seedOrg(org: OrgRecord, entitlement?: Partial<EntitlementRecord>): void {
+    this.orgs.set(org.id, org);
+    this.entitlements.set(org.id, {
+      orgId: org.id,
+      plan: entitlement?.plan ?? "team",
+      status: entitlement?.status ?? "active",
+      seatLimit: entitlement?.seatLimit ?? 10,
+      policyDefaults: entitlement?.policyDefaults ?? {
+        minArchitectApprovals: 1,
+        requireSecondPersonForSecurityWaiver: true,
+        dismissStaleApprovals: true,
+      },
+      ...(entitlement?.stripeCustomerId ? { stripeCustomerId: entitlement.stripeCustomerId } : {}),
+      ...(entitlement?.stripeSubscriptionId
+        ? { stripeSubscriptionId: entitlement.stripeSubscriptionId }
+        : {}),
+    });
+  }
+
+  seedMembership(m: MembershipRecord): void {
+    this.memberships.set(`${m.orgId}:${m.userId}`, m);
+  }
+
+  seedStack(stack: StackRecord): void {
+    this.stacks.set(stack.id, stack);
+  }
+
+  async getStack(stackId: string): Promise<StackRecord | null> {
+    return this.stacks.get(stackId) ?? null;
+  }
+
+  async updateStackHeadGraph(stackId: string, graph: Graph): Promise<StackRecord | null> {
+    const stack = this.stacks.get(stackId);
+    if (!stack) return null;
+    stack.headGraph = structuredClone(graph);
+    return stack;
+  }
+
+  async listStacksForOrg(orgId: string): Promise<StackRecord[]> {
+    return Array.from(this.stacks.values()).filter((s) => s.orgId === orgId);
+  }
+
+  async listProposals(stackId: string): Promise<ProposalRecord[]> {
+    return Array.from(this.proposals.values()).filter((p) => p.stackId === stackId);
+  }
+
+  async getProposal(proposalId: string): Promise<ProposalRecord | null> {
+    return this.proposals.get(proposalId) ?? null;
+  }
+
+  async createProposal(input: {
+    stackId: string;
+    authorId: string;
+    title: string;
+    description?: string;
+    parentChallengeId?: string;
+    baseGraph: Graph;
+    headGraph: Graph;
+    headHash: string;
+    impact?: ProposalImpactCard;
+  }): Promise<ProposalRecord> {
+    const now = new Date().toISOString();
+    const record: ProposalRecord = {
+      id: crypto.randomUUID(),
+      stackId: input.stackId,
+      authorId: input.authorId,
+      title: input.title,
+      description: input.description ?? "",
+      ...(input.parentChallengeId ? { parentChallengeId: input.parentChallengeId } : {}),
+      status: "draft",
+      baseGraph: structuredClone(input.baseGraph ?? emptyGraph()),
+      headGraph: structuredClone(input.headGraph ?? emptyGraph()),
+      headHash: input.headHash,
+      ...(input.impact ? { impact: input.impact } : {}),
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.proposals.set(record.id, record);
+    return record;
+  }
+
+  async updateProposal(
+    proposalId: string,
+    patch: Partial<
+      Pick<
+        ProposalRecord,
+        "title" | "description" | "status" | "headGraph" | "headHash" | "impact" | "githubPrNumber"
+      >
+    >,
+  ): Promise<ProposalRecord | null> {
+    const current = this.proposals.get(proposalId);
+    if (!current) return null;
+    Object.assign(current, patch, { updatedAt: new Date().toISOString() });
+    return current;
+  }
+
+  async listChallenges(proposalId: string): Promise<ChallengeRecord[]> {
+    return Array.from(this.challenges.values()).filter((c) => c.proposalId === proposalId);
+  }
+
+  async getChallenge(challengeId: string): Promise<ChallengeRecord | null> {
+    return this.challenges.get(challengeId) ?? null;
+  }
+
+  async createChallenge(input: {
+    stackId: string;
+    proposalId: string;
+    authorId: string;
+    lens: ChallengeLens;
+    severity: ChallengeSeverity;
+    summary: string;
+    anchor?: Anchor;
+  }): Promise<ChallengeRecord> {
+    const now = new Date().toISOString();
+    const record: ChallengeRecord = {
+      id: crypto.randomUUID(),
+      stackId: input.stackId,
+      proposalId: input.proposalId,
+      authorId: input.authorId,
+      lens: input.lens,
+      severity: input.severity,
+      status: "open",
+      summary: input.summary,
+      ...(input.anchor ? { anchor: input.anchor } : {}),
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.challenges.set(record.id, record);
+    return record;
+  }
+
+  async updateChallenge(
+    challengeId: string,
+    patch: Partial<Pick<ChallengeRecord, "status" | "resolutionNote">>,
+  ): Promise<ChallengeRecord | null> {
+    const current = this.challenges.get(challengeId);
+    if (!current) return null;
+    Object.assign(current, patch, { updatedAt: new Date().toISOString() });
+    return current;
+  }
+
+  async listVotes(proposalId: string): Promise<VoteRecord[]> {
+    return Array.from(this.votes.values()).filter((v) => v.proposalId === proposalId);
+  }
+
+  async upsertVote(input: Omit<VoteRecord, "createdAt">): Promise<VoteRecord> {
+    const record: VoteRecord = {
+      ...input,
+      createdAt: new Date().toISOString(),
+    };
+    this.votes.set(`${input.proposalId}:${input.userId}`, record);
+    return record;
+  }
+
+  async nextAdrSequence(stackId: string): Promise<number> {
+    const next = (this.adrCounters.get(stackId) ?? 0) + 1;
+    this.adrCounters.set(stackId, next);
+    return next;
+  }
+
+  async getMembership(orgId: string, userId: string): Promise<MembershipRecord | null> {
+    return this.memberships.get(`${orgId}:${userId}`) ?? null;
+  }
+
+  async listMemberships(orgId: string): Promise<MembershipRecord[]> {
+    return Array.from(this.memberships.values()).filter((m) => m.orgId === orgId);
+  }
+
+  async deleteMembership(orgId: string, userId: string): Promise<boolean> {
+    return this.memberships.delete(`${orgId}:${userId}`);
+  }
+
+  async getEntitlement(orgId: string): Promise<EntitlementRecord | null> {
+    return this.entitlements.get(orgId) ?? null;
+  }
+
+  async upsertEntitlement(record: EntitlementRecord): Promise<EntitlementRecord> {
+    this.entitlements.set(record.orgId, record);
+    return record;
+  }
+
+  async listThreads(stackId: string, proposalId?: string): Promise<CommentThreadRecord[]> {
+    return Array.from(this.threads.values()).filter(
+      (t) => t.stackId === stackId && (proposalId === undefined || t.proposalId === proposalId),
+    );
+  }
+
+  async getThread(threadId: string): Promise<CommentThreadRecord | null> {
+    return this.threads.get(threadId) ?? null;
+  }
+
+  async createThread(input: {
+    stackId: string;
+    proposalId?: string;
+    authorId: string;
+    authorName: string;
+    anchor: Anchor;
+    body: string;
+  }): Promise<CommentThreadRecord> {
+    const now = new Date().toISOString();
+    const id = crypto.randomUUID();
+    const comment: CommentRecord = {
+      id: crypto.randomUUID(),
+      threadId: id,
+      authorId: input.authorId,
+      authorName: input.authorName,
+      body: input.body,
+      createdAt: now,
+    };
+    const thread: CommentThreadRecord = {
+      id,
+      stackId: input.stackId,
+      ...(input.proposalId ? { proposalId: input.proposalId } : {}),
+      authorId: input.authorId,
+      anchor: input.anchor,
+      status: "open",
+      createdAt: now,
+      updatedAt: now,
+      comments: [comment],
+    };
+    this.threads.set(id, thread);
+    return thread;
+  }
+
+  async addComment(input: {
+    threadId: string;
+    authorId: string;
+    authorName: string;
+    body: string;
+  }): Promise<CommentRecord | null> {
+    const thread = this.threads.get(input.threadId);
+    if (!thread) return null;
+    const now = new Date().toISOString();
+    const comment: CommentRecord = {
+      id: crypto.randomUUID(),
+      threadId: thread.id,
+      authorId: input.authorId,
+      authorName: input.authorName,
+      body: input.body,
+      createdAt: now,
+    };
+    thread.comments.push(comment);
+    thread.updatedAt = now;
+    return comment;
+  }
+
+  async setThreadStatus(
+    threadId: string,
+    status: "open" | "resolved",
+  ): Promise<CommentThreadRecord | null> {
+    const thread = this.threads.get(threadId);
+    if (!thread) return null;
+    thread.status = status;
+    thread.updatedAt = new Date().toISOString();
+    return thread;
+  }
+
+  async appendAuditLog(entry: Omit<AuditLogEntry, "id" | "createdAt">): Promise<AuditLogEntry> {
+    const full: AuditLogEntry = {
+      id: crypto.randomUUID(),
+      ...entry,
+      createdAt: new Date().toISOString(),
+    };
+    this.auditLogs.push(full);
+    return full;
+  }
+}

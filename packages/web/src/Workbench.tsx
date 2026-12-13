@@ -19,6 +19,7 @@ import { errorText, LiveView, pastMessages, useAgentTurn } from "./agentTurn";
 import { api } from "./api";
 import { Busy } from "./Busy";
 import { MessageView } from "./Chat";
+import { CodeEditor } from "./CodeEditor";
 import { type ConversationHandle, message } from "./conversation";
 import { diffStat, lineDiff } from "./diff";
 import { keepDraft } from "./draft-files";
@@ -676,12 +677,11 @@ export function Workbench({
             ))}
           </pre>
         ) : (
-          <textarea
-            aria-label={`Contents of ${open}`}
-            spellCheck={false}
+          <CodeEditor
+            path={open}
             readOnly={readOnly}
             value={editorText(open)}
-            onChange={(e) => onWrite({ [open]: e.target.value })}
+            onChange={(next) => onWrite({ [open]: next })}
           />
         )}
       </div>

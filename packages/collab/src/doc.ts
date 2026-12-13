@@ -1,10 +1,25 @@
-import { type Edge, type Files, Graph, type Node } from "@ezzo-low/graph";
+import {
+  type Cloud,
+  type Diagram,
+  type DiagramShape,
+  type Edge,
+  type Files,
+  type FinOpsConfig,
+  Graph,
+  type Node,
+  type NodeUsageOverride,
+  type ScalePreset,
+  type UsageProfile,
+} from "@ezzo-low/graph";
 import * as Y from "yjs";
 
 export const GRAPH_KEY = "graph";
 export const FILES_KEY = "files";
 
-/** Root Y.Map holding the shared graph (`app`, `nodes`, `edges`). */
+/** Default transaction origin for local user edits, tracked by `createGraphUndoManager`. */
+export const LOCAL_ORIGIN = Symbol("ezzo-collab-local");
+
+/** Root Y.Map holding the shared graph (`app`, `nodes`, `edges`, `diagram`, `finops`, `security`). */
 export function graphMap(doc: Y.Doc): Y.Map<unknown> {
   return doc.getMap<unknown>(GRAPH_KEY);
 }
@@ -12,6 +27,19 @@ export function graphMap(doc: Y.Doc): Y.Map<unknown> {
 /** Root Y.Map<string, Y.Text> holding project files keyed by relative path. */
 export function filesMap(doc: Y.Doc): Y.Map<Y.Text> {
   return doc.getMap<Y.Text>(FILES_KEY);
+}
+
+/**
+ * Creates a `Y.UndoManager` scoped to the local user's graph edits so `Cmd+Z` never undoes
+ * concurrent edits made by remote peers.
+ */
+export function createGraphUndoManager(
+  doc: Y.Doc,
+  trackedOrigin: unknown = LOCAL_ORIGIN,
+): Y.UndoManager {
+  return new Y.UndoManager([graphMap(doc)], {
+    trackedOrigins: new Set([trackedOrigin]),
+  });
 }
 
 function sameJson(a: unknown, b: unknown): boolean {
@@ -49,6 +77,15 @@ function readYMapToRecord(source: unknown): Record<string, unknown> {
   return {};
 }
 
+function ensureChildMap(parent: Y.Map<unknown>, key: string): Y.Map<unknown> {
+  let child = parent.get(key);
+  if (!(child instanceof Y.Map)) {
+    child = new Y.Map<unknown>();
+    parent.set(key, child);
+  }
+  return child as Y.Map<unknown>;
+}
+
 function writeNodeToYMap(nodeMap: Y.Map<unknown>, node: Node): void {
   if (nodeMap.get("id") !== node.id) nodeMap.set("id", node.id);
   if (nodeMap.get("kind") !== node.kind) nodeMap.set("kind", node.kind);
@@ -60,12 +97,8 @@ function writeNodeToYMap(nodeMap: Y.Map<unknown>, node: Node): void {
     nodeMap.delete("varName");
   }
 
-  let propsMap = nodeMap.get("props");
-  if (!(propsMap instanceof Y.Map)) {
-    propsMap = new Y.Map<unknown>();
-    nodeMap.set("props", propsMap);
-  }
-  syncRecordToYMap(propsMap as Y.Map<unknown>, node.props);
+  const propsMap = ensureChildMap(nodeMap, "props");
+  syncRecordToYMap(propsMap, node.props);
 
   const pos = nodeMap.get("position") as { x?: number; y?: number } | undefined;
   if (!pos || pos.x !== node.position.x || pos.y !== node.position.y) {
@@ -78,6 +111,14 @@ function writeNodeToYMap(nodeMap: Y.Map<unknown>, node: Node): void {
     if (nodeMap.get("source") !== node.source) nodeMap.set("source", node.source);
   } else if (nodeMap.has("source")) {
     nodeMap.delete("source");
+  }
+
+  if (node.link !== undefined) {
+    if (!sameJson(nodeMap.get("link"), node.link)) {
+      nodeMap.set("link", cloneValue(node.link));
+    }
+  } else if (nodeMap.has("link")) {
+    nodeMap.delete("link");
   }
 }
 
@@ -98,6 +139,10 @@ function readNodeFromYMap(nodeMap: Y.Map<unknown>): Node {
   if (typeof varName === "string") node.varName = varName;
   const source = nodeMap.get("source");
   if (typeof source === "string") node.source = source;
+  const link = nodeMap.get("link");
+  if (link && typeof link === "object") {
+    node.link = cloneValue(link as NonNullable<Node["link"]>);
+  }
   return node;
 }
 
@@ -107,12 +152,8 @@ function writeEdgeToYMap(edgeMap: Y.Map<unknown>, edge: Edge): void {
   if (edgeMap.get("to") !== edge.to) edgeMap.set("to", edge.to);
   if (edgeMap.get("kind") !== edge.kind) edgeMap.set("kind", edge.kind);
 
-  let propsMap = edgeMap.get("props");
-  if (!(propsMap instanceof Y.Map)) {
-    propsMap = new Y.Map<unknown>();
-    edgeMap.set("props", propsMap);
-  }
-  syncRecordToYMap(propsMap as Y.Map<unknown>, edge.props);
+  const propsMap = ensureChildMap(edgeMap, "props");
+  syncRecordToYMap(propsMap, edge.props);
 }
 
 function readEdgeFromYMap(edgeMap: Y.Map<unknown>): Edge {
@@ -122,6 +163,115 @@ function readEdgeFromYMap(edgeMap: Y.Map<unknown>): Edge {
     to: String(edgeMap.get("to")),
     kind: String(edgeMap.get("kind")) as Edge["kind"],
     props: readYMapToRecord(edgeMap.get("props")),
+  };
+}
+
+function writeDiagramToYMap(root: Y.Map<unknown>, diagram: Diagram | undefined): void {
+  if (!diagram) {
+    if (root.has("diagram")) root.delete("diagram");
+    return;
+  }
+  const diagMap = ensureChildMap(root, "diagram");
+
+  const shapesMap = ensureChildMap(diagMap, "shapes");
+  const nextShapeIds = new Set(diagram.shapes.map((s) => s.id));
+  for (const id of Array.from(shapesMap.keys())) {
+    if (!nextShapeIds.has(id)) shapesMap.delete(id);
+  }
+  for (const shape of diagram.shapes) {
+    if (!shapesMap.has(shape.id) || !sameJson(shapesMap.get(shape.id), shape)) {
+      shapesMap.set(shape.id, cloneValue(shape));
+    }
+  }
+
+  const membersMap = ensureChildMap(diagMap, "members");
+  syncRecordToYMap(membersMap, diagram.members);
+
+  const stepsMap = ensureChildMap(diagMap, "steps");
+  syncRecordToYMap(stepsMap, diagram.steps);
+
+  if (diagram.title !== undefined) {
+    if (diagMap.get("title") !== diagram.title) diagMap.set("title", diagram.title);
+  } else if (diagMap.has("title")) {
+    diagMap.delete("title");
+  }
+}
+
+function readDiagramFromYMap(root: Y.Map<unknown>): Diagram | undefined {
+  const diagMap = root.get("diagram");
+  if (!(diagMap instanceof Y.Map)) return undefined;
+
+  const shapes: DiagramShape[] = [];
+  const shapesMap = diagMap.get("shapes");
+  if (shapesMap instanceof Y.Map) {
+    for (const val of shapesMap.values()) {
+      if (val && typeof val === "object") shapes.push(cloneValue(val as DiagramShape));
+    }
+  }
+  shapes.sort((a, b) => a.id.localeCompare(b.id));
+
+  const members = readYMapToRecord(diagMap.get("members")) as Record<string, string>;
+  const steps = readYMapToRecord(diagMap.get("steps")) as Record<string, number>;
+  const title = diagMap.get("title");
+
+  return {
+    shapes,
+    members,
+    steps,
+    ...(typeof title === "string" ? { title } : {}),
+  };
+}
+
+function writeFinOpsToYMap(root: Y.Map<unknown>, finops: FinOpsConfig | undefined): void {
+  if (!finops) {
+    if (root.has("finops")) root.delete("finops");
+    return;
+  }
+  const finopsMap = ensureChildMap(root, "finops");
+  if (finopsMap.get("preset") !== finops.preset) finopsMap.set("preset", finops.preset);
+  if (finopsMap.get("includeFreeTier") !== finops.includeFreeTier) {
+    finopsMap.set("includeFreeTier", finops.includeFreeTier);
+  }
+
+  if (finops.custom !== undefined) {
+    if (!sameJson(finopsMap.get("custom"), finops.custom)) {
+      finopsMap.set("custom", cloneValue(finops.custom));
+    }
+  } else if (finopsMap.has("custom")) {
+    finopsMap.delete("custom");
+  }
+
+  if (finops.monthlyBudgetUsd !== undefined) {
+    if (finopsMap.get("monthlyBudgetUsd") !== finops.monthlyBudgetUsd) {
+      finopsMap.set("monthlyBudgetUsd", finops.monthlyBudgetUsd);
+    }
+  } else if (finopsMap.has("monthlyBudgetUsd")) {
+    finopsMap.delete("monthlyBudgetUsd");
+  }
+
+  const overridesMap = ensureChildMap(finopsMap, "overrides");
+  syncRecordToYMap(overridesMap, finops.overrides);
+}
+
+function readFinOpsFromYMap(root: Y.Map<unknown>): FinOpsConfig | undefined {
+  const finopsMap = root.get("finops");
+  if (!(finopsMap instanceof Y.Map)) return undefined;
+
+  const preset = (finopsMap.get("preset") as ScalePreset | undefined) ?? "startup";
+  const includeFreeTier = Boolean(finopsMap.get("includeFreeTier"));
+  const custom = finopsMap.get("custom") as UsageProfile | undefined;
+  const monthlyBudgetUsd = finopsMap.get("monthlyBudgetUsd");
+  const overrides = readYMapToRecord(finopsMap.get("overrides")) as Record<
+    string,
+    NodeUsageOverride
+  >;
+
+  return {
+    preset,
+    includeFreeTier,
+    overrides,
+    ...(custom && typeof custom === "object" ? { custom: cloneValue(custom) } : {}),
+    ...(typeof monthlyBudgetUsd === "number" ? { monthlyBudgetUsd } : {}),
   };
 }
 
@@ -144,28 +294,35 @@ function ensureEdgesMap(root: Y.Map<unknown>): Y.Map<Y.Map<unknown>> {
 }
 
 /**
- * Loads a `Graph` into `doc`'s graph Y.Map, keying nodes and edges by id
- * and updating only changed fields so concurrent component edits merge cleanly.
+ * Loads a `Graph` into `doc`'s graph Y.Map, keying nodes, edges, diagram shapes, and FinOps overrides
+ * by id and updating only changed fields so concurrent edits merge cleanly.
  */
-export function loadGraph(doc: Y.Doc, graph: Graph): void {
+export function loadGraph(doc: Y.Doc, graph: Graph, origin: unknown = LOCAL_ORIGIN): void {
   const parsed = Graph.parse(graph);
   doc.transact(() => {
     const root = graphMap(doc);
     if (root.get("version") !== 1) root.set("version", 1);
+
     // Waivers are people's decisions about the graph; they travel with it.
     if (parsed.security) {
-      if (!sameJson(root.get("security"), parsed.security))
+      if (!sameJson(root.get("security"), parsed.security)) {
         root.set("security", cloneValue(parsed.security));
-    } else if (root.has("security")) root.delete("security");
-
-    let appMap = root.get("app");
-    if (!(appMap instanceof Y.Map)) {
-      appMap = new Y.Map<unknown>();
-      root.set("app", appMap);
+      }
+    } else if (root.has("security")) {
+      root.delete("security");
     }
-    const app = appMap as Y.Map<unknown>;
+
+    const app = ensureChildMap(root, "app");
     if (app.get("name") !== parsed.app.name) app.set("name", parsed.app.name);
     if (app.get("region") !== parsed.app.region) app.set("region", parsed.app.region);
+    if (app.get("home") !== parsed.app.home) app.set("home", parsed.app.home);
+    if (parsed.app.clouds !== undefined) {
+      if (!sameJson(app.get("clouds"), parsed.app.clouds)) {
+        app.set("clouds", cloneValue(parsed.app.clouds));
+      }
+    } else if (app.has("clouds")) {
+      app.delete("clouds");
+    }
 
     const nodes = ensureNodesMap(root);
     const nextNodeIds = new Set(parsed.nodes.map((n) => n.id));
@@ -194,7 +351,10 @@ export function loadGraph(doc: Y.Doc, graph: Graph): void {
       }
       writeEdgeToYMap(edgeMap, edge);
     }
-  });
+
+    writeDiagramToYMap(root, parsed.diagram);
+    writeFinOpsToYMap(root, parsed.finops);
+  }, origin);
 }
 
 /** Reads and validates a `Graph` from `doc`'s graph Y.Map. */
@@ -209,6 +369,12 @@ export function readGraph(doc: Y.Doc): Graph {
     appMap instanceof Y.Map && typeof appMap.get("region") === "string"
       ? String(appMap.get("region"))
       : "eu-west-1";
+  const home =
+    appMap instanceof Y.Map && (appMap.get("home") === "aws" || appMap.get("home") === "cloudflare")
+      ? (appMap.get("home") as Cloud)
+      : "aws";
+  const rawClouds = appMap instanceof Y.Map ? appMap.get("clouds") : undefined;
+  const clouds = Array.isArray(rawClouds) ? (cloneValue(rawClouds) as Cloud[]) : undefined;
 
   const nodes: Node[] = [];
   const nodesMap = root.get("nodes");
@@ -230,17 +396,32 @@ export function readGraph(doc: Y.Doc): Graph {
     }
   }
 
+  const diagram = readDiagramFromYMap(root);
+  const finops = readFinOpsFromYMap(root);
+
   return Graph.parse({
     version: 1,
-    app: { name, region },
+    app: {
+      name,
+      region,
+      home,
+      ...(clouds ? { clouds } : {}),
+    },
     nodes,
     edges,
+    ...(diagram ? { diagram } : {}),
     ...(root.get("security") ? { security: cloneValue(root.get("security")) } : {}),
+    ...(finops ? { finops } : {}),
   });
 }
 
 /** Moves a single node by id without touching any other fields or nodes. */
-export function moveNode(doc: Y.Doc, nodeId: string, position: { x: number; y: number }): void {
+export function moveNode(
+  doc: Y.Doc,
+  nodeId: string,
+  position: { x: number; y: number },
+  origin: unknown = LOCAL_ORIGIN,
+): void {
   doc.transact(() => {
     const nodes = ensureNodesMap(graphMap(doc));
     const nodeMap = nodes.get(nodeId);
@@ -248,32 +429,34 @@ export function moveNode(doc: Y.Doc, nodeId: string, position: { x: number; y: n
       throw new Error(`Node not found: ${nodeId}`);
     }
     nodeMap.set("position", { x: position.x, y: position.y });
-  });
+  }, origin);
 }
 
 /** Sets a single prop on a node by id without touching other props or nodes. */
-export function setNodeProp(doc: Y.Doc, nodeId: string, prop: string, value: unknown): void {
+export function setNodeProp(
+  doc: Y.Doc,
+  nodeId: string,
+  prop: string,
+  value: unknown,
+  origin: unknown = LOCAL_ORIGIN,
+): void {
   doc.transact(() => {
     const nodes = ensureNodesMap(graphMap(doc));
     const nodeMap = nodes.get(nodeId);
     if (!(nodeMap instanceof Y.Map)) {
       throw new Error(`Node not found: ${nodeId}`);
     }
-    let propsMap = nodeMap.get("props");
-    if (!(propsMap instanceof Y.Map)) {
-      propsMap = new Y.Map<unknown>();
-      nodeMap.set("props", propsMap);
-    }
+    const propsMap = ensureChildMap(nodeMap, "props");
     if (value === undefined) {
-      (propsMap as Y.Map<unknown>).delete(prop);
+      propsMap.delete(prop);
     } else {
-      (propsMap as Y.Map<unknown>).set(prop, cloneValue(value));
+      propsMap.set(prop, cloneValue(value));
     }
-  });
+  }, origin);
 }
 
 /** Upserts a single node in the graph Y.Map. */
-export function putNode(doc: Y.Doc, node: Node): void {
+export function putNode(doc: Y.Doc, node: Node, origin: unknown = LOCAL_ORIGIN): void {
   doc.transact(() => {
     const nodes = ensureNodesMap(graphMap(doc));
     let nodeMap = nodes.get(node.id);
@@ -282,11 +465,11 @@ export function putNode(doc: Y.Doc, node: Node): void {
       nodes.set(node.id, nodeMap);
     }
     writeNodeToYMap(nodeMap, node);
-  });
+  }, origin);
 }
 
 /** Removes a node and any incident edges from the graph Y.Map. */
-export function removeNode(doc: Y.Doc, nodeId: string): void {
+export function removeNode(doc: Y.Doc, nodeId: string, origin: unknown = LOCAL_ORIGIN): void {
   doc.transact(() => {
     const root = graphMap(doc);
     const nodes = ensureNodesMap(root);
@@ -300,11 +483,11 @@ export function removeNode(doc: Y.Doc, nodeId: string): void {
         edges.delete(edgeId);
       }
     }
-  });
+  }, origin);
 }
 
 /** Upserts a single edge in the graph Y.Map. */
-export function putEdge(doc: Y.Doc, edge: Edge): void {
+export function putEdge(doc: Y.Doc, edge: Edge, origin: unknown = LOCAL_ORIGIN): void {
   doc.transact(() => {
     const edges = ensureEdgesMap(graphMap(doc));
     let edgeMap = edges.get(edge.id);
@@ -313,15 +496,15 @@ export function putEdge(doc: Y.Doc, edge: Edge): void {
       edges.set(edge.id, edgeMap);
     }
     writeEdgeToYMap(edgeMap, edge);
-  });
+  }, origin);
 }
 
 /** Removes a single edge by id from the graph Y.Map. */
-export function removeEdge(doc: Y.Doc, edgeId: string): void {
+export function removeEdge(doc: Y.Doc, edgeId: string, origin: unknown = LOCAL_ORIGIN): void {
   doc.transact(() => {
     const edges = ensureEdgesMap(graphMap(doc));
     edges.delete(edgeId);
-  });
+  }, origin);
 }
 
 /** Gets or creates the collaborative `Y.Text` for a project file path. */
@@ -335,8 +518,36 @@ export function fileText(doc: Y.Doc, path: string): Y.Text {
   return text;
 }
 
+/**
+ * Applies a minimal prefix/suffix splice to `text` so unchanged text before and after the edit
+ * retains its CRDT item IDs and `Y.RelativePosition` anchors (cursors, code comments).
+ */
+export function patchYText(text: Y.Text, next: string): void {
+  const current = text.toString();
+  if (current === next) return;
+
+  let prefix = 0;
+  const minLen = Math.min(current.length, next.length);
+  while (prefix < minLen && current.charCodeAt(prefix) === next.charCodeAt(prefix)) {
+    prefix++;
+  }
+
+  let suffix = 0;
+  while (
+    suffix < minLen - prefix &&
+    current.charCodeAt(current.length - 1 - suffix) === next.charCodeAt(next.length - 1 - suffix)
+  ) {
+    suffix++;
+  }
+
+  const deleteCount = current.length - prefix - suffix;
+  const insertText = next.slice(prefix, next.length - suffix);
+  if (deleteCount > 0) text.delete(prefix, deleteCount);
+  if (insertText.length > 0) text.insert(prefix, insertText);
+}
+
 /** Loads a `Files` map (`Record<string, string>`) into `doc`'s files `Y.Map<string, Y.Text>`. */
-export function loadFiles(doc: Y.Doc, nextFiles: Files): void {
+export function loadFiles(doc: Y.Doc, nextFiles: Files, origin: unknown = LOCAL_ORIGIN): void {
   doc.transact(() => {
     const files = filesMap(doc);
     for (const existingPath of Array.from(files.keys())) {
@@ -347,16 +558,12 @@ export function loadFiles(doc: Y.Doc, nextFiles: Files): void {
     for (const [path, contents] of Object.entries(nextFiles)) {
       const existing = files.get(path);
       if (existing instanceof Y.Text) {
-        const current = existing.toString();
-        if (current !== contents) {
-          existing.delete(0, existing.length);
-          existing.insert(0, contents);
-        }
+        patchYText(existing, contents);
       } else {
         files.set(path, new Y.Text(contents));
       }
     }
-  });
+  }, origin);
 }
 
 /** Reads all project files out of `doc`'s files `Y.Map<string, Y.Text>`. */
