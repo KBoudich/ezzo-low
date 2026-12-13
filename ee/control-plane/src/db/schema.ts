@@ -1,3 +1,4 @@
+import type { Graph } from "@ezzo-low/graph";
 import {
   bigint,
   boolean,
@@ -10,6 +11,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { z } from "zod";
+import type { ProposalImpactCard } from "../impact";
 
 export const WORKSPACE_ROLES = ["owner", "admin", "architect", "builder", "reviewer"] as const;
 export const WorkspaceRole = z.enum(WORKSPACE_ROLES);
@@ -162,7 +164,9 @@ export const stacks = pgTable("stacks", {
   slug: text("slug").notNull(),
   name: text("name").notNull(),
   protectedMain: boolean("protected_main").notNull().default(false),
+  headGraph: jsonb("head_graph").$type<Graph>(),
   headSnapshotR2Key: text("head_snapshot_r2_key"),
+  adrSequence: integer("adr_sequence").notNull().default(0),
   githubRepoFullName: text("github_repo_full_name"),
   githubPrMirrorEnabled: boolean("github_pr_mirror_enabled").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -179,9 +183,12 @@ export const proposals = pgTable("proposals", {
   description: text("description").notNull().default(""),
   parentChallengeId: uuid("parent_challenge_id"),
   status: text("status").$type<ProposalStatus>().notNull().default("draft"),
+  baseGraph: jsonb("base_graph").$type<Graph>().notNull(),
+  headGraph: jsonb("head_graph").$type<Graph>().notNull(),
   baseSnapshotR2Key: text("base_snapshot_r2_key"),
   headSnapshotR2Key: text("head_snapshot_r2_key"),
-  headHash: text("head_hash"),
+  headHash: text("head_hash").notNull().default(""),
+  impact: jsonb("impact").$type<ProposalImpactCard>(),
   graphDiffSummary: jsonb("graph_diff_summary").$type<Record<string, unknown>>(),
   finopsDelta: jsonb("finops_delta").$type<Record<string, unknown>>(),
   securityDelta: jsonb("security_delta").$type<Record<string, unknown>>(),
@@ -195,13 +202,16 @@ export const challenges = pgTable("challenges", {
   stackId: uuid("stack_id")
     .notNull()
     .references(() => stacks.id, { onDelete: "cascade" }),
-  proposalId: uuid("proposal_id").references(() => proposals.id, { onDelete: "cascade" }),
+  proposalId: uuid("proposal_id")
+    .notNull()
+    .references(() => proposals.id, { onDelete: "cascade" }),
   authorId: text("author_id").notNull(),
   lens: text("lens").$type<ChallengeLens>().notNull(),
   severity: text("severity").$type<ChallengeSeverity>().notNull().default("advisory"),
   status: text("status").$type<ChallengeStatus>().notNull().default("open"),
   summary: text("summary").notNull(),
   anchor: jsonb("anchor").$type<Anchor>(),
+  resolutionNote: text("resolution_note"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });

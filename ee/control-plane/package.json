@@ -8,8 +8,10 @@
     ".": "./src/index.ts",
     "./app": "./src/app.ts",
     "./schema": "./src/db/schema.ts",
+    "./drizzleStore": "./src/db/drizzleStore.ts",
     "./auth": "./src/auth.ts",
-    "./store": "./src/store.ts"
+    "./store": "./src/store.ts",
+    "./worker": "./src/worker.ts"
   },
   "scripts": {
     "typecheck": "tsc -p ."

@@ -17,6 +17,7 @@
       "dependencies": {
         "@ezzo-low/collab": "workspace:*",
         "@ezzo-low/graph": "workspace:*",
+        "@ezzo-low/preview": "workspace:*",
         "@ezzo-low/web": "workspace:*",
         "react": "^19.3.1",
       },

@@ -9,6 +9,7 @@ export {
   type RoomBroadcaster,
 } from "./app";
 export { type AuthFactoryOptions, ac, createControlPlaneAuth, roles, statements } from "./auth";
+export { DrizzleControlPlaneStore, type DrizzlePgDb } from "./db/drizzleStore";
 export * from "./db/schema";
 export {
   type CounterProposalComparison,
@@ -37,6 +38,7 @@ export {
 } from "./impact";
 export {
   type AuditLogEntry,
+  type ChallengeRecord,
   type CommentRecord,
   type CommentThreadRecord,
   type ControlPlaneStore,
@@ -46,4 +48,6 @@ export {
   type OrgRecord,
   type ProposalRecord,
   type StackRecord,
+  type VoteRecord,
 } from "./store";
+export { type ControlPlaneWorkerEnv, createControlPlaneWorker } from "./worker";
