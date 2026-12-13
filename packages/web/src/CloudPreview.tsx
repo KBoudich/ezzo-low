@@ -386,6 +386,12 @@ export function CloudPreview({
               {accounts.length > 1 ? "accounts" : "account"} and keeps them for 24 hours, then
               removes them. You can remove them sooner below.
             </div>
+            {state?.previewCost && state.previewCost.idleMonthlyUsd > 0 && (
+              <div className="sub" role="status">
+                Estimated 24h preview cost: <b>~${state.previewCost.estimated24hUsd.toFixed(2)}</b>{" "}
+                (if left running 30 days: ~${state.previewCost.idleMonthlyUsd.toFixed(2)}/mo).
+              </div>
+            )}
             {warnings.length > 0 && (
               <div className="drift" role="note">
                 <b>These can cost money while nothing uses them:</b>

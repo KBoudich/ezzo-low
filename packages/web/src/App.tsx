@@ -35,6 +35,7 @@ import {
   sstVersion,
   warnsAboutSecret,
 } from "@ezzo-low/catalog";
+import { costDelta, defaultRateBundle, estimateStack, type RateBundle } from "@ezzo-low/finops";
 import {
   type Cloud,
   cloudsOf,
@@ -143,6 +144,7 @@ import { downloadBlob, downloadText } from "./export/download";
 import { diagramToDrawio } from "./export/drawio";
 import { svgToPng } from "./export/png";
 import { diagramToSvg } from "./export/svg";
+import { FinOpsPanel, formatUsd } from "./FinOpsPanel";
 import { Glyph } from "./Glyph";
 import { addShape, assignMember, clustersOf, deriveAreas, moveGroup } from "./groups";
 import { ImportPanel, type PendingImage } from "./ImportPanel";
@@ -426,7 +428,35 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     side: "source" | "target";
   }>();
   const [origin, setOrigin] = useState<"canvas" | "code">("canvas");
-  const [tab, setTab] = useState<"properties" | "assistant">("properties");
+  const [tab, setTab] = useState<"properties" | "cost" | "assistant">("properties");
+  const [rates, setRates] = useState<RateBundle>(() => defaultRateBundle(graph.app.region));
+  const [refreshingRates, setRefreshingRates] = useState(false);
+  const [chatPrefill, setChatPrefill] = useState<string>();
+  const region = graph.app.region || "eu-west-1";
+  useEffect(() => {
+    let active = true;
+    setRates(defaultRateBundle(region));
+    void api
+      .pricing(region)
+      .then((bundle) => {
+        if (active) setRates(bundle);
+      })
+      .catch(() => {
+        // Offline or server unavailable: keep defaultRateBundle snapshot
+      });
+    return () => {
+      active = false;
+    };
+  }, [region]);
+  const refreshRates = () => {
+    setRefreshingRates(true);
+    void api
+      .pricing(region, true)
+      .then((bundle) => setRates(bundle))
+      .catch(() => {})
+      .finally(() => setRefreshingRates(false));
+  };
+  const liveEstimate = useMemo(() => estimateStack(graph, { rates }), [graph, rates]);
   // The code pane starts closed so the chat and the security cards get the height; the choice is kept.
   const [codeCollapsed, setCodeCollapsed] = useState(() => {
     try {
@@ -2353,6 +2383,17 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             <button
               type="button"
               role="tab"
+              aria-selected={tab === "cost"}
+              onClick={() => setTab("cost")}
+            >
+              Cost
+              {graph.nodes.length > 0
+                ? ` · ${formatUsd(liveEstimate.totalMonthlyUsd.expected)}`
+                : ""}
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={tab === "assistant"}
               onClick={() => setTab("assistant")}
             >
@@ -2370,7 +2411,43 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
               discussion={discussion}
               goBack={goBack}
               onUndo={onUndo}
+              rates={rates}
+              prefill={chatPrefill}
+              onPrefillConsumed={() => setChatPrefill(undefined)}
             />
+          ) : tab === "cost" ? (
+            <div className="inspector">
+              <FinOpsPanel
+                graph={graph}
+                proposedGraph={proposal?.graph}
+                rates={rates}
+                refreshingRates={refreshingRates}
+                onRefreshRates={refreshRates}
+                onUpdateFinOps={(finops) =>
+                  applyCanvas({ ...live.current.graph, finops }, { layoutOnly: true })
+                }
+                onProposeGraph={(next, summary, request) => {
+                  const delta = costDelta(live.current.graph, next, { rates });
+                  setProposal({
+                    graph: next,
+                    summary,
+                    skipped: [],
+                    incomplete: [],
+                    request,
+                    base: live.current.graph,
+                    costDelta: delta,
+                  });
+                }}
+                onAskAssistant={(prompt) => {
+                  setChatPrefill(prompt);
+                  setTab("assistant");
+                }}
+                onSelectNode={(nodeId) => {
+                  setSelected({ type: "node", id: nodeId });
+                  setTab("properties");
+                }}
+              />
+            </div>
           ) : (
             <div className="inspector">
               {selNode ? (

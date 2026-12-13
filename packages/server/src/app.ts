@@ -5,6 +5,7 @@ import {
   securityFindings,
 } from "@ezzo-low/catalog";
 import { deployFiles } from "@ezzo-low/deploy";
+import { estimatePreview24h } from "@ezzo-low/finops";
 import { createGitHubClient, GitHubError } from "@ezzo-low/github";
 import type { Graph } from "@ezzo-low/graph";
 import { INFRA_FILE, isLinked, parse, projectFiles, providersOf } from "@ezzo-low/sync";
@@ -29,6 +30,7 @@ import { deleteToken, loadSavedToken, saveToken, TOKEN_SHAPE } from "./github-to
 import { guard } from "./guard";
 import { createLockService } from "./locks";
 import { createPreviewService, loadPreview, type PreviewGitHub, previewView } from "./preview";
+import { AWS_REGION, createPricingService } from "./pricing";
 import { bunRunner, type Runner } from "./runner";
 import { createRunManager, RUN_ID, type RunKind } from "./runs";
 import { SECURITY_LOCK_FILE, securityLock, securityScript } from "./security-ci";
@@ -116,6 +118,7 @@ export type Deps = {
   githubFor?: (token: string) => PreviewGitHub;
   jwks?: JwksSource;
   now?: () => number;
+  pricingFetch?: typeof fetch;
 };
 const TokenBody = z.object({ token: z.string().trim() });
 
@@ -124,6 +127,11 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
   const chats = createChatStore(config.homeDir);
   const snapshots = createSnapshotStore(config.homeDir);
   const locks = createLockService({ homeDir: config.homeDir, runner });
+  const pricing = createPricingService({
+    homeDir: config.homeDir,
+    ...(deps.pricingFetch ? { fetch: deps.pricingFetch } : {}),
+    ...(deps.now ? { now: deps.now } : {}),
+  });
   const app = new Hono();
 
   const runs = createRunManager({
@@ -264,6 +272,17 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
 
   app.get("/api/health", (c) => c.json({ ok: true, stage: DEV_STAGE, homeDir: config.homeDir }));
 
+  // ---- FinOps pricing (live AWS Price List Bulk API cache + Cloudflare manifest)
+  app.get("/api/pricing/:region", async (c) => {
+    const region = c.req.param("region");
+    if (!AWS_REGION.test(region)) {
+      return c.json({ error: `Invalid AWS region "${region}"` }, 400);
+    }
+    const refresh = c.req.query("refresh") === "1";
+    const bundle = await pricing.forRegion(region, { refresh });
+    return c.json(bundle);
+  });
+
   // ---- stacks
   app.get("/api/stacks", async (c) => c.json({ stacks: await store.list() }));
   app.post("/api/stacks", async (c) => {
@@ -375,6 +394,7 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     const id = c.req.param("id");
     const { graph } = await store.read(id);
     const preview = await previews.refresh(id).catch(() => previews.get(id));
+    const previewCost = estimatePreview24h(graph);
     return c.json({
       connected: github() !== undefined,
       preview: preview ?? null,
@@ -382,6 +402,7 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
         ? viewOf(await loadDevState(config.homeDir, id, PREVIEW_STATE_FILE), graph)
         : null,
       warnings: idleCostWarnings(graph.nodes),
+      previewCost,
     });
   });
   // ---- conversations with the assistant

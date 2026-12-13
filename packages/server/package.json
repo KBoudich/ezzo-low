@@ -15,6 +15,7 @@
   "dependencies": {
     "@ezzo-low/catalog": "workspace:*",
     "@ezzo-low/deploy": "workspace:*",
+    "@ezzo-low/finops": "workspace:*",
     "@ezzo-low/github": "workspace:*",
     "@ezzo-low/graph": "workspace:*",
     "@ezzo-low/state": "workspace:*",

@@ -17,6 +17,7 @@
   "dependencies": {
     "@ai-sdk/openai-compatible": "3.0.85",
     "@ezzo-low/catalog": "workspace:*",
+    "@ezzo-low/finops": "workspace:*",
     "@ezzo-low/graph": "workspace:*",
     "@ezzo-low/templates": "workspace:*",
     "ai": "7.0.163",

@@ -17,6 +17,7 @@
       "dependencies": {
         "@ai-sdk/openai-compatible": "3.0.85",
         "@ezzo-low/catalog": "workspace:*",
+        "@ezzo-low/finops": "workspace:*",
         "@ezzo-low/graph": "workspace:*",
         "@ezzo-low/templates": "workspace:*",
         "ai": "7.0.163",
@@ -62,6 +63,13 @@
         "yaml": "^2.7.0",
       },
     },
+    "packages/finops": {
+      "name": "@ezzo-low/finops",
+      "version": "0.0.0",
+      "dependencies": {
+        "@ezzo-low/graph": "workspace:*",
+      },
+    },
     "packages/github": {
       "name": "@ezzo-low/github",
       "version": "0.0.0",
@@ -99,6 +107,7 @@
       "dependencies": {
         "@ezzo-low/catalog": "workspace:*",
         "@ezzo-low/deploy": "workspace:*",
+        "@ezzo-low/finops": "workspace:*",
         "@ezzo-low/github": "workspace:*",
         "@ezzo-low/graph": "workspace:*",
         "@ezzo-low/state": "workspace:*",
@@ -150,6 +159,7 @@
         "@dagrejs/dagre": "^3.1.4",
         "@ezzo-low/ai": "workspace:*",
         "@ezzo-low/catalog": "workspace:*",
+        "@ezzo-low/finops": "workspace:*",
         "@ezzo-low/graph": "workspace:*",
         "@ezzo-low/preview": "workspace:*",
         "@ezzo-low/sync": "workspace:*",
@@ -279,6 +289,8 @@
     "@ezzo-low/collab": ["@ezzo-low/collab@workspace:packages/collab"],
 
     "@ezzo-low/deploy": ["@ezzo-low/deploy@workspace:packages/deploy"],
+
+    "@ezzo-low/finops": ["@ezzo-low/finops@workspace:packages/finops"],
 
     "@ezzo-low/github": ["@ezzo-low/github@workspace:packages/github"],
 

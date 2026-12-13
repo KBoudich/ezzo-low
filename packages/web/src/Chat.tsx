@@ -1,4 +1,5 @@
 import { runAgent, type Turn } from "@ezzo-low/ai";
+import type { CostDelta, RateBundle } from "@ezzo-low/finops";
 import { cloudsOf, type Graph } from "@ezzo-low/graph";
 import { useEffect, useRef, useState } from "react";
 import { errorText, type Live, LiveView, pastMessages, useAgentTurn } from "./agentTurn";
@@ -6,6 +7,7 @@ import type { ChatMessage } from "./api";
 import { type ConversationHandle, message, view } from "./conversation";
 import { DesignReport, type LinkState, type PulumiLink } from "./DesignReport";
 import { readDesignReport } from "./designSession";
+import { formatUsd } from "./FinOpsPanel";
 import { ModelPicker, SettingsForm, useSettings } from "./settings";
 
 /** A change the assistant suggests. Nothing on the canvas changes until it is accepted. */
@@ -23,6 +25,8 @@ export type Proposal = {
   base?: Graph;
   /** Made from an imported diagram: what is said in the conversation meanwhile revises it. */
   fromImport?: boolean;
+  /** Estimated monthly cost impact of accepting this proposal. */
+  costDelta?: CostDelta;
 };
 
 /** The conversation about an imported diagram: while it is open, what the person writes challenges the design. */
@@ -51,8 +55,14 @@ export function Chat({
   onUndo,
   accepting,
   discussion,
+  rates,
+  prefill,
+  onPrefillConsumed,
 }: {
   discussion?: Discussion | undefined;
+  rates?: RateBundle;
+  prefill?: string;
+  onPrefillConsumed?: () => void;
   /** True while an accepted proposal is being kept and applied. */
   accepting: boolean;
   /** For an assistant message whose change was accepted: go back to the stack as it was before it. */
@@ -69,6 +79,12 @@ export function Chat({
   const [showSettings, setShowSettings] = useState(() => !settings.apiKey);
   const { messages } = conversation;
   const [draft, setDraft] = useState("");
+  useEffect(() => {
+    if (prefill) {
+      setDraft(prefill);
+      onPrefillConsumed?.();
+    }
+  }, [prefill, onPrefillConsumed]);
   const { live, run, stop } = useAgentTurn();
   const talking = !!discussion?.open;
   const activeLive = live ?? discussion?.live;
@@ -127,6 +143,7 @@ export function Chat({
           turns: history,
           history: past,
           clouds: cloudsOf(graph),
+          ...(rates ? { rates } : {}),
           onEvent,
           signal,
         }),
@@ -204,6 +221,21 @@ export function Chat({
         )}
         {proposal && (
           <div className="proposal">
+            {proposal.costDelta && (
+              <div
+                className={`cost-delta ${proposal.costDelta.diffExpected <= 0 ? "cheaper" : "pricier"}`}
+              >
+                Cost impact ({proposal.costDelta.preset}):{" "}
+                {formatUsd(proposal.costDelta.before.expected)} →{" "}
+                {formatUsd(proposal.costDelta.after.expected)}/mo (
+                {proposal.costDelta.diffExpected >= 0 ? "+" : "-"}
+                {formatUsd(Math.abs(proposal.costDelta.diffExpected))}
+                {proposal.costDelta.diffPercent !== null
+                  ? `, ${proposal.costDelta.diffPercent >= 0 ? "+" : ""}${proposal.costDelta.diffPercent}%`
+                  : ""}
+                )
+              </div>
+            )}
             {proposal.incomplete.length > 0 && (
               <div className="sub">Still needed: {proposal.incomplete.join("; ")}</div>
             )}
