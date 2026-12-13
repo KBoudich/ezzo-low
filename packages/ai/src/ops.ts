@@ -68,7 +68,11 @@ export const Op = z.discriminatedUnion("op", [
 export type Op = z.infer<typeof Op>;
 export const Ops = z.array(Op);
 
-/** JSON Schema for the tool call. Written by hand so every provider gets the same plain shape. */
+/**
+ * JSON Schema for the tool call. Written by hand so every provider gets the same plain shape. The `anyOf` lists
+ * what each operation requires: some providers fill in only required properties (OpenRouter's Wafer, for
+ * DeepSeek, on 2026-12-13), and with `op` alone required they sent operations with nothing else in them.
+ */
 export const opsJsonSchema = {
   type: "object",
   required: ["operations"],
@@ -78,6 +82,19 @@ export const opsJsonSchema = {
       items: {
         type: "object",
         required: ["op"],
+        anyOf: (
+          [
+            ["addNode", "kind", "name"],
+            ["connect", "from", "to"],
+            ["setProp", "name", "prop", "value"],
+            ["removeNode", "name"],
+            ["disconnect", "from", "to"],
+            ["setInclude", "name", "include"],
+          ] as const
+        ).map(([op, ...fields]) => ({
+          properties: { op: { const: op } },
+          required: ["op", ...fields],
+        })),
         properties: {
           op: {
             type: "string",
