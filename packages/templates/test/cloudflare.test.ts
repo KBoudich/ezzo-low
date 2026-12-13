@@ -10,7 +10,6 @@ import {
   tanstackStartCloudflare,
   templateFor,
   WORKERS_RULE,
-  WRANGLER_MAIN,
   wranglerConfigFor,
 } from "../src";
 
@@ -86,7 +85,6 @@ describe("Cloudflare starters", () => {
       "v8_viteEnvironmentApi: true",
     );
     // SST's wrangler config points at this Worker entry (cloudflare/react-router.ts, buildWrangler).
-    expect(WRANGLER_MAIN[reactRouterCloudflare.id]).toBe("workers/app.ts");
     expect(reactRouterCloudflare.files["workers/app.ts"]).toContain(
       "virtual:react-router/server-build",
     );
@@ -104,8 +102,6 @@ describe("Cloudflare starters", () => {
     const pkg = JSON.parse(tanstackStartCloudflare.files["package.json"]!);
     expect(pkg.devDependencies.nitro).toBeUndefined();
     expect(pkg.devDependencies["@cloudflare/vite-plugin"]).toBeDefined();
-    // SST's wrangler config names Start's own server entry (cloudflare/tan-stack-start.ts, buildWrangler).
-    expect(WRANGLER_MAIN[tanstackStartCloudflare.id]).toBe("@tanstack/react-start/server-entry");
   });
 
   test("a variant's summary names the React its package.json installs", () => {
@@ -119,6 +115,7 @@ describe("Cloudflare starters", () => {
     expect(reactRouterCloudflare.ai.summary).toContain("React 19");
   });
 
+  // SST's buildWrangler in cloudflare/react-router.ts and cloudflare/tan-stack-start.ts.
   test("the wrangler stand-in names the Worker entry SST uses", () => {
     expect(wranglerConfigFor("react-router-cloudflare", "/site/")).toMatchObject({
       main: "/site/workers/app.ts",

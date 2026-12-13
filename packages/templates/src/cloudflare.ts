@@ -68,7 +68,7 @@ function withDeps(
  * template: a file in the site, or a package's entry. A local build writes the same config itself (check:build),
  * since SST passes it only during a deploy.
  */
-export const WRANGLER_MAIN: Readonly<Record<string, string>> = {
+const WRANGLER_MAIN: Readonly<Record<string, string>> = {
   "react-router-cloudflare": "workers/app.ts",
   "tanstack-start-cloudflare": "@tanstack/react-start/server-entry",
 };
