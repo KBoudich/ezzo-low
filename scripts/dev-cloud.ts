@@ -21,6 +21,7 @@ const processes = [
     color: "\u001b[36m",
     cmd: ["bun", "--watch", "src/main.ts"],
     cwd: join(root, "packages/server"),
+    env: { ...process.env, EZZO_LOW_WEB_PORT: "5200" },
   },
   {
     name: "cloud ",
@@ -36,8 +37,14 @@ const processes = [
   },
 ];
 
-const children = processes.map(({ name, color, cmd, cwd }) => {
-  const child = Bun.spawn(cmd, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+const children = processes.map(({ name, color, cmd, cwd, env }) => {
+  const child = Bun.spawn(cmd, {
+    cwd,
+    env: env ?? process.env,
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   const prefix = `${color}${name}\u001b[0m │ `;
   for (const stream of [child.stdout, child.stderr]) {
     void (async () => {
