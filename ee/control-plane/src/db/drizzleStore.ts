@@ -1,0 +1,608 @@
+import type { Graph } from "@ezzo-low/graph";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import type { ProposalImpactCard } from "../impact";
+import type {
+  AuditLogEntry,
+  ChallengeRecord,
+  CommentRecord,
+  CommentThreadRecord,
+  ControlPlaneStore,
+  EntitlementRecord,
+  MembershipRecord,
+  ProposalRecord,
+  StackRecord,
+  VoteRecord,
+} from "../store";
+import {
+  type Anchor,
+  auditLogs,
+  type ChallengeLens,
+  type ChallengeSeverity,
+  challenges,
+  comments,
+  commentThreads,
+  memberships,
+  orgEntitlements,
+  proposals,
+  stacks,
+  votes,
+  workspaces,
+} from "./schema";
+
+// Driver-agnostic Drizzle PostgreSQL database type (works with Neon HTTP/WS, Hyperdrive + pg/postgres-js)
+export type DrizzlePgDb = PgDatabase<PgQueryResultHKT, Record<string, unknown>>;
+
+/**
+ * Production PostgreSQL implementation of `ControlPlaneStore` backed by Drizzle ORM
+ * (Neon Postgres via Cloudflare Hyperdrive).
+ */
+export class DrizzleControlPlaneStore implements ControlPlaneStore {
+  constructor(private readonly db: DrizzlePgDb) {}
+
+  async getStack(stackId: string): Promise<StackRecord | null> {
+    const rows = await this.db
+      .select({
+        id: stacks.id,
+        orgId: workspaces.orgId,
+        workspaceId: stacks.workspaceId,
+        slug: stacks.slug,
+        name: stacks.name,
+        protectedMain: stacks.protectedMain,
+        headGraph: stacks.headGraph,
+        githubRepoFullName: stacks.githubRepoFullName,
+        githubPrMirrorEnabled: stacks.githubPrMirrorEnabled,
+      })
+      .from(stacks)
+      .innerJoin(workspaces, eq(stacks.workspaceId, workspaces.id))
+      .where(eq(stacks.id, stackId))
+      .limit(1);
+
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      orgId: row.orgId,
+      workspaceId: row.workspaceId,
+      slug: row.slug,
+      name: row.name,
+      protectedMain: row.protectedMain,
+      ...(row.headGraph ? { headGraph: row.headGraph } : {}),
+      ...(row.githubRepoFullName ? { githubRepoFullName: row.githubRepoFullName } : {}),
+      githubPrMirrorEnabled: row.githubPrMirrorEnabled,
+    };
+  }
+
+  async updateStackHeadGraph(stackId: string, graph: Graph): Promise<StackRecord | null> {
+    await this.db
+      .update(stacks)
+      .set({ headGraph: graph, updatedAt: new Date() })
+      .where(eq(stacks.id, stackId));
+    return this.getStack(stackId);
+  }
+
+  async listStacksForOrg(orgId: string): Promise<StackRecord[]> {
+    const rows = await this.db
+      .select({
+        id: stacks.id,
+        orgId: workspaces.orgId,
+        workspaceId: stacks.workspaceId,
+        slug: stacks.slug,
+        name: stacks.name,
+        protectedMain: stacks.protectedMain,
+        headGraph: stacks.headGraph,
+        githubRepoFullName: stacks.githubRepoFullName,
+        githubPrMirrorEnabled: stacks.githubPrMirrorEnabled,
+      })
+      .from(stacks)
+      .innerJoin(workspaces, eq(stacks.workspaceId, workspaces.id))
+      .where(eq(workspaces.orgId, orgId));
+
+    return rows.map((row) => ({
+      id: row.id,
+      orgId: row.orgId,
+      workspaceId: row.workspaceId,
+      slug: row.slug,
+      name: row.name,
+      protectedMain: row.protectedMain,
+      ...(row.headGraph ? { headGraph: row.headGraph } : {}),
+      ...(row.githubRepoFullName ? { githubRepoFullName: row.githubRepoFullName } : {}),
+      githubPrMirrorEnabled: row.githubPrMirrorEnabled,
+    }));
+  }
+
+  async getMembership(orgId: string, userId: string): Promise<MembershipRecord | null> {
+    const rows = await this.db
+      .select()
+      .from(memberships)
+      .where(and(eq(memberships.orgId, orgId), eq(memberships.userId, userId)))
+      .limit(1);
+    const row = rows[0];
+    return row ? { orgId: row.orgId, userId: row.userId, role: row.role } : null;
+  }
+
+  async listMemberships(orgId: string): Promise<MembershipRecord[]> {
+    const rows = await this.db.select().from(memberships).where(eq(memberships.orgId, orgId));
+    return rows.map((r) => ({ orgId: r.orgId, userId: r.userId, role: r.role }));
+  }
+
+  async deleteMembership(orgId: string, userId: string): Promise<boolean> {
+    const deleted = await this.db
+      .delete(memberships)
+      .where(and(eq(memberships.orgId, orgId), eq(memberships.userId, userId)))
+      .returning({ userId: memberships.userId });
+    return deleted.length > 0;
+  }
+
+  async getEntitlement(orgId: string): Promise<EntitlementRecord | null> {
+    const rows = await this.db
+      .select()
+      .from(orgEntitlements)
+      .where(eq(orgEntitlements.orgId, orgId))
+      .limit(1);
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      orgId: row.orgId,
+      plan: row.plan,
+      status: row.status,
+      seatLimit: row.seatLimit,
+      policyDefaults: row.policyDefaults,
+      ...(row.stripeCustomerId ? { stripeCustomerId: row.stripeCustomerId } : {}),
+      ...(row.stripeSubscriptionId ? { stripeSubscriptionId: row.stripeSubscriptionId } : {}),
+    };
+  }
+
+  async upsertEntitlement(record: EntitlementRecord): Promise<EntitlementRecord> {
+    await this.db
+      .insert(orgEntitlements)
+      .values({
+        orgId: record.orgId,
+        plan: record.plan,
+        status: record.status,
+        seatLimit: record.seatLimit,
+        policyDefaults: record.policyDefaults,
+        stripeCustomerId: record.stripeCustomerId ?? null,
+        stripeSubscriptionId: record.stripeSubscriptionId ?? null,
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: orgEntitlements.orgId,
+        set: {
+          plan: record.plan,
+          status: record.status,
+          seatLimit: record.seatLimit,
+          policyDefaults: record.policyDefaults,
+          stripeCustomerId: record.stripeCustomerId ?? null,
+          stripeSubscriptionId: record.stripeSubscriptionId ?? null,
+          updatedAt: new Date(),
+        },
+      });
+    return record;
+  }
+
+  private mapProposal(row: typeof proposals.$inferSelect): ProposalRecord {
+    return {
+      id: row.id,
+      stackId: row.stackId,
+      authorId: row.authorId,
+      title: row.title,
+      description: row.description,
+      ...(row.parentChallengeId ? { parentChallengeId: row.parentChallengeId } : {}),
+      status: row.status,
+      baseGraph: row.baseGraph,
+      headGraph: row.headGraph,
+      headHash: row.headHash,
+      ...(row.impact ? { impact: row.impact } : {}),
+      ...(row.githubPrNumber !== null ? { githubPrNumber: row.githubPrNumber } : {}),
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  async listProposals(stackId: string): Promise<ProposalRecord[]> {
+    const rows = await this.db
+      .select()
+      .from(proposals)
+      .where(eq(proposals.stackId, stackId))
+      .orderBy(asc(proposals.createdAt));
+    return rows.map((r) => this.mapProposal(r));
+  }
+
+  async getProposal(proposalId: string): Promise<ProposalRecord | null> {
+    const rows = await this.db
+      .select()
+      .from(proposals)
+      .where(eq(proposals.id, proposalId))
+      .limit(1);
+    return rows[0] ? this.mapProposal(rows[0]) : null;
+  }
+
+  async createProposal(input: {
+    stackId: string;
+    authorId: string;
+    title: string;
+    description?: string;
+    parentChallengeId?: string;
+    baseGraph: Graph;
+    headGraph: Graph;
+    headHash: string;
+    impact?: ProposalImpactCard;
+  }): Promise<ProposalRecord> {
+    const rows = await this.db
+      .insert(proposals)
+      .values({
+        stackId: input.stackId,
+        authorId: input.authorId,
+        title: input.title,
+        description: input.description ?? "",
+        parentChallengeId: input.parentChallengeId ?? null,
+        status: "draft",
+        baseGraph: input.baseGraph,
+        headGraph: input.headGraph,
+        headHash: input.headHash,
+        impact: input.impact ?? null,
+      })
+      .returning();
+    return this.mapProposal(rows[0]!);
+  }
+
+  async updateProposal(
+    proposalId: string,
+    patch: Partial<
+      Pick<
+        ProposalRecord,
+        "title" | "description" | "status" | "headGraph" | "headHash" | "impact" | "githubPrNumber"
+      >
+    >,
+  ): Promise<ProposalRecord | null> {
+    const rows = await this.db
+      .update(proposals)
+      .set({
+        ...(patch.title !== undefined ? { title: patch.title } : {}),
+        ...(patch.description !== undefined ? { description: patch.description } : {}),
+        ...(patch.status !== undefined ? { status: patch.status } : {}),
+        ...(patch.headGraph !== undefined ? { headGraph: patch.headGraph } : {}),
+        ...(patch.headHash !== undefined ? { headHash: patch.headHash } : {}),
+        ...(patch.impact !== undefined ? { impact: patch.impact } : {}),
+        ...(patch.githubPrNumber !== undefined ? { githubPrNumber: patch.githubPrNumber } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(proposals.id, proposalId))
+      .returning();
+    return rows[0] ? this.mapProposal(rows[0]) : null;
+  }
+
+  private mapChallenge(row: typeof challenges.$inferSelect): ChallengeRecord {
+    return {
+      id: row.id,
+      stackId: row.stackId,
+      proposalId: row.proposalId,
+      authorId: row.authorId,
+      lens: row.lens,
+      severity: row.severity,
+      status: row.status,
+      summary: row.summary,
+      ...(row.anchor ? { anchor: row.anchor } : {}),
+      ...(row.resolutionNote ? { resolutionNote: row.resolutionNote } : {}),
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  async listChallenges(proposalId: string): Promise<ChallengeRecord[]> {
+    const rows = await this.db
+      .select()
+      .from(challenges)
+      .where(eq(challenges.proposalId, proposalId))
+      .orderBy(asc(challenges.createdAt));
+    return rows.map((r) => this.mapChallenge(r));
+  }
+
+  async getChallenge(challengeId: string): Promise<ChallengeRecord | null> {
+    const rows = await this.db
+      .select()
+      .from(challenges)
+      .where(eq(challenges.id, challengeId))
+      .limit(1);
+    return rows[0] ? this.mapChallenge(rows[0]) : null;
+  }
+
+  async createChallenge(input: {
+    stackId: string;
+    proposalId: string;
+    authorId: string;
+    lens: ChallengeLens;
+    severity: ChallengeSeverity;
+    summary: string;
+    anchor?: Anchor;
+  }): Promise<ChallengeRecord> {
+    const rows = await this.db
+      .insert(challenges)
+      .values({
+        stackId: input.stackId,
+        proposalId: input.proposalId,
+        authorId: input.authorId,
+        lens: input.lens,
+        severity: input.severity,
+        status: "open",
+        summary: input.summary,
+        anchor: input.anchor ?? null,
+      })
+      .returning();
+    return this.mapChallenge(rows[0]!);
+  }
+
+  async updateChallenge(
+    challengeId: string,
+    patch: Partial<Pick<ChallengeRecord, "status" | "resolutionNote">>,
+  ): Promise<ChallengeRecord | null> {
+    const rows = await this.db
+      .update(challenges)
+      .set({
+        ...(patch.status !== undefined ? { status: patch.status } : {}),
+        ...(patch.resolutionNote !== undefined ? { resolutionNote: patch.resolutionNote } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(challenges.id, challengeId))
+      .returning();
+    return rows[0] ? this.mapChallenge(rows[0]) : null;
+  }
+
+  async listVotes(proposalId: string): Promise<VoteRecord[]> {
+    const rows = await this.db
+      .select()
+      .from(votes)
+      .where(eq(votes.proposalId, proposalId))
+      .orderBy(asc(votes.createdAt));
+    return rows.map((r) => ({
+      proposalId: r.proposalId,
+      userId: r.userId,
+      ballot: r.ballot,
+      rationale: r.rationale,
+      evaluatedHeadHash: r.evaluatedHeadHash,
+      createdAt: r.createdAt.toISOString(),
+    }));
+  }
+
+  async upsertVote(input: Omit<VoteRecord, "createdAt">): Promise<VoteRecord> {
+    const rows = await this.db
+      .insert(votes)
+      .values({
+        proposalId: input.proposalId,
+        userId: input.userId,
+        ballot: input.ballot,
+        rationale: input.rationale,
+        evaluatedHeadHash: input.evaluatedHeadHash,
+      })
+      .onConflictDoUpdate({
+        target: [votes.proposalId, votes.userId],
+        set: {
+          ballot: input.ballot,
+          rationale: input.rationale,
+          evaluatedHeadHash: input.evaluatedHeadHash,
+          createdAt: new Date(),
+        },
+      })
+      .returning();
+    const row = rows[0]!;
+    return {
+      proposalId: row.proposalId,
+      userId: row.userId,
+      ballot: row.ballot,
+      rationale: row.rationale,
+      evaluatedHeadHash: row.evaluatedHeadHash,
+      createdAt: row.createdAt.toISOString(),
+    };
+  }
+
+  async nextAdrSequence(stackId: string): Promise<number> {
+    const rows = await this.db
+      .update(stacks)
+      .set({ adrSequence: sql`${stacks.adrSequence} + 1` })
+      .where(eq(stacks.id, stackId))
+      .returning({ adrSequence: stacks.adrSequence });
+    return rows[0]?.adrSequence ?? 1;
+  }
+
+  async listThreads(stackId: string, proposalId?: string): Promise<CommentThreadRecord[]> {
+    const whereClause = proposalId
+      ? and(eq(commentThreads.stackId, stackId), eq(commentThreads.proposalId, proposalId))
+      : eq(commentThreads.stackId, stackId);
+    const threadRows = await this.db
+      .select()
+      .from(commentThreads)
+      .where(whereClause)
+      .orderBy(asc(commentThreads.createdAt));
+    if (threadRows.length === 0) return [];
+
+    const threadIds = threadRows.map((t) => t.id);
+    const commentRows = await this.db
+      .select()
+      .from(comments)
+      .where(inArray(comments.threadId, threadIds))
+      .orderBy(asc(comments.createdAt));
+
+    const byThread = new Map<string, CommentRecord[]>();
+    for (const c of commentRows) {
+      const list = byThread.get(c.threadId) ?? [];
+      list.push({
+        id: c.id,
+        threadId: c.threadId,
+        authorId: c.authorId,
+        authorName: c.authorName,
+        body: c.body,
+        createdAt: c.createdAt.toISOString(),
+      });
+      byThread.set(c.threadId, list);
+    }
+
+    return threadRows.map((t) => ({
+      id: t.id,
+      stackId: t.stackId,
+      ...(t.proposalId ? { proposalId: t.proposalId } : {}),
+      authorId: t.authorId,
+      anchor: t.anchor,
+      status: t.status,
+      createdAt: t.createdAt.toISOString(),
+      updatedAt: t.updatedAt.toISOString(),
+      comments: byThread.get(t.id) ?? [],
+    }));
+  }
+
+  async getThread(threadId: string): Promise<CommentThreadRecord | null> {
+    const rows = await this.db
+      .select()
+      .from(commentThreads)
+      .where(eq(commentThreads.id, threadId))
+      .limit(1);
+    const t = rows[0];
+    if (!t) return null;
+
+    const commentRows = await this.db
+      .select()
+      .from(comments)
+      .where(eq(comments.threadId, threadId))
+      .orderBy(asc(comments.createdAt));
+
+    return {
+      id: t.id,
+      stackId: t.stackId,
+      ...(t.proposalId ? { proposalId: t.proposalId } : {}),
+      authorId: t.authorId,
+      anchor: t.anchor,
+      status: t.status,
+      createdAt: t.createdAt.toISOString(),
+      updatedAt: t.updatedAt.toISOString(),
+      comments: commentRows.map((c) => ({
+        id: c.id,
+        threadId: c.threadId,
+        authorId: c.authorId,
+        authorName: c.authorName,
+        body: c.body,
+        createdAt: c.createdAt.toISOString(),
+      })),
+    };
+  }
+
+  async createThread(input: {
+    stackId: string;
+    proposalId?: string;
+    authorId: string;
+    authorName: string;
+    anchor: Anchor;
+    body: string;
+  }): Promise<CommentThreadRecord> {
+    const threadRows = await this.db
+      .insert(commentThreads)
+      .values({
+        stackId: input.stackId,
+        proposalId: input.proposalId ?? null,
+        authorId: input.authorId,
+        anchor: input.anchor,
+        status: "open",
+      })
+      .returning();
+    const t = threadRows[0]!;
+    const commentRows = await this.db
+      .insert(comments)
+      .values({
+        threadId: t.id,
+        authorId: input.authorId,
+        authorName: input.authorName,
+        body: input.body,
+      })
+      .returning();
+    const c = commentRows[0]!;
+
+    return {
+      id: t.id,
+      stackId: t.stackId,
+      ...(t.proposalId ? { proposalId: t.proposalId } : {}),
+      authorId: t.authorId,
+      anchor: t.anchor,
+      status: t.status,
+      createdAt: t.createdAt.toISOString(),
+      updatedAt: t.updatedAt.toISOString(),
+      comments: [
+        {
+          id: c.id,
+          threadId: c.threadId,
+          authorId: c.authorId,
+          authorName: c.authorName,
+          body: c.body,
+          createdAt: c.createdAt.toISOString(),
+        },
+      ],
+    };
+  }
+
+  async addComment(input: {
+    threadId: string;
+    authorId: string;
+    authorName: string;
+    body: string;
+  }): Promise<CommentRecord | null> {
+    const rows = await this.db
+      .insert(comments)
+      .values({
+        threadId: input.threadId,
+        authorId: input.authorId,
+        authorName: input.authorName,
+        body: input.body,
+      })
+      .returning();
+    const c = rows[0];
+    if (!c) return null;
+    await this.db
+      .update(commentThreads)
+      .set({ updatedAt: new Date() })
+      .where(eq(commentThreads.id, input.threadId));
+    return {
+      id: c.id,
+      threadId: c.threadId,
+      authorId: c.authorId,
+      authorName: c.authorName,
+      body: c.body,
+      createdAt: c.createdAt.toISOString(),
+    };
+  }
+
+  async setThreadStatus(
+    threadId: string,
+    status: "open" | "resolved",
+  ): Promise<CommentThreadRecord | null> {
+    const rows = await this.db
+      .update(commentThreads)
+      .set({ status, updatedAt: new Date() })
+      .where(eq(commentThreads.id, threadId))
+      .returning({ id: commentThreads.id });
+    if (rows.length === 0) return null;
+    return this.getThread(threadId);
+  }
+
+  async appendAuditLog(entry: Omit<AuditLogEntry, "id" | "createdAt">): Promise<AuditLogEntry> {
+    const rows = await this.db
+      .insert(auditLogs)
+      .values({
+        orgId: entry.orgId,
+        actorId: entry.actorId,
+        action: entry.action,
+        targetType: entry.targetType,
+        targetId: entry.targetId,
+        metadata: entry.metadata ?? null,
+      })
+      .returning();
+    const r = rows[0]!;
+    return {
+      id: r.id,
+      orgId: r.orgId,
+      actorId: r.actorId,
+      action: r.action,
+      targetType: r.targetType,
+      targetId: r.targetId,
+      ...(r.metadata ? { metadata: r.metadata } : {}),
+      createdAt: r.createdAt.toISOString(),
+    };
+  }
+}

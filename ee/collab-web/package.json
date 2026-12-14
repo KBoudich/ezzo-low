@@ -1,0 +1,23 @@
+{
+  "name": "@ezzo-low/ee-collab-web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "LicenseRef-ELv2",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@ezzo-low/collab": "workspace:*",
+    "@ezzo-low/graph": "workspace:*",
+    "@ezzo-low/preview": "workspace:*",
+    "@ezzo-low/web": "workspace:*",
+    "react": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.0"
+  }
+}

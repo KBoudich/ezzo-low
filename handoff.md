@@ -6,7 +6,7 @@ Push only when the owner says "push". Read `CLAUDE.md` first (commands, architec
 
 ## Starters for every SST web component (2026-12-13, ralph run)
 
-Four new starters: `astro-cloudflare`, `react-router-cloudflare`, `tanstack-start`, `tanstack-start-cloudflare`; Remix points to React Router; other languages are out of scope by design. Details, checks and eval numbers: `docs/product-plan.md`, Backlog item 7. The OpenRouter key reached its $5.00 limit mid-eval: DeepSeek on three of the four is partial. Left: the four in the designer's WebContainer preview, a real deploy, and why DeepSeek sometimes sends paths without contents on route-file templates.
+Four new starters: `astro-cloudflare`, `react-router-cloudflare`, `tanstack-start`, `tanstack-start-cloudflare`; Remix points to React Router; other languages are out of scope by design. Details, checks and eval numbers: `docs/product-plan.md`, Backlog item 7. Haiku 5.5 passes 19-22 of 20-22 on each; DeepSeek's empty calls (paths, no contents) were one OpenRouter provider, Wafer, filling in only required schema properties; fixed by requiring the change in each schema shape (product plan, Backlog item 7). Left: the four in the designer's WebContainer preview, a real deploy, the conditional `route` on the canvas under Wafer, and finops' untyped `compare_stack_variants` operations.
 
 ## State
 

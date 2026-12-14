@@ -1,10 +1,26 @@
 import * as Y from "yjs";
+import {
+  decodeFrame,
+  encodeJsonFrame,
+  encodeSyncFrame,
+  FRAME_AWARENESS,
+  type GovernanceEvent,
+  type PeerPresence,
+  type RoomControlEvent,
+  SYNC_STEP_1,
+  SYNC_STEP_2,
+  SYNC_UPDATE,
+} from "./protocol";
 
 export type ConnectionStatus = "connecting" | "connected" | "disconnected";
 
 export interface ConnectOptions {
   /** Existing Y.Doc to bind; a fresh Y.Doc is created if omitted. */
   doc?: Y.Doc;
+  /** Optional Ed25519 Room JWT issued by the Control Plane. */
+  token?: string;
+  /** Initial local awareness presence (userId, name, color, cursor, selection). */
+  presence?: Omit<PeerPresence, "clientId" | "ts">;
   /** Base reconnect delay in milliseconds (default: 100). */
   reconnectDelayMs?: number;
   /** Maximum reconnect delay in milliseconds (default: 2000). */
@@ -16,10 +32,20 @@ export interface ProjectConnection {
   readonly doc: Y.Doc;
   /** Current WebSocket connection status. */
   readonly status: ConnectionStatus;
-  /** Resolves once the initial room state has been received from the Durable Object. */
+  /** Resolves once the initial state-vector handshake completes with the Durable Object. */
   readonly synced: Promise<void>;
   /** Subscribe to connection status changes. Returns an unsubscribe function. */
   onStatusChange(listener: (status: ConnectionStatus) => void): () => void;
+  /** Returns currently known remote peers' presence state. */
+  getPeers(): PeerPresence[];
+  /** Update local ephemeral presence (cursor, selection, activeFile, viewport) and broadcast it. */
+  setPresence(patch: Partial<Omit<PeerPresence, "clientId" | "ts">>): void;
+  /** Subscribe to remote peer presence changes. */
+  onPeersChange(listener: (peers: PeerPresence[]) => void): () => void;
+  /** Subscribe to server-authoritative `0x02` Governance Events (comments, challenges, votes). */
+  onGovernanceEvent(listener: (event: GovernanceEvent) => void): () => void;
+  /** Subscribe to `0x03` Room Control Events (role changes, eviction). */
+  onControlEvent(listener: (event: RoomControlEvent) => void): () => void;
   /** Force an immediate reconnect. */
   reconnect(): void;
   /** Cleanly close the connection and stop automatic reconnection. */
@@ -30,18 +56,20 @@ export interface ProjectConnection {
 
 const REMOTE_ORIGIN = Symbol("ezzo-collab-remote");
 
-function toWebSocketUrl(baseUrl: string, projectId: string): string {
+function toWebSocketUrl(baseUrl: string, projectId: string, token?: string): string {
   const parsed = new URL(baseUrl);
   if (parsed.protocol === "http:") parsed.protocol = "ws:";
   if (parsed.protocol === "https:") parsed.protocol = "wss:";
   const basePath = parsed.pathname.replace(/\/+$/, "");
   parsed.pathname = `${basePath}/projects/${encodeURIComponent(projectId)}`;
+  if (token) parsed.searchParams.set("token", token);
   return parsed.toString();
 }
 
 /**
  * Connects a browser (or standard WebSocket) client to a `ProjectRoom` Durable Object.
- * Uses only standard Web APIs (`WebSocket`, `Uint8Array`, `URL`, timers) so it runs in any browser.
+ * Uses multiplexed `0x00` Yjs state-vector sync, `0x01` awareness presence, `0x02` governance
+ * events, and `0x03` room control frames over standard Web APIs.
  */
 export function connectProject(
   url: string,
@@ -51,20 +79,36 @@ export function connectProject(
   const doc = options.doc ?? new Y.Doc();
   const baseDelay = options.reconnectDelayMs ?? 100;
   const maxDelay = options.maxReconnectDelayMs ?? 2000;
-  const wsUrl = toWebSocketUrl(url, projectId);
+  const wsUrl = toWebSocketUrl(url, projectId, options.token);
 
   let currentStatus: ConnectionStatus = "connecting";
   let ws: WebSocket | null = null;
   let closedByUser = false;
+  let evicted = false;
   let reconnectAttempts = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
+  let localPresence: PeerPresence = {
+    clientId: doc.clientID,
+    ...options.presence,
+    ts: Date.now(),
+  };
+  const peers = new Map<number, PeerPresence>();
+
   const statusListeners = new Set<(status: ConnectionStatus) => void>();
+  const peerListeners = new Set<(peers: PeerPresence[]) => void>();
+  const governanceListeners = new Set<(event: GovernanceEvent) => void>();
+  const controlListeners = new Set<(event: RoomControlEvent) => void>();
 
   let resolveSynced!: () => void;
   const synced = new Promise<void>((resolve) => {
     resolveSynced = resolve;
   });
+
+  const emitPeers = (): void => {
+    const snapshot = Array.from(peers.values());
+    for (const listener of peerListeners) listener(snapshot);
+  };
 
   const setStatus = (next: ConnectionStatus): void => {
     if (currentStatus === next) return;
@@ -81,25 +125,84 @@ export function connectProject(
     }
   };
 
+  const sendPresence = (): void => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(encodeJsonFrame(FRAME_AWARENESS, { kind: "update", state: localPresence }));
+  };
+
   const onDocUpdate = (update: Uint8Array, origin: unknown): void => {
     if (origin === REMOTE_ORIGIN) return;
     if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(new Uint8Array(update));
+      ws.send(encodeSyncFrame(SYNC_UPDATE, update));
     }
   };
 
   doc.on("update", onDocUpdate);
 
   const scheduleReconnect = (): void => {
-    if (closedByUser || reconnectTimer !== null) return;
+    if (closedByUser || evicted || reconnectTimer !== null) return;
     const delay = Math.min(maxDelay, baseDelay * 2 ** reconnectAttempts);
     reconnectAttempts += 1;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
-      if (!closedByUser) {
+      if (!closedByUser && !evicted) {
         openSocket();
       }
     }, delay);
+  };
+
+  const handleBinaryMessage = (bytes: Uint8Array): void => {
+    const frame = decodeFrame(bytes);
+
+    if (frame.type === "sync") {
+      if (frame.syncType === SYNC_STEP_1) {
+        const diff = Y.encodeStateAsUpdate(doc, frame.payload);
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(encodeSyncFrame(SYNC_STEP_2, diff));
+        }
+        return;
+      }
+      if (frame.syncType === SYNC_STEP_2) {
+        if (frame.payload.byteLength > 0) {
+          Y.applyUpdate(doc, frame.payload, REMOTE_ORIGIN);
+        }
+        resolveSynced();
+        return;
+      }
+      if (frame.syncType === SYNC_UPDATE) {
+        if (frame.payload.byteLength > 0) {
+          Y.applyUpdate(doc, frame.payload, REMOTE_ORIGIN);
+        }
+        return;
+      }
+      return;
+    }
+
+    if (frame.type === "awareness") {
+      if (frame.message.kind === "update") {
+        if (frame.message.state.clientId !== doc.clientID) {
+          peers.set(frame.message.state.clientId, frame.message.state);
+          emitPeers();
+        }
+      } else if (frame.message.kind === "remove") {
+        if (peers.delete(frame.message.clientId)) {
+          emitPeers();
+        }
+      }
+      return;
+    }
+
+    if (frame.type === "governance") {
+      for (const listener of governanceListeners) listener(frame.event);
+      return;
+    }
+
+    if (frame.type === "control") {
+      if (frame.event.type === "evicted") {
+        evicted = true;
+      }
+      for (const listener of controlListeners) listener(frame.event);
+    }
   };
 
   const openSocket = (): void => {
@@ -117,35 +220,27 @@ export function connectProject(
       }
       reconnectAttempts = 0;
       setStatus("connected");
-      const fullState = Y.encodeStateAsUpdate(doc);
-      if (fullState.byteLength > 2) {
-        socket.send(new Uint8Array(fullState));
-      }
+      // Request only what we are missing from the room
+      socket.send(encodeSyncFrame(SYNC_STEP_1, Y.encodeStateVector(doc)));
+      sendPresence();
     });
 
     socket.addEventListener("message", (event: MessageEvent) => {
       if (ws !== socket || closedByUser) return;
       const data = event.data;
       if (data instanceof ArrayBuffer) {
-        const bytes = new Uint8Array(data);
-        if (bytes.byteLength > 0) {
-          Y.applyUpdate(doc, bytes, REMOTE_ORIGIN);
-        }
-        resolveSynced();
+        handleBinaryMessage(new Uint8Array(data));
       } else if (ArrayBuffer.isView(data)) {
-        const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-        if (bytes.byteLength > 0) {
-          Y.applyUpdate(doc, bytes, REMOTE_ORIGIN);
-        }
-        resolveSynced();
+        handleBinaryMessage(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
       }
     });
 
-    socket.addEventListener("close", () => {
+    socket.addEventListener("close", (event: CloseEvent) => {
       if (ws !== socket) return;
       ws = null;
+      if (event.code === 4003) evicted = true;
       setStatus("disconnected");
-      if (!closedByUser) {
+      if (!closedByUser && !evicted) {
         scheduleReconnect();
       }
     });
@@ -168,16 +263,21 @@ export function connectProject(
     ws = null;
     if (active) {
       try {
+        if (active.readyState === WebSocket.OPEN) {
+          active.send(encodeJsonFrame(FRAME_AWARENESS, { kind: "remove", clientId: doc.clientID }));
+        }
         active.close(1000, "Client disconnected");
       } catch {
         // Ignore close errors
       }
     }
+    peers.clear();
     setStatus("disconnected");
   };
 
   const reconnect = (): void => {
     closedByUser = false;
+    evicted = false;
     clearReconnectTimer();
     const active = ws;
     ws = null;
@@ -204,6 +304,36 @@ export function connectProject(
       statusListeners.add(listener);
       return () => {
         statusListeners.delete(listener);
+      };
+    },
+    getPeers(): PeerPresence[] {
+      return Array.from(peers.values());
+    },
+    setPresence(patch: Partial<Omit<PeerPresence, "clientId" | "ts">>): void {
+      localPresence = {
+        ...localPresence,
+        ...patch,
+        clientId: doc.clientID,
+        ts: Date.now(),
+      };
+      sendPresence();
+    },
+    onPeersChange(listener: (nextPeers: PeerPresence[]) => void): () => void {
+      peerListeners.add(listener);
+      return () => {
+        peerListeners.delete(listener);
+      };
+    },
+    onGovernanceEvent(listener: (event: GovernanceEvent) => void): () => void {
+      governanceListeners.add(listener);
+      return () => {
+        governanceListeners.delete(listener);
+      };
+    },
+    onControlEvent(listener: (event: RoomControlEvent) => void): () => void {
+      controlListeners.add(listener);
+      return () => {
+        controlListeners.delete(listener);
       };
     },
     reconnect,

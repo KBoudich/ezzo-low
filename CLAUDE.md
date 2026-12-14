@@ -47,6 +47,7 @@ The one idea to hold: the **graph** (`@ezzo-low/graph`) is the contract everythi
 - No hardcoded prices anywhere (playbook, UI, docs); cost advice is by structure, not figures.
 - Do not push unless the owner says "push". Agy (Antigravity) review rounds are done by pasting a prompt to it and pasting its findings back; fix findings in severity order.
 - Weaker models matter: BYOK users bring cheap models, so check changes to prompts or tool schemas with `frontend-eval` before trusting them.
+- A tool schema must mark as required whatever carries the change (`anyOf` shapes where it depends): some OpenRouter providers fill in only required properties, and a model then sends `{path}` with no contents. To reproduce a provider, pin it with `provider: { order: [name], allow_fallbacks: false }` in the request.
 
 ## Other agents' config
 

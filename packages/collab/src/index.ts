@@ -1,18 +1,30 @@
 export {
+  generateRoomSigningKeyPair,
+  importRoomPrivateKey,
+  importRoomPublicKey,
+  type RoomRole,
+  type RoomTokenPayload,
+  signRoomToken,
+  verifyRoomToken,
+} from "./auth";
+export {
   type ConnectionStatus,
   type ConnectOptions,
   connectProject,
   type ProjectConnection,
 } from "./client";
 export {
+  createGraphUndoManager,
   FILES_KEY,
   filesMap,
   fileText,
   GRAPH_KEY,
   graphMap,
+  LOCAL_ORIGIN,
   loadFiles,
   loadGraph,
   moveNode,
+  patchYText,
   putEdge,
   putNode,
   readFiles,
@@ -21,4 +33,21 @@ export {
   removeNode,
   setNodeProp,
 } from "./doc";
+export {
+  type AwarenessMessage,
+  type DecodedFrame,
+  decodeFrame,
+  encodeJsonFrame,
+  encodeSyncFrame,
+  FRAME_AWARENESS,
+  FRAME_CONTROL,
+  FRAME_GOVERNANCE,
+  FRAME_SYNC,
+  type GovernanceEvent,
+  type PeerPresence,
+  type RoomControlEvent,
+  SYNC_STEP_1,
+  SYNC_STEP_2,
+  SYNC_UPDATE,
+} from "./protocol";
 export { type CollabEnv, default as worker, ProjectRoom } from "./worker";

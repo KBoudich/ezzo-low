@@ -4,10 +4,12 @@
   "version": "0.0.0",
   "type": "module",
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "ee/*"
   ],
   "scripts": {
     "dev": "bun scripts/dev.ts",
+    "dev:cloud": "bun scripts/dev-cloud.ts",
     "test": "bun test packages",
     "typecheck": "bun run --filter='*' typecheck",
     "lint": "biome check .",

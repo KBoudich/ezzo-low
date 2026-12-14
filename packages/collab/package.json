@@ -5,7 +5,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./auth": "./src/auth.ts",
     "./doc": "./src/doc.ts",
+    "./protocol": "./src/protocol.ts",
     "./client": "./src/client.ts",
     "./worker": "./src/worker.ts"
   },

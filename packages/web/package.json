@@ -3,12 +3,25 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./App": "./src/App.tsx",
+    "./styles.css": "./src/styles.css",
+    "./workspaceBackend": "./src/workspaceBackend.tsx"
+  },
   "scripts": {
     "dev": "bun scripts/copy-wasm.ts && vite --port 5199 --strictPort",
     "build": "bun scripts/copy-wasm.ts && vite build",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-css": "^6.3.1",
+    "@codemirror/lang-html": "^6.4.12",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
     "@dagrejs/dagre": "^3.1.4",
     "@ezzo-low/ai": "workspace:*",
     "@ezzo-low/catalog": "workspace:*",
@@ -20,7 +33,9 @@
     "@xyflow/react": "^13.0.0",
     "esbuild-wasm": "^0.28.2",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "y-codemirror.next": "^0.3.6",
+    "yjs": "^13.6.33"
   },
   "devDependencies": {
     "@types/react": "^19.3.0",

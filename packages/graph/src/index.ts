@@ -291,6 +291,22 @@ export function nextNodeId(g: Graph): string {
   for (let i = g.nodes.length + 1; ; i++) if (!taken.has(`n${i}`)) return `n${i}`;
 }
 
+/**
+ * Mints a collision-free node id (`n_<8-char-base36>`) safe for concurrent multiplayer creation
+ * across peers before round-trip sync.
+ */
+export function collabNodeId(g?: Pick<Graph, "nodes">): string {
+  const taken = g ? new Set(g.nodes.map((n) => n.id)) : null;
+  const bytes = new Uint8Array(6);
+  for (;;) {
+    crypto.getRandomValues(bytes);
+    let n = 0n;
+    for (const b of bytes) n = (n << 8n) | BigInt(b);
+    const id = `n_${n.toString(36).padStart(8, "0").slice(0, 8)}`;
+    if (!taken?.has(id)) return id;
+  }
+}
+
 /** Order-insensitive form, for comparing two graphs. */
 export function normalize(g: Graph): Graph {
   return {

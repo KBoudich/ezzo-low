@@ -166,6 +166,7 @@ import { saveSettings, useModelCatalog, useSettings } from "./settings";
 import { filesAfterStackRestore, filesUnder, replaceSite } from "./siteScope";
 import { tidyLayout, wouldMove } from "./tidy";
 import { Workbench } from "./Workbench";
+import { useWorkspaceBackend } from "./workspaceBackend";
 
 const PALETTE_OPEN_KEY = "ezzo-low.palette.open";
 const PALETTE_CATEGORIES: readonly Category[] = [
@@ -344,6 +345,7 @@ function throughFunction(g: Graph, fromId: string, toId: string): Graph | undefi
 }
 
 function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: () => void }) {
+  const backend = useWorkspaceBackend();
   const [graph, setGraph] = useState<Graph>(initial.graph);
   const [code, setCode] = useState(initial.code);
   // Files the user or the assistant has written: frontend sources, handlers.
@@ -428,7 +430,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     side: "source" | "target";
   }>();
   const [origin, setOrigin] = useState<"canvas" | "code">("canvas");
-  const [tab, setTab] = useState<"properties" | "cost" | "assistant">("properties");
+  const [tab, setTab] = useState<"properties" | "cost" | "assistant" | "team">("properties");
   const [rates, setRates] = useState<RateBundle>(() => defaultRateBundle(graph.app.region));
   const [refreshingRates, setRefreshingRates] = useState(false);
   const [chatPrefill, setChatPrefill] = useState<string>();
@@ -522,7 +524,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
 
   /** A canvas edit: the graph changes and the code is patched to match. */
   const applyCanvas = useCallback(
-    (input: Graph, opts: { layoutOnly?: boolean } = {}) => {
+    (input: Graph, opts: { layoutOnly?: boolean; fromRemote?: boolean } = {}) => {
       // Members of something that is gone, steps on an edge that is gone: dropped.
       const g = pruneDiagram(input);
       try {
@@ -532,12 +534,24 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         setCode(nextCode);
         setOrigin("canvas");
         setToast((t) => (t?.action ? undefined : t));
+        if (!opts.fromRemote) {
+          backend.liveSync?.pushLocalGraph(initial.meta.id, g);
+        }
       } catch (err) {
         say(String(err));
       }
     },
-    [say],
+    [say, backend, initial.meta.id],
   );
+
+  // Subscribe to remote peer graph updates when running in collaborative Cloud mode
+  useEffect(() => {
+    const sync = backend.liveSync;
+    if (!sync) return;
+    return sync.subscribeRemoteGraph(initial.meta.id, (remoteGraph) => {
+      applyCanvas(remoteGraph, { fromRemote: true });
+    });
+  }, [backend, initial.meta.id, applyCanvas]);
 
   /** A code edit: the text is kept as typed and the graph is re-read from it. */
   const timer = useRef<number>(undefined);
@@ -1838,6 +1852,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         >
           Dev stage
         </button>
+        {backend.slots?.renderHeaderExtras?.({ stackId: initial.meta.id, graph })}
         <span
           className="status"
           title={`${graph.nodes.length} components · ${graph.edges.length} connections · ${lockedCount} locked · last change from ${origin}`}
@@ -2292,6 +2307,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                       }
                     />
                   ))}
+                  {backend.slots?.renderCanvasOverlay?.({ stackId: initial.meta.id, graph })}
                 </ViewportPortal>
                 <Panel position="top-left" className="canvas-corner">
                   {diagramOf(graph).title && (
@@ -2399,8 +2415,27 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             >
               Assistant
             </button>
+            {backend.slots?.renderRightPanelExtras && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "team"}
+                onClick={() => setTab("team")}
+              >
+                Team
+              </button>
+            )}
           </div>
-          {tab === "assistant" ? (
+          {tab === "team" && backend.slots?.renderRightPanelExtras ? (
+            <div className="inspector">
+              {backend.slots.renderRightPanelExtras({
+                stackId: initial.meta.id,
+                graph,
+                ...(selNode ? { selectedNodeId: selNode.id } : {}),
+                ...(selEdge ? { selectedEdgeId: selEdge.id } : {}),
+              })}
+            </div>
+          ) : tab === "assistant" ? (
             <Chat
               conversation={conversation}
               graph={graph}

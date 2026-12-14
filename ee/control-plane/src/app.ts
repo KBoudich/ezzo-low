@@ -1,0 +1,1017 @@
+import { type RoomRole, signRoomToken } from "@ezzo-low/collab/auth";
+import type { GovernanceEvent } from "@ezzo-low/collab/protocol";
+import { emptyGraph, Graph } from "@ezzo-low/graph";
+import { zValidator } from "@hono/zod-validator";
+import { Hono } from "hono";
+import { z } from "zod";
+import {
+  Anchor,
+  ChallengeLens,
+  ChallengeSeverity,
+  ChallengeStatus,
+  PlanTier,
+  VoteBallot,
+  type WorkspaceRole,
+} from "./db/schema";
+import { compareCounterProposal, evaluateProposalQuorum, generateAdrMarkdown } from "./governance";
+import { graphHash, threeWayMergeGraph } from "./graphDiff";
+import { computeProposalImpact, formatImpactMarkdown } from "./impact";
+import type { ControlPlaneStore } from "./store";
+
+export interface AuthenticatedActor {
+  userId: string;
+  name: string;
+  color?: string;
+}
+
+export interface RoomBroadcaster {
+  broadcast(roomId: string, event: GovernanceEvent): Promise<void>;
+  evict(roomId: string, userId: string, reason: string): Promise<void>;
+}
+
+/**
+ * Optional 1:1 GitHub Pull Request mirror adapter invoked ONLY when a Proposal is `open`
+ * (or updated/merged after opening) on a stack with `githubPrMirrorEnabled: true`.
+ */
+export interface GitHubMirrorAdapter {
+  syncPullRequest(input: {
+    repoFullName: string;
+    branch: string;
+    title: string;
+    bodyMarkdown: string;
+    existingPrNumber?: number;
+    graph: Graph;
+  }): Promise<{ prNumber: number }>;
+  mergePullRequest(input: { repoFullName: string; prNumber: number }): Promise<void>;
+}
+
+export interface ControlPlaneOptions {
+  store: ControlPlaneStore;
+  /** Ed25519 private key used to mint short-lived (5-min) Room JWTs. */
+  roomSigningKey: CryptoKey;
+  /** Resolves the authenticated session user from a request (backed by self-hosted `better-auth`). */
+  resolveActor: (request: Request) => Promise<AuthenticatedActor | null>;
+  /** Broadcasts server-authoritative `0x02` governance events & `/evict` calls to `ProjectRoom` DOs. */
+  rooms: RoomBroadcaster;
+  /** Optional 1:1 GitHub PR mirror adapter for stacks with `githubPrMirrorEnabled`. */
+  githubMirror?: GitHubMirrorAdapter;
+  /** Optional Stripe webhook signing secret (`whsec_...`) for HMAC-SHA256 verification. */
+  stripeWebhookSecret?: string;
+  /** Room JWT TTL in seconds (default: 300s / 5 minutes). */
+  roomTokenTtlSeconds?: number;
+}
+
+const roomTokenRequest = z.object({
+  stackId: z.string().min(1),
+  /** `"main"` or `"proposal:<proposalId>"` */
+  branch: z.string().min(1).default("main"),
+});
+
+const createThreadRequest = z.object({
+  proposalId: z.string().min(1).optional(),
+  anchor: Anchor,
+  body: z.string().trim().min(1).max(10_000),
+});
+
+const addCommentRequest = z.object({
+  body: z.string().trim().min(1).max(10_000),
+});
+
+const updateThreadRequest = z.object({
+  status: z.enum(["open", "resolved"]),
+});
+
+const revokeMemberRequest = z.object({
+  reason: z.string().trim().min(1).max(300).default("Membership revoked"),
+});
+
+const createProposalRequest = z.object({
+  title: z.string().trim().min(1).max(200),
+  description: z.string().max(10_000).optional(),
+  parentChallengeId: z.string().min(1).optional(),
+  headGraph: Graph.optional(),
+});
+
+const updateProposalSnapshotRequest = z.object({
+  headGraph: Graph,
+  title: z.string().trim().min(1).max(200).optional(),
+  description: z.string().max(10_000).optional(),
+});
+
+const createChallengeRequest = z.object({
+  lens: ChallengeLens,
+  severity: ChallengeSeverity.default("advisory"),
+  summary: z.string().trim().min(1).max(2000),
+  anchor: Anchor.optional(),
+});
+
+const createCounterProposalRequest = z.object({
+  title: z.string().trim().min(1).max(200),
+  description: z.string().max(10_000).optional(),
+  headGraph: Graph,
+});
+
+const updateChallengeRequest = z.object({
+  status: ChallengeStatus,
+  resolutionNote: z.string().max(2000).optional(),
+});
+
+const castVoteRequest = z.object({
+  ballot: VoteBallot,
+  rationale: z.string().max(2000).default(""),
+});
+
+const stripeEventSchema = z.object({
+  type: z.string(),
+  data: z.object({
+    object: z.object({
+      id: z.string().optional(),
+      customer: z.string().optional(),
+      status: z.enum(["active", "trialing", "past_due", "canceled"]).optional(),
+      metadata: z
+        .object({
+          orgId: z.string().optional(),
+          plan: PlanTier.optional(),
+          seatLimit: z.union([z.string(), z.number()]).optional(),
+        })
+        .optional(),
+    }),
+  }),
+});
+
+function canEditRole(role: WorkspaceRole): boolean {
+  return role === "owner" || role === "admin" || role === "architect" || role === "builder";
+}
+
+function canAdminOrg(role: WorkspaceRole): boolean {
+  return role === "owner" || role === "admin";
+}
+
+function canApproveOrMerge(role: WorkspaceRole): boolean {
+  return role === "owner" || role === "admin" || role === "architect";
+}
+
+function isEntitledForCollab(plan: string, status: string): boolean {
+  return plan !== "free" && (status === "active" || status === "trialing");
+}
+
+function roomIdFor(stackId: string, branch: string): string {
+  return branch === "main" ? stackId : `${stackId}:${branch}`;
+}
+
+async function verifyStripeSignature(
+  rawBody: string,
+  header: string | null,
+  secret: string,
+): Promise<boolean> {
+  if (!header) return false;
+  const parts = Object.fromEntries(
+    header.split(",").map((kv) => {
+      const idx = kv.indexOf("=");
+      return idx === -1 ? [kv.trim(), ""] : [kv.slice(0, idx).trim(), kv.slice(idx + 1).trim()];
+    }),
+  );
+  const timestamp = parts.t;
+  const expectedSig = parts.v1;
+  if (!timestamp || !expectedSig) return false;
+
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = new Uint8Array(
+    await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${timestamp}.${rawBody}`)),
+  );
+  const actualHex = Array.from(mac)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  if (actualHex.length !== expectedSig.length) return false;
+  let diff = 0;
+  for (let i = 0; i < actualHex.length; i++) {
+    diff |= actualHex.charCodeAt(i) ^ expectedSig.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/**
+ * Creates the Hono RPC Control Plane application.
+ * Runs natively on Cloudflare Workers (with direct `ProjectRoom` DO bindings) or Bun locally.
+ */
+export function createControlPlaneApp(options: ControlPlaneOptions) {
+  const { store, roomSigningKey, resolveActor, rooms, githubMirror, stripeWebhookSecret } = options;
+  const ttl = options.roomTokenTtlSeconds ?? 300;
+
+  const app = new Hono()
+    .get("/rpc/health", (c) => c.json({ ok: true, service: "ezzo-control-plane" }))
+
+    .post("/rpc/rooms/token", zValidator("json", roomTokenRequest), async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const { stackId, branch } = c.req.valid("json");
+      const stack = await store.getStack(stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+      const entitlement = await store.getEntitlement(stack.orgId);
+      if (!entitlement || !isEntitledForCollab(entitlement.plan, entitlement.status)) {
+        return c.json({ error: "Active Team or Enterprise subscription required" }, 402);
+      }
+
+      // Protected `main` is read-only for direct mutations; edits happen on `proposal:<id>` branches
+      const isProtectedMain = stack.protectedMain && branch === "main";
+      const role: RoomRole = !isProtectedMain && canEditRole(membership.role) ? "editor" : "viewer";
+      const roomId = roomIdFor(stackId, branch);
+      const exp = Math.floor(Date.now() / 1000) + ttl;
+
+      const token = await signRoomToken(
+        {
+          sub: actor.userId,
+          name: actor.name,
+          ...(actor.color ? { color: actor.color } : {}),
+          orgId: stack.orgId,
+          roomId,
+          role,
+          exp,
+        },
+        roomSigningKey,
+      );
+
+      return c.json({ token, roomId, role, exp });
+    })
+
+    .get("/rpc/stacks/:stackId/threads", async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const stackId = c.req.param("stackId");
+      const stack = await store.getStack(stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+      const proposalId = c.req.query("proposalId");
+      const threads = await store.listThreads(stackId, proposalId || undefined);
+      return c.json({ threads });
+    })
+
+    .post("/rpc/stacks/:stackId/threads", zValidator("json", createThreadRequest), async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const stackId = c.req.param("stackId");
+      const stack = await store.getStack(stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+      const entitlement = await store.getEntitlement(stack.orgId);
+      if (!entitlement || !isEntitledForCollab(entitlement.plan, entitlement.status)) {
+        return c.json({ error: "Active Team or Enterprise subscription required" }, 402);
+      }
+
+      const body = c.req.valid("json");
+      const thread = await store.createThread({
+        stackId,
+        ...(body.proposalId ? { proposalId: body.proposalId } : {}),
+        authorId: actor.userId,
+        authorName: actor.name,
+        anchor: body.anchor,
+        body: body.body,
+      });
+
+      await store.appendAuditLog({
+        orgId: stack.orgId,
+        actorId: actor.userId,
+        action: "comment.thread_created",
+        targetType: "comment_thread",
+        targetId: thread.id,
+        metadata: { stackId, anchorKind: body.anchor.kind },
+      });
+
+      const targetRoom = body.proposalId
+        ? roomIdFor(stackId, `proposal:${body.proposalId}`)
+        : stackId;
+      await rooms.broadcast(targetRoom, {
+        type: "comment.thread_created",
+        payload: { stackId, thread },
+        ts: Date.now(),
+      });
+
+      return c.json({ thread }, 201);
+    })
+
+    .post("/rpc/threads/:threadId/comments", zValidator("json", addCommentRequest), async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const threadId = c.req.param("threadId");
+      const thread = await store.getThread(threadId);
+      if (!thread) return c.json({ error: "Thread not found" }, 404);
+
+      const stack = await store.getStack(thread.stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+      const { body } = c.req.valid("json");
+      const comment = await store.addComment({
+        threadId,
+        authorId: actor.userId,
+        authorName: actor.name,
+        body,
+      });
+      if (!comment) return c.json({ error: "Thread not found" }, 404);
+
+      const targetRoom = thread.proposalId
+        ? roomIdFor(thread.stackId, `proposal:${thread.proposalId}`)
+        : thread.stackId;
+      await rooms.broadcast(targetRoom, {
+        type: "comment.created",
+        payload: { stackId: thread.stackId, threadId, comment },
+        ts: Date.now(),
+      });
+
+      return c.json({ comment }, 201);
+    })
+
+    .patch("/rpc/threads/:threadId", zValidator("json", updateThreadRequest), async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const threadId = c.req.param("threadId");
+      const thread = await store.getThread(threadId);
+      if (!thread) return c.json({ error: "Thread not found" }, 404);
+
+      const stack = await store.getStack(thread.stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+      const { status } = c.req.valid("json");
+      const updated = await store.setThreadStatus(threadId, status);
+      if (!updated) return c.json({ error: "Thread not found" }, 404);
+
+      const targetRoom = thread.proposalId
+        ? roomIdFor(thread.stackId, `proposal:${thread.proposalId}`)
+        : thread.stackId;
+      await rooms.broadcast(targetRoom, {
+        type: "comment.thread_updated",
+        payload: { stackId: thread.stackId, threadId, status },
+        ts: Date.now(),
+      });
+
+      return c.json({ thread: updated });
+    })
+
+    .get("/rpc/stacks/:stackId/proposals", async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const stackId = c.req.param("stackId");
+      const stack = await store.getStack(stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+      const proposals = await store.listProposals(stackId);
+      return c.json({ proposals });
+    })
+
+    .post(
+      "/rpc/stacks/:stackId/proposals",
+      zValidator("json", createProposalRequest),
+      async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+        const stackId = c.req.param("stackId");
+        const stack = await store.getStack(stackId);
+        if (!stack) return c.json({ error: "Stack not found" }, 404);
+
+        const membership = await store.getMembership(stack.orgId, actor.userId);
+        if (!membership || !canEditRole(membership.role)) {
+          return c.json({ error: "Builder or higher role required to create proposals" }, 403);
+        }
+
+        const entitlement = await store.getEntitlement(stack.orgId);
+        if (!entitlement || !isEntitledForCollab(entitlement.plan, entitlement.status)) {
+          return c.json({ error: "Active Team or Enterprise subscription required" }, 402);
+        }
+
+        const body = c.req.valid("json");
+        const baseGraph = stack.headGraph ?? emptyGraph(stack.slug);
+        const headGraph = body.headGraph ?? structuredClone(baseGraph);
+        const headHash = await graphHash(headGraph);
+        const impact = computeProposalImpact(baseGraph, headGraph);
+
+        // Proposals start in `draft` purely inside Ezzo Cloud (no GitHub PR noise during live co-editing)
+        const proposal = await store.createProposal({
+          stackId,
+          authorId: actor.userId,
+          title: body.title,
+          ...(body.description ? { description: body.description } : {}),
+          ...(body.parentChallengeId ? { parentChallengeId: body.parentChallengeId } : {}),
+          baseGraph,
+          headGraph,
+          headHash,
+          impact,
+        });
+
+        await rooms.broadcast(stackId, {
+          type: "proposal.created",
+          payload: {
+            stackId,
+            proposalId: proposal.id,
+            title: proposal.title,
+            status: proposal.status,
+          },
+          ts: Date.now(),
+        });
+
+        return c.json({ proposal }, 201);
+      },
+    )
+
+    .patch(
+      "/rpc/proposals/:proposalId/snapshot",
+      zValidator("json", updateProposalSnapshotRequest),
+      async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+        const proposalId = c.req.param("proposalId");
+        const proposal = await store.getProposal(proposalId);
+        if (!proposal) return c.json({ error: "Proposal not found" }, 404);
+        if (proposal.status === "merged" || proposal.status === "closed") {
+          return c.json({ error: "Cannot edit a closed or merged proposal" }, 409);
+        }
+
+        const stack = await store.getStack(proposal.stackId);
+        if (!stack) return c.json({ error: "Stack not found" }, 404);
+        const membership = await store.getMembership(stack.orgId, actor.userId);
+        if (!membership || !canEditRole(membership.role)) {
+          return c.json({ error: "Forbidden" }, 403);
+        }
+
+        const body = c.req.valid("json");
+        const headHash = await graphHash(body.headGraph);
+        const impact = computeProposalImpact(proposal.baseGraph, body.headGraph);
+        const nextTitle = body.title ?? proposal.title;
+
+        let githubPrNumber = proposal.githubPrNumber;
+        if (
+          proposal.status === "open" &&
+          githubMirror &&
+          stack.githubPrMirrorEnabled &&
+          stack.githubRepoFullName
+        ) {
+          const synced = await githubMirror.syncPullRequest({
+            repoFullName: stack.githubRepoFullName,
+            branch: `ezzo/proposal-${proposal.id.slice(0, 8)}`,
+            title: nextTitle,
+            bodyMarkdown: formatImpactMarkdown(nextTitle, impact),
+            ...(githubPrNumber ? { existingPrNumber: githubPrNumber } : {}),
+            graph: body.headGraph,
+          });
+          githubPrNumber = synced.prNumber;
+        }
+
+        const updated = await store.updateProposal(proposalId, {
+          headGraph: body.headGraph,
+          headHash,
+          impact,
+          title: nextTitle,
+          ...(body.description !== undefined ? { description: body.description } : {}),
+          ...(githubPrNumber !== undefined ? { githubPrNumber } : {}),
+        });
+
+        await rooms.broadcast(roomIdFor(stack.id, `proposal:${proposalId}`), {
+          type: "proposal.updated",
+          payload: { stackId: stack.id, proposalId, headHash },
+          ts: Date.now(),
+        });
+
+        return c.json({ proposal: updated });
+      },
+    )
+
+    .post("/rpc/proposals/:proposalId/open", async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const proposalId = c.req.param("proposalId");
+      const proposal = await store.getProposal(proposalId);
+      if (!proposal) return c.json({ error: "Proposal not found" }, 404);
+      if (proposal.status !== "draft") {
+        return c.json({ error: `Proposal is already ${proposal.status}` }, 409);
+      }
+
+      const stack = await store.getStack(proposal.stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership || !canEditRole(membership.role)) {
+        return c.json({ error: "Forbidden" }, 403);
+      }
+
+      const impact = computeProposalImpact(proposal.baseGraph, proposal.headGraph);
+      let githubPrNumber = proposal.githubPrNumber;
+
+      // Opt-in 1:1 GitHub PR mirror fires when transitioning `draft` -> `open`
+      if (githubMirror && stack.githubPrMirrorEnabled && stack.githubRepoFullName) {
+        const synced = await githubMirror.syncPullRequest({
+          repoFullName: stack.githubRepoFullName,
+          branch: `ezzo/proposal-${proposal.id.slice(0, 8)}`,
+          title: proposal.title,
+          bodyMarkdown: formatImpactMarkdown(proposal.title, impact),
+          ...(githubPrNumber ? { existingPrNumber: githubPrNumber } : {}),
+          graph: proposal.headGraph,
+        });
+        githubPrNumber = synced.prNumber;
+      }
+
+      const updated = await store.updateProposal(proposalId, {
+        status: "open",
+        impact,
+        ...(githubPrNumber !== undefined ? { githubPrNumber } : {}),
+      });
+
+      await store.appendAuditLog({
+        orgId: stack.orgId,
+        actorId: actor.userId,
+        action: "proposal.opened",
+        targetType: "proposal",
+        targetId: proposalId,
+        metadata: { stackId: stack.id, githubPrNumber },
+      });
+
+      await rooms.broadcast(stack.id, {
+        type: "proposal.opened",
+        payload: { stackId: stack.id, proposalId, githubPrNumber },
+        ts: Date.now(),
+      });
+
+      return c.json({ proposal: updated });
+    })
+
+    .post("/rpc/proposals/:proposalId/merge", async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const proposalId = c.req.param("proposalId");
+      const proposal = await store.getProposal(proposalId);
+      if (!proposal) return c.json({ error: "Proposal not found" }, 404);
+      if (proposal.status !== "open" && proposal.status !== "approved") {
+        return c.json({ error: "Proposal must be open or approved to merge" }, 409);
+      }
+
+      const stack = await store.getStack(proposal.stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership || !canApproveOrMerge(membership.role)) {
+        return c.json({ error: "Architect, Admin, or Owner role required to merge" }, 403);
+      }
+
+      // Enforce server-side Quorum Policies before merging
+      const entitlement = await store.getEntitlement(stack.orgId);
+      const policy = entitlement?.policyDefaults ?? {
+        minArchitectApprovals: 1,
+        requireSecondPersonForSecurityWaiver: true,
+        dismissStaleApprovals: true,
+      };
+      const [challenges, votes, orgMembers] = await Promise.all([
+        store.listChallenges(proposalId),
+        store.listVotes(proposalId),
+        store.listMemberships(stack.orgId),
+      ]);
+      const rolesByUserId = new Map(orgMembers.map((m) => [m.userId, m.role]));
+      const quorum = evaluateProposalQuorum({
+        proposal,
+        challenges,
+        votes,
+        rolesByUserId,
+        policy,
+      });
+      if (!quorum.mergeable) {
+        return c.json({ error: "Quorum requirements not met", quorum }, 412);
+      }
+
+      const currentMain = stack.headGraph ?? proposal.baseGraph;
+      const mergeResult = threeWayMergeGraph(proposal.baseGraph, currentMain, proposal.headGraph);
+      if (!mergeResult.ok || !mergeResult.merged) {
+        return c.json({ error: "Merge conflicts detected", conflicts: mergeResult.conflicts }, 409);
+      }
+
+      await store.updateStackHeadGraph(stack.id, mergeResult.merged);
+      const mergedHash = await graphHash(mergeResult.merged);
+      const updated = await store.updateProposal(proposalId, {
+        status: "merged",
+        headGraph: mergeResult.merged,
+        headHash: mergedHash,
+      });
+
+      const adrSeq = await store.nextAdrSequence(stack.id);
+      const adr = generateAdrMarkdown({
+        sequenceNumber: adrSeq,
+        proposal: updated ?? proposal,
+        challenges,
+        votes,
+        mergedBy: actor.userId,
+      });
+
+      if (githubMirror && stack.githubRepoFullName && proposal.githubPrNumber) {
+        await githubMirror.mergePullRequest({
+          repoFullName: stack.githubRepoFullName,
+          prNumber: proposal.githubPrNumber,
+        });
+      }
+
+      await store.appendAuditLog({
+        orgId: stack.orgId,
+        actorId: actor.userId,
+        action: "proposal.merged",
+        targetType: "proposal",
+        targetId: proposalId,
+        metadata: {
+          stackId: stack.id,
+          mergedHash,
+          adrPath: adr.path,
+          githubPrNumber: proposal.githubPrNumber,
+        },
+      });
+
+      await rooms.broadcast(stack.id, {
+        type: "proposal.merged",
+        payload: { stackId: stack.id, proposalId, mergedHash, adrPath: adr.path },
+        ts: Date.now(),
+      });
+
+      return c.json({ proposal: updated, mergedGraph: mergeResult.merged, adr });
+    })
+
+    .get("/rpc/proposals/:proposalId/challenges", async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const proposalId = c.req.param("proposalId");
+      const proposal = await store.getProposal(proposalId);
+      if (!proposal) return c.json({ error: "Proposal not found" }, 404);
+      const stack = await store.getStack(proposal.stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+      const challenges = await store.listChallenges(proposalId);
+      return c.json({ challenges });
+    })
+
+    .post(
+      "/rpc/proposals/:proposalId/challenges",
+      zValidator("json", createChallengeRequest),
+      async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+        const proposalId = c.req.param("proposalId");
+        const proposal = await store.getProposal(proposalId);
+        if (!proposal) return c.json({ error: "Proposal not found" }, 404);
+        const stack = await store.getStack(proposal.stackId);
+        if (!stack) return c.json({ error: "Stack not found" }, 404);
+        const membership = await store.getMembership(stack.orgId, actor.userId);
+        if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+        const body = c.req.valid("json");
+        const challenge = await store.createChallenge({
+          stackId: stack.id,
+          proposalId,
+          authorId: actor.userId,
+          lens: body.lens,
+          severity: body.severity,
+          summary: body.summary,
+          ...(body.anchor ? { anchor: body.anchor } : {}),
+        });
+
+        await store.appendAuditLog({
+          orgId: stack.orgId,
+          actorId: actor.userId,
+          action: "challenge.created",
+          targetType: "challenge",
+          targetId: challenge.id,
+          metadata: { proposalId, lens: body.lens, severity: body.severity },
+        });
+
+        await rooms.broadcast(roomIdFor(stack.id, `proposal:${proposalId}`), {
+          type: "challenge.created",
+          payload: { stackId: stack.id, proposalId, challenge },
+          ts: Date.now(),
+        });
+
+        return c.json({ challenge }, 201);
+      },
+    )
+
+    .post(
+      "/rpc/challenges/:challengeId/counter-proposal",
+      zValidator("json", createCounterProposalRequest),
+      async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+        const challengeId = c.req.param("challengeId");
+        const challenge = await store.getChallenge(challengeId);
+        if (!challenge) return c.json({ error: "Challenge not found" }, 404);
+        const original = await store.getProposal(challenge.proposalId);
+        if (!original) return c.json({ error: "Original proposal not found" }, 404);
+        const stack = await store.getStack(challenge.stackId);
+        if (!stack) return c.json({ error: "Stack not found" }, 404);
+        const membership = await store.getMembership(stack.orgId, actor.userId);
+        if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+        const body = c.req.valid("json");
+        const headHash = await graphHash(body.headGraph);
+        const impact = computeProposalImpact(original.baseGraph, body.headGraph);
+        const counterProposal = await store.createProposal({
+          stackId: stack.id,
+          authorId: actor.userId,
+          title: body.title,
+          ...(body.description ? { description: body.description } : {}),
+          parentChallengeId: challengeId,
+          baseGraph: original.baseGraph,
+          headGraph: body.headGraph,
+          headHash,
+          impact,
+        });
+
+        await store.updateChallenge(challengeId, { status: "counter_proposed" });
+        const comparison = compareCounterProposal(original, counterProposal);
+
+        await rooms.broadcast(roomIdFor(stack.id, `proposal:${original.id}`), {
+          type: "challenge.counter_proposed",
+          payload: {
+            stackId: stack.id,
+            challengeId,
+            counterProposalId: counterProposal.id,
+            comparison,
+          },
+          ts: Date.now(),
+        });
+
+        return c.json({ counterProposal, comparison }, 201);
+      },
+    )
+
+    .patch(
+      "/rpc/challenges/:challengeId",
+      zValidator("json", updateChallengeRequest),
+      async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+        const challengeId = c.req.param("challengeId");
+        const challenge = await store.getChallenge(challengeId);
+        if (!challenge) return c.json({ error: "Challenge not found" }, 404);
+        const stack = await store.getStack(challenge.stackId);
+        if (!stack) return c.json({ error: "Stack not found" }, 404);
+        const membership = await store.getMembership(stack.orgId, actor.userId);
+        if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+        const body = c.req.valid("json");
+        if (body.status === "risk_accepted" && !canApproveOrMerge(membership.role)) {
+          return c.json({ error: "Architect, Admin, or Owner role required to accept risk" }, 403);
+        }
+        if (
+          body.status === "verified" &&
+          challenge.authorId !== actor.userId &&
+          !canApproveOrMerge(membership.role)
+        ) {
+          return c.json(
+            { error: "Only the challenger or an Architect+ can verify resolution" },
+            403,
+          );
+        }
+
+        const updated = await store.updateChallenge(challengeId, {
+          status: body.status,
+          ...(body.resolutionNote !== undefined ? { resolutionNote: body.resolutionNote } : {}),
+        });
+
+        await rooms.broadcast(roomIdFor(stack.id, `proposal:${challenge.proposalId}`), {
+          type: "challenge.updated",
+          payload: { stackId: stack.id, challengeId, status: body.status },
+          ts: Date.now(),
+        });
+
+        return c.json({ challenge: updated });
+      },
+    )
+
+    .post("/rpc/proposals/:proposalId/votes", zValidator("json", castVoteRequest), async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const proposalId = c.req.param("proposalId");
+      const proposal = await store.getProposal(proposalId);
+      if (!proposal) return c.json({ error: "Proposal not found" }, 404);
+      const stack = await store.getStack(proposal.stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+      const body = c.req.valid("json");
+      const vote = await store.upsertVote({
+        proposalId,
+        userId: actor.userId,
+        ballot: body.ballot,
+        rationale: body.rationale,
+        evaluatedHeadHash: proposal.headHash,
+      });
+
+      const entitlement = await store.getEntitlement(stack.orgId);
+      const policy = entitlement?.policyDefaults ?? {
+        minArchitectApprovals: 1,
+        requireSecondPersonForSecurityWaiver: true,
+        dismissStaleApprovals: true,
+      };
+      const [challenges, votes, orgMembers] = await Promise.all([
+        store.listChallenges(proposalId),
+        store.listVotes(proposalId),
+        store.listMemberships(stack.orgId),
+      ]);
+      const rolesByUserId = new Map(orgMembers.map((m) => [m.userId, m.role]));
+      const quorum = evaluateProposalQuorum({
+        proposal,
+        challenges,
+        votes,
+        rolesByUserId,
+        policy,
+      });
+
+      await rooms.broadcast(roomIdFor(stack.id, `proposal:${proposalId}`), {
+        type: "vote.cast",
+        payload: {
+          stackId: stack.id,
+          proposalId,
+          userId: actor.userId,
+          ballot: body.ballot,
+          quorum,
+        },
+        ts: Date.now(),
+      });
+
+      return c.json({ vote, quorum }, 201);
+    })
+
+    .get("/rpc/proposals/:proposalId/quorum", async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const proposalId = c.req.param("proposalId");
+      const proposal = await store.getProposal(proposalId);
+      if (!proposal) return c.json({ error: "Proposal not found" }, 404);
+      const stack = await store.getStack(proposal.stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+      const entitlement = await store.getEntitlement(stack.orgId);
+      const policy = entitlement?.policyDefaults ?? {
+        minArchitectApprovals: 1,
+        requireSecondPersonForSecurityWaiver: true,
+        dismissStaleApprovals: true,
+      };
+      const [challenges, votes, orgMembers] = await Promise.all([
+        store.listChallenges(proposalId),
+        store.listVotes(proposalId),
+        store.listMemberships(stack.orgId),
+      ]);
+      const rolesByUserId = new Map(orgMembers.map((m) => [m.userId, m.role]));
+      const quorum = evaluateProposalQuorum({
+        proposal,
+        challenges,
+        votes,
+        rolesByUserId,
+        policy,
+      });
+
+      return c.json({ quorum });
+    })
+
+    .post(
+      "/rpc/orgs/:orgId/members/:userId/revoke",
+      zValidator("json", revokeMemberRequest),
+      async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+        const orgId = c.req.param("orgId");
+        const targetUserId = c.req.param("userId");
+        const actorMembership = await store.getMembership(orgId, actor.userId);
+        if (!actorMembership || !canAdminOrg(actorMembership.role)) {
+          return c.json({ error: "Admin or Owner role required" }, 403);
+        }
+
+        const { reason } = c.req.valid("json");
+        const removed = await store.deleteMembership(orgId, targetUserId);
+        const orgStacks = await store.listStacksForOrg(orgId);
+        for (const s of orgStacks) {
+          await rooms.evict(s.id, targetUserId, reason);
+        }
+
+        await store.appendAuditLog({
+          orgId,
+          actorId: actor.userId,
+          action: "member.revoked",
+          targetType: "user",
+          targetId: targetUserId,
+          metadata: { reason, evictedStacks: orgStacks.length },
+        });
+
+        return c.json({ ok: true, removed, evictedStacks: orgStacks.length });
+      },
+    )
+
+    .post("/webhooks/stripe", async (c) => {
+      const rawBody = await c.req.text();
+      if (stripeWebhookSecret) {
+        const valid = await verifyStripeSignature(
+          rawBody,
+          c.req.header("stripe-signature") ?? null,
+          stripeWebhookSecret,
+        );
+        if (!valid) return c.json({ error: "Invalid Stripe signature" }, 400);
+      }
+
+      const parsed = stripeEventSchema.safeParse(JSON.parse(rawBody));
+      if (!parsed.success) return c.json({ error: "Malformed event" }, 400);
+
+      const obj = parsed.data.data.object;
+      const orgId = obj.metadata?.orgId;
+      if (orgId) {
+        const existing = await store.getEntitlement(orgId);
+        const seatLimit =
+          obj.metadata?.seatLimit !== undefined
+            ? Number(obj.metadata.seatLimit)
+            : (existing?.seatLimit ?? 5);
+        await store.upsertEntitlement({
+          orgId,
+          plan: obj.metadata?.plan ?? existing?.plan ?? "team",
+          status: obj.status ?? existing?.status ?? "active",
+          seatLimit: Number.isFinite(seatLimit) && seatLimit > 0 ? seatLimit : 5,
+          policyDefaults: existing?.policyDefaults ?? {
+            minArchitectApprovals: 1,
+            requireSecondPersonForSecurityWaiver: true,
+            dismissStaleApprovals: true,
+          },
+          ...(obj.customer ? { stripeCustomerId: obj.customer } : {}),
+          ...(obj.id ? { stripeSubscriptionId: obj.id } : {}),
+        });
+      }
+
+      return c.json({ received: true });
+    });
+
+  return app;
+}
+
+export type ControlPlaneApp = ReturnType<typeof createControlPlaneApp>;
+
+/**
+ * Cloudflare Worker `RoomBroadcaster` that talks directly to `ProjectRoom` Durable Objects
+ * over internal Worker-to-DO bindings (zero public internet hops).
+ */
+export function createDurableObjectBroadcaster(
+  namespace: DurableObjectNamespace,
+  internalSecret?: string,
+): RoomBroadcaster {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (internalSecret) headers["x-ezzo-internal-secret"] = internalSecret;
+
+  return {
+    async broadcast(roomId, event) {
+      const stub = namespace.get(namespace.idFromName(roomId));
+      await stub.fetch(`https://room/projects/${encodeURIComponent(roomId)}/broadcast`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(event),
+      });
+    },
+    async evict(roomId, userId, reason) {
+      const stub = namespace.get(namespace.idFromName(roomId));
+      await stub.fetch(`https://room/projects/${encodeURIComponent(roomId)}/evict`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ userId, reason }),
+      });
+    },
+  };
+}
