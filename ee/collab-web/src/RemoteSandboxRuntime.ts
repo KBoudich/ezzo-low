@@ -33,8 +33,8 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
     return this.session?.previewUrl ?? null;
   }
 
-  private get fetcher(): typeof fetch {
-    return this.options.fetchImpl ?? fetch;
+  private get fetcher(): (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> {
+    return this.options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   }
 
   private async headers(): Promise<Record<string, string>> {

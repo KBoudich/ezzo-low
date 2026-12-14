@@ -96,11 +96,11 @@ export interface ControlPlaneClientOptions {
 
 export class ControlPlaneClient {
   private readonly baseUrl: string;
-  private readonly fetcher: typeof fetch;
+  private readonly fetcher: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
   constructor(private readonly options: ControlPlaneClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
-    this.fetcher = options.fetchImpl ?? fetch;
+    this.fetcher = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   }
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {

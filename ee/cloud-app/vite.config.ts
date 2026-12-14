@@ -6,7 +6,7 @@ export default defineConfig({
   server: {
     port: 5200,
     proxy: {
-      "/api": "http://127.0.0.1:4199",
+      "/api": "http://127.0.0.1:5190",
     },
   },
 });

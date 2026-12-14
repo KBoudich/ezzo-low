@@ -54,8 +54,35 @@ interface SharedRoomEntry {
 
 class SharedRoomPool {
   private readonly entries = new Map<string, SharedRoomEntry>();
+  private readonly buses = new Map<string, GovernanceSubscription>();
+  private readonly syncBridge: LiveGraphSyncBridge;
 
-  constructor(private readonly options: CloudWorkspaceOptions) {}
+  constructor(private readonly options: CloudWorkspaceOptions) {
+    this.syncBridge = {
+      pushLocalGraph: (stackId, graph) => {
+        const entry = this.entries.get(stackId);
+        if (!entry) return;
+        if (entry.connection) {
+          loadGraph(entry.connection.doc, graph, LOCAL_ORIGIN);
+        } else {
+          entry.pendingLocalGraph = graph;
+        }
+      },
+      subscribeRemoteGraph: (stackId, onGraph) => {
+        const entry = this.ensureEntry(stackId);
+        entry.refCount += 1;
+        entry.graphListeners.add(onGraph);
+        return () => {
+          entry.graphListeners.delete(onGraph);
+          this.release(stackId);
+        };
+      },
+      setCursor: (stackId, cursor) => {
+        const entry = this.entries.get(stackId);
+        entry?.connection?.setPresence({ cursor });
+      },
+    };
+  }
 
   private ensureEntry(stackId: string): SharedRoomEntry {
     let entry = this.entries.get(stackId);
@@ -89,44 +116,26 @@ class SharedRoomPool {
   }
 
   governanceBus(stackId: string): GovernanceSubscription {
-    return {
-      subscribeGovernance: (listener) => {
-        const entry = this.ensureEntry(stackId);
-        entry.refCount += 1;
-        entry.governanceListeners.add(listener);
-        return () => {
-          entry.governanceListeners.delete(listener);
-          this.release(stackId);
-        };
-      },
-    };
+    let bus = this.buses.get(stackId);
+    if (!bus) {
+      bus = {
+        subscribeGovernance: (listener) => {
+          const entry = this.ensureEntry(stackId);
+          entry.refCount += 1;
+          entry.governanceListeners.add(listener);
+          return () => {
+            entry.governanceListeners.delete(listener);
+            this.release(stackId);
+          };
+        },
+      };
+      this.buses.set(stackId, bus);
+    }
+    return bus;
   }
 
   liveSyncBridge(): LiveGraphSyncBridge {
-    return {
-      pushLocalGraph: (stackId, graph) => {
-        const entry = this.entries.get(stackId);
-        if (!entry) return;
-        if (entry.connection) {
-          loadGraph(entry.connection.doc, graph, LOCAL_ORIGIN);
-        } else {
-          entry.pendingLocalGraph = graph;
-        }
-      },
-      subscribeRemoteGraph: (stackId, onGraph) => {
-        const entry = this.ensureEntry(stackId);
-        entry.refCount += 1;
-        entry.graphListeners.add(onGraph);
-        return () => {
-          entry.graphListeners.delete(onGraph);
-          this.release(stackId);
-        };
-      },
-      setCursor: (stackId, cursor) => {
-        const entry = this.entries.get(stackId);
-        entry?.connection?.setPresence({ cursor });
-      },
-    };
+    return this.syncBridge;
   }
 
   private createEntry(stackId: string): SharedRoomEntry {
