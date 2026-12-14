@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "ezzo-low-control-plane",
-  "main": "src/index.ts",
+  "main": "src/entrypoint.ts",
   "compatibility_date": "2026-06-01",
   "compatibility_flags": ["nodejs_compat"],
   "durable_objects": {
@@ -24,4 +24,11 @@
       "bucket_name": "ezzo-low-room-snapshots"
     }
   ]
+  // Optional: uncomment once you create a Hyperdrive config pointing at Neon Postgres:
+  // "hyperdrive": [
+  //   {
+  //     "binding": "HYPERDRIVE",
+  //     "id": "<your-hyperdrive-id>"
+  //   }
+  // ]
 }

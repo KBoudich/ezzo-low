@@ -14,7 +14,10 @@
     "./worker": "./src/worker.ts"
   },
   "scripts": {
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:push": "drizzle-kit push"
   },
   "dependencies": {
     "@ezzo-low/catalog": "workspace:*",
@@ -22,9 +25,13 @@
     "@ezzo-low/finops": "workspace:*",
     "@ezzo-low/graph": "workspace:*",
     "@hono/zod-validator": "^0.7.6",
+    "@neondatabase/serverless": "^1.2.2",
     "better-auth": "^1.4.0",
     "drizzle-orm": "^0.45.1",
     "hono": "^4.13.19",
     "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "drizzle-kit": "^0.31.11"
   }
 }
