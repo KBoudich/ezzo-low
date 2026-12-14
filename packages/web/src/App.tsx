@@ -345,6 +345,7 @@ function throughFunction(g: Graph, fromId: string, toId: string): Graph | undefi
 }
 
 function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: () => void }) {
+  const backend = useWorkspaceBackend();
   const [graph, setGraph] = useState<Graph>(initial.graph);
   const [code, setCode] = useState(initial.code);
   // Files the user or the assistant has written: frontend sources, handlers.
@@ -523,7 +524,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
 
   /** A canvas edit: the graph changes and the code is patched to match. */
   const applyCanvas = useCallback(
-    (input: Graph, opts: { layoutOnly?: boolean } = {}) => {
+    (input: Graph, opts: { layoutOnly?: boolean; fromRemote?: boolean } = {}) => {
       // Members of something that is gone, steps on an edge that is gone: dropped.
       const g = pruneDiagram(input);
       try {
@@ -533,12 +534,24 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         setCode(nextCode);
         setOrigin("canvas");
         setToast((t) => (t?.action ? undefined : t));
+        if (!opts.fromRemote) {
+          backend.liveSync?.pushLocalGraph(initial.meta.id, g);
+        }
       } catch (err) {
         say(String(err));
       }
     },
-    [say],
+    [say, backend, initial.meta.id],
   );
+
+  // Subscribe to remote peer graph updates when running in collaborative Cloud mode
+  useEffect(() => {
+    const sync = backend.liveSync;
+    if (!sync) return;
+    return sync.subscribeRemoteGraph(initial.meta.id, (remoteGraph) => {
+      applyCanvas(remoteGraph, { fromRemote: true });
+    });
+  }, [backend, initial.meta.id, applyCanvas]);
 
   /** A code edit: the text is kept as typed and the graph is re-read from it. */
   const timer = useRef<number>(undefined);
@@ -1798,7 +1811,6 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
 
   const selEdge =
     selected?.type === "edge" ? graph.edges.find((e) => e.id === selected.id) : undefined;
-  const backend = useWorkspaceBackend();
   const lockedCount = graph.nodes.filter((n) => !n.managed).length;
 
   return (

@@ -9,6 +9,7 @@ export {
   type RoomBroadcaster,
 } from "./app";
 export { type AuthFactoryOptions, ac, createControlPlaneAuth, roles, statements } from "./auth";
+export * from "./db/authSchema";
 export { DrizzleControlPlaneStore, type DrizzlePgDb } from "./db/drizzleStore";
 export * from "./db/schema";
 export {

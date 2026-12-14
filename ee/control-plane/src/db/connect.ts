@@ -1,6 +1,7 @@
 import { neon } from "@neondatabase/serverless";
 import { drizzle } from "drizzle-orm/neon-http";
 import type { ControlPlaneWorkerEnv } from "../worker";
+import * as authSchema from "./authSchema";
 import type { DrizzlePgDb } from "./drizzleStore";
 import * as schema from "./schema";
 
@@ -13,5 +14,5 @@ export function connectNeonDb(env: ControlPlaneWorkerEnv): DrizzlePgDb {
     throw new Error("Missing HYPERDRIVE binding or DATABASE_URL for Neon PostgreSQL");
   }
   const sql = neon(url);
-  return drizzle(sql, { schema }) as unknown as DrizzlePgDb;
+  return drizzle(sql, { schema: { ...schema, ...authSchema } }) as unknown as DrizzlePgDb;
 }

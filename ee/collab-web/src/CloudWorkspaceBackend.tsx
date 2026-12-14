@@ -3,8 +3,11 @@ import {
   connectProject,
   type ProjectConnection,
 } from "@ezzo-low/collab/client";
+import { LOCAL_ORIGIN, loadGraph, readGraph } from "@ezzo-low/collab/doc";
 import type { GovernanceEvent, PeerPresence } from "@ezzo-low/collab/protocol";
+import type { Graph } from "@ezzo-low/graph";
 import {
+  type LiveGraphSyncBridge,
   LocalLoopbackBackend,
   type WorkspaceBackend,
   type WorkspaceSlotContext,
@@ -42,6 +45,8 @@ interface SharedRoomEntry {
   snapshot: RoomSnapshot;
   listeners: Set<(snapshot: RoomSnapshot) => void>;
   governanceListeners: Set<(event: GovernanceEvent) => void>;
+  graphListeners: Set<(graph: Graph) => void>;
+  pendingLocalGraph: Graph | null;
   connection: ProjectConnection | null;
   cancelled: boolean;
   cleanup: () => void;
@@ -97,12 +102,41 @@ class SharedRoomPool {
     };
   }
 
+  liveSyncBridge(): LiveGraphSyncBridge {
+    return {
+      pushLocalGraph: (stackId, graph) => {
+        const entry = this.entries.get(stackId);
+        if (!entry) return;
+        if (entry.connection) {
+          loadGraph(entry.connection.doc, graph, LOCAL_ORIGIN);
+        } else {
+          entry.pendingLocalGraph = graph;
+        }
+      },
+      subscribeRemoteGraph: (stackId, onGraph) => {
+        const entry = this.ensureEntry(stackId);
+        entry.refCount += 1;
+        entry.graphListeners.add(onGraph);
+        return () => {
+          entry.graphListeners.delete(onGraph);
+          this.release(stackId);
+        };
+      },
+      setCursor: (stackId, cursor) => {
+        const entry = this.entries.get(stackId);
+        entry?.connection?.setPresence({ cursor });
+      },
+    };
+  }
+
   private createEntry(stackId: string): SharedRoomEntry {
     const entry: SharedRoomEntry = {
       refCount: 0,
       snapshot: { status: "connecting", peers: [] },
       listeners: new Set(),
       governanceListeners: new Set(),
+      graphListeners: new Set(),
+      pendingLocalGraph: null,
       connection: null,
       cancelled: false,
       cleanup: () => {},
@@ -126,6 +160,18 @@ class SharedRoomPool {
           },
         });
         entry.connection = conn;
+        if (entry.pendingLocalGraph) {
+          loadGraph(conn.doc, entry.pendingLocalGraph, LOCAL_ORIGIN);
+          entry.pendingLocalGraph = null;
+        }
+        const onDocUpdate = (_update: Uint8Array, origin: unknown) => {
+          if (origin === LOCAL_ORIGIN) return;
+          const next = readGraph(conn.doc);
+          if (next.nodes.length > 0 || next.edges.length > 0) {
+            for (const listener of entry.graphListeners) listener(next);
+          }
+        };
+        conn.doc.on("update", onDocUpdate);
         notify({ status: conn.status, peers: conn.getPeers() });
         const unsubStatus = conn.onStatusChange((status) =>
           notify({ status, peers: entry.snapshot.peers }),
@@ -138,6 +184,7 @@ class SharedRoomPool {
           for (const listener of entry.governanceListeners) listener(event);
         });
         entry.cleanup = () => {
+          conn.doc.off("update", onDocUpdate);
           unsubStatus();
           unsubPeers();
           unsubGov();
@@ -200,6 +247,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
       remotePreviews: true,
     },
     api: LocalLoopbackBackend.api,
+    liveSync: pool.liveSyncBridge(),
     slots: {
       renderHeaderExtras: (ctx) => (
         <CloudHeaderExtras ctx={ctx} pool={pool} onFollowPeer={options.onFollowPeer} />

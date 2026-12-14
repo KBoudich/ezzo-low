@@ -37,11 +37,21 @@ export interface CollabExtensionSlots {
   renderRightPanelExtras?: (ctx: WorkspaceSlotContext) => ReactNode;
 }
 
+export interface LiveGraphSyncBridge {
+  /** Pushes a local graph change into the shared Y.Doc room. */
+  pushLocalGraph(stackId: string, graph: Graph): void;
+  /** Subscribes to remote peer graph updates from the shared Y.Doc room. */
+  subscribeRemoteGraph(stackId: string, onGraph: (graph: Graph) => void): () => void;
+  /** Updates local pointer cursor position in flow coordinates for peer awareness. */
+  setCursor?(stackId: string, cursor: { x: number; y: number } | null): void;
+}
+
 export interface WorkspaceBackend {
   readonly mode: WorkspaceMode;
   readonly capabilities: WorkspaceCapabilities;
   readonly api: WorkspaceApi;
   readonly slots?: CollabExtensionSlots;
+  readonly liveSync?: LiveGraphSyncBridge;
 }
 
 /**

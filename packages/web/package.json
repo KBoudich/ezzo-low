@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./App": "./src/App.tsx",
+    "./styles.css": "./src/styles.css",
     "./workspaceBackend": "./src/workspaceBackend.tsx"
   },
   "scripts": {
