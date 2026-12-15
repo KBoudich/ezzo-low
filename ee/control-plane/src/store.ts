@@ -121,6 +121,28 @@ export interface AuditLogEntry {
   createdAt: string;
 }
 
+export interface WorkspaceEnvironmentRecord {
+  workspaceId: string;
+  stage: string;
+  awsAccountId?: string;
+  oidcRoleArn?: string;
+  cloudflareAccountId?: string;
+  minDeployRole: WorkspaceRole;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface DeployLockRecord {
+  stackId: string;
+  stage: string;
+  holderUserId: string;
+  holderName: string;
+  runId: string;
+  graphHash: string;
+  startedAt: string;
+  expiresAt: string;
+}
+
 export interface ControlPlaneStore {
   getStack(stackId: string): Promise<StackRecord | null>;
   updateStackHeadGraph(stackId: string, graph: Graph): Promise<StackRecord | null>;
@@ -190,6 +212,27 @@ export interface ControlPlaneStore {
     threadId: string,
     status: "open" | "resolved",
   ): Promise<CommentThreadRecord | null>;
+  getWorkspaceEnvironment(
+    workspaceId: string,
+    stage: string,
+  ): Promise<WorkspaceEnvironmentRecord | null>;
+  upsertWorkspaceEnvironment(
+    input: Omit<WorkspaceEnvironmentRecord, "updatedAt">,
+  ): Promise<WorkspaceEnvironmentRecord>;
+  getDeployLock(stackId: string, stage: string): Promise<DeployLockRecord | null>;
+  acquireDeployLock(input: {
+    stackId: string;
+    stage: string;
+    holderUserId: string;
+    holderName: string;
+    runId: string;
+    graphHash: string;
+    ttlSeconds: number;
+    now?: Date;
+  }): Promise<
+    { acquired: true; lock: DeployLockRecord } | { acquired: false; existing: DeployLockRecord }
+  >;
+  releaseDeployLock(stackId: string, stage: string, runId?: string): Promise<boolean>;
   appendAuditLog(entry: Omit<AuditLogEntry, "id" | "createdAt">): Promise<AuditLogEntry>;
 }
 
@@ -206,6 +249,8 @@ export class MemoryControlPlaneStore implements ControlPlaneStore {
   readonly challenges = new Map<string, ChallengeRecord>();
   readonly votes = new Map<string, VoteRecord>();
   readonly threads = new Map<string, CommentThreadRecord>();
+  readonly environments = new Map<string, WorkspaceEnvironmentRecord>();
+  readonly deployLocks = new Map<string, DeployLockRecord>();
   readonly adrCounters = new Map<string, number>();
   readonly auditLogs: AuditLogEntry[] = [];
 
@@ -464,6 +509,74 @@ export class MemoryControlPlaneStore implements ControlPlaneStore {
     thread.status = status;
     thread.updatedAt = new Date().toISOString();
     return thread;
+  }
+
+  async getWorkspaceEnvironment(
+    workspaceId: string,
+    stage: string,
+  ): Promise<WorkspaceEnvironmentRecord | null> {
+    return this.environments.get(`${workspaceId}:${stage}`) ?? null;
+  }
+
+  async upsertWorkspaceEnvironment(
+    input: Omit<WorkspaceEnvironmentRecord, "updatedAt">,
+  ): Promise<WorkspaceEnvironmentRecord> {
+    const record: WorkspaceEnvironmentRecord = {
+      ...input,
+      updatedAt: new Date().toISOString(),
+    };
+    this.environments.set(`${input.workspaceId}:${input.stage}`, record);
+    return record;
+  }
+
+  async getDeployLock(stackId: string, stage: string): Promise<DeployLockRecord | null> {
+    const lock = this.deployLocks.get(`${stackId}:${stage}`);
+    if (!lock) return null;
+    if (Date.parse(lock.expiresAt) <= Date.now()) {
+      this.deployLocks.delete(`${stackId}:${stage}`);
+      return null;
+    }
+    return lock;
+  }
+
+  async acquireDeployLock(input: {
+    stackId: string;
+    stage: string;
+    holderUserId: string;
+    holderName: string;
+    runId: string;
+    graphHash: string;
+    ttlSeconds: number;
+    now?: Date;
+  }): Promise<
+    { acquired: true; lock: DeployLockRecord } | { acquired: false; existing: DeployLockRecord }
+  > {
+    const now = input.now ?? new Date();
+    const key = `${input.stackId}:${input.stage}`;
+    const existing = this.deployLocks.get(key);
+    if (existing && Date.parse(existing.expiresAt) > now.getTime()) {
+      return { acquired: false, existing };
+    }
+    const lock: DeployLockRecord = {
+      stackId: input.stackId,
+      stage: input.stage,
+      holderUserId: input.holderUserId,
+      holderName: input.holderName,
+      runId: input.runId,
+      graphHash: input.graphHash,
+      startedAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + input.ttlSeconds * 1000).toISOString(),
+    };
+    this.deployLocks.set(key, lock);
+    return { acquired: true, lock };
+  }
+
+  async releaseDeployLock(stackId: string, stage: string, runId?: string): Promise<boolean> {
+    const key = `${stackId}:${stage}`;
+    const existing = this.deployLocks.get(key);
+    if (!existing) return false;
+    if (runId && existing.runId !== runId) return false;
+    return this.deployLocks.delete(key);
   }
 
   async appendAuditLog(entry: Omit<AuditLogEntry, "id" | "createdAt">): Promise<AuditLogEntry> {

@@ -1,5 +1,6 @@
 import type { Graph } from "@ezzo-low/graph";
 import { createContext, type ReactNode, useContext } from "react";
+import type * as Y from "yjs";
 import { api, watchRun } from "./api";
 
 export type WorkspaceMode = "local" | "cloud";
@@ -44,6 +45,15 @@ export interface LiveGraphSyncBridge {
   subscribeRemoteGraph(stackId: string, onGraph: (graph: Graph) => void): () => void;
   /** Updates local pointer cursor position in flow coordinates for peer awareness. */
   setCursor?(stackId: string, cursor: { x: number; y: number } | null): void;
+  /** Publishes the local camera viewport so teammates can click "Follow" to match it. */
+  setViewport?(stackId: string, viewport: { x: number; y: number; zoom: number }): void;
+  /** Subscribes to "Follow peer" camera jumps triggered from the header presence bar. */
+  subscribeFollowViewport?(
+    stackId: string,
+    onViewport: (viewport: { x: number; y: number; zoom: number }) => void,
+  ): () => void;
+  /** Returns the collaborative `Y.Text` for a project file path when in Cloud mode. */
+  getFileText?(stackId: string, path: string): Y.Text | undefined;
 }
 
 export interface WorkspaceBackend {

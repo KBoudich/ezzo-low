@@ -9,9 +9,15 @@ export {
   type RoomBroadcaster,
 } from "./app";
 export { type AuthFactoryOptions, ac, createControlPlaneAuth, roles, statements } from "./auth";
+export {
+  createStripeBillingClient,
+  type StripeBillingClient,
+  type StripeBillingConfig,
+} from "./billing";
 export * from "./db/authSchema";
 export { DrizzleControlPlaneStore, type DrizzlePgDb } from "./db/drizzleStore";
 export * from "./db/schema";
+export { createGitHubAppMirror, type GitHubAppMirrorOptions } from "./githubMirror";
 export {
   type CounterProposalComparison,
   compareCounterProposal,
@@ -43,6 +49,7 @@ export {
   type CommentRecord,
   type CommentThreadRecord,
   type ControlPlaneStore,
+  type DeployLockRecord,
   type EntitlementRecord,
   type MembershipRecord,
   MemoryControlPlaneStore,
@@ -50,5 +57,6 @@ export {
   type ProposalRecord,
   type StackRecord,
   type VoteRecord,
+  type WorkspaceEnvironmentRecord,
 } from "./store";
 export { type ControlPlaneWorkerEnv, createControlPlaneWorker } from "./worker";

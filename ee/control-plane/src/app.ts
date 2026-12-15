@@ -4,6 +4,7 @@ import { emptyGraph, Graph } from "@ezzo-low/graph";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
+import type { StripeBillingClient } from "./billing";
 import {
   Anchor,
   ChallengeLens,
@@ -11,7 +12,7 @@ import {
   ChallengeStatus,
   PlanTier,
   VoteBallot,
-  type WorkspaceRole,
+  WorkspaceRole,
 } from "./db/schema";
 import { compareCounterProposal, evaluateProposalQuorum, generateAdrMarkdown } from "./governance";
 import { graphHash, threeWayMergeGraph } from "./graphDiff";
@@ -41,7 +42,13 @@ export interface GitHubMirrorAdapter {
     bodyMarkdown: string;
     existingPrNumber?: number;
     graph: Graph;
-  }): Promise<{ prNumber: number }>;
+  }): Promise<{ prNumber: number; headSha?: string }>;
+  setGovernanceCheckRun?(input: {
+    repoFullName: string;
+    headSha: string;
+    mergeable: boolean;
+    reasons: string[];
+  }): Promise<void>;
   mergePullRequest(input: { repoFullName: string; prNumber: number }): Promise<void>;
 }
 
@@ -55,6 +62,8 @@ export interface ControlPlaneOptions {
   rooms: RoomBroadcaster;
   /** Optional 1:1 GitHub PR mirror adapter for stacks with `githubPrMirrorEnabled`. */
   githubMirror?: GitHubMirrorAdapter;
+  /** Optional Stripe Checkout & Customer Portal billing client. */
+  billing?: StripeBillingClient;
   /** Optional Stripe webhook signing secret (`whsec_...`) for HMAC-SHA256 verification. */
   stripeWebhookSecret?: string;
   /** Room JWT TTL in seconds (default: 300s / 5 minutes). */
@@ -120,6 +129,64 @@ const castVoteRequest = z.object({
   ballot: VoteBallot,
   rationale: z.string().max(2000).default(""),
 });
+
+const upsertEnvironmentRequest = z.object({
+  awsAccountId: z
+    .string()
+    .regex(/^\d{12}$/, "AWS Account ID must be 12 digits")
+    .optional(),
+  oidcRoleArn: z
+    .string()
+    .regex(/^arn:aws:iam::\d{12}:role\/.+/, "Invalid AWS IAM Role ARN")
+    .optional(),
+  cloudflareAccountId: z
+    .string()
+    .regex(/^[0-9a-f]{32}$/i, "Cloudflare Account ID must be 32 hex characters")
+    .optional(),
+  minDeployRole: WorkspaceRole.optional(),
+});
+
+const acquireDeployRequest = z.object({
+  stage: z.string().trim().min(1).max(64),
+  runId: z.string().trim().min(1).max(128).optional(),
+  graphHash: z.string().trim().min(1).max(128).optional(),
+  /** Optional local CLI caller AWS account from `sts:GetCallerIdentity` for account-pin verification. */
+  callerAwsAccountId: z.string().optional(),
+  /** Optional local CLI caller Cloudflare account for account-pin verification. */
+  callerCloudflareAccountId: z.string().optional(),
+  ttlSeconds: z.number().int().min(30).max(3600).default(1200),
+});
+
+const releaseDeployRequest = z.object({
+  stage: z.string().trim().min(1).max(64),
+  runId: z.string().trim().min(1).max(128).optional(),
+  outcome: z.enum(["succeeded", "failed", "cancelled"]).default("succeeded"),
+});
+
+const billingCheckoutRequest = z.object({
+  plan: z.enum(["team", "enterprise"]).default("team"),
+  seats: z.number().int().min(1).max(1000).default(5),
+  successUrl: z.string().url(),
+  cancelUrl: z.string().url(),
+});
+
+const billingPortalRequest = z.object({
+  returnUrl: z.string().url(),
+});
+
+const ROLE_RANK: Record<WorkspaceRole, number> = {
+  reviewer: 0,
+  builder: 1,
+  architect: 2,
+  admin: 3,
+  owner: 4,
+};
+
+function defaultMinDeployRoleForStage(stage: string): WorkspaceRole {
+  const lower = stage.toLowerCase();
+  if (lower === "dev" || lower.startsWith("pr-") || lower.startsWith("dev-")) return "builder";
+  return "architect";
+}
 
 const stripeEventSchema = z.object({
   type: z.string(),
@@ -201,7 +268,8 @@ async function verifyStripeSignature(
  * Runs natively on Cloudflare Workers (with direct `ProjectRoom` DO bindings) or Bun locally.
  */
 export function createControlPlaneApp(options: ControlPlaneOptions) {
-  const { store, roomSigningKey, resolveActor, rooms, githubMirror, stripeWebhookSecret } = options;
+  const { store, roomSigningKey, resolveActor, rooms, githubMirror, billing, stripeWebhookSecret } =
+    options;
   const ttl = options.roomTokenTtlSeconds ?? 300;
 
   const app = new Hono()
@@ -905,6 +973,279 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
 
       return c.json({ quorum });
     })
+
+    .put(
+      "/rpc/stacks/:stackId/environments/:stage",
+      zValidator("json", upsertEnvironmentRequest),
+      async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+        const stackId = c.req.param("stackId");
+        const stage = c.req.param("stage");
+        const stack = await store.getStack(stackId);
+        if (!stack) return c.json({ error: "Stack not found" }, 404);
+
+        const membership = await store.getMembership(stack.orgId, actor.userId);
+        if (!membership || !canAdminOrg(membership.role)) {
+          return c.json(
+            { error: "Owner or Admin role required to bind cloud accounts to an environment" },
+            403,
+          );
+        }
+
+        const body = c.req.valid("json");
+        const envRecord = await store.upsertWorkspaceEnvironment({
+          workspaceId: stack.workspaceId,
+          stage,
+          ...(body.awsAccountId ? { awsAccountId: body.awsAccountId } : {}),
+          ...(body.oidcRoleArn ? { oidcRoleArn: body.oidcRoleArn } : {}),
+          ...(body.cloudflareAccountId ? { cloudflareAccountId: body.cloudflareAccountId } : {}),
+          minDeployRole: body.minDeployRole ?? defaultMinDeployRoleForStage(stage),
+          updatedBy: actor.userId,
+        });
+
+        await store.appendAuditLog({
+          orgId: stack.orgId,
+          actorId: actor.userId,
+          action: "environment.updated",
+          targetType: "workspace_environment",
+          targetId: `${stack.workspaceId}:${stage}`,
+          metadata: {
+            awsAccountId: body.awsAccountId,
+            cloudflareAccountId: body.cloudflareAccountId,
+            minDeployRole: envRecord.minDeployRole,
+          },
+        });
+
+        return c.json({ environment: envRecord });
+      },
+    )
+
+    .get("/rpc/stacks/:stackId/environments/:stage", async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const stackId = c.req.param("stackId");
+      const stage = c.req.param("stage");
+      const stack = await store.getStack(stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+      const [environment, activeLock] = await Promise.all([
+        store.getWorkspaceEnvironment(stack.workspaceId, stage),
+        store.getDeployLock(stackId, stage),
+      ]);
+      return c.json({ environment, activeLock });
+    })
+
+    .post(
+      "/rpc/stacks/:stackId/deploys/acquire",
+      zValidator("json", acquireDeployRequest),
+      async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+        const stackId = c.req.param("stackId");
+        const stack = await store.getStack(stackId);
+        if (!stack) return c.json({ error: "Stack not found" }, 404);
+
+        const membership = await store.getMembership(stack.orgId, actor.userId);
+        if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+        const entitlement = await store.getEntitlement(stack.orgId);
+        if (!entitlement || !isEntitledForCollab(entitlement.plan, entitlement.status)) {
+          return c.json({ error: "Active Team or Enterprise subscription required" }, 402);
+        }
+
+        const body = c.req.valid("json");
+        const envConfig = await store.getWorkspaceEnvironment(stack.workspaceId, body.stage);
+        const minRole = envConfig?.minDeployRole ?? defaultMinDeployRoleForStage(body.stage);
+
+        if (ROLE_RANK[membership.role] < ROLE_RANK[minRole]) {
+          return c.json(
+            {
+              error: `Role "${minRole}" or higher is required to deploy stage "${body.stage}" (your role: "${membership.role}")`,
+            },
+            403,
+          );
+        }
+
+        // Enforce Workspace Cloud Account Pinning for local CLI / `sst dev` callers
+        if (
+          envConfig?.awsAccountId &&
+          body.callerAwsAccountId &&
+          body.callerAwsAccountId !== envConfig.awsAccountId
+        ) {
+          return c.json(
+            {
+              error: `Workspace stage "${body.stage}" is pinned to AWS account ${envConfig.awsAccountId}, but your profile is authenticated to ${body.callerAwsAccountId}`,
+            },
+            403,
+          );
+        }
+        if (
+          envConfig?.cloudflareAccountId &&
+          body.callerCloudflareAccountId &&
+          body.callerCloudflareAccountId.toLowerCase() !==
+            envConfig.cloudflareAccountId.toLowerCase()
+        ) {
+          return c.json(
+            {
+              error: `Workspace stage "${body.stage}" is pinned to Cloudflare account ${envConfig.cloudflareAccountId}, but your token targets ${body.callerCloudflareAccountId}`,
+            },
+            403,
+          );
+        }
+
+        const runId = body.runId ?? crypto.randomUUID();
+        const hash =
+          body.graphHash ?? (stack.headGraph ? await graphHash(stack.headGraph) : "unknown");
+        const result = await store.acquireDeployLock({
+          stackId,
+          stage: body.stage,
+          holderUserId: actor.userId,
+          holderName: actor.name,
+          runId,
+          graphHash: hash,
+          ttlSeconds: body.ttlSeconds,
+        });
+
+        if (!result.acquired) {
+          return c.json(
+            {
+              error: `${result.existing.holderName} is already deploying stage "${body.stage}"`,
+              lock: result.existing,
+            },
+            409,
+          );
+        }
+
+        await store.appendAuditLog({
+          orgId: stack.orgId,
+          actorId: actor.userId,
+          action: "deploy.started",
+          targetType: "stack",
+          targetId: stackId,
+          metadata: { stage: body.stage, runId, graphHash: hash },
+        });
+
+        await rooms.broadcast(stackId, {
+          type: "deploy.started",
+          payload: { stackId, lock: result.lock },
+          ts: Date.now(),
+        });
+
+        return c.json({ lock: result.lock, environment: envConfig }, 201);
+      },
+    )
+
+    .post(
+      "/rpc/stacks/:stackId/deploys/release",
+      zValidator("json", releaseDeployRequest),
+      async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+        const stackId = c.req.param("stackId");
+        const stack = await store.getStack(stackId);
+        if (!stack) return c.json({ error: "Stack not found" }, 404);
+
+        const membership = await store.getMembership(stack.orgId, actor.userId);
+        if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+        const body = c.req.valid("json");
+        const existing = await store.getDeployLock(stackId, body.stage);
+        if (!existing) {
+          return c.json({ ok: true, released: false });
+        }
+
+        // Only the lock holder or an Admin/Owner can release an active deploy lock
+        if (existing.holderUserId !== actor.userId && !canAdminOrg(membership.role)) {
+          return c.json(
+            { error: "Only the deploy holder or an Admin/Owner can release this deploy lock" },
+            403,
+          );
+        }
+
+        const released = await store.releaseDeployLock(stackId, body.stage, body.runId);
+        if (released) {
+          await store.appendAuditLog({
+            orgId: stack.orgId,
+            actorId: actor.userId,
+            action: "deploy.finished",
+            targetType: "stack",
+            targetId: stackId,
+            metadata: { stage: body.stage, runId: existing.runId, outcome: body.outcome },
+          });
+          await rooms.broadcast(stackId, {
+            type: "deploy.finished",
+            payload: { stackId, stage: body.stage, runId: existing.runId, outcome: body.outcome },
+            ts: Date.now(),
+          });
+        }
+
+        return c.json({ ok: true, released });
+      },
+    )
+
+    .post(
+      "/rpc/orgs/:orgId/billing/checkout",
+      zValidator("json", billingCheckoutRequest),
+      async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+        if (!billing) return c.json({ error: "Stripe billing is not configured" }, 503);
+
+        const orgId = c.req.param("orgId");
+        const membership = await store.getMembership(orgId, actor.userId);
+        if (!membership || !canAdminOrg(membership.role)) {
+          return c.json({ error: "Admin or Owner role required to manage billing" }, 403);
+        }
+
+        const body = c.req.valid("json");
+        const entitlement = await store.getEntitlement(orgId);
+        const session = await billing.createCheckoutSession({
+          orgId,
+          plan: body.plan,
+          seats: body.seats,
+          successUrl: body.successUrl,
+          cancelUrl: body.cancelUrl,
+          ...(entitlement?.stripeCustomerId ? { customerId: entitlement.stripeCustomerId } : {}),
+        });
+        return c.json(session, 201);
+      },
+    )
+
+    .post(
+      "/rpc/orgs/:orgId/billing/portal",
+      zValidator("json", billingPortalRequest),
+      async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+        if (!billing) return c.json({ error: "Stripe billing is not configured" }, 503);
+
+        const orgId = c.req.param("orgId");
+        const membership = await store.getMembership(orgId, actor.userId);
+        if (!membership || !canAdminOrg(membership.role)) {
+          return c.json({ error: "Admin or Owner role required to manage billing" }, 403);
+        }
+
+        const entitlement = await store.getEntitlement(orgId);
+        if (!entitlement?.stripeCustomerId) {
+          return c.json({ error: "No active Stripe customer found for this organization" }, 404);
+        }
+
+        const body = c.req.valid("json");
+        const session = await billing.createPortalSession({
+          customerId: entitlement.stripeCustomerId,
+          returnUrl: body.returnUrl,
+        });
+        return c.json(session);
+      },
+    )
 
     .post(
       "/rpc/orgs/:orgId/members/:userId/revoke",

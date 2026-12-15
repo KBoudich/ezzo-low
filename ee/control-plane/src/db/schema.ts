@@ -267,3 +267,47 @@ export const auditLogs = pgTable("audit_logs", {
   metadata: jsonb("metadata").$type<Record<string, unknown>>(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+/**
+ * Pins cloud account identities (`awsAccountId`, `oidcRoleArn`, `cloudflareAccountId`) and
+ * minimum deploy RBAC role to a Workspace Environment (`dev`, `staging`, `prod`).
+ * Only `owner` / `admin` roles may bind or rotate these values.
+ */
+export const workspaceEnvironments = pgTable(
+  "workspace_environments",
+  {
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    stage: text("stage").notNull(),
+    awsAccountId: text("aws_account_id"),
+    oidcRoleArn: text("oidc_role_arn"),
+    cloudflareAccountId: text("cloudflare_account_id"),
+    minDeployRole: text("min_deploy_role").$type<WorkspaceRole>().notNull().default("architect"),
+    updatedBy: text("updated_by").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.stage] })],
+);
+
+/**
+ * Atomic per-(stack, stage) deploy lease preventing concurrent SST/Pulumi deployments
+ * from colliding on state locks or silently overwriting newer changes.
+ * Leases auto-expire at `expiresAt` so a crashed runner never permanently deadlocks a stage.
+ */
+export const deployLocks = pgTable(
+  "deploy_locks",
+  {
+    stackId: uuid("stack_id")
+      .notNull()
+      .references(() => stacks.id, { onDelete: "cascade" }),
+    stage: text("stage").notNull(),
+    holderUserId: text("holder_user_id").notNull(),
+    holderName: text("holder_name").notNull(),
+    runId: text("run_id").notNull(),
+    graphHash: text("graph_hash").notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }).defaultNow().notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.stackId, t.stage] })],
+);

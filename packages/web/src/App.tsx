@@ -544,14 +544,22 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     [say, backend, initial.meta.id],
   );
 
-  // Subscribe to remote peer graph updates when running in collaborative Cloud mode
+  // Subscribe to remote peer graph updates & "Follow peer" camera jumps in collaborative Cloud mode
   useEffect(() => {
     const sync = backend.liveSync;
     if (!sync) return;
-    return sync.subscribeRemoteGraph(initial.meta.id, (remoteGraph) => {
+    const unsubGraph = sync.subscribeRemoteGraph(initial.meta.id, (remoteGraph) => {
       applyCanvas(remoteGraph, { fromRemote: true });
     });
-  }, [backend, initial.meta.id, applyCanvas]);
+    const unsubFollow = sync.subscribeFollowViewport?.(initial.meta.id, (vp) => {
+      void flow.setViewport(vp, { duration: 250 });
+    });
+    return () => {
+      unsubGraph();
+      unsubFollow?.();
+    };
+  }, [backend, initial.meta.id, applyCanvas, flow]);
+  const lastCursorSent = useRef(0);
 
   /** A code edit: the text is kept as typed and the graph is re-read from it. */
   const timer = useRef<number>(undefined);
@@ -2242,6 +2250,21 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           <DiagramView.Provider value={view}>
             <DropMarks.Provider value={marks}>
               <ReactFlow
+                onPointerMove={(e) => {
+                  const setCursor = backend.liveSync?.setCursor;
+                  if (!setCursor) return;
+                  const now = performance.now();
+                  if (now - lastCursorSent.current < 40) return;
+                  lastCursorSent.current = now;
+                  setCursor(
+                    initial.meta.id,
+                    flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }),
+                  );
+                }}
+                onPointerLeave={() => backend.liveSync?.setCursor?.(initial.meta.id, null)}
+                onMoveEnd={(_, viewport) =>
+                  backend.liveSync?.setViewport?.(initial.meta.id, viewport)
+                }
                 nodes={[
                   ...areaNodes,
                   ...rfNodes.map((n) =>
@@ -2596,6 +2619,11 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           files={siteFiles}
           conversation={conversation}
           siteName={siteName}
+          getCollabFileText={
+            backend.liveSync?.getFileText
+              ? (path) => backend.liveSync?.getFileText?.(initial.meta.id, siteRoot + path)
+              : undefined
+          }
           onWrite={(changed) =>
             setUserFiles((f) => ({
               ...f,
