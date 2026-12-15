@@ -3,31 +3,44 @@
 Cloudflare Workers Control Plane for Ezzo Cloud collaborative workspaces:
 - **Real-Time Rooms (`/projects/:id/*`)**: SQLite-backed `ProjectRoom` Durable Objects (Yjs CRDT + Awareness + `0x02` Governance broadcasts + R2 compaction).
 - **Auth (`/api/auth/*`)**: Self-hosted MIT `better-auth` on Drizzle + Neon PostgreSQL (zero Better Auth managed cloud).
-- **Governance & Billing (`/rpc/*`, `/webhooks/stripe`)**: Hono RPC for Room JWTs, Anchored Comments, Change Proposals, Challenges, Quorum Voting, Auto-ADRs, and Stripe entitlements.
+- **Governance, Deploy Safety & Billing (`/rpc/*`, `/webhooks/stripe`)**: Hono RPC for Room JWTs, Anchored Comments, Change Proposals, Challenges, Quorum Voting, Auto-ADRs, Stage Deploy Leases, Cloud Account Pinning, GitHub App PR Mirroring, and Stripe Checkout/Portal/Webhooks.
 
-## Deploy Checklist
+## Production Deploy Checklist
 
-1. **Create a Neon PostgreSQL database and apply migrations:**
+1. **Create a Neon PostgreSQL database and apply migrations (`0000`–`0002`, 20 tables):**
    ```bash
    export DATABASE_URL="postgres://user:pass@ep-xxx.neon.tech/ezzo_low?sslmode=require"
    bun run --filter=@ezzo-low/ee-control-plane db:migrate
    ```
-   *(To regenerate migrations after editing `src/db/schema.ts`, run `db:generate`.)*
 
-2. **Generate an Ed25519 Room JWT keypair and set Worker secrets:**
+2. **Generate Ed25519 Room JWT keys & random secrets:**
+   ```bash
+   bun scripts/keygen-room-jwt.ts
+   ```
+
+3. **Set Cloudflare Worker secrets & deploy `ee/control-plane`:**
    ```bash
    cd ee/control-plane
+   wrangler r2 bucket create ezzo-low-room-snapshots
    wrangler secret put DATABASE_URL
    wrangler secret put BETTER_AUTH_SECRET
-   wrangler secret put BETTER_AUTH_URL
+   wrangler secret put BETTER_AUTH_URL        # e.g. https://api.ezzo.dev
+   wrangler secret put ALLOWED_ORIGINS        # e.g. https://app.ezzo.dev
    wrangler secret put ROOM_JWT_PRIVATE_KEY
    wrangler secret put ROOM_JWT_PUBLIC_KEY
    wrangler secret put INTERNAL_API_SECRET
+   # Optional billing & GitHub PR mirroring:
+   wrangler secret put STRIPE_SECRET_KEY
+   wrangler secret put STRIPE_TEAM_PRICE_ID
    wrangler secret put STRIPE_WEBHOOK_SECRET
+   wrangler secret put GITHUB_APP_ID
+   wrangler secret put GITHUB_APP_PRIVATE_KEY
+   wrangler deploy
    ```
 
-3. **Create the R2 snapshot bucket and deploy:**
+4. **Build & deploy the `ee/cloud-app` frontend (Cloudflare Workers Static Assets):**
    ```bash
-   wrangler r2 bucket create ezzo-low-room-snapshots
+   cd ee/cloud-app
+   VITE_CONTROL_PLANE_URL="https://api.ezzo.dev" bun run build
    wrangler deploy
    ```

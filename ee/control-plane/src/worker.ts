@@ -2,7 +2,9 @@ import { importRoomPrivateKey } from "@ezzo-low/collab/auth";
 import { type CollabEnv, ProjectRoom, default as roomWorker } from "@ezzo-low/collab/worker";
 import { createControlPlaneApp, createDurableObjectBroadcaster } from "./app";
 import { createControlPlaneAuth } from "./auth";
+import { createStripeBillingClient } from "./billing";
 import { DrizzleControlPlaneStore, type DrizzlePgDb } from "./db/drizzleStore";
+import { createGitHubAppMirror } from "./githubMirror";
 
 export { ProjectRoom };
 
@@ -13,8 +15,17 @@ export interface ControlPlaneWorkerEnv extends CollabEnv {
   BETTER_AUTH_SECRET: string;
   /** Public base URL of the Control Plane Worker (e.g. `https://api.ezzo.dev`). */
   BETTER_AUTH_URL: string;
+  /** Comma-separated list of allowed frontend origins (e.g. `https://app.ezzo.dev`). */
+  ALLOWED_ORIGINS?: string;
+  /** Optional Stripe secret key (`sk_live_...` / `sk_test_...`) & price IDs for Checkout/Portal. */
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_TEAM_PRICE_ID?: string;
+  STRIPE_ENTERPRISE_PRICE_ID?: string;
   /** Optional Stripe webhook signing secret (`whsec_...`). */
   STRIPE_WEBHOOK_SECRET?: string;
+  /** Optional GitHub App credentials for 1:1 PR mirroring & `Ezzo Governance` Check Runs. */
+  GITHUB_APP_ID?: string;
+  GITHUB_APP_PRIVATE_KEY?: string;
   /** Optional GitHub/Google OAuth credentials for `better-auth`. */
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
@@ -24,6 +35,27 @@ export interface ControlPlaneWorkerEnv extends CollabEnv {
   HYPERDRIVE?: { connectionString: string };
   /** Fallback PostgreSQL connection string for local `wrangler dev`. */
   DATABASE_URL?: string;
+}
+
+function applyCors(request: Request, response: Response, allowedOriginsRaw?: string): Response {
+  const origin = request.headers.get("origin");
+  if (!origin) return response;
+  const allowed = (allowedOriginsRaw ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (allowed.length > 0 && !allowed.includes(origin)) return response;
+
+  const headers = new Headers(response.headers);
+  headers.set("access-control-allow-origin", origin);
+  headers.set("access-control-allow-credentials", "true");
+  headers.set("access-control-allow-methods", "GET,POST,PATCH,PUT,DELETE,OPTIONS");
+  headers.set("access-control-allow-headers", "content-type,authorization");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 /**
@@ -38,6 +70,10 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
   return {
     async fetch(request: Request, env: ControlPlaneWorkerEnv): Promise<Response> {
       const url = new URL(request.url);
+
+      if (request.method === "OPTIONS") {
+        return applyCors(request, new Response(null, { status: 204 }), env.ALLOWED_ORIGINS);
+      }
 
       // 1. Direct real-time WebSocket & stats routing to SQLite Durable Objects
       if (url.pathname.startsWith("/projects/")) {
@@ -59,7 +95,8 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
 
       // 2. Self-hosted MIT `better-auth` endpoints
       if (url.pathname.startsWith("/api/auth/")) {
-        return auth.handler(request);
+        const authRes = await auth.handler(request);
+        return applyCors(request, authRes, env.ALLOWED_ORIGINS);
       }
 
       // 3. Control Plane Hono RPC & Stripe Webhooks
@@ -69,10 +106,39 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
 
       const store = new DrizzleControlPlaneStore(db);
       const rooms = createDurableObjectBroadcaster(env.PROJECT_ROOMS, env.INTERNAL_API_SECRET);
+      const billing = env.STRIPE_SECRET_KEY
+        ? createStripeBillingClient({
+            secretKey: env.STRIPE_SECRET_KEY,
+            priceIds: {
+              ...(env.STRIPE_TEAM_PRICE_ID ? { team: env.STRIPE_TEAM_PRICE_ID } : {}),
+              ...(env.STRIPE_ENTERPRISE_PRICE_ID
+                ? { enterprise: env.STRIPE_ENTERPRISE_PRICE_ID }
+                : {}),
+            },
+          })
+        : undefined;
+
+      const githubMirror =
+        env.GITHUB_APP_ID && env.GITHUB_APP_PRIVATE_KEY
+          ? createGitHubAppMirror({
+              appAuth: {
+                appId: env.GITHUB_APP_ID,
+                privateKeyPem: env.GITHUB_APP_PRIVATE_KEY,
+              },
+              getInstallationId: async () => {
+                throw new Error(
+                  "Connect an organization GitHub App installation ID before mirroring PRs",
+                );
+              },
+            })
+          : undefined;
+
       const app = createControlPlaneApp({
         store,
         roomSigningKey: cachedPrivateKey,
         rooms,
+        ...(billing ? { billing } : {}),
+        ...(githubMirror ? { githubMirror } : {}),
         ...(env.STRIPE_WEBHOOK_SECRET ? { stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET } : {}),
         resolveActor: async (req) => {
           const session = await auth.api.getSession({ headers: req.headers });
@@ -84,7 +150,8 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
         },
       });
 
-      return app.fetch(request);
+      const res = await app.fetch(request);
+      return applyCors(request, res, env.ALLOWED_ORIGINS);
     },
   };
 }
