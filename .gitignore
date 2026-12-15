@@ -9,3 +9,5 @@ dist
 *.tsbuildinfo
 packages/web/public/esbuild.wasm
 .omc/
+
+.wrangler/

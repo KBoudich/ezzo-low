@@ -15,6 +15,13 @@
       "when": 1797273426151,
       "tag": "0001_many_shadowcat",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797371099400,
+      "tag": "0002_fast_doctor_doom",
+      "breakpoints": true
     }
   ]
 }

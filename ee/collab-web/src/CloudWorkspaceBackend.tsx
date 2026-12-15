@@ -3,7 +3,7 @@ import {
   connectProject,
   type ProjectConnection,
 } from "@ezzo-low/collab/client";
-import { LOCAL_ORIGIN, loadGraph, readGraph } from "@ezzo-low/collab/doc";
+import { fileText, LOCAL_ORIGIN, loadGraph, readGraph } from "@ezzo-low/collab/doc";
 import type { GovernanceEvent, PeerPresence } from "@ezzo-low/collab/protocol";
 import type { Graph } from "@ezzo-low/graph";
 import {
@@ -55,6 +55,10 @@ interface SharedRoomEntry {
 class SharedRoomPool {
   private readonly entries = new Map<string, SharedRoomEntry>();
   private readonly buses = new Map<string, GovernanceSubscription>();
+  private readonly followListeners = new Map<
+    string,
+    Set<(viewport: { x: number; y: number; zoom: number }) => void>
+  >();
   private readonly syncBridge: LiveGraphSyncBridge;
 
   constructor(private readonly options: CloudWorkspaceOptions) {
@@ -81,7 +85,38 @@ class SharedRoomPool {
         const entry = this.entries.get(stackId);
         entry?.connection?.setPresence({ cursor });
       },
+      setViewport: (stackId, viewport) => {
+        const entry = this.entries.get(stackId);
+        entry?.connection?.setPresence({ viewport });
+      },
+      subscribeFollowViewport: (stackId, onViewport) => {
+        let set = this.followListeners.get(stackId);
+        if (!set) {
+          set = new Set();
+          this.followListeners.set(stackId, set);
+        }
+        set.add(onViewport);
+        return () => {
+          set.delete(onViewport);
+          if (set.size === 0) this.followListeners.delete(stackId);
+        };
+      },
+      getFileText: (stackId, path) => {
+        const entry = this.entries.get(stackId);
+        if (!entry?.connection) return undefined;
+        return fileText(entry.connection.doc, path);
+      },
     };
+  }
+
+  triggerFollow(stackId: string, peer: PeerPresence): void {
+    if (peer.viewport) {
+      const listeners = this.followListeners.get(stackId);
+      if (listeners) {
+        for (const l of listeners) l(peer.viewport);
+      }
+    }
+    this.options.onFollowPeer?.(peer);
   }
 
   private ensureEntry(stackId: string): SharedRoomEntry {
@@ -259,7 +294,11 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
     liveSync: pool.liveSyncBridge(),
     slots: {
       renderHeaderExtras: (ctx) => (
-        <CloudHeaderExtras ctx={ctx} pool={pool} onFollowPeer={options.onFollowPeer} />
+        <CloudHeaderExtras
+          ctx={ctx}
+          pool={pool}
+          onFollowPeer={(peer) => pool.triggerFollow(ctx.stackId, peer)}
+        />
       ),
       renderCanvasOverlay: (ctx) => <CloudCanvasOverlay ctx={ctx} pool={pool} />,
       renderRightPanelExtras: (ctx) => (

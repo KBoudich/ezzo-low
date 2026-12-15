@@ -1,5 +1,5 @@
 import type { Graph } from "@ezzo-low/graph";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, lt, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import type { ProposalImpactCard } from "../impact";
 import type {
@@ -8,11 +8,13 @@ import type {
   CommentRecord,
   CommentThreadRecord,
   ControlPlaneStore,
+  DeployLockRecord,
   EntitlementRecord,
   MembershipRecord,
   ProposalRecord,
   StackRecord,
   VoteRecord,
+  WorkspaceEnvironmentRecord,
 } from "../store";
 import {
   type Anchor,
@@ -22,11 +24,13 @@ import {
   challenges,
   comments,
   commentThreads,
+  deployLocks,
   memberships,
   orgEntitlements,
   proposals,
   stacks,
   votes,
+  workspaceEnvironments,
   workspaces,
 } from "./schema";
 
@@ -579,6 +583,158 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
       .returning({ id: commentThreads.id });
     if (rows.length === 0) return null;
     return this.getThread(threadId);
+  }
+
+  async getWorkspaceEnvironment(
+    workspaceId: string,
+    stage: string,
+  ): Promise<WorkspaceEnvironmentRecord | null> {
+    const rows = await this.db
+      .select()
+      .from(workspaceEnvironments)
+      .where(
+        and(
+          eq(workspaceEnvironments.workspaceId, workspaceId),
+          eq(workspaceEnvironments.stage, stage),
+        ),
+      )
+      .limit(1);
+    const r = rows[0];
+    if (!r) return null;
+    return {
+      workspaceId: r.workspaceId,
+      stage: r.stage,
+      ...(r.awsAccountId ? { awsAccountId: r.awsAccountId } : {}),
+      ...(r.oidcRoleArn ? { oidcRoleArn: r.oidcRoleArn } : {}),
+      ...(r.cloudflareAccountId ? { cloudflareAccountId: r.cloudflareAccountId } : {}),
+      minDeployRole: r.minDeployRole,
+      updatedBy: r.updatedBy,
+      updatedAt: r.updatedAt.toISOString(),
+    };
+  }
+
+  async upsertWorkspaceEnvironment(
+    input: Omit<WorkspaceEnvironmentRecord, "updatedAt">,
+  ): Promise<WorkspaceEnvironmentRecord> {
+    const now = new Date();
+    await this.db
+      .insert(workspaceEnvironments)
+      .values({
+        workspaceId: input.workspaceId,
+        stage: input.stage,
+        awsAccountId: input.awsAccountId ?? null,
+        oidcRoleArn: input.oidcRoleArn ?? null,
+        cloudflareAccountId: input.cloudflareAccountId ?? null,
+        minDeployRole: input.minDeployRole,
+        updatedBy: input.updatedBy,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [workspaceEnvironments.workspaceId, workspaceEnvironments.stage],
+        set: {
+          awsAccountId: input.awsAccountId ?? null,
+          oidcRoleArn: input.oidcRoleArn ?? null,
+          cloudflareAccountId: input.cloudflareAccountId ?? null,
+          minDeployRole: input.minDeployRole,
+          updatedBy: input.updatedBy,
+          updatedAt: now,
+        },
+      });
+    return { ...input, updatedAt: now.toISOString() };
+  }
+
+  private mapDeployLock(r: typeof deployLocks.$inferSelect): DeployLockRecord {
+    return {
+      stackId: r.stackId,
+      stage: r.stage,
+      holderUserId: r.holderUserId,
+      holderName: r.holderName,
+      runId: r.runId,
+      graphHash: r.graphHash,
+      startedAt: r.startedAt.toISOString(),
+      expiresAt: r.expiresAt.toISOString(),
+    };
+  }
+
+  async getDeployLock(stackId: string, stage: string): Promise<DeployLockRecord | null> {
+    const rows = await this.db
+      .select()
+      .from(deployLocks)
+      .where(and(eq(deployLocks.stackId, stackId), eq(deployLocks.stage, stage)))
+      .limit(1);
+    const r = rows[0];
+    if (!r) return null;
+    if (r.expiresAt.getTime() <= Date.now()) {
+      await this.db
+        .delete(deployLocks)
+        .where(and(eq(deployLocks.stackId, stackId), eq(deployLocks.stage, stage)));
+      return null;
+    }
+    return this.mapDeployLock(r);
+  }
+
+  async acquireDeployLock(input: {
+    stackId: string;
+    stage: string;
+    holderUserId: string;
+    holderName: string;
+    runId: string;
+    graphHash: string;
+    ttlSeconds: number;
+    now?: Date;
+  }): Promise<
+    { acquired: true; lock: DeployLockRecord } | { acquired: false; existing: DeployLockRecord }
+  > {
+    const now = input.now ?? new Date();
+    const expiresAt = new Date(now.getTime() + input.ttlSeconds * 1000);
+    // Atomic upsert: only overwrites an existing lock if it has already expired (`expires_at <= now`)
+    const rows = await this.db
+      .insert(deployLocks)
+      .values({
+        stackId: input.stackId,
+        stage: input.stage,
+        holderUserId: input.holderUserId,
+        holderName: input.holderName,
+        runId: input.runId,
+        graphHash: input.graphHash,
+        startedAt: now,
+        expiresAt,
+      })
+      .onConflictDoUpdate({
+        target: [deployLocks.stackId, deployLocks.stage],
+        set: {
+          holderUserId: input.holderUserId,
+          holderName: input.holderName,
+          runId: input.runId,
+          graphHash: input.graphHash,
+          startedAt: now,
+          expiresAt,
+        },
+        where: lt(deployLocks.expiresAt, now),
+      })
+      .returning();
+
+    if (rows[0]) {
+      return { acquired: true, lock: this.mapDeployLock(rows[0]) };
+    }
+    const existing = await this.getDeployLock(input.stackId, input.stage);
+    if (existing) return { acquired: false, existing };
+    throw new Error("Deploy lock race: lock disappeared during contention");
+  }
+
+  async releaseDeployLock(stackId: string, stage: string, runId?: string): Promise<boolean> {
+    const condition = runId
+      ? and(
+          eq(deployLocks.stackId, stackId),
+          eq(deployLocks.stage, stage),
+          eq(deployLocks.runId, runId),
+        )
+      : and(eq(deployLocks.stackId, stackId), eq(deployLocks.stage, stage));
+    const deleted = await this.db
+      .delete(deployLocks)
+      .where(condition)
+      .returning({ stackId: deployLocks.stackId });
+    return deleted.length > 0;
   }
 
   async appendAuditLog(entry: Omit<AuditLogEntry, "id" | "createdAt">): Promise<AuditLogEntry> {

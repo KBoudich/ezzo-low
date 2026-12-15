@@ -15,6 +15,7 @@ import {
   type Template,
 } from "@ezzo-low/templates";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type * as Y from "yjs";
 import { errorText, LiveView, pastMessages, useAgentTurn } from "./agentTurn";
 import { api } from "./api";
 import { Busy } from "./Busy";
@@ -82,11 +83,14 @@ export function Workbench({
   files,
   conversation,
   siteName,
+  getCollabFileText,
   onWrite,
   onAccept,
   goBack,
   onClose,
 }: {
+  /** Optional shared `Y.Text` lookup when running in collaborative Cloud mode. */
+  getCollabFileText?: (path: string) => Y.Text | undefined;
   /** Accepting a proposal: the caller keeps a point to go back to, then writes the files. */
   onAccept: (files: Files, base: Files, label: string, messageId?: string) => Promise<boolean>;
   goBack: (messageId: string) => (() => void) | undefined;
@@ -681,6 +685,7 @@ export function Workbench({
             path={open}
             readOnly={readOnly}
             value={editorText(open)}
+            yText={readOnly ? undefined : getCollabFileText?.(open)}
             onChange={(next) => onWrite({ [open]: next })}
           />
         )}

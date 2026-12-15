@@ -43,6 +43,7 @@ export {
   type CommentRecord,
   type CommentThreadRecord,
   type ControlPlaneStore,
+  type DeployLockRecord,
   type EntitlementRecord,
   type MembershipRecord,
   MemoryControlPlaneStore,
@@ -50,5 +51,6 @@ export {
   type ProposalRecord,
   type StackRecord,
   type VoteRecord,
+  type WorkspaceEnvironmentRecord,
 } from "./store";
 export { type ControlPlaneWorkerEnv, createControlPlaneWorker } from "./worker";
