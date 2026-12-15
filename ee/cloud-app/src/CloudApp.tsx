@@ -2,6 +2,7 @@ import { createCloudWorkspaceBackend } from "@ezzo-low/ee-collab-web";
 import { App } from "@ezzo-low/web/App";
 import { WorkspaceBackendProvider } from "@ezzo-low/web/workspaceBackend";
 import { useEffect, useMemo, useState } from "react";
+import { OrgModal } from "./OrgModal";
 
 interface SessionUser {
   id: string;
@@ -38,6 +39,7 @@ export function CloudApp() {
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [orgModalOpen, setOrgModalOpen] = useState(false);
 
   useEffect(() => {
     if (user) return;
@@ -192,6 +194,40 @@ export function CloudApp() {
   return (
     <WorkspaceBackendProvider backend={backend}>
       <App />
+      <button
+        type="button"
+        onClick={() => setOrgModalOpen(true)}
+        title="Organization, invites, and Stripe billing"
+        style={{
+          position: "fixed",
+          bottom: "12px",
+          left: "12px",
+          zIndex: 90,
+          fontSize: "11px",
+          padding: "5px 10px",
+          borderRadius: "999px",
+        }}
+      >
+        Org & Billing · {user.name}
+      </button>
+      {orgModalOpen && (
+        <OrgModal
+          controlPlaneUrl={CONTROL_PLANE_URL}
+          userName={user.name}
+          isDevMode={user.id.startsWith("dev_")}
+          onClose={() => setOrgModalOpen(false)}
+          onSignOut={() => {
+            if (!user.id.startsWith("dev_")) {
+              void fetch(`${CONTROL_PLANE_URL}/api/auth/sign-out`, {
+                method: "POST",
+                credentials: "include",
+              });
+            }
+            setOrgModalOpen(false);
+            setUser(null);
+          }}
+        />
+      )}
     </WorkspaceBackendProvider>
   );
 }

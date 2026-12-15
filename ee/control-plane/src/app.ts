@@ -4,6 +4,7 @@ import { emptyGraph, Graph } from "@ezzo-low/graph";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
+import type { StripeBillingClient } from "./billing";
 import {
   Anchor,
   ChallengeLens,
@@ -41,7 +42,13 @@ export interface GitHubMirrorAdapter {
     bodyMarkdown: string;
     existingPrNumber?: number;
     graph: Graph;
-  }): Promise<{ prNumber: number }>;
+  }): Promise<{ prNumber: number; headSha?: string }>;
+  setGovernanceCheckRun?(input: {
+    repoFullName: string;
+    headSha: string;
+    mergeable: boolean;
+    reasons: string[];
+  }): Promise<void>;
   mergePullRequest(input: { repoFullName: string; prNumber: number }): Promise<void>;
 }
 
@@ -55,6 +62,8 @@ export interface ControlPlaneOptions {
   rooms: RoomBroadcaster;
   /** Optional 1:1 GitHub PR mirror adapter for stacks with `githubPrMirrorEnabled`. */
   githubMirror?: GitHubMirrorAdapter;
+  /** Optional Stripe Checkout & Customer Portal billing client. */
+  billing?: StripeBillingClient;
   /** Optional Stripe webhook signing secret (`whsec_...`) for HMAC-SHA256 verification. */
   stripeWebhookSecret?: string;
   /** Room JWT TTL in seconds (default: 300s / 5 minutes). */
@@ -154,6 +163,17 @@ const releaseDeployRequest = z.object({
   outcome: z.enum(["succeeded", "failed", "cancelled"]).default("succeeded"),
 });
 
+const billingCheckoutRequest = z.object({
+  plan: z.enum(["team", "enterprise"]).default("team"),
+  seats: z.number().int().min(1).max(1000).default(5),
+  successUrl: z.string().url(),
+  cancelUrl: z.string().url(),
+});
+
+const billingPortalRequest = z.object({
+  returnUrl: z.string().url(),
+});
+
 const ROLE_RANK: Record<WorkspaceRole, number> = {
   reviewer: 0,
   builder: 1,
@@ -248,7 +268,8 @@ async function verifyStripeSignature(
  * Runs natively on Cloudflare Workers (with direct `ProjectRoom` DO bindings) or Bun locally.
  */
 export function createControlPlaneApp(options: ControlPlaneOptions) {
-  const { store, roomSigningKey, resolveActor, rooms, githubMirror, stripeWebhookSecret } = options;
+  const { store, roomSigningKey, resolveActor, rooms, githubMirror, billing, stripeWebhookSecret } =
+    options;
   const ttl = options.roomTokenTtlSeconds ?? 300;
 
   const app = new Hono()
@@ -1167,6 +1188,62 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         }
 
         return c.json({ ok: true, released });
+      },
+    )
+
+    .post(
+      "/rpc/orgs/:orgId/billing/checkout",
+      zValidator("json", billingCheckoutRequest),
+      async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+        if (!billing) return c.json({ error: "Stripe billing is not configured" }, 503);
+
+        const orgId = c.req.param("orgId");
+        const membership = await store.getMembership(orgId, actor.userId);
+        if (!membership || !canAdminOrg(membership.role)) {
+          return c.json({ error: "Admin or Owner role required to manage billing" }, 403);
+        }
+
+        const body = c.req.valid("json");
+        const entitlement = await store.getEntitlement(orgId);
+        const session = await billing.createCheckoutSession({
+          orgId,
+          plan: body.plan,
+          seats: body.seats,
+          successUrl: body.successUrl,
+          cancelUrl: body.cancelUrl,
+          ...(entitlement?.stripeCustomerId ? { customerId: entitlement.stripeCustomerId } : {}),
+        });
+        return c.json(session, 201);
+      },
+    )
+
+    .post(
+      "/rpc/orgs/:orgId/billing/portal",
+      zValidator("json", billingPortalRequest),
+      async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+        if (!billing) return c.json({ error: "Stripe billing is not configured" }, 503);
+
+        const orgId = c.req.param("orgId");
+        const membership = await store.getMembership(orgId, actor.userId);
+        if (!membership || !canAdminOrg(membership.role)) {
+          return c.json({ error: "Admin or Owner role required to manage billing" }, 403);
+        }
+
+        const entitlement = await store.getEntitlement(orgId);
+        if (!entitlement?.stripeCustomerId) {
+          return c.json({ error: "No active Stripe customer found for this organization" }, 404);
+        }
+
+        const body = c.req.valid("json");
+        const session = await billing.createPortalSession({
+          customerId: entitlement.stripeCustomerId,
+          returnUrl: body.returnUrl,
+        });
+        return c.json(session);
       },
     )
 
