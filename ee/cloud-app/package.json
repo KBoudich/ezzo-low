@@ -12,14 +12,14 @@
   "dependencies": {
     "@ezzo-low/ee-collab-web": "workspace:*",
     "@ezzo-low/web": "workspace:*",
-    "@xyflow/react": "^13.0.0",
+    "@xyflow/react": "^13.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
-    "vite": "^8.3.8"
+    "vite": "^8.4.2"
   }
 }
