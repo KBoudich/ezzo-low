@@ -1,6 +1,14 @@
 import type { WorkspaceSlotContext } from "@ezzo-low/web/workspaceBackend";
 import { useState } from "react";
-import type { ControlPlaneClient, TeamAnchor, TeamChallenge } from "./controlPlaneClient";
+import {
+  type ControlPlaneClient,
+  MergeConflictError,
+  type TeamAnchor,
+  type TeamChallenge,
+  type TeamCounterComparison,
+  type TeamMergeConflict,
+} from "./controlPlaneClient";
+import { applyConflictResolutions, MergeConflictResolver } from "./MergeConflictResolver";
 import { type GovernanceSubscription, useTeamState } from "./useTeamState";
 
 type Section = "comments" | "proposals" | "review";
@@ -52,6 +60,20 @@ export function TeamSidebar({ ctx, client, governanceBus }: TeamSidebarProps) {
   const [challengeSeverity, setChallengeSeverity] = useState<TeamChallenge["severity"]>("blocking");
   const [challengeSummary, setChallengeSummary] = useState("");
   const [voteRationale, setVoteRationale] = useState("");
+  const [counterTargetId, setCounterTargetId] = useState<string | null>(null);
+  const [counterTitle, setCounterTitle] = useState("");
+  const [comparisons, setComparisons] = useState<Record<string, TeamCounterComparison>>({});
+  const [showPollComposer, setShowPollComposer] = useState(false);
+  const [pollQuestion, setPollQuestion] = useState("");
+  const [pollOptALabel, setPollOptALabel] = useState("Option A");
+  const [pollOptAProposalId, setPollOptAProposalId] = useState("");
+  const [pollOptBLabel, setPollOptBLabel] = useState("Option B");
+  const [pollOptBProposalId, setPollOptBProposalId] = useState("");
+  const [mergeConflict, setMergeConflict] = useState<{
+    proposalId: string;
+    proposalTitle: string;
+    conflicts: TeamMergeConflict[];
+  } | null>(null);
 
   const activeProposal = state.proposals.find((p) => p.id === state.activeProposalId) ?? null;
 
@@ -131,6 +153,51 @@ export function TeamSidebar({ ctx, client, governanceBus }: TeamSidebarProps) {
         >
           {actionError ?? state.error}
         </div>
+      )}
+
+      {state.activeDeploys.length > 0 && (
+        <div
+          role="status"
+          className="ee-deploy-lock-banner"
+          style={{
+            padding: "6px 8px",
+            borderRadius: "6px",
+            background: "rgba(37, 99, 235, 0.14)",
+            border: "1px solid rgba(37, 99, 235, 0.4)",
+            color: "#60a5fa",
+            fontSize: "11px",
+          }}
+        >
+          {state.activeDeploys.map((lock) => (
+            <div key={`${lock.stackId}:${lock.stage}`}>
+              <b>{lock.holderName}</b> is deploying <code>{lock.stage}</code> (locked)
+            </div>
+          ))}
+        </div>
+      )}
+
+      {mergeConflict && (
+        <MergeConflictResolver
+          proposalTitle={mergeConflict.proposalTitle}
+          conflicts={mergeConflict.conflicts}
+          busy={busy}
+          onCancel={() => setMergeConflict(null)}
+          onResolve={(choices) =>
+            void runAction(async () => {
+              const resolvedGraph = applyConflictResolutions(
+                ctx.graph,
+                mergeConflict.conflicts,
+                choices,
+              );
+              await client.updateProposalSnapshot(mergeConflict.proposalId, {
+                headGraph: resolvedGraph,
+              });
+              const res = await client.mergeProposal(mergeConflict.proposalId);
+              setMergeConflict(null);
+              setLastAdrPath(res.adr.path);
+            })
+          }
+        />
       )}
 
       {lastAdrPath && (
@@ -356,8 +423,21 @@ export function TeamSidebar({ ctx, client, governanceBus }: TeamSidebarProps) {
                       disabled={busy}
                       onClick={() =>
                         void runAction(async () => {
-                          const res = await client.mergeProposal(p.id);
-                          setLastAdrPath(res.adr.path);
+                          try {
+                            const res = await client.mergeProposal(p.id);
+                            setMergeConflict(null);
+                            setLastAdrPath(res.adr.path);
+                          } catch (err) {
+                            if (err instanceof MergeConflictError) {
+                              setMergeConflict({
+                                proposalId: p.id,
+                                proposalTitle: p.title,
+                                conflicts: err.conflicts,
+                              });
+                              return;
+                            }
+                            throw err;
+                          }
                         })
                       }
                     >
@@ -543,8 +623,68 @@ export function TeamSidebar({ ctx, client, governanceBus }: TeamSidebarProps) {
                     </span>
                   </div>
                   <div style={{ margin: "6px 0" }}>{ch.summary}</div>
+                  {comparisons[ch.id] && (
+                    <div
+                      className="ee-counter-comparison"
+                      style={{
+                        margin: "6px 0",
+                        padding: "6px 8px",
+                        borderRadius: "6px",
+                        background: "rgba(22, 163, 74, 0.1)",
+                        fontSize: "11px",
+                      }}
+                    >
+                      <b>Counter-Proposal Impact:</b> Startup{" "}
+                      <b>{fmtUsdDelta(comparisons[ch.id]!.startupMonthlyDeltaUsd)}</b> · Idle{" "}
+                      <b>{fmtUsdDelta(comparisons[ch.id]!.idleMonthlyDeltaUsd)}</b> · Nodes{" "}
+                      {comparisons[ch.id]!.originalNodeCount} →{" "}
+                      {comparisons[ch.id]!.counterNodeCount} · Sec blocks{" "}
+                      {comparisons[ch.id]!.originalBlockingFindings} →{" "}
+                      {comparisons[ch.id]!.counterBlockingFindings}
+                    </div>
+                  )}
+                  {counterTargetId === ch.id && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!counterTitle.trim() || busy) return;
+                        void runAction(async () => {
+                          const { comparison } = await client.createCounterProposal(ch.id, {
+                            title: counterTitle.trim(),
+                            headGraph: ctx.graph,
+                          });
+                          setComparisons((prev) => ({ ...prev, [ch.id]: comparison }));
+                          setCounterTargetId(null);
+                          setCounterTitle("");
+                        });
+                      }}
+                      style={{ display: "flex", gap: "4px", margin: "6px 0" }}
+                    >
+                      <input
+                        type="text"
+                        placeholder="Counter-proposal title (uses current canvas)…"
+                        value={counterTitle}
+                        onChange={(e) => setCounterTitle(e.target.value)}
+                        style={{ flex: 1, fontSize: "11px" }}
+                      />
+                      <button
+                        type="submit"
+                        className="primary"
+                        disabled={busy || !counterTitle.trim()}
+                      >
+                        Attach
+                      </button>
+                    </form>
+                  )}
                   {ch.status !== "verified" && ch.status !== "risk_accepted" && (
-                    <div style={{ display: "flex", gap: "6px" }}>
+                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setCounterTargetId(counterTargetId === ch.id ? null : ch.id)}
+                      >
+                        {counterTargetId === ch.id ? "Cancel" : "Counter-Propose"}
+                      </button>
                       <button
                         type="button"
                         disabled={busy}
@@ -578,6 +718,248 @@ export function TeamSidebar({ ctx, client, governanceBus }: TeamSidebarProps) {
               ))}
             </div>
           )}
+
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: "6px",
+              borderTop: "1px solid var(--border, rgba(148,163,184,0.25))",
+              paddingTop: "8px",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <b>Design Polls ({state.polls.length})</b>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setShowPollComposer((prev) => !prev)}
+                style={{ fontSize: "10px" }}
+              >
+                {showPollComposer ? "Cancel" : "+ New Poll"}
+              </button>
+            </div>
+
+            {showPollComposer && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (
+                    !pollQuestion.trim() ||
+                    !pollOptALabel.trim() ||
+                    !pollOptBLabel.trim() ||
+                    busy
+                  ) {
+                    return;
+                  }
+                  void runAction(async () => {
+                    await client.createPoll(activeProposal.id, {
+                      question: pollQuestion.trim(),
+                      options: [
+                        {
+                          id: "opt_a",
+                          label: pollOptALabel.trim(),
+                          ...(pollOptAProposalId ? { proposalId: pollOptAProposalId } : {}),
+                        },
+                        {
+                          id: "opt_b",
+                          label: pollOptBLabel.trim(),
+                          ...(pollOptBProposalId ? { proposalId: pollOptBProposalId } : {}),
+                        },
+                      ],
+                    });
+                    setPollQuestion("");
+                    setPollOptALabel("Option A");
+                    setPollOptAProposalId("");
+                    setPollOptBLabel("Option B");
+                    setPollOptBProposalId("");
+                    setShowPollComposer(false);
+                  });
+                }}
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "6px",
+                  border: "1px solid var(--border, rgba(148,163,184,0.3))",
+                  borderRadius: "6px",
+                  padding: "8px",
+                }}
+              >
+                <input
+                  type="text"
+                  placeholder="Design decision question…"
+                  value={pollQuestion}
+                  onChange={(e) => setPollQuestion(e.target.value)}
+                  disabled={busy}
+                />
+                <div style={{ display: "flex", gap: "4px" }}>
+                  <input
+                    type="text"
+                    placeholder="Option A label"
+                    value={pollOptALabel}
+                    onChange={(e) => setPollOptALabel(e.target.value)}
+                    disabled={busy}
+                    style={{ flex: 1, fontSize: "11px" }}
+                  />
+                  <select
+                    value={pollOptAProposalId}
+                    onChange={(e) => setPollOptAProposalId(e.target.value)}
+                    disabled={busy}
+                    style={{ maxWidth: "110px", fontSize: "11px" }}
+                    aria-label="Option A linked RFC"
+                  >
+                    <option value="">No RFC</option>
+                    {state.proposals.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div style={{ display: "flex", gap: "4px" }}>
+                  <input
+                    type="text"
+                    placeholder="Option B label"
+                    value={pollOptBLabel}
+                    onChange={(e) => setPollOptBLabel(e.target.value)}
+                    disabled={busy}
+                    style={{ flex: 1, fontSize: "11px" }}
+                  />
+                  <select
+                    value={pollOptBProposalId}
+                    onChange={(e) => setPollOptBProposalId(e.target.value)}
+                    disabled={busy}
+                    style={{ maxWidth: "110px", fontSize: "11px" }}
+                    aria-label="Option B linked RFC"
+                  >
+                    <option value="">No RFC</option>
+                    {state.proposals.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="submit"
+                  className="primary"
+                  disabled={
+                    busy || !pollQuestion.trim() || !pollOptALabel.trim() || !pollOptBLabel.trim()
+                  }
+                >
+                  Create Poll
+                </button>
+              </form>
+            )}
+
+            {state.polls.map((poll) => {
+              const totalVotes = poll.ballots.length;
+              return (
+                <div
+                  key={poll.id}
+                  className="ee-poll-card"
+                  style={{
+                    border: "1px solid var(--border, rgba(148,163,184,0.3))",
+                    borderRadius: "6px",
+                    padding: "8px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "6px",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: "6px" }}>
+                    <b>{poll.question}</b>
+                    <span className="pill" style={{ fontSize: "10px" }}>
+                      {poll.status}
+                    </span>
+                  </div>
+                  {poll.options.map((opt) => {
+                    const count = poll.ballots.filter((b) => b.optionId === opt.id).length;
+                    const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
+                    const isWinner = poll.status === "closed" && poll.winningOptionId === opt.id;
+                    return (
+                      <div
+                        key={opt.id}
+                        style={{
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: "3px",
+                          padding: "4px 6px",
+                          borderRadius: "4px",
+                          background: isWinner
+                            ? "rgba(22, 163, 74, 0.14)"
+                            : "rgba(148, 163, 184, 0.08)",
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            gap: "6px",
+                          }}
+                        >
+                          <span>
+                            {opt.label}
+                            {isWinner ? " · Winner" : ""}
+                          </span>
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                            <span className="sub" style={{ fontSize: "10px" }}>
+                              {count} ({pct}%)
+                            </span>
+                            {poll.status === "open" && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  void runAction(() =>
+                                    client.votePoll(poll.id, { optionId: opt.id }).then(() => {}),
+                                  )
+                                }
+                                style={{ fontSize: "10px" }}
+                              >
+                                Vote
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <div
+                          style={{
+                            height: "4px",
+                            borderRadius: "2px",
+                            background: "rgba(148, 163, 184, 0.2)",
+                            overflow: "hidden",
+                          }}
+                        >
+                          <div
+                            style={{
+                              width: `${pct}%`,
+                              height: "100%",
+                              background: isWinner ? "#16a34a" : "var(--accent, #2563eb)",
+                            }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {poll.status === "open" && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void runAction(() =>
+                          client.closePoll(poll.id, { adoptWinner: true }).then(() => {}),
+                        )
+                      }
+                      style={{ fontSize: "11px" }}
+                    >
+                      Close Poll & Adopt Winner
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>

@@ -4,6 +4,8 @@ import type {
   ControlPlaneClient,
   TeamChallenge,
   TeamCommentThread,
+  TeamDeployLock,
+  TeamPoll,
   TeamProposal,
   TeamQuorum,
 } from "./controlPlaneClient";
@@ -20,7 +22,9 @@ export interface TeamState {
   activeProposalId: string | null;
   setActiveProposalId: (id: string | null) => void;
   challenges: TeamChallenge[];
+  polls: TeamPoll[];
   quorum: TeamQuorum | null;
+  activeDeploys: TeamDeployLock[];
   refresh: () => Promise<void>;
 }
 
@@ -39,20 +43,25 @@ export function useTeamState(
   const [proposals, setProposals] = useState<TeamProposal[]>([]);
   const [activeProposalId, setActiveProposalId] = useState<string | null>(null);
   const [challenges, setChallenges] = useState<TeamChallenge[]>([]);
+  const [polls, setPolls] = useState<TeamPoll[]>([]);
   const [quorum, setQuorum] = useState<TeamQuorum | null>(null);
+  const [activeDeploys, setActiveDeploys] = useState<TeamDeployLock[]>([]);
 
   const loadProposalDetails = useCallback(
     async (proposalId: string | null) => {
       if (!proposalId) {
         setChallenges([]);
+        setPolls([]);
         setQuorum(null);
         return;
       }
-      const [chRes, qRes] = await Promise.all([
+      const [chRes, pollRes, qRes] = await Promise.all([
         client.listChallenges(proposalId),
+        client.listPolls(proposalId),
         client.getQuorum(proposalId),
       ]);
       setChallenges(chRes.challenges);
+      setPolls(pollRes.polls);
       setQuorum(qRes.quorum);
     },
     [client],
@@ -92,19 +101,34 @@ export function useTeamState(
     );
   }, [activeProposalId, loadProposalDetails]);
 
-  // Real-time `0x02` Governance WebSocket push -> instant UI refresh
+  // Real-time `0x02` Governance WebSocket push -> instant UI refresh & live deploy lock banner
   useEffect(() => {
     return governanceBus.subscribeGovernance((event) => {
+      if (event.type === "deploy.started") {
+        const lock = event.payload.lock as TeamDeployLock | undefined;
+        if (lock && lock.stackId === stackId) {
+          setActiveDeploys((prev) => [...prev.filter((d) => d.stage !== lock.stage), lock]);
+        }
+        return;
+      }
+      if (event.type === "deploy.finished") {
+        const stage = event.payload.stage as string | undefined;
+        if (stage) {
+          setActiveDeploys((prev) => prev.filter((d) => d.stage !== stage));
+        }
+        return;
+      }
       if (
         event.type.startsWith("comment.") ||
         event.type.startsWith("proposal.") ||
         event.type.startsWith("challenge.") ||
+        event.type.startsWith("poll.") ||
         event.type === "vote.cast"
       ) {
         void refresh();
       }
     });
-  }, [governanceBus, refresh]);
+  }, [governanceBus, refresh, stackId]);
 
   return {
     loading,
@@ -114,7 +138,9 @@ export function useTeamState(
     activeProposalId,
     setActiveProposalId,
     challenges,
+    polls,
     quorum,
+    activeDeploys,
     refresh,
   };
 }

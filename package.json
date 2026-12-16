@@ -11,6 +11,8 @@
     "dev": "bun scripts/dev.ts",
     "dev:cloud": "bun scripts/dev-cloud.ts",
     "test": "bun test packages",
+    "test:ee": "bun test ee",
+    "test:e2e:cloud": "bun scripts/e2e-cloud.ts",
     "typecheck": "bun run --filter='*' typecheck",
     "lint": "biome check .",
     "format": "biome check --write .",

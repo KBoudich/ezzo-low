@@ -88,6 +88,87 @@ export interface TeamQuorum {
   requestChangesCount: number;
 }
 
+export interface TeamMergeConflict {
+  kind: "node_prop" | "node_field" | "node_delete_modify" | "edge_prop" | "edge_dangling";
+  targetId: string;
+  field?: string;
+  baseValue?: unknown;
+  mainValue?: unknown;
+  proposalValue?: unknown;
+  message: string;
+}
+
+export interface TeamCounterComparison {
+  originalProposalId: string;
+  counterProposalId: string;
+  originalNodeCount: number;
+  counterNodeCount: number;
+  startupMonthlyDeltaUsd: number;
+  idleMonthlyDeltaUsd: number;
+  originalBlockingFindings: number;
+  counterBlockingFindings: number;
+}
+
+export interface TeamDeployLock {
+  stackId: string;
+  stage: string;
+  holderUserId: string;
+  holderName: string;
+  runId: string;
+  graphHash: string;
+  startedAt: string;
+  expiresAt: string;
+}
+
+export interface TeamEnvironmentConfig {
+  workspaceId: string;
+  stage: string;
+  awsAccountId?: string;
+  oidcRoleArn?: string;
+  cloudflareAccountId?: string;
+  minDeployRole: "owner" | "admin" | "architect" | "builder" | "reviewer";
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface TeamPollOption {
+  id: string;
+  label: string;
+  proposalId?: string;
+  description?: string;
+}
+
+export interface TeamPollBallot {
+  userId: string;
+  optionId: string;
+  rationale?: string;
+  votedAt: string;
+}
+
+export interface TeamPoll {
+  id: string;
+  stackId: string;
+  proposalId: string;
+  question: string;
+  status: "open" | "closed";
+  winningOptionId?: string;
+  options: TeamPollOption[];
+  ballots: TeamPollBallot[];
+  createdBy: string;
+  createdAt: string;
+  closedAt?: string;
+}
+
+export class MergeConflictError extends Error {
+  constructor(
+    message: string,
+    public readonly conflicts: TeamMergeConflict[],
+  ) {
+    super(message);
+    this.name = "MergeConflictError";
+  }
+}
+
 export interface ControlPlaneClientOptions {
   baseUrl: string;
   getHeaders?: () => Promise<Record<string, string>> | Record<string, string>;
@@ -114,8 +195,14 @@ export class ControlPlaneClient {
         ...init.headers,
       },
     });
-    const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+    const data = (await res.json().catch(() => ({}))) as T & {
+      error?: string;
+      conflicts?: TeamMergeConflict[];
+    };
     if (!res.ok) {
+      if (res.status === 409 && Array.isArray(data.conflicts) && data.conflicts.length > 0) {
+        throw new MergeConflictError(data.error ?? "Merge conflicts detected", data.conflicts);
+      }
       throw new Error(data.error ?? `Control plane request failed (${res.status})`);
     }
     return data;
@@ -172,12 +259,32 @@ export class ControlPlaneClient {
     });
   }
 
+  updateProposalSnapshot(
+    proposalId: string,
+    input: { headGraph: Graph; title?: string; description?: string },
+  ): Promise<{ proposal: TeamProposal }> {
+    return this.request(`/rpc/proposals/${encodeURIComponent(proposalId)}/snapshot`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    });
+  }
+
   mergeProposal(proposalId: string): Promise<{
     proposal: TeamProposal;
     adr: { path: string; markdown: string };
   }> {
     return this.request(`/rpc/proposals/${encodeURIComponent(proposalId)}/merge`, {
       method: "POST",
+    });
+  }
+
+  createCounterProposal(
+    challengeId: string,
+    input: { title: string; description?: string; headGraph: Graph },
+  ): Promise<{ counterProposal: TeamProposal; comparison: TeamCounterComparison }> {
+    return this.request(`/rpc/challenges/${encodeURIComponent(challengeId)}/counter-proposal`, {
+      method: "POST",
+      body: JSON.stringify(input),
     });
   }
 
@@ -222,5 +329,94 @@ export class ControlPlaneClient {
 
   getQuorum(proposalId: string): Promise<{ quorum: TeamQuorum }> {
     return this.request(`/rpc/proposals/${encodeURIComponent(proposalId)}/quorum`);
+  }
+
+  getEnvironment(
+    stackId: string,
+    stage: string,
+  ): Promise<{ environment: TeamEnvironmentConfig | null; activeLock: TeamDeployLock | null }> {
+    return this.request(
+      `/rpc/stacks/${encodeURIComponent(stackId)}/environments/${encodeURIComponent(stage)}`,
+    );
+  }
+
+  upsertEnvironment(
+    stackId: string,
+    stage: string,
+    input: {
+      awsAccountId?: string;
+      oidcRoleArn?: string;
+      cloudflareAccountId?: string;
+      minDeployRole?: TeamEnvironmentConfig["minDeployRole"];
+    },
+  ): Promise<{ environment: TeamEnvironmentConfig }> {
+    return this.request(
+      `/rpc/stacks/${encodeURIComponent(stackId)}/environments/${encodeURIComponent(stage)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(input),
+      },
+    );
+  }
+
+  acquireDeploy(
+    stackId: string,
+    input: {
+      stage: string;
+      callerAwsAccountId?: string;
+      callerCloudflareAccountId?: string;
+    },
+  ): Promise<{ lock: TeamDeployLock; environment: TeamEnvironmentConfig | null }> {
+    return this.request(`/rpc/stacks/${encodeURIComponent(stackId)}/deploys/acquire`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  releaseDeploy(
+    stackId: string,
+    input: { stage: string; runId?: string; outcome?: "succeeded" | "failed" | "cancelled" },
+  ): Promise<{ ok: boolean; released: boolean }> {
+    return this.request(`/rpc/stacks/${encodeURIComponent(stackId)}/deploys/release`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  listPolls(proposalId: string): Promise<{ polls: TeamPoll[] }> {
+    return this.request(`/rpc/proposals/${encodeURIComponent(proposalId)}/polls`);
+  }
+
+  createPoll(
+    proposalId: string,
+    input: {
+      question: string;
+      options: Array<{ id?: string; label: string; proposalId?: string; description?: string }>;
+    },
+  ): Promise<{ poll: TeamPoll }> {
+    return this.request(`/rpc/proposals/${encodeURIComponent(proposalId)}/polls`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  votePoll(
+    pollId: string,
+    input: { optionId: string; rationale?: string },
+  ): Promise<{ poll: TeamPoll }> {
+    return this.request(`/rpc/polls/${encodeURIComponent(pollId)}/vote`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  closePoll(
+    pollId: string,
+    input: { adoptWinner?: boolean } = { adoptWinner: true },
+  ): Promise<{ poll: TeamPoll; adoptedProposalId?: string }> {
+    return this.request(`/rpc/polls/${encodeURIComponent(pollId)}/close`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
   }
 }

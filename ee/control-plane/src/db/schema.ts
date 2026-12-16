@@ -311,3 +311,36 @@ export const deployLocks = pgTable(
   },
   (t) => [primaryKey({ columns: [t.stackId, t.stage] })],
 );
+
+export interface PollOptionJson {
+  id: string;
+  label: string;
+  proposalId?: string;
+  description?: string;
+}
+
+export interface PollBallotJson {
+  userId: string;
+  optionId: string;
+  rationale: string;
+  createdAt: string;
+}
+
+/** Multi-option Design Decision Polls (Option A vs Option B) attached to a Change Proposal. */
+export const polls = pgTable("polls", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  stackId: uuid("stack_id")
+    .notNull()
+    .references(() => stacks.id, { onDelete: "cascade" }),
+  proposalId: uuid("proposal_id")
+    .notNull()
+    .references(() => proposals.id, { onDelete: "cascade" }),
+  question: text("question").notNull(),
+  status: text("status").$type<"open" | "closed">().notNull().default("open"),
+  winningOptionId: text("winning_option_id"),
+  options: jsonb("options").$type<PollOptionJson[]>().notNull().default([]),
+  ballots: jsonb("ballots").$type<PollBallotJson[]>().notNull().default([]),
+  createdBy: text("created_by").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+});

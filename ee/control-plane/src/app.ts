@@ -188,6 +188,30 @@ const sandboxUpdateRequest = z.object({
   removed: z.array(z.string()).default([]),
 });
 
+const createPollRequest = z.object({
+  question: z.string().trim().min(1).max(300),
+  options: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1).max(64).optional(),
+        label: z.string().trim().min(1).max(160),
+        proposalId: z.string().min(1).optional(),
+        description: z.string().max(1000).optional(),
+      }),
+    )
+    .min(2)
+    .max(8),
+});
+
+const votePollRequest = z.object({
+  optionId: z.string().trim().min(1),
+  rationale: z.string().max(1000).default(""),
+});
+
+const closePollRequest = z.object({
+  adoptWinner: z.boolean().default(true),
+});
+
 const ROLE_RANK: Record<WorkspaceRole, number> = {
   reviewer: 0,
   builder: 1,
@@ -1334,6 +1358,166 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
       const sessionId = c.req.param("sessionId");
       await sandbox.stop(sessionId);
       return c.json({ ok: true });
+    })
+
+    .get("/rpc/proposals/:proposalId/polls", async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const proposalId = c.req.param("proposalId");
+      const proposal = await store.getProposal(proposalId);
+      if (!proposal) return c.json({ error: "Proposal not found" }, 404);
+      const stack = await store.getStack(proposal.stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+      const polls = await store.listPolls(proposalId);
+      return c.json({ polls });
+    })
+
+    .post("/rpc/proposals/:proposalId/polls", zValidator("json", createPollRequest), async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const proposalId = c.req.param("proposalId");
+      const proposal = await store.getProposal(proposalId);
+      if (!proposal) return c.json({ error: "Proposal not found" }, 404);
+      const stack = await store.getStack(proposal.stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+      const body = c.req.valid("json");
+      const options = body.options.map((o, idx) => ({
+        id: o.id ?? `opt_${idx + 1}`,
+        label: o.label,
+        ...(o.proposalId ? { proposalId: o.proposalId } : {}),
+        ...(o.description ? { description: o.description } : {}),
+      }));
+      const poll = await store.createPoll({
+        stackId: stack.id,
+        proposalId,
+        question: body.question,
+        options,
+        createdBy: actor.userId,
+      });
+
+      await rooms.broadcast(roomIdFor(stack.id, `proposal:${proposalId}`), {
+        type: "poll.created",
+        payload: { stackId: stack.id, proposalId, poll },
+        ts: Date.now(),
+      });
+
+      return c.json({ poll }, 201);
+    })
+
+    .post("/rpc/polls/:pollId/vote", zValidator("json", votePollRequest), async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const pollId = c.req.param("pollId");
+      const poll = await store.getPoll(pollId);
+      if (!poll) return c.json({ error: "Poll not found" }, 404);
+      if (poll.status !== "open") return c.json({ error: "Poll is already closed" }, 409);
+
+      const stack = await store.getStack(poll.stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+      const body = c.req.valid("json");
+      if (!poll.options.some((o) => o.id === body.optionId)) {
+        return c.json({ error: "Invalid poll optionId" }, 400);
+      }
+
+      const updated = await store.castPollVote({
+        pollId,
+        userId: actor.userId,
+        optionId: body.optionId,
+        rationale: body.rationale,
+      });
+
+      await rooms.broadcast(roomIdFor(stack.id, `proposal:${poll.proposalId}`), {
+        type: "poll.voted",
+        payload: {
+          stackId: stack.id,
+          proposalId: poll.proposalId,
+          pollId,
+          optionId: body.optionId,
+        },
+        ts: Date.now(),
+      });
+
+      return c.json({ poll: updated });
+    })
+
+    .post("/rpc/polls/:pollId/close", zValidator("json", closePollRequest), async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const pollId = c.req.param("pollId");
+      const poll = await store.getPoll(pollId);
+      if (!poll) return c.json({ error: "Poll not found" }, 404);
+      const stack = await store.getStack(poll.stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership || !canApproveOrMerge(membership.role)) {
+        return c.json({ error: "Architect, Admin, or Owner role required to close a poll" }, 403);
+      }
+
+      // Tally votes per option (ties broken by option order)
+      const counts = new Map<string, number>();
+      for (const b of poll.ballots) {
+        counts.set(b.optionId, (counts.get(b.optionId) ?? 0) + 1);
+      }
+      let winningOption = poll.options[0];
+      let bestCount = -1;
+      for (const opt of poll.options) {
+        const count = counts.get(opt.id) ?? 0;
+        if (count > bestCount) {
+          bestCount = count;
+          winningOption = opt;
+        }
+      }
+
+      const closed = await store.closePoll(pollId, winningOption?.id);
+      const { adoptWinner } = c.req.valid("json");
+      let adoptedProposalId: string | undefined;
+
+      // If the winning option points to a Counter-Proposal, adopt its graph into the parent RFC
+      if (
+        adoptWinner &&
+        winningOption?.proposalId &&
+        winningOption.proposalId !== poll.proposalId
+      ) {
+        const winnerProp = await store.getProposal(winningOption.proposalId);
+        const parentProp = await store.getProposal(poll.proposalId);
+        if (winnerProp && parentProp) {
+          const nextHash = await graphHash(winnerProp.headGraph);
+          const nextImpact = computeProposalImpact(parentProp.baseGraph, winnerProp.headGraph);
+          await store.updateProposal(parentProp.id, {
+            headGraph: winnerProp.headGraph,
+            headHash: nextHash,
+            impact: nextImpact,
+          });
+          adoptedProposalId = winnerProp.id;
+        }
+      }
+
+      await rooms.broadcast(roomIdFor(stack.id, `proposal:${poll.proposalId}`), {
+        type: "poll.closed",
+        payload: {
+          stackId: stack.id,
+          proposalId: poll.proposalId,
+          pollId,
+          winningOptionId: winningOption?.id,
+          adoptedProposalId,
+        },
+        ts: Date.now(),
+      });
+
+      return c.json({ poll: closed, adoptedProposalId });
     })
 
     .post(

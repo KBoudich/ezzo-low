@@ -7,6 +7,8 @@ import type {
   EntitlementStatus,
   PlanTier,
   PolicyDefaults,
+  PollBallotJson,
+  PollOptionJson,
   ProposalStatus,
   VoteBallot,
   WorkspaceRole,
@@ -143,6 +145,20 @@ export interface DeployLockRecord {
   expiresAt: string;
 }
 
+export interface PollRecord {
+  id: string;
+  stackId: string;
+  proposalId: string;
+  question: string;
+  status: "open" | "closed";
+  winningOptionId?: string;
+  options: PollOptionJson[];
+  ballots: PollBallotJson[];
+  createdBy: string;
+  createdAt: string;
+  closedAt?: string;
+}
+
 export interface ControlPlaneStore {
   getStack(stackId: string): Promise<StackRecord | null>;
   updateStackHeadGraph(stackId: string, graph: Graph): Promise<StackRecord | null>;
@@ -233,6 +249,22 @@ export interface ControlPlaneStore {
     { acquired: true; lock: DeployLockRecord } | { acquired: false; existing: DeployLockRecord }
   >;
   releaseDeployLock(stackId: string, stage: string, runId?: string): Promise<boolean>;
+  listPolls(proposalId: string): Promise<PollRecord[]>;
+  getPoll(pollId: string): Promise<PollRecord | null>;
+  createPoll(input: {
+    stackId: string;
+    proposalId: string;
+    question: string;
+    options: PollOptionJson[];
+    createdBy: string;
+  }): Promise<PollRecord>;
+  castPollVote(input: {
+    pollId: string;
+    userId: string;
+    optionId: string;
+    rationale: string;
+  }): Promise<PollRecord | null>;
+  closePoll(pollId: string, winningOptionId?: string): Promise<PollRecord | null>;
   appendAuditLog(entry: Omit<AuditLogEntry, "id" | "createdAt">): Promise<AuditLogEntry>;
 }
 
@@ -251,6 +283,7 @@ export class MemoryControlPlaneStore implements ControlPlaneStore {
   readonly threads = new Map<string, CommentThreadRecord>();
   readonly environments = new Map<string, WorkspaceEnvironmentRecord>();
   readonly deployLocks = new Map<string, DeployLockRecord>();
+  readonly polls = new Map<string, PollRecord>();
   readonly adrCounters = new Map<string, number>();
   readonly auditLogs: AuditLogEntry[] = [];
 
@@ -577,6 +610,66 @@ export class MemoryControlPlaneStore implements ControlPlaneStore {
     if (!existing) return false;
     if (runId && existing.runId !== runId) return false;
     return this.deployLocks.delete(key);
+  }
+
+  async listPolls(proposalId: string): Promise<PollRecord[]> {
+    return Array.from(this.polls.values()).filter((p) => p.proposalId === proposalId);
+  }
+
+  async getPoll(pollId: string): Promise<PollRecord | null> {
+    return this.polls.get(pollId) ?? null;
+  }
+
+  async createPoll(input: {
+    stackId: string;
+    proposalId: string;
+    question: string;
+    options: PollOptionJson[];
+    createdBy: string;
+  }): Promise<PollRecord> {
+    const record: PollRecord = {
+      id: crypto.randomUUID(),
+      stackId: input.stackId,
+      proposalId: input.proposalId,
+      question: input.question,
+      status: "open",
+      options: structuredClone(input.options),
+      ballots: [],
+      createdBy: input.createdBy,
+      createdAt: new Date().toISOString(),
+    };
+    this.polls.set(record.id, record);
+    return record;
+  }
+
+  async castPollVote(input: {
+    pollId: string;
+    userId: string;
+    optionId: string;
+    rationale: string;
+  }): Promise<PollRecord | null> {
+    const poll = this.polls.get(input.pollId);
+    if (poll?.status !== "open") return null;
+    const now = new Date().toISOString();
+    poll.ballots = [
+      ...poll.ballots.filter((b) => b.userId !== input.userId),
+      {
+        userId: input.userId,
+        optionId: input.optionId,
+        rationale: input.rationale,
+        createdAt: now,
+      },
+    ];
+    return poll;
+  }
+
+  async closePoll(pollId: string, winningOptionId?: string): Promise<PollRecord | null> {
+    const poll = this.polls.get(pollId);
+    if (!poll) return null;
+    poll.status = "closed";
+    if (winningOptionId) poll.winningOptionId = winningOptionId;
+    poll.closedAt = new Date().toISOString();
+    return poll;
   }
 
   async appendAuditLog(entry: Omit<AuditLogEntry, "id" | "createdAt">): Promise<AuditLogEntry> {
