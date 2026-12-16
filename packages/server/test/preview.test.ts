@@ -126,7 +126,7 @@ function fakeGithub(): Fake {
   const fake: Fake = {
     dispatched: [],
     run: { id: 555, status: "queued", conclusion: null },
-    login: "KBoudich",
+    login: "octocat",
     artifacts: {},
     repoRuns: [],
     created: [],
@@ -195,7 +195,7 @@ function fakeGithub(): Fake {
             ? ".github/workflows/other.yml"
             : ".github/workflows/deploy.yml",
         actor: { login: fake.runActor ?? fake.login },
-        html_url: "https://github.com/KBoudich/shortener/actions/runs/555",
+        html_url: "https://github.com/octocat/shortener/actions/runs/555",
       };
       return input.match && !input.match(run as never) ? null : (run as never);
     },
@@ -308,17 +308,17 @@ async function newStack(s: Setup): Promise<string> {
   return id;
 }
 const link = (s: Setup, id: string, name = "shortener") =>
-  s.local(`/api/stacks/${id}/preview/repo`, "PUT", { owner: "KBoudich", name });
+  s.local(`/api/stacks/${id}/preview/repo`, "PUT", { owner: "octocat", name });
 
 const claimsFor = (over: Record<string, unknown> = {}) => ({
   iss: "https://token.actions.githubusercontent.com",
   aud: ORIGIN,
-  sub: "repo:KBoudich/shortener:ref:refs/heads/main",
+  sub: "repo:octocat/shortener:ref:refs/heads/main",
   exp: Math.floor(clock / 1000) + 300,
   nbf: Math.floor(clock / 1000) - 60,
   iat: Math.floor(clock / 1000),
-  repository: "KBoudich/shortener",
-  repository_owner: "KBoudich",
+  repository: "octocat/shortener",
+  repository_owner: "octocat",
   repository_id: "74",
   repository_owner_id: "65",
   ref: "refs/heads/main",
@@ -328,12 +328,12 @@ const claimsFor = (over: Record<string, unknown> = {}) => ({
 });
 const bodyFor = (over: Record<string, unknown> = {}) => ({
   version: 1,
-  repo: { owner: "KBoudich", name: "shortener" },
+  repo: { owner: "octocat", name: "shortener" },
   runId: 555,
   runAttempt: 1,
   sha: SHA,
   ref: "refs/heads/main",
-  stage: "preview-kboudich",
+  stage: "preview-octocat",
   action: "deploy",
   result: "success",
   outputs: {},
@@ -374,7 +374,7 @@ describe("starting a preview", () => {
       {
         workflow: "deploy.yml",
         ref: "main",
-        inputs: { action: "deploy", stage: "preview-kboudich" },
+        inputs: { action: "deploy", stage: "preview-octocat" },
       },
     ]);
     const { preview } = (await res.json()) as { preview: { phase: string; runUrl: string } };
@@ -563,12 +563,12 @@ describe("expiry and deleting", () => {
     const deploy = async (id: string, repo: string, repoId: string) => {
       await link(s, id, repo);
       await s.local(`/api/stacks/${id}/preview`, "POST", { action: "deploy" });
-      const over = { repository: `KBoudich/${repo}`, repository_id: repoId };
+      const over = { repository: `octocat/${repo}`, repository_id: repoId };
       expect(
         (
           await s.report(
             await sign(claimsFor(over)),
-            bodyFor({ repo: { owner: "KBoudich", name: repo } }),
+            bodyFor({ repo: { owner: "octocat", name: repo } }),
           )
         ).status,
       ).toBe(200);
@@ -771,7 +771,7 @@ describe("review findings", () => {
     const s = setup();
     const id = await newStack(s);
     const res = await s.local(`/api/stacks/${id}/preview/repo`, "PUT", {
-      owner: "KBoudich",
+      owner: "octocat",
       name: "shortener",
       defaultBranch: "develop",
     });
@@ -1144,7 +1144,7 @@ describe("removal by the repository's own expiry workflow", () => {
     over: Partial<{ name: string; conclusion: string | null; status: string }> = {},
   ) => ({
     id: 900,
-    name: "remove preview-kboudich",
+    name: "remove preview-octocat",
     status: "completed",
     conclusion: "success" as string | null,
     created_at: new Date(T0 + hoursAfter * 3_600_000).toISOString(),
@@ -1289,7 +1289,7 @@ describe("what the run history is trusted for", () => {
   };
   const removed = (over: Record<string, unknown> = {}) => ({
     id: 900,
-    name: "remove preview-kboudich",
+    name: "remove preview-octocat",
     status: "completed",
     conclusion: "success",
     created_at: new Date(T0 + 25 * 3_600_000).toISOString(),
@@ -1312,7 +1312,7 @@ describe("what the run history is trusted for", () => {
       {
         ...removed(),
         id: 901,
-        name: "deploy preview-kboudich",
+        name: "deploy preview-octocat",
         created_at: new Date(T0 + 25.5 * 3_600_000).toISOString(),
       },
       removed(),
@@ -1434,9 +1434,9 @@ describe("creating the repository for the stack", () => {
     // The workflow is for this app and this repository's default branch.
     expect(commit.files[".github/workflows/deploy.yml"]).toContain(`Deploy ${id}`);
     const got = await previewOf(s, id);
-    expect(got.preview?.repo).toMatchObject({ owner: "KBoudich", name: id });
+    expect(got.preview?.repo).toMatchObject({ owner: "octocat", name: id });
     expect(got.preview?.phase).toBe("ready");
-    expect(got.preview?.stage).toBe("preview-kboudich");
+    expect(got.preview?.stage).toBe("preview-octocat");
   });
 
   test("uses a name the person chose, and refuses names GitHub would not allow", async () => {

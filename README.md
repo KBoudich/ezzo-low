@@ -100,7 +100,7 @@ Run the pieces separately with `bun run dev:server` and `bun run dev:web`.
 | `@ezzo-low/templates` | Starter projects per frontend framework (React + Vite, Astro, React Router, Next.js, TanStack Start; Astro, React Router and TanStack Start also on Cloudflare) and what the AI may do in each. React and Astro only, by design: Remix points to React Router, and SvelteKit, Nuxt, SolidStart and Analog sites are deployed but written elsewhere. |
 | `@ezzo-low/preview` | Runs a generated frontend in the browser. |
 | `@ezzo-low/state` | Reads `sst state export` and Pulumi event logs; maps canvas components to deployed resources and reports drift. Browser-safe. |
-| `@ezzo-low/collab` | Real-time collaboration on a Cloudflare Durable Object (Yjs). Spike; runs locally on `workerd`. |
+| `@ezzo-low/collab` | Real-time collaboration primitives on a Cloudflare Durable Object (Yjs CRDT, multiplexed binary protocol, Ed25519 Room JWT verification). |
 | `@ezzo-low/github` | GitHub REST client for the deploy flow: App auth, repo creation, one-commit project writes, workflow runs and logs. |
 | `@ezzo-low/trust` | Security checks: webhook signatures, GitHub OIDC token verification, the AWS OIDC role template. |
 | `@ezzo-low/server` | The local API server: stacks on disk, AWS profile checks, `sst` runs with live logs, deployed-state view. Loopback only. |
@@ -110,6 +110,8 @@ Run the pieces separately with `bun run dev:server` and `bun run dev:web`.
 
 ```bash
 bun run check            # lint, typecheck, tests
+bun run test:ee          # enterprise/cloud package tests
+bun run check:oss        # verify MIT vs ee/* open-core boundary and license metadata
 bun run catalog:extract  # rebuild the catalog from the pinned SST version (downloads SST's platform sources)
 bun run --filter=@ezzo-low/sync check:sst   # typecheck generated code against SST's real types
 bun run --filter=@ezzo-low/sync check:fresh # install, `sst install` and typecheck a freshly generated project (needs network)
@@ -132,6 +134,11 @@ The catalog describes one SST version: the one pinned in
 `packages/catalog/sst-project/package.json`. Change it there, run `bun run catalog:extract`,
 then run the checks.
 
-## Licence
+## License
 
-[MIT](./LICENSE)
+`ezzo-low` uses an **open-core** model:
+
+- **`packages/*` — [MIT License](./LICENSE):** The complete local-first solo designer, compiler, AI assistant, FinOps estimator, security analyzer, and Yjs collaboration primitives are 100% open-source with zero login or paywalls.
+- **`ee/*` — [Ezzo Cloud & Enterprise License (ELv2)](./ee/LICENSE.md):** Multi-user team workspaces, organization RBAC, anchored discussions, Change Proposals, Challenges, Quorum Voting, Design Polls, billing, and remote preview sandboxes are source-available for evaluation and commercially licensed for production / hosted use.
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) and [SECURITY.md](./SECURITY.md) for contribution and vulnerability disclosure guidelines.

@@ -10,7 +10,7 @@ import {
 
 describe("previewStage", () => {
   test("builds a valid stage from a GitHub login", () => {
-    expect(previewStage("KBoudich")).toBe("preview-kboudich");
+    expect(previewStage("octocat")).toBe("preview-octocat");
   });
 
   test("always fits the stage rules, whatever the login looks like", () => {
