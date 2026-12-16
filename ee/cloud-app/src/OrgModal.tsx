@@ -30,6 +30,15 @@ export function OrgModal({
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"architect" | "builder" | "reviewer">("builder");
   const [seats, setSeats] = useState(5);
+  const [pinStackId, setPinStackId] = useState(() => {
+    const hash = window.location.hash;
+    const match = /#\/stack\/([^/?]+)/.exec(hash);
+    return match?.[1] ?? "";
+  });
+  const [pinStage, setPinStage] = useState<"dev" | "staging" | "prod">("staging");
+  const [awsAccountId, setAwsAccountId] = useState("");
+  const [oidcRoleArn, setOidcRoleArn] = useState("");
+  const [cfAccountId, setCfAccountId] = useState("");
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -152,6 +161,35 @@ export function OrgModal({
       if (!res.ok || !data.url)
         throw new Error(data.error ?? `Billing portal failed (${res.status})`);
       window.location.href = data.url;
+    });
+  };
+
+  const saveAccountPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pinStackId.trim()) {
+      setError("Open a stack or enter a stack ID to pin cloud accounts.");
+      return;
+    }
+    await run(async () => {
+      const res = await fetch(
+        `${controlPlaneUrl}/rpc/stacks/${encodeURIComponent(pinStackId.trim())}/environments/${encodeURIComponent(pinStage)}`,
+        {
+          method: "PUT",
+          credentials: "include",
+          headers: {
+            "content-type": "application/json",
+            ...(isDevMode ? { "x-test-user": "dev_admin" } : {}),
+          },
+          body: JSON.stringify({
+            ...(awsAccountId.trim() ? { awsAccountId: awsAccountId.trim() } : {}),
+            ...(oidcRoleArn.trim() ? { oidcRoleArn: oidcRoleArn.trim() } : {}),
+            ...(cfAccountId.trim() ? { cloudflareAccountId: cfAccountId.trim() } : {}),
+          }),
+        },
+      );
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? `Failed to pin accounts (${res.status})`);
+      setStatus(`Pinned cloud accounts for stage "${pinStage}".`);
     });
   };
 
@@ -313,6 +351,62 @@ export function OrgModal({
             </button>
           </div>
         </div>
+
+        <form
+          onSubmit={saveAccountPin}
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: "6px",
+            borderTop: "1px solid var(--border, #3f3f46)",
+            paddingTop: "12px",
+          }}
+        >
+          <b>Cloud Account Pinning (Admin/Owner)</b>
+          <div style={{ display: "flex", gap: "6px" }}>
+            <input
+              type="text"
+              placeholder="Stack ID"
+              value={pinStackId}
+              onChange={(e) => setPinStackId(e.target.value)}
+              style={{ flex: 1 }}
+              disabled={busy}
+            />
+            <select
+              value={pinStage}
+              onChange={(e) => setPinStage(e.target.value as "dev" | "staging" | "prod")}
+              disabled={busy}
+            >
+              <option value="dev">dev</option>
+              <option value="staging">staging</option>
+              <option value="prod">prod</option>
+            </select>
+          </div>
+          <input
+            type="text"
+            placeholder="AWS Account ID (12 digits, e.g. 123456789012)"
+            value={awsAccountId}
+            onChange={(e) => setAwsAccountId(e.target.value)}
+            disabled={busy}
+          />
+          <input
+            type="text"
+            placeholder="AWS OIDC Role ARN (optional)"
+            value={oidcRoleArn}
+            onChange={(e) => setOidcRoleArn(e.target.value)}
+            disabled={busy}
+          />
+          <input
+            type="text"
+            placeholder="Cloudflare Account ID (32 hex chars, optional)"
+            value={cfAccountId}
+            onChange={(e) => setCfAccountId(e.target.value)}
+            disabled={busy}
+          />
+          <button type="submit" disabled={busy || !pinStackId.trim()}>
+            Pin Cloud Accounts
+          </button>
+        </form>
 
         <div
           style={{

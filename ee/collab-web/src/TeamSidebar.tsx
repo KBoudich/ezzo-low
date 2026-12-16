@@ -1,6 +1,14 @@
 import type { WorkspaceSlotContext } from "@ezzo-low/web/workspaceBackend";
 import { useState } from "react";
-import type { ControlPlaneClient, TeamAnchor, TeamChallenge } from "./controlPlaneClient";
+import {
+  type ControlPlaneClient,
+  MergeConflictError,
+  type TeamAnchor,
+  type TeamChallenge,
+  type TeamCounterComparison,
+  type TeamMergeConflict,
+} from "./controlPlaneClient";
+import { applyConflictResolutions, MergeConflictResolver } from "./MergeConflictResolver";
 import { type GovernanceSubscription, useTeamState } from "./useTeamState";
 
 type Section = "comments" | "proposals" | "review";
@@ -52,6 +60,14 @@ export function TeamSidebar({ ctx, client, governanceBus }: TeamSidebarProps) {
   const [challengeSeverity, setChallengeSeverity] = useState<TeamChallenge["severity"]>("blocking");
   const [challengeSummary, setChallengeSummary] = useState("");
   const [voteRationale, setVoteRationale] = useState("");
+  const [counterTargetId, setCounterTargetId] = useState<string | null>(null);
+  const [counterTitle, setCounterTitle] = useState("");
+  const [comparisons, setComparisons] = useState<Record<string, TeamCounterComparison>>({});
+  const [mergeConflict, setMergeConflict] = useState<{
+    proposalId: string;
+    proposalTitle: string;
+    conflicts: TeamMergeConflict[];
+  } | null>(null);
 
   const activeProposal = state.proposals.find((p) => p.id === state.activeProposalId) ?? null;
 
@@ -131,6 +147,51 @@ export function TeamSidebar({ ctx, client, governanceBus }: TeamSidebarProps) {
         >
           {actionError ?? state.error}
         </div>
+      )}
+
+      {state.activeDeploys.length > 0 && (
+        <div
+          role="status"
+          className="ee-deploy-lock-banner"
+          style={{
+            padding: "6px 8px",
+            borderRadius: "6px",
+            background: "rgba(37, 99, 235, 0.14)",
+            border: "1px solid rgba(37, 99, 235, 0.4)",
+            color: "#60a5fa",
+            fontSize: "11px",
+          }}
+        >
+          {state.activeDeploys.map((lock) => (
+            <div key={`${lock.stackId}:${lock.stage}`}>
+              <b>{lock.holderName}</b> is deploying <code>{lock.stage}</code> (locked)
+            </div>
+          ))}
+        </div>
+      )}
+
+      {mergeConflict && (
+        <MergeConflictResolver
+          proposalTitle={mergeConflict.proposalTitle}
+          conflicts={mergeConflict.conflicts}
+          busy={busy}
+          onCancel={() => setMergeConflict(null)}
+          onResolve={(choices) =>
+            void runAction(async () => {
+              const resolvedGraph = applyConflictResolutions(
+                ctx.graph,
+                mergeConflict.conflicts,
+                choices,
+              );
+              await client.updateProposalSnapshot(mergeConflict.proposalId, {
+                headGraph: resolvedGraph,
+              });
+              const res = await client.mergeProposal(mergeConflict.proposalId);
+              setMergeConflict(null);
+              setLastAdrPath(res.adr.path);
+            })
+          }
+        />
       )}
 
       {lastAdrPath && (
@@ -356,8 +417,21 @@ export function TeamSidebar({ ctx, client, governanceBus }: TeamSidebarProps) {
                       disabled={busy}
                       onClick={() =>
                         void runAction(async () => {
-                          const res = await client.mergeProposal(p.id);
-                          setLastAdrPath(res.adr.path);
+                          try {
+                            const res = await client.mergeProposal(p.id);
+                            setMergeConflict(null);
+                            setLastAdrPath(res.adr.path);
+                          } catch (err) {
+                            if (err instanceof MergeConflictError) {
+                              setMergeConflict({
+                                proposalId: p.id,
+                                proposalTitle: p.title,
+                                conflicts: err.conflicts,
+                              });
+                              return;
+                            }
+                            throw err;
+                          }
                         })
                       }
                     >
@@ -543,8 +617,68 @@ export function TeamSidebar({ ctx, client, governanceBus }: TeamSidebarProps) {
                     </span>
                   </div>
                   <div style={{ margin: "6px 0" }}>{ch.summary}</div>
+                  {comparisons[ch.id] && (
+                    <div
+                      className="ee-counter-comparison"
+                      style={{
+                        margin: "6px 0",
+                        padding: "6px 8px",
+                        borderRadius: "6px",
+                        background: "rgba(22, 163, 74, 0.1)",
+                        fontSize: "11px",
+                      }}
+                    >
+                      <b>Counter-Proposal Impact:</b> Startup{" "}
+                      <b>{fmtUsdDelta(comparisons[ch.id]!.startupMonthlyDeltaUsd)}</b> · Idle{" "}
+                      <b>{fmtUsdDelta(comparisons[ch.id]!.idleMonthlyDeltaUsd)}</b> · Nodes{" "}
+                      {comparisons[ch.id]!.originalNodeCount} →{" "}
+                      {comparisons[ch.id]!.counterNodeCount} · Sec blocks{" "}
+                      {comparisons[ch.id]!.originalBlockingFindings} →{" "}
+                      {comparisons[ch.id]!.counterBlockingFindings}
+                    </div>
+                  )}
+                  {counterTargetId === ch.id && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!counterTitle.trim() || busy) return;
+                        void runAction(async () => {
+                          const { comparison } = await client.createCounterProposal(ch.id, {
+                            title: counterTitle.trim(),
+                            headGraph: ctx.graph,
+                          });
+                          setComparisons((prev) => ({ ...prev, [ch.id]: comparison }));
+                          setCounterTargetId(null);
+                          setCounterTitle("");
+                        });
+                      }}
+                      style={{ display: "flex", gap: "4px", margin: "6px 0" }}
+                    >
+                      <input
+                        type="text"
+                        placeholder="Counter-proposal title (uses current canvas)…"
+                        value={counterTitle}
+                        onChange={(e) => setCounterTitle(e.target.value)}
+                        style={{ flex: 1, fontSize: "11px" }}
+                      />
+                      <button
+                        type="submit"
+                        className="primary"
+                        disabled={busy || !counterTitle.trim()}
+                      >
+                        Attach
+                      </button>
+                    </form>
+                  )}
                   {ch.status !== "verified" && ch.status !== "risk_accepted" && (
-                    <div style={{ display: "flex", gap: "6px" }}>
+                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setCounterTargetId(counterTargetId === ch.id ? null : ch.id)}
+                      >
+                        {counterTargetId === ch.id ? "Cancel" : "Counter-Propose"}
+                      </button>
                       <button
                         type="button"
                         disabled={busy}
