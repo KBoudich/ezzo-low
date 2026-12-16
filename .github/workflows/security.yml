@@ -1,0 +1,98 @@
+name: Security & License Audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly Monday at 07:00 UTC
+    - cron: "0 7 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  codeql:
+    name: CodeQL SAST (TypeScript / JS)
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+          queries: security-extended
+      - uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:javascript-typescript"
+
+  secret-scan:
+    name: Secret Scan (TruffleHog)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: trufflesecurity/trufflehog@main
+        with:
+          extra_args: --only-verified
+
+  license-audit:
+    name: Third-Party Dependency License Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: bun run check:oss
+      - name: Fail on forbidden copyleft / proprietary dependencies
+        run: |
+          python3 - <<'EOF'
+          import json, os, sys
+
+          FORBIDDEN = ("GPL-2", "GPL-3", "AGPL", "SSPL", "BUSL", "BSL-", "PROPRIETARY", "UNLICENSED")
+          violations = []
+          seen = set()
+
+          for root, _, files in os.walk("node_modules"):
+              if "package.json" not in files:
+                  continue
+              parts = root.split(os.sep)
+              if any(x in parts for x in ("test", "tests", "fixtures", "examples", "__tests__")):
+                  continue
+              try:
+                  d = json.load(open(os.path.join(root, "package.json")))
+              except Exception:
+                  continue
+              name, ver = d.get("name"), d.get("version")
+              if not name or not ver or (name, ver) in seen:
+                  continue
+              seen.add((name, ver))
+              lic = d.get("license")
+              if isinstance(lic, dict):
+                  lic = lic.get("type", str(lic))
+              lic_s = str(lic or "UNKNOWN")
+              up = lic_s.upper()
+              # Allow dynamically linked LGPL optional dev libs (e.g. sharp-libvips)
+              if "LGPL" in up:
+                  continue
+              if any(bad in up for bad in FORBIDDEN):
+                  violations.append((name, ver, lic_s))
+
+          print(f"Scanned {len(seen)} unique packages in node_modules.")
+          if violations:
+              print("FAIL: Forbidden dependency licenses found:")
+              for v in sorted(violations):
+                  print(" ", v)
+              sys.exit(1)
+          print("PASS: Zero forbidden copyleft/proprietary dependencies found.")
+          EOF
