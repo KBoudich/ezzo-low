@@ -131,6 +131,34 @@ export interface TeamEnvironmentConfig {
   updatedAt: string;
 }
 
+export interface TeamPollOption {
+  id: string;
+  label: string;
+  proposalId?: string;
+  description?: string;
+}
+
+export interface TeamPollBallot {
+  userId: string;
+  optionId: string;
+  rationale?: string;
+  votedAt: string;
+}
+
+export interface TeamPoll {
+  id: string;
+  stackId: string;
+  proposalId: string;
+  question: string;
+  status: "open" | "closed";
+  winningOptionId?: string;
+  options: TeamPollOption[];
+  ballots: TeamPollBallot[];
+  createdBy: string;
+  createdAt: string;
+  closedAt?: string;
+}
+
 export class MergeConflictError extends Error {
   constructor(
     message: string,
@@ -350,6 +378,43 @@ export class ControlPlaneClient {
     input: { stage: string; runId?: string; outcome?: "succeeded" | "failed" | "cancelled" },
   ): Promise<{ ok: boolean; released: boolean }> {
     return this.request(`/rpc/stacks/${encodeURIComponent(stackId)}/deploys/release`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  listPolls(proposalId: string): Promise<{ polls: TeamPoll[] }> {
+    return this.request(`/rpc/proposals/${encodeURIComponent(proposalId)}/polls`);
+  }
+
+  createPoll(
+    proposalId: string,
+    input: {
+      question: string;
+      options: Array<{ id?: string; label: string; proposalId?: string; description?: string }>;
+    },
+  ): Promise<{ poll: TeamPoll }> {
+    return this.request(`/rpc/proposals/${encodeURIComponent(proposalId)}/polls`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  votePoll(
+    pollId: string,
+    input: { optionId: string; rationale?: string },
+  ): Promise<{ poll: TeamPoll }> {
+    return this.request(`/rpc/polls/${encodeURIComponent(pollId)}/vote`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  closePoll(
+    pollId: string,
+    input: { adoptWinner?: boolean } = { adoptWinner: true },
+  ): Promise<{ poll: TeamPoll; adoptedProposalId?: string }> {
+    return this.request(`/rpc/polls/${encodeURIComponent(pollId)}/close`, {
       method: "POST",
       body: JSON.stringify(input),
     });

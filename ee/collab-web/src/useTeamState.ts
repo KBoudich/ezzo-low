@@ -5,6 +5,7 @@ import type {
   TeamChallenge,
   TeamCommentThread,
   TeamDeployLock,
+  TeamPoll,
   TeamProposal,
   TeamQuorum,
 } from "./controlPlaneClient";
@@ -21,6 +22,7 @@ export interface TeamState {
   activeProposalId: string | null;
   setActiveProposalId: (id: string | null) => void;
   challenges: TeamChallenge[];
+  polls: TeamPoll[];
   quorum: TeamQuorum | null;
   activeDeploys: TeamDeployLock[];
   refresh: () => Promise<void>;
@@ -41,6 +43,7 @@ export function useTeamState(
   const [proposals, setProposals] = useState<TeamProposal[]>([]);
   const [activeProposalId, setActiveProposalId] = useState<string | null>(null);
   const [challenges, setChallenges] = useState<TeamChallenge[]>([]);
+  const [polls, setPolls] = useState<TeamPoll[]>([]);
   const [quorum, setQuorum] = useState<TeamQuorum | null>(null);
   const [activeDeploys, setActiveDeploys] = useState<TeamDeployLock[]>([]);
 
@@ -48,14 +51,17 @@ export function useTeamState(
     async (proposalId: string | null) => {
       if (!proposalId) {
         setChallenges([]);
+        setPolls([]);
         setQuorum(null);
         return;
       }
-      const [chRes, qRes] = await Promise.all([
+      const [chRes, pollRes, qRes] = await Promise.all([
         client.listChallenges(proposalId),
+        client.listPolls(proposalId),
         client.getQuorum(proposalId),
       ]);
       setChallenges(chRes.challenges);
+      setPolls(pollRes.polls);
       setQuorum(qRes.quorum);
     },
     [client],
@@ -116,6 +122,7 @@ export function useTeamState(
         event.type.startsWith("comment.") ||
         event.type.startsWith("proposal.") ||
         event.type.startsWith("challenge.") ||
+        event.type.startsWith("poll.") ||
         event.type === "vote.cast"
       ) {
         void refresh();
@@ -131,6 +138,7 @@ export function useTeamState(
     activeProposalId,
     setActiveProposalId,
     challenges,
+    polls,
     quorum,
     activeDeploys,
     refresh,
