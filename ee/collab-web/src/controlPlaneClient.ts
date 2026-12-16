@@ -159,6 +159,24 @@ export interface TeamPoll {
   closedAt?: string;
 }
 
+export interface TeamStackSummary {
+  id: string;
+  slug: string;
+  name: string;
+  protectedMain: boolean;
+  nodeCount: number;
+}
+
+export interface TeamStackRecord {
+  id: string;
+  orgId: string;
+  workspaceId: string;
+  slug: string;
+  name: string;
+  protectedMain: boolean;
+  headGraph: Graph;
+}
+
 export class MergeConflictError extends Error {
   constructor(
     message: string,
@@ -417,6 +435,44 @@ export class ControlPlaneClient {
     return this.request(`/rpc/polls/${encodeURIComponent(pollId)}/close`, {
       method: "POST",
       body: JSON.stringify(input),
+    });
+  }
+
+  bootstrapOrg(): Promise<{ orgId: string; workspaceId: string; role: string }> {
+    return this.request("/rpc/orgs/bootstrap", { method: "POST" });
+  }
+
+  listStacks(orgId: string): Promise<{ stacks: TeamStackSummary[] }> {
+    return this.request(`/rpc/orgs/${encodeURIComponent(orgId)}/stacks`);
+  }
+
+  createStack(
+    orgId: string,
+    input: { name: string; starter?: "orders" | "links" | "hybrid" | "empty"; headGraph?: Graph },
+  ): Promise<{ stack: TeamStackRecord }> {
+    return this.request(`/rpc/orgs/${encodeURIComponent(orgId)}/stacks`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  getStack(stackId: string): Promise<{ stack: TeamStackRecord }> {
+    return this.request(`/rpc/stacks/${encodeURIComponent(stackId)}`);
+  }
+
+  saveStack(
+    stackId: string,
+    input: { graph: Graph; name?: string },
+  ): Promise<{ stack: TeamStackRecord }> {
+    return this.request(`/rpc/stacks/${encodeURIComponent(stackId)}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    });
+  }
+
+  deleteStack(stackId: string): Promise<{ ok: boolean }> {
+    return this.request(`/rpc/stacks/${encodeURIComponent(stackId)}`, {
+      method: "DELETE",
     });
   }
 }

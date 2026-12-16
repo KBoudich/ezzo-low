@@ -65,6 +65,7 @@ export function CloudApp() {
       roomBaseUrl: ROOM_URL,
       controlPlaneBaseUrl: CONTROL_PLANE_URL,
       localUser: { userId: user.id, name: user.name },
+      useRemoteStacks: !isDevBypass,
       ...(isDevBypass ? { getControlPlaneHeaders: () => ({ "x-test-user": user.id }) } : {}),
       fetchRoomToken: async (stackId, branch = "main") => {
         if (isDevBypass) {

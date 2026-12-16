@@ -92,6 +92,7 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: ee/control-plane
+          command: deploy --env ${{ inputs.environment || 'staging' }}
       - name: Smoke check control-plane /health
         if: ${{ vars.CONTROL_PLANE_URL != '' }}
         env:
@@ -129,6 +130,7 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: ee/cloud-app
+          command: deploy --env ${{ inputs.environment || 'staging' }}
       - name: Smoke check cloud-app frontend
         if: ${{ vars.CLOUD_APP_URL != '' }}
         env:

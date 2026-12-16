@@ -2,6 +2,7 @@
 import { type RoomRole, signRoomToken } from "@ezzo-low/collab/auth";
 import type { GovernanceEvent } from "@ezzo-low/collab/protocol";
 import { emptyGraph, Graph } from "@ezzo-low/graph";
+import { sample as sampleOrdersGraph } from "@ezzo-low/graph/sample";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -226,6 +227,18 @@ function defaultMinDeployRoleForStage(stage: string): WorkspaceRole {
   return "architect";
 }
 
+const createStackRequest = z.object({
+  name: z.string().min(1).max(120),
+  starter: z.enum(["orders", "links", "hybrid", "empty"]).default("orders"),
+  headGraph: Graph.optional(),
+  protectedMain: z.boolean().default(false),
+});
+
+const saveStackRequest = z.object({
+  graph: Graph,
+  name: z.string().min(1).max(120).optional(),
+});
+
 const stripeEventSchema = z.object({
   type: z.string(),
   data: z.object({
@@ -319,7 +332,135 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
   const ttl = options.roomTokenTtlSeconds ?? 300;
 
   const app = new Hono()
+    .get("/health", (c) => c.json({ ok: true, service: "ezzo-control-plane" }))
     .get("/rpc/health", (c) => c.json({ ok: true, service: "ezzo-control-plane" }))
+
+    .post("/rpc/orgs/bootstrap", async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+      const bootstrapped = await store.bootstrapPersonalOrg({
+        userId: actor.userId,
+        name: actor.name,
+      });
+      return c.json(bootstrapped);
+    })
+
+    .get("/rpc/orgs/:orgId/stacks", async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const orgId = c.req.param("orgId");
+      const membership = await store.getMembership(orgId, actor.userId);
+      if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+      const stacksList = await store.listStacksForOrg(orgId);
+      return c.json({
+        stacks: stacksList.map((s) => ({
+          id: s.id,
+          slug: s.slug,
+          name: s.name,
+          protectedMain: s.protectedMain,
+          nodeCount: s.headGraph?.nodes.length ?? 0,
+        })),
+      });
+    })
+
+    .post("/rpc/orgs/:orgId/stacks", zValidator("json", createStackRequest), async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const orgId = c.req.param("orgId");
+      const membership = await store.getMembership(orgId, actor.userId);
+      if (!membership || !canEditRole(membership.role)) {
+        return c.json({ error: "Editor role required to create a stack" }, 403);
+      }
+
+      const body = c.req.valid("json");
+      const slug =
+        body.name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "") || `stack-${crypto.randomUUID().slice(0, 6)}`;
+      const initialGraph =
+        body.headGraph ??
+        (body.starter === "empty" ? emptyGraph(body.name) : structuredClone(sampleOrdersGraph));
+
+      const stack = await store.createStack({
+        orgId,
+        slug: `${slug}-${crypto.randomUUID().slice(0, 4)}`,
+        name: body.name,
+        headGraph: initialGraph,
+        protectedMain: body.protectedMain,
+      });
+
+      await store.appendAuditLog({
+        orgId,
+        actorId: actor.userId,
+        action: "stack.created",
+        targetType: "stack",
+        targetId: stack.id,
+        metadata: { name: stack.name, starter: body.starter },
+      });
+
+      return c.json({ stack }, 201);
+    })
+
+    .get("/rpc/stacks/:stackId", async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const stackId = c.req.param("stackId");
+      const stack = await store.getStack(stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+      return c.json({
+        stack: {
+          ...stack,
+          headGraph: stack.headGraph ?? emptyGraph(stack.name),
+        },
+      });
+    })
+
+    .put("/rpc/stacks/:stackId", zValidator("json", saveStackRequest), async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const stackId = c.req.param("stackId");
+      const stack = await store.getStack(stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership || !canEditRole(membership.role)) {
+        return c.json({ error: "Editor role required to save stack" }, 403);
+      }
+      if (stack.protectedMain && !canApproveOrMerge(membership.role)) {
+        return c.json(
+          { error: "Main branch is protected. Create a Change Proposal (RFC) instead." },
+          403,
+        );
+      }
+
+      const body = c.req.valid("json");
+      const updated = await store.updateStackHeadGraph(stackId, body.graph, body.name);
+      return c.json({ stack: updated });
+    })
+
+    .delete("/rpc/stacks/:stackId", async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const stackId = c.req.param("stackId");
+      const stack = await store.getStack(stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership || !canApproveOrMerge(membership.role)) {
+        return c.json({ error: "Architect, Admin, or Owner role required to delete stack" }, 403);
+      }
+
+      const deleted = await store.deleteStack(stackId);
+      return c.json({ ok: deleted });
+    })
 
     .post("/rpc/rooms/token", zValidator("json", roomTokenRequest), async (c) => {
       const actor = await resolveActor(c.req.raw);

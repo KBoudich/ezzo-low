@@ -18,6 +18,8 @@ concurrency:
 jobs:
   codeql:
     name: CodeQL SAST (TypeScript / JS)
+    # CodeQL SARIF upload requires either a public repo or GitHub Advanced Security
+    if: github.event.repository.private == false || vars.ENABLE_CODEQL == 'true'
     runs-on: ubuntu-latest
     permissions:
       actions: read

@@ -70,21 +70,38 @@ export interface AuthFactoryOptions {
   db: Parameters<typeof drizzleAdapter>[0];
   secret: string;
   baseURL: string;
+  /** Allowed frontend origins (e.g. `["https://app.ezzo.dev"]`) for cross-origin CSRF & cookies. */
+  trustedOrigins?: string[];
   github?: { clientId: string; clientSecret: string };
   google?: { clientId: string; clientSecret: string };
 }
 
 /** Creates the self-hosted MIT `better-auth` instance mounted on the Cloudflare Worker Hono app. */
 export function createControlPlaneAuth(options: AuthFactoryOptions) {
+  const isHttps = options.baseURL.startsWith("https://");
   return betterAuth({
     secret: options.secret,
     baseURL: options.baseURL,
+    ...(options.trustedOrigins && options.trustedOrigins.length > 0
+      ? { trustedOrigins: options.trustedOrigins }
+      : {}),
     database: drizzleAdapter(options.db, { provider: "pg" }),
     emailAndPassword: { enabled: true },
     socialProviders: {
       ...(options.github ? { github: options.github } : {}),
       ...(options.google ? { google: options.google } : {}),
     },
+    ...(isHttps
+      ? {
+          advanced: {
+            defaultCookieAttributes: {
+              sameSite: "none" as const,
+              secure: true,
+              httpOnly: true,
+            },
+          },
+        }
+      : {}),
     plugins: [
       organization({
         ac,

@@ -27,12 +27,14 @@ import {
   commentThreads,
   deployLocks,
   memberships,
+  organizations,
   orgEntitlements,
   type PollOptionJson,
   polls,
   proposals,
   stacks,
   votes,
+  type WorkspaceRole,
   workspaceEnvironments,
   workspaces,
 } from "./schema";
@@ -80,12 +82,129 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
     };
   }
 
-  async updateStackHeadGraph(stackId: string, graph: Graph): Promise<StackRecord | null> {
+  async createStack(input: {
+    orgId: string;
+    workspaceId?: string;
+    slug: string;
+    name: string;
+    headGraph: Graph;
+    protectedMain?: boolean;
+  }): Promise<StackRecord> {
+    let workspaceId = input.workspaceId;
+    if (!workspaceId) {
+      const wsRows = await this.db
+        .select({ id: workspaces.id })
+        .from(workspaces)
+        .where(eq(workspaces.orgId, input.orgId))
+        .limit(1);
+      if (wsRows[0]) {
+        workspaceId = wsRows[0].id;
+      } else {
+        const [createdWs] = await this.db
+          .insert(workspaces)
+          .values({ orgId: input.orgId, slug: "default", name: "Default" })
+          .returning({ id: workspaces.id });
+        workspaceId = createdWs!.id;
+      }
+    }
+    const [row] = await this.db
+      .insert(stacks)
+      .values({
+        workspaceId,
+        slug: input.slug,
+        name: input.name,
+        protectedMain: input.protectedMain ?? false,
+        headGraph: input.headGraph,
+      })
+      .returning();
+    return {
+      id: row!.id,
+      orgId: input.orgId,
+      workspaceId: row!.workspaceId,
+      slug: row!.slug,
+      name: row!.name,
+      protectedMain: row!.protectedMain,
+      ...(row!.headGraph ? { headGraph: row!.headGraph } : {}),
+      ...(row!.githubRepoFullName ? { githubRepoFullName: row!.githubRepoFullName } : {}),
+      githubPrMirrorEnabled: row!.githubPrMirrorEnabled,
+    };
+  }
+
+  async updateStackHeadGraph(
+    stackId: string,
+    graph: Graph,
+    name?: string,
+  ): Promise<StackRecord | null> {
     await this.db
       .update(stacks)
-      .set({ headGraph: graph, updatedAt: new Date() })
+      .set({ headGraph: graph, ...(name ? { name } : {}), updatedAt: new Date() })
       .where(eq(stacks.id, stackId));
     return this.getStack(stackId);
+  }
+
+  async deleteStack(stackId: string): Promise<boolean> {
+    const deleted = await this.db
+      .delete(stacks)
+      .where(eq(stacks.id, stackId))
+      .returning({ id: stacks.id });
+    return deleted.length > 0;
+  }
+
+  async bootstrapPersonalOrg(input: {
+    userId: string;
+    name: string;
+  }): Promise<{ orgId: string; workspaceId: string; role: WorkspaceRole }> {
+    const existing = await this.db
+      .select()
+      .from(memberships)
+      .where(eq(memberships.userId, input.userId))
+      .limit(1);
+    if (existing[0]) {
+      const wsRows = await this.db
+        .select({ id: workspaces.id })
+        .from(workspaces)
+        .where(eq(workspaces.orgId, existing[0].orgId))
+        .limit(1);
+      const workspaceId =
+        wsRows[0]?.id ??
+        (
+          await this.db
+            .insert(workspaces)
+            .values({ orgId: existing[0].orgId, slug: "default", name: "Default" })
+            .returning({ id: workspaces.id })
+        )[0]!.id;
+      return { orgId: existing[0].orgId, workspaceId, role: existing[0].role };
+    }
+
+    const baseSlug =
+      input.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") || "workspace";
+    const slug = `${baseSlug}-${crypto.randomUUID().slice(0, 6)}`;
+    const [org] = await this.db
+      .insert(organizations)
+      .values({ slug, name: `${input.name}'s Workspace` })
+      .returning({ id: organizations.id });
+    const orgId = org!.id;
+
+    await this.db.insert(memberships).values({ orgId, userId: input.userId, role: "owner" });
+    await this.db.insert(orgEntitlements).values({
+      orgId,
+      plan: "team",
+      status: "trialing",
+      seatLimit: 5,
+      policyDefaults: {
+        minArchitectApprovals: 1,
+        requireSecondPersonForSecurityWaiver: true,
+        dismissStaleApprovals: true,
+      },
+    });
+    const [ws] = await this.db
+      .insert(workspaces)
+      .values({ orgId, slug: "default", name: "Default" })
+      .returning({ id: workspaces.id });
+    return { orgId, workspaceId: ws!.id, role: "owner" };
   }
 
   async listStacksForOrg(orgId: string): Promise<StackRecord[]> {

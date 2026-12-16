@@ -81,10 +81,15 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
       }
 
       const db = connectDb(env);
+      const trustedOrigins = (env.ALLOWED_ORIGINS ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
       const auth = createControlPlaneAuth({
         db,
         secret: env.BETTER_AUTH_SECRET,
         baseURL: env.BETTER_AUTH_URL,
+        ...(trustedOrigins.length > 0 ? { trustedOrigins } : {}),
         ...(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET
           ? { github: { clientId: env.GITHUB_CLIENT_ID, clientSecret: env.GITHUB_CLIENT_SECRET } }
           : {}),
