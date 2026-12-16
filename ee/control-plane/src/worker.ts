@@ -35,6 +35,12 @@ export interface ControlPlaneWorkerEnv extends CollabEnv {
   HYPERDRIVE?: { connectionString: string };
   /** Fallback PostgreSQL connection string for local `wrangler dev`. */
   DATABASE_URL?: string;
+  /** Signed Ed25519 Enterprise / SaaS license JWT (`ee/LICENSE.md`). Required on HTTPS deployments. */
+  EZZO_ENTERPRISE_LICENSE?: string;
+  /** Base64url SPKI Ed25519 public key used to verify `EZZO_ENTERPRISE_LICENSE`. */
+  EZZO_LICENSE_PUBLIC_KEY?: string;
+  /** Set to `"false"` only to explicitly disable license enforcement in non-prod sandboxes. */
+  ENFORCE_ENTERPRISE_LICENSE?: string;
 }
 
 function applyCors(request: Request, response: Response, allowedOriginsRaw?: string): Response {
@@ -138,10 +144,18 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
             })
           : undefined;
 
+      const enforceLicense =
+        env.BETTER_AUTH_URL.startsWith("https://") && env.ENFORCE_ENTERPRISE_LICENSE !== "false";
+
       const app = createControlPlaneApp({
         store,
         roomSigningKey: cachedPrivateKey,
         rooms,
+        license: {
+          enforce: enforceLicense,
+          ...(env.EZZO_ENTERPRISE_LICENSE ? { token: env.EZZO_ENTERPRISE_LICENSE } : {}),
+          ...(env.EZZO_LICENSE_PUBLIC_KEY ? { publicKeyB64: env.EZZO_LICENSE_PUBLIC_KEY } : {}),
+        },
         ...(billing ? { billing } : {}),
         ...(githubMirror ? { githubMirror } : {}),
         ...(env.STRIPE_WEBHOOK_SECRET ? { stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET } : {}),
