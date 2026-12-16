@@ -161,8 +161,21 @@ export interface PollRecord {
 
 export interface ControlPlaneStore {
   getStack(stackId: string): Promise<StackRecord | null>;
-  updateStackHeadGraph(stackId: string, graph: Graph): Promise<StackRecord | null>;
+  createStack(input: {
+    orgId: string;
+    workspaceId?: string;
+    slug: string;
+    name: string;
+    headGraph: Graph;
+    protectedMain?: boolean;
+  }): Promise<StackRecord>;
+  updateStackHeadGraph(stackId: string, graph: Graph, name?: string): Promise<StackRecord | null>;
+  deleteStack(stackId: string): Promise<boolean>;
   listStacksForOrg(orgId: string): Promise<StackRecord[]>;
+  bootstrapPersonalOrg(input: {
+    userId: string;
+    name: string;
+  }): Promise<{ orgId: string; workspaceId: string; role: WorkspaceRole }>;
   listProposals(stackId: string): Promise<ProposalRecord[]>;
   getProposal(proposalId: string): Promise<ProposalRecord | null>;
   createProposal(input: {
@@ -318,15 +331,71 @@ export class MemoryControlPlaneStore implements ControlPlaneStore {
     return this.stacks.get(stackId) ?? null;
   }
 
-  async updateStackHeadGraph(stackId: string, graph: Graph): Promise<StackRecord | null> {
+  async createStack(input: {
+    orgId: string;
+    workspaceId?: string;
+    slug: string;
+    name: string;
+    headGraph: Graph;
+    protectedMain?: boolean;
+  }): Promise<StackRecord> {
+    const id = `stk_${crypto.randomUUID().slice(0, 8)}`;
+    const record: StackRecord = {
+      id,
+      orgId: input.orgId,
+      workspaceId: input.workspaceId ?? `ws_${input.orgId}`,
+      slug: input.slug,
+      name: input.name,
+      protectedMain: input.protectedMain ?? false,
+      headGraph: structuredClone(input.headGraph),
+      githubPrMirrorEnabled: false,
+    };
+    this.stacks.set(id, record);
+    return record;
+  }
+
+  async updateStackHeadGraph(
+    stackId: string,
+    graph: Graph,
+    name?: string,
+  ): Promise<StackRecord | null> {
     const stack = this.stacks.get(stackId);
     if (!stack) return null;
+    if (name) stack.name = name;
     stack.headGraph = structuredClone(graph);
     return stack;
   }
 
+  async deleteStack(stackId: string): Promise<boolean> {
+    return this.stacks.delete(stackId);
+  }
+
   async listStacksForOrg(orgId: string): Promise<StackRecord[]> {
     return Array.from(this.stacks.values()).filter((s) => s.orgId === orgId);
+  }
+
+  async bootstrapPersonalOrg(input: {
+    userId: string;
+    name: string;
+  }): Promise<{ orgId: string; workspaceId: string; role: WorkspaceRole }> {
+    for (const m of this.memberships.values()) {
+      if (m.userId === input.userId) {
+        return { orgId: m.orgId, workspaceId: `ws_${m.orgId}`, role: m.role };
+      }
+    }
+    const orgId = `org_${crypto.randomUUID().slice(0, 8)}`;
+    const slug = `${
+      input.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") || "team"
+    }-${orgId.slice(-4)}`;
+    this.seedOrg(
+      { id: orgId, slug, name: `${input.name}'s Workspace` },
+      { plan: "team", status: "trialing" },
+    );
+    this.seedMembership({ orgId, userId: input.userId, role: "owner" });
+    return { orgId, workspaceId: `ws_${orgId}`, role: "owner" };
   }
 
   async listProposals(stackId: string): Promise<ProposalRecord[]> {

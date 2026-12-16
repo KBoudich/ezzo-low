@@ -33,6 +33,13 @@ export interface CloudWorkspaceOptions {
   onGovernanceEvent?: (event: GovernanceEvent) => void;
   /** Optional callback when clicking a teammate's avatar to follow their viewport. */
   onFollowPeer?: (peer: PeerPresence) => void;
+  /**
+   * When true (production Ezzo Cloud), serves stack CRUD (`listStacks`, `createStack`, `readStack`,
+   * `saveStack`, `deleteStack`) directly from `ee/control-plane` instead of local `@ezzo-low/server`.
+   */
+  useRemoteStacks?: boolean;
+  /** Active organization ID for remote stack CRUD (auto-bootstrapped on first call if omitted). */
+  orgId?: string;
 }
 
 interface RoomSnapshot {
@@ -280,6 +287,74 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
     ...(options.getControlPlaneHeaders ? { getHeaders: options.getControlPlaneHeaders } : {}),
   });
 
+  let resolvedOrgIdPromise: Promise<string> | null = options.orgId
+    ? Promise.resolve(options.orgId)
+    : null;
+  const ensureOrgId = (): Promise<string> => {
+    if (!resolvedOrgIdPromise) {
+      resolvedOrgIdPromise = client.bootstrapOrg().then((res) => res.orgId);
+    }
+    return resolvedOrgIdPromise;
+  };
+
+  const nowIso = () => new Date().toISOString();
+  const cloudApi: WorkspaceBackend["api"] = options.useRemoteStacks
+    ? {
+        ...LocalLoopbackBackend.api,
+        health: async () => ({ ok: true, stage: "cloud", homeDir: "ezzo-cloud" }),
+        listStacks: async () => {
+          const orgId = await ensureOrgId();
+          const { stacks } = await client.listStacks(orgId);
+          return stacks.map((s) => ({
+            id: s.id,
+            name: s.name,
+            createdAt: nowIso(),
+            updatedAt: nowIso(),
+          }));
+        },
+        createStack: async (name, starter = "orders") => {
+          const orgId = await ensureOrgId();
+          const { stack } = await client.createStack(orgId, { name, starter });
+          return {
+            id: stack.id,
+            name: stack.name,
+            createdAt: nowIso(),
+            updatedAt: nowIso(),
+          };
+        },
+        readStack: async (id) => {
+          const { stack } = await client.getStack(id);
+          return {
+            meta: {
+              id: stack.id,
+              name: stack.name,
+              createdAt: nowIso(),
+              updatedAt: nowIso(),
+            },
+            graph: stack.headGraph,
+            code: "",
+            userFiles: {},
+          };
+        },
+        saveStack: async (id, saved) => {
+          const { stack } = await client.saveStack(id, { graph: saved.graph });
+          return {
+            meta: {
+              id: stack.id,
+              name: stack.name,
+              createdAt: nowIso(),
+              updatedAt: nowIso(),
+            },
+          };
+        },
+        deleteStack: async (id) => client.deleteStack(id),
+        profiles: async () => ({ cliAvailable: false, profiles: [] }),
+        listChats: async () => [],
+        listSnapshots: async () => [],
+        devView: async () => ({ deployed: false, resources: [], urls: [] }),
+      }
+    : LocalLoopbackBackend.api;
+
   return {
     mode: "cloud",
     capabilities: {
@@ -290,7 +365,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
       voting: true,
       remotePreviews: true,
     },
-    api: LocalLoopbackBackend.api,
+    api: cloudApi,
     liveSync: pool.liveSyncBridge(),
     slots: {
       renderHeaderExtras: (ctx) => (

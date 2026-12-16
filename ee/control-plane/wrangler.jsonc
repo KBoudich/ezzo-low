@@ -4,6 +4,9 @@
   "main": "src/entrypoint.ts",
   "compatibility_date": "2026-06-01",
   "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
   "durable_objects": {
     "bindings": [
       {
@@ -23,12 +26,43 @@
       "binding": "SNAPSHOTS",
       "bucket_name": "ezzo-low-room-snapshots"
     }
-  ]
-  // Optional: uncomment once you create a Hyperdrive config pointing at Neon Postgres:
-  // "hyperdrive": [
-  //   {
-  //     "binding": "HYPERDRIVE",
-  //     "id": "<your-hyperdrive-id>"
-  //   }
-  // ]
+  ],
+  "env": {
+    "staging": {
+      "name": "ezzo-low-control-plane-staging",
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "PROJECT_ROOMS",
+            "class_name": "ProjectRoom"
+          }
+        ]
+      },
+      "r2_buckets": [
+        {
+          "binding": "SNAPSHOTS",
+          "bucket_name": "ezzo-low-room-snapshots-staging"
+        }
+      ]
+    },
+    "production": {
+      "name": "ezzo-low-control-plane-prod",
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "PROJECT_ROOMS",
+            "class_name": "ProjectRoom"
+          }
+        ]
+      },
+      "r2_buckets": [
+        {
+          "binding": "SNAPSHOTS",
+          "bucket_name": "ezzo-low-room-snapshots-prod"
+        }
+      ]
+    }
+  }
+  // Optional: add a Hyperdrive binding inside env.staging / env.production once created:
+  // "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<your-hyperdrive-id>" }]
 }
