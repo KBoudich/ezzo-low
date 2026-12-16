@@ -19,6 +19,7 @@ import {
 import { compareCounterProposal, evaluateProposalQuorum, generateAdrMarkdown } from "./governance";
 import { graphHash, threeWayMergeGraph } from "./graphDiff";
 import { computeProposalImpact, formatImpactMarkdown } from "./impact";
+import { verifyEnterpriseLicense } from "./license";
 import type { SandboxOrchestrator } from "./sandbox";
 import type { ControlPlaneStore } from "./store";
 
@@ -73,6 +74,15 @@ export interface ControlPlaneOptions {
   stripeWebhookSecret?: string;
   /** Room JWT TTL in seconds (default: 300s / 5 minutes). */
   roomTokenTtlSeconds?: number;
+  /**
+   * Optional Ed25519 Enterprise/SaaS license enforcement (`ee/LICENSE.md`).
+   * Enabled automatically on HTTPS production deployments; off in local evaluation mode.
+   */
+  license?: {
+    enforce: boolean;
+    token?: string;
+    publicKeyB64?: string;
+  };
 }
 
 const roomTokenRequest = z.object({
@@ -328,12 +338,53 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
     billing,
     sandbox,
     stripeWebhookSecret,
+    license,
   } = options;
   const ttl = options.roomTokenTtlSeconds ?? 300;
 
-  const app = new Hono()
-    .get("/health", (c) => c.json({ ok: true, service: "ezzo-control-plane" }))
-    .get("/rpc/health", (c) => c.json({ ok: true, service: "ezzo-control-plane" }))
+  const healthPayload = async () => {
+    if (!license?.enforce) {
+      return { ok: true, service: "ezzo-control-plane", license: { mode: "evaluation" as const } };
+    }
+    const result = await verifyEnterpriseLicense(license.token, license.publicKeyB64);
+    return {
+      ok: true,
+      service: "ezzo-control-plane",
+      license: result.ok
+        ? {
+            mode: "licensed" as const,
+            tier: result.claims.tier,
+            sub: result.claims.sub,
+            exp: result.claims.exp,
+          }
+        : { mode: "unlicensed" as const, reason: result.reason },
+    };
+  };
+
+  const app = new Hono();
+
+  // Enforce signed EZZO_ENTERPRISE_LICENSE on all /rpc/* endpoints (except /rpc/health) in production
+  if (license?.enforce) {
+    app.use("/rpc/*", async (c, next) => {
+      if (c.req.path === "/rpc/health") return next();
+      const verified = await verifyEnterpriseLicense(license.token, license.publicKeyB64);
+      if (!verified.ok) {
+        return c.json(
+          {
+            error: verified.reason,
+            code: "LICENSE_REQUIRED",
+            docs: "ee/LICENSE.md",
+          },
+          402,
+        );
+      }
+      return next();
+    });
+  }
+
+  return app
+    .get("/health", async (c) => c.json(await healthPayload()))
+    .get("/rpc/health", async (c) => c.json(await healthPayload()))
 
     .post("/rpc/orgs/bootstrap", async (c) => {
       const actor = await resolveActor(c.req.raw);
@@ -1734,8 +1785,6 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
 
       return c.json({ received: true });
     });
-
-  return app;
 }
 
 export type ControlPlaneApp = ReturnType<typeof createControlPlaneApp>;

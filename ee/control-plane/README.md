@@ -29,6 +29,9 @@ Cloudflare Workers Control Plane for Ezzo Cloud collaborative workspaces:
    wrangler secret put ROOM_JWT_PRIVATE_KEY
    wrangler secret put ROOM_JWT_PUBLIC_KEY
    wrangler secret put INTERNAL_API_SECRET
+   # Signed Enterprise / SaaS license key (generate with `bun scripts/keygen-enterprise-license.ts`):
+   wrangler secret put EZZO_LICENSE_PUBLIC_KEY
+   wrangler secret put EZZO_ENTERPRISE_LICENSE
    # Optional billing & GitHub PR mirroring:
    wrangler secret put STRIPE_SECRET_KEY
    wrangler secret put STRIPE_TEAM_PRICE_ID
