@@ -11,10 +11,22 @@
   },
   "env": {
     "staging": {
-      "name": "ezzo-cloud-app-staging"
+      "name": "ezzo-cloud-app-staging",
+      "routes": [
+        {
+          "pattern": "low-staging.ezzo.app",
+          "custom_domain": true
+        }
+      ]
     },
     "production": {
-      "name": "ezzo-cloud-app-prod"
+      "name": "ezzo-cloud-app-prod",
+      "routes": [
+        {
+          "pattern": "low.ezzo.app",
+          "custom_domain": true
+        }
+      ]
     }
   }
 }
