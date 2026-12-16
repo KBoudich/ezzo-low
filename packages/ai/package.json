@@ -15,12 +15,12 @@
     "compare-eval": "bun --env-file=../../.env.local scripts/compare-eval.ts"
   },
   "dependencies": {
-    "@ai-sdk/openai-compatible": "3.0.85",
+    "@ai-sdk/openai-compatible": "3.0.105",
     "@ezzo-low/catalog": "workspace:*",
     "@ezzo-low/finops": "workspace:*",
     "@ezzo-low/graph": "workspace:*",
     "@ezzo-low/templates": "workspace:*",
-    "ai": "7.0.163",
+    "ai": "7.1.5",
     "zod": "^3.25.76"
   },
   "devDependencies": {
