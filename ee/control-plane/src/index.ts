@@ -61,6 +61,7 @@ export {
   type MembershipRecord,
   MemoryControlPlaneStore,
   type OrgRecord,
+  type PollRecord,
   type ProposalRecord,
   type StackRecord,
   type VoteRecord,

@@ -11,6 +11,7 @@ import type {
   DeployLockRecord,
   EntitlementRecord,
   MembershipRecord,
+  PollRecord,
   ProposalRecord,
   StackRecord,
   VoteRecord,
@@ -27,6 +28,8 @@ import {
   deployLocks,
   memberships,
   orgEntitlements,
+  type PollOptionJson,
+  polls,
   proposals,
   stacks,
   votes,
@@ -735,6 +738,96 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
       .where(condition)
       .returning({ stackId: deployLocks.stackId });
     return deleted.length > 0;
+  }
+
+  private mapPoll(r: typeof polls.$inferSelect): PollRecord {
+    return {
+      id: r.id,
+      stackId: r.stackId,
+      proposalId: r.proposalId,
+      question: r.question,
+      status: r.status,
+      ...(r.winningOptionId ? { winningOptionId: r.winningOptionId } : {}),
+      options: r.options,
+      ballots: r.ballots,
+      createdBy: r.createdBy,
+      createdAt: r.createdAt.toISOString(),
+      ...(r.closedAt ? { closedAt: r.closedAt.toISOString() } : {}),
+    };
+  }
+
+  async listPolls(proposalId: string): Promise<PollRecord[]> {
+    const rows = await this.db
+      .select()
+      .from(polls)
+      .where(eq(polls.proposalId, proposalId))
+      .orderBy(asc(polls.createdAt));
+    return rows.map((r) => this.mapPoll(r));
+  }
+
+  async getPoll(pollId: string): Promise<PollRecord | null> {
+    const rows = await this.db.select().from(polls).where(eq(polls.id, pollId)).limit(1);
+    return rows[0] ? this.mapPoll(rows[0]) : null;
+  }
+
+  async createPoll(input: {
+    stackId: string;
+    proposalId: string;
+    question: string;
+    options: PollOptionJson[];
+    createdBy: string;
+  }): Promise<PollRecord> {
+    const rows = await this.db
+      .insert(polls)
+      .values({
+        stackId: input.stackId,
+        proposalId: input.proposalId,
+        question: input.question,
+        status: "open",
+        options: input.options,
+        ballots: [],
+        createdBy: input.createdBy,
+      })
+      .returning();
+    return this.mapPoll(rows[0]!);
+  }
+
+  async castPollVote(input: {
+    pollId: string;
+    userId: string;
+    optionId: string;
+    rationale: string;
+  }): Promise<PollRecord | null> {
+    const existing = await this.getPoll(input.pollId);
+    if (existing?.status !== "open") return null;
+    const nextBallots = [
+      ...existing.ballots.filter((b) => b.userId !== input.userId),
+      {
+        userId: input.userId,
+        optionId: input.optionId,
+        rationale: input.rationale,
+        createdAt: new Date().toISOString(),
+      },
+    ];
+    const rows = await this.db
+      .update(polls)
+      .set({ ballots: nextBallots })
+      .where(eq(polls.id, input.pollId))
+      .returning();
+    return rows[0] ? this.mapPoll(rows[0]) : null;
+  }
+
+  async closePoll(pollId: string, winningOptionId?: string): Promise<PollRecord | null> {
+    const rows = await this.db
+      .update(polls)
+      .set({
+        status: "closed",
+        winningOptionId: winningOptionId ?? null,
+        closedAt: new Date(),
+      })
+      .where(eq(polls.id, pollId))
+      .returning();
+    return rows[0] ? this.mapPoll(rows[0]) : null;
   }
 
   async appendAuditLog(entry: Omit<AuditLogEntry, "id" | "createdAt">): Promise<AuditLogEntry> {
