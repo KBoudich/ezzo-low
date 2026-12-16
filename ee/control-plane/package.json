@@ -26,10 +26,10 @@
     "@ezzo-low/github": "workspace:*",
     "@ezzo-low/graph": "workspace:*",
     "@hono/zod-validator": "^0.7.6",
-    "@neondatabase/serverless": "^1.2.2",
     "better-auth": "^1.4.0",
     "drizzle-orm": "^0.45.1",
     "hono": "^4.13.19",
+    "postgres": "^3.4.7",
     "yjs": "^13.6.33",
     "zod": "^3.25.76"
   },

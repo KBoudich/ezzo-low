@@ -30,6 +30,12 @@
   "env": {
     "staging": {
       "name": "ezzo-low-control-plane-staging",
+      "routes": [
+        {
+          "pattern": "low-staging-api.ezzo.app",
+          "custom_domain": true
+        }
+      ],
       "durable_objects": {
         "bindings": [
           {
@@ -47,6 +53,12 @@
     },
     "production": {
       "name": "ezzo-low-control-plane-prod",
+      "routes": [
+        {
+          "pattern": "low-api.ezzo.app",
+          "custom_domain": true
+        }
+      ],
       "durable_objects": {
         "bindings": [
           {
