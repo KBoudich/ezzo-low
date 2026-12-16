@@ -56,12 +56,12 @@ describe("SST's documented deploy policy", () => {
 
 describe("a role every repository of one owner can use, as in SST's GitHub Actions guide", () => {
   const base = {
-    owner: "KBoudich",
+    owner: "octocat",
     ownerId: 65,
     anyRepo: true,
     subjectFormat: "immutable" as const,
     allow: [{ branch: "main" }],
-    roleName: "ezzo-low-deploy-KBoudich",
+    roleName: "ezzo-low-deploy-octocat",
     managedPolicyArns: [],
     maxSessionSeconds: 3600,
     createOidcProvider: true,
@@ -87,8 +87,8 @@ describe("a role every repository of one owner can use, as in SST's GitHub Actio
       "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
     });
     expect(condition.StringLike?.["token.actions.githubusercontent.com:sub"]).toEqual([
-      "repo:KBoudich@65/*:ref:refs/heads/main",
-      "repo:KBoudich/*:ref:refs/heads/main",
+      "repo:octocat@65/*:ref:refs/heads/main",
+      "repo:octocat/*:ref:refs/heads/main",
     ]);
   });
 
@@ -96,7 +96,7 @@ describe("a role every repository of one owner can use, as in SST's GitHub Actio
     const { ownerId: _ownerId, ...noId } = base;
     expect(
       trust(noId as typeof base).StringLike?.["token.actions.githubusercontent.com:sub"],
-    ).toEqual(["repo:KBoudich/*:ref:refs/heads/main"]);
+    ).toEqual(["repo:octocat/*:ref:refs/heads/main"]);
   });
 
   test("never covers pull requests or environments, which a wildcard must not", () => {
@@ -121,7 +121,7 @@ describe("a role every repository of one owner can use, as in SST's GitHub Actio
 
   test("one repository still uses exact matching, as before", () => {
     const t = oidcRoleTemplate({
-      owner: "KBoudich",
+      owner: "octocat",
       repo: "app",
       ownerId: 65,
       repoId: 77,
@@ -146,7 +146,7 @@ describe("a role every repository of one owner can use, as in SST's GitHub Actio
       t.Resources.DeployRole.Properties.AssumeRolePolicyDocument.Statement[0]?.Condition;
     expect(condition?.StringLike).toBeUndefined();
     expect(condition?.StringEquals?.["token.actions.githubusercontent.com:sub"]).toEqual([
-      "repo:KBoudich@65/app@77:ref:refs/heads/main",
+      "repo:octocat@65/app@77:ref:refs/heads/main",
     ]);
   });
 });

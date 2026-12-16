@@ -1,6 +1,6 @@
 import { AvoidLib } from "libavoid-js";
-import { sample } from "/Users/kboudich/repos/ezzo-low/packages/graph/src/sample.ts";
-import { tidyPositions } from "/Users/kboudich/repos/ezzo-low/packages/web/src/tidy.ts";
+import { sample } from "../../../packages/graph/src/sample.ts";
+import { tidyPositions } from "../../../packages/web/src/tidy.ts";
 
 await AvoidLib.load();
 const Avoid = AvoidLib.getInstance();

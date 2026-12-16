@@ -9,5 +9,7 @@ dist
 *.tsbuildinfo
 packages/web/public/esbuild.wasm
 .omc/
-
+.gemini/
+.claude/
+.impeccable/
 .wrangler/

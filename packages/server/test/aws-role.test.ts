@@ -11,7 +11,7 @@ import { acceptFindings } from "./accept-findings";
 const ACCOUNT = "123456789012";
 const OTHER_ACCOUNT = "999999999999";
 const PROVIDER = `arn:aws:iam::${ACCOUNT}:oidc-provider/token.actions.githubusercontent.com`;
-const ROLE = `arn:aws:iam::${ACCOUNT}:role/ezzo-low-deploy-KBoudich`;
+const ROLE = `arn:aws:iam::${ACCOUNT}:role/ezzo-low-deploy-octocat`;
 
 type Call = { cmd: string[]; env: Record<string, string | undefined> };
 type Reply = { lines?: [string, Stream][]; code?: number; holdMs?: number };
@@ -114,10 +114,10 @@ function fakeGithub() {
   const state = { variableStatus: 0 };
   const github = {
     async getAuthenticatedLogin() {
-      return "KBoudich";
+      return "octocat";
     },
     async createRepoForAuthenticatedUser(name: string) {
-      return { owner: "KBoudich", repo: name, id: 81, ownerId: 65, defaultBranch: "main" };
+      return { owner: "octocat", repo: name, id: 81, ownerId: 65, defaultBranch: "main" };
     },
     async commitFiles() {
       return "commit-1";
@@ -169,7 +169,7 @@ async function setup(options: { connected?: boolean } = {}) {
     const id = ((await res.json()) as { stack: { id: string } }).stack.id;
     await acceptFindings(call, id);
     if (created) await call(`/api/stacks/${id}/repo`, "POST", {});
-    else await call(`/api/stacks/${id}/preview/repo`, "PUT", { owner: "KBoudich", name: "mine" });
+    else await call(`/api/stacks/${id}/preview/repo`, "PUT", { owner: "octocat", name: "mine" });
     return id;
   };
   const start = (id: string, body: unknown = { profile: "work", confirmAccountId: ACCOUNT }) =>
@@ -219,7 +219,7 @@ describe("the shared AWS deploy role", () => {
     expect(await s.status(id)).toMatchObject({ state: "done", account: ACCOUNT, roleArn: ROLE });
     expect(s.cmds("cloudformation deploy")).toHaveLength(1);
     expect(s.gh.variables).toEqual([
-      { owner: "KBoudich", repo: expect.any(String), name: "AWS_ROLE_ARN", value: ROLE },
+      { owner: "octocat", repo: expect.any(String), name: "AWS_ROLE_ARN", value: ROLE },
     ]);
     // Only the role variable: the boundary of the earlier per-stack design is gone.
     expect(s.gh.variables.map((v) => v.name)).toEqual(["AWS_ROLE_ARN"]);
@@ -233,7 +233,7 @@ describe("the shared AWS deploy role", () => {
     const template = await readTemplate(id);
     const role = template.Resources.DeployRole;
     expect(role.Type).toBe("AWS::IAM::Role");
-    expect(role.Properties.RoleName).toBe("ezzo-low-deploy-KBoudich");
+    expect(role.Properties.RoleName).toBe("ezzo-low-deploy-octocat");
     expect(role.Properties.ManagedPolicyArns).toEqual([]);
     const policy = role.Properties.Policies[0];
     expect(policy?.PolicyName).toBe("sst-deploy");
@@ -269,8 +269,8 @@ describe("the shared AWS deploy role", () => {
     });
     const subjects = condition?.StringLike["token.actions.githubusercontent.com:sub"] ?? [];
     expect(subjects).toEqual([
-      "repo:KBoudich@65/*:ref:refs/heads/main",
-      "repo:KBoudich/*:ref:refs/heads/main",
+      "repo:octocat@65/*:ref:refs/heads/main",
+      "repo:octocat/*:ref:refs/heads/main",
     ]);
     expect(subjects.some((x) => x.includes("pull_request") || x.includes("environment"))).toBe(
       false,
@@ -456,8 +456,8 @@ describe("the shared AWS deploy role", () => {
         await writeFile(
           join(home, "stacks", id, "preview.json"),
           JSON.stringify({
-            repo: { owner: "KBoudich", name: "other", id: 999, ownerId: 65, defaultBranch: "main" },
-            stage: "preview-kboudich",
+            repo: { owner: "octocat", name: "other", id: 999, ownerId: 65, defaultBranch: "main" },
+            stage: "preview-octocat",
             dispatched: false,
             createdByUs: true,
           }),
