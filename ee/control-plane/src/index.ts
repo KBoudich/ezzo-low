@@ -44,6 +44,13 @@ export {
   type SecurityImpactSummary,
 } from "./impact";
 export {
+  type CloudflareSandboxHandle,
+  type CloudflareSandboxOrchestratorOptions,
+  createCloudflareSandboxOrchestrator,
+  type SandboxOrchestrator,
+  type SandboxSessionInfo,
+} from "./sandbox";
+export {
   type AuditLogEntry,
   type ChallengeRecord,
   type CommentRecord,
