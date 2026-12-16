@@ -14,7 +14,7 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
-    "@octokit/openapi-types": "^29.0.1"
+    "@octokit/openapi-types": "^30.0.0"
   },
   "license": "MIT"
 }
