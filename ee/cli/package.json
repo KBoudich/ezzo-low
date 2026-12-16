@@ -1,0 +1,24 @@
+{
+  "name": "@ezzo-low/ee-cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "LicenseRef-ELv2",
+  "bin": {
+    "ezzo-connect": "./src/main.ts"
+  },
+  "exports": {
+    ".": "./src/connect.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@ezzo-low/collab": "workspace:*",
+    "@ezzo-low/graph": "workspace:*",
+    "@ezzo-low/sync": "workspace:*"
+  },
+  "devDependencies": {
+    "@ezzo-low/ee-control-plane": "workspace:*"
+  }
+}

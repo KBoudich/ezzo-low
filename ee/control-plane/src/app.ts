@@ -1,3 +1,4 @@
+/// <reference path="../../../packages/collab/src/cloudflare.d.ts" />
 import { type RoomRole, signRoomToken } from "@ezzo-low/collab/auth";
 import type { GovernanceEvent } from "@ezzo-low/collab/protocol";
 import { emptyGraph, Graph } from "@ezzo-low/graph";
@@ -17,6 +18,7 @@ import {
 import { compareCounterProposal, evaluateProposalQuorum, generateAdrMarkdown } from "./governance";
 import { graphHash, threeWayMergeGraph } from "./graphDiff";
 import { computeProposalImpact, formatImpactMarkdown } from "./impact";
+import type { SandboxOrchestrator } from "./sandbox";
 import type { ControlPlaneStore } from "./store";
 
 export interface AuthenticatedActor {
@@ -64,6 +66,8 @@ export interface ControlPlaneOptions {
   githubMirror?: GitHubMirrorAdapter;
   /** Optional Stripe Checkout & Customer Portal billing client. */
   billing?: StripeBillingClient;
+  /** Optional Cloudflare Containers SSR preview sandbox orchestrator. */
+  sandbox?: SandboxOrchestrator;
   /** Optional Stripe webhook signing secret (`whsec_...`) for HMAC-SHA256 verification. */
   stripeWebhookSecret?: string;
   /** Room JWT TTL in seconds (default: 300s / 5 minutes). */
@@ -174,6 +178,16 @@ const billingPortalRequest = z.object({
   returnUrl: z.string().url(),
 });
 
+const sandboxStartRequest = z.object({
+  workspaceKey: z.string().trim().min(1).max(160),
+  files: z.record(z.string(), z.string()),
+});
+
+const sandboxUpdateRequest = z.object({
+  changed: z.record(z.string(), z.string()).default({}),
+  removed: z.array(z.string()).default([]),
+});
+
 const ROLE_RANK: Record<WorkspaceRole, number> = {
   reviewer: 0,
   builder: 1,
@@ -268,8 +282,16 @@ async function verifyStripeSignature(
  * Runs natively on Cloudflare Workers (with direct `ProjectRoom` DO bindings) or Bun locally.
  */
 export function createControlPlaneApp(options: ControlPlaneOptions) {
-  const { store, roomSigningKey, resolveActor, rooms, githubMirror, billing, stripeWebhookSecret } =
-    options;
+  const {
+    store,
+    roomSigningKey,
+    resolveActor,
+    rooms,
+    githubMirror,
+    billing,
+    sandbox,
+    stripeWebhookSecret,
+  } = options;
   const ttl = options.roomTokenTtlSeconds ?? 300;
 
   const app = new Hono()
@@ -1246,6 +1268,73 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         return c.json(session);
       },
     )
+
+    .post("/rpc/sandboxes/start", zValidator("json", sandboxStartRequest), async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+      if (!sandbox) return c.json({ error: "Remote preview sandboxes are not configured" }, 503);
+
+      const body = c.req.valid("json");
+      const stackId = body.workspaceKey.split(":")[0]!;
+      const stack = await store.getStack(stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+      const entitlement = await store.getEntitlement(stack.orgId);
+      if (!entitlement || !isEntitledForCollab(entitlement.plan, entitlement.status)) {
+        return c.json(
+          { error: "Active Team or Enterprise subscription required for SSR previews" },
+          402,
+        );
+      }
+
+      const session = await sandbox.start({
+        workspaceKey: body.workspaceKey,
+        files: body.files,
+      });
+
+      await store.appendAuditLog({
+        orgId: stack.orgId,
+        actorId: actor.userId,
+        action: "sandbox.started",
+        targetType: "sandbox",
+        targetId: session.sessionId,
+        metadata: { stackId, workspaceKey: body.workspaceKey, previewUrl: session.previewUrl },
+      });
+
+      return c.json(session, 201);
+    })
+
+    .patch(
+      "/rpc/sandboxes/:sessionId/files",
+      zValidator("json", sandboxUpdateRequest),
+      async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+        if (!sandbox) return c.json({ error: "Remote preview sandboxes are not configured" }, 503);
+
+        const sessionId = c.req.param("sessionId");
+        const body = c.req.valid("json");
+        await sandbox.updateFiles({
+          sessionId,
+          changed: body.changed,
+          removed: body.removed,
+        });
+        return c.json({ ok: true });
+      },
+    )
+
+    .delete("/rpc/sandboxes/:sessionId", async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+      if (!sandbox) return c.json({ error: "Remote preview sandboxes are not configured" }, 503);
+
+      const sessionId = c.req.param("sessionId");
+      await sandbox.stop(sessionId);
+      return c.json({ ok: true });
+    })
 
     .post(
       "/rpc/orgs/:orgId/members/:userId/revoke",
