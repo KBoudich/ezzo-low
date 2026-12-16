@@ -21,7 +21,7 @@
     "@ezzo-low/graph": "workspace:*",
     "@ezzo-low/templates": "workspace:*",
     "ai": "7.0.163",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
