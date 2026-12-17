@@ -4,6 +4,7 @@ import { WorkspaceBackendProvider } from "@ezzo-low/web/workspaceBackend";
 import { useEffect, useMemo, useState } from "react";
 import { type AuthProvidersState, LandingPage } from "./LandingPage";
 import { OrgModal } from "./OrgModal";
+import "./orgModal.css";
 
 interface SessionUser {
   id: string;
@@ -48,6 +49,13 @@ export function CloudApp() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [orgModalOpen, setOrgModalOpen] = useState(false);
+  const [inStackView, setInStackView] = useState(() => window.location.hash.startsWith("#/stack/"));
+
+  useEffect(() => {
+    const syncHash = () => setInStackView(window.location.hash.startsWith("#/stack/"));
+    window.addEventListener("hashchange", syncHash);
+    return () => window.removeEventListener("hashchange", syncHash);
+  }, []);
 
   useEffect(() => {
     if (user) return;
@@ -81,6 +89,7 @@ export function CloudApp() {
       controlPlaneBaseUrl: CONTROL_PLANE_URL,
       localUser: { userId: user.id, name: user.name },
       useRemoteStacks: !isDevBypass,
+      onOpenOrgSettings: () => setOrgModalOpen(true),
       ...(isDevBypass ? { getControlPlaneHeaders: () => ({ "x-test-user": user.id }) } : {}),
       fetchRoomToken: async (stackId, branch = "main") => {
         if (isDevBypass) {
@@ -152,25 +161,31 @@ export function CloudApp() {
     );
   }
 
+  const initials =
+    user.name
+      .trim()
+      .split(/\s+/)
+      .map((s) => s[0])
+      .join("")
+      .slice(0, 2)
+      .toUpperCase() || "U";
+
   return (
     <WorkspaceBackendProvider backend={backend}>
       <App />
-      <button
-        type="button"
-        onClick={() => setOrgModalOpen(true)}
-        title="Organization, invites, and Stripe billing"
-        style={{
-          position: "fixed",
-          bottom: "12px",
-          left: "12px",
-          zIndex: 90,
-          fontSize: "11px",
-          padding: "5px 10px",
-          borderRadius: "999px",
-        }}
-      >
-        Org &amp; Billing · {user.name}
-      </button>
+      {!inStackView && (
+        <button
+          type="button"
+          className="ez-home-account"
+          onClick={() => setOrgModalOpen(true)}
+          title="Workspace, teammates, cloud accounts, and billing"
+        >
+          <span className="ez-home-avatar" aria-hidden="true">
+            {initials}
+          </span>
+          <span>{user.name}</span>
+        </button>
+      )}
       {orgModalOpen && (
         <OrgModal
           controlPlaneUrl={CONTROL_PLANE_URL}

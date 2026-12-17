@@ -40,6 +40,8 @@ export interface CloudWorkspaceOptions {
   useRemoteStacks?: boolean;
   /** Active organization ID for remote stack CRUD (auto-bootstrapped on first call if omitted). */
   orgId?: string;
+  /** Opens the Organization, Cloud Pinning & Billing modal from the top header bar. */
+  onOpenOrgSettings?: () => void;
 }
 
 interface RoomSnapshot {
@@ -259,14 +261,68 @@ function useSharedRoom(pool: SharedRoomPool, stackId: string): RoomSnapshot {
 function CloudHeaderExtras({
   ctx,
   pool,
+  userName,
   onFollowPeer,
+  onOpenOrgSettings,
 }: {
   ctx: WorkspaceSlotContext;
   pool: SharedRoomPool;
+  userName: string;
   onFollowPeer?: (peer: PeerPresence) => void;
+  onOpenOrgSettings?: () => void;
 }) {
   const { peers, status } = useSharedRoom(pool, ctx.stackId);
-  return <PresenceAvatars peers={peers} connectionStatus={status} onFollowPeer={onFollowPeer} />;
+  const initials =
+    userName
+      .trim()
+      .split(/\s+/)
+      .map((s) => s[0])
+      .join("")
+      .slice(0, 2)
+      .toUpperCase() || "U";
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+      <PresenceAvatars peers={peers} connectionStatus={status} onFollowPeer={onFollowPeer} />
+      {onOpenOrgSettings && (
+        <button
+          type="button"
+          onClick={onOpenOrgSettings}
+          title="Workspace, teammates, cloud accounts, and billing"
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "6px",
+            fontSize: "12px",
+            padding: "3px 9px 3px 5px",
+            borderRadius: "99px",
+            border: "1px solid var(--line)",
+            background: "var(--bg)",
+            color: "var(--ink)",
+            cursor: "pointer",
+          }}
+        >
+          <span
+            aria-hidden="true"
+            style={{
+              width: "18px",
+              height: "18px",
+              borderRadius: "99px",
+              background: "color-mix(in srgb, var(--accent) 22%, var(--panel))",
+              color: "var(--accent)",
+              fontSize: "10px",
+              fontWeight: 700,
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            {initials}
+          </span>
+          <span>{userName}</span>
+        </button>
+      )}
+    </span>
+  );
 }
 
 function CloudCanvasOverlay({ ctx, pool }: { ctx: WorkspaceSlotContext; pool: SharedRoomPool }) {
@@ -460,7 +516,9 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
         <CloudHeaderExtras
           ctx={ctx}
           pool={pool}
+          userName={options.localUser.name}
           onFollowPeer={(peer) => pool.triggerFollow(ctx.stackId, peer)}
+          {...(options.onOpenOrgSettings ? { onOpenOrgSettings: options.onOpenOrgSettings } : {})}
         />
       ),
       renderCanvasOverlay: (ctx) => <CloudCanvasOverlay ctx={ctx} pool={pool} />,
