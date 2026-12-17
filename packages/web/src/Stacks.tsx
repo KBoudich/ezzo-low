@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, api, type StackMeta, type Starter } from "./api";
+import { ApiError, type StackMeta, type Starter } from "./api";
+import { useWorkspaceBackend } from "./workspaceBackend";
 
 /** Shown when the local server cannot be reached: the designer alone has nowhere to keep stacks. */
 export function ServerDown({ onRetry }: { onRetry: () => void }) {
@@ -36,6 +37,7 @@ export function StackList({
   onOpen: (id: string) => void;
   onServerDown: () => void;
 }) {
+  const { api, mode } = useWorkspaceBackend();
   const [stacks, setStacks] = useState<StackMeta[]>();
   const [name, setName] = useState("");
   const [starter, setStarter] = useState<Starter>("orders");
@@ -52,7 +54,7 @@ export function StackList({
     },
     [onServerDown],
   );
-  const load = useCallback(() => api.listStacks().then(setStacks).catch(fail), [fail]);
+  const load = useCallback(() => api.listStacks().then(setStacks).catch(fail), [api, fail]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -75,8 +77,9 @@ export function StackList({
       <div className="card wide">
         <h2>Stacks</h2>
         <p className="sub">
-          Each stack is a real SST project folder on this machine. You can open it in your editor,
-          and it keeps working without this app.
+          {mode === "cloud"
+            ? "Each stack is saved in your Ezzo Cloud workspace and synced in real time with your team."
+            : "Each stack is a real SST project folder on this machine. You can open it in your editor, and it keeps working without this app."}
         </p>
 
         <form

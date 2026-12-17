@@ -1511,17 +1511,17 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   // ---- points to go back to: the stack just before each accepted assistant change
   const [snapshots, setSnapshots] = useState<SnapshotSummary[]>([]);
   useEffect(() => {
-    api
+    backend.api
       .listSnapshots(stackId)
       .then(setSnapshots)
       .catch(() => {});
-  }, [stackId]);
+  }, [backend.api, stackId]);
 
   /** Saves the stack as it is now. Resolves to false (and says so) if it could not be kept. */
   const checkpoint = useCallback(
     async (label: string, messageId?: string): Promise<boolean> => {
       try {
-        const snap = await api.saveSnapshot(stackId, {
+        const snap = await backend.api.saveSnapshot(stackId, {
           ...latest.current,
           // The request that led to it, shortened: a long request is fine as a label's start.
           label: label.length > 200 ? `${label.slice(0, 199)}…` : label,
@@ -1534,7 +1534,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         return false;
       }
     },
-    [stackId, say],
+    [stackId, say, backend.api.saveSnapshot],
   );
 
   /** Puts the canvas, code and files back as they were. The state left behind is kept first, so this can be undone. */
@@ -1618,7 +1618,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       dirty.current = false;
       setSaveState("saving");
       try {
-        await api.saveStack(stackId, latest.current);
+        await backend.api.saveStack(stackId, latest.current);
         setSaveState(dirty.current ? "saving" : "saved");
       } catch (err) {
         dirty.current = true;
@@ -1628,7 +1628,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     });
     saves.current = next.catch(() => {});
     return next;
-  }, [stackId]);
+  }, [backend.api, stackId]);
 
   const firstRender = useRef(true);
   // biome-ignore lint/correctness/useExhaustiveDependencies: any edit to these three means "needs saving"
@@ -3398,12 +3398,14 @@ function EdgeInspector({
 }
 
 /** `#/stack/<id>` opens a stack; no hash shows the list. The hash survives a reload. */
-const idFromHash = (): string | undefined => /^#\/stack\/([a-z0-9-]+)$/.exec(location.hash)?.[1];
+const idFromHash = (): string | undefined =>
+  /^#\/stack\/([a-zA-Z0-9_-]+)$/.exec(location.hash)?.[1];
 const openStack = (id?: string) => {
   location.hash = id ? `#/stack/${id}` : "";
 };
 
 export function App() {
+  const { api: workspaceApi } = useWorkspaceBackend();
   const [id, setId] = useState(idFromHash);
   const [stack, setStack] = useState<StackContents>();
   const [down, setDown] = useState(false);
@@ -3422,7 +3424,7 @@ export function App() {
     setError(undefined);
     if (!id) return;
     let cancelled = false;
-    api
+    workspaceApi
       .readStack(id)
       .then((loaded) => !cancelled && setStack(loaded))
       .catch((err: Error) => {
@@ -3433,7 +3435,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [id, attempt]);
+  }, [id, attempt, workspaceApi]);
 
   if (down) {
     return (
