@@ -789,14 +789,13 @@ Decision: Adopted Option B (-$32/mo idle)`}
             </span>
           </button>
         </div>
-        <div className="ez-modal-foot">
-          <span>Password registration is disabled.</span>
-          {allowLocalDevMode && onLocalDevLogin && (
+        {allowLocalDevMode && onLocalDevLogin && (
+          <div className="ez-modal-foot">
             <button type="button" className="ez-btn" onClick={onLocalDevLogin}>
               Local Dev Mode
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </dialog>
     </div>
   );
