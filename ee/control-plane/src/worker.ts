@@ -2,7 +2,6 @@ import { importRoomPrivateKey } from "@ezzo-low/collab/auth";
 import { type CollabEnv, ProjectRoom, default as roomWorker } from "@ezzo-low/collab/worker";
 import { createControlPlaneApp, createDurableObjectBroadcaster } from "./app";
 import { createControlPlaneAuth } from "./auth";
-import { evaluateSignupGate, extractAllowedHostnames, verifyTurnstileToken } from "./authGuard";
 import { createStripeBillingClient } from "./billing";
 import { DrizzleControlPlaneStore, type DrizzlePgDb } from "./db/drizzleStore";
 import { createGitHubAppMirror } from "./githubMirror";
@@ -27,11 +26,13 @@ export interface ControlPlaneWorkerEnv extends CollabEnv {
   /** Optional GitHub App credentials for 1:1 PR mirroring & `Ezzo Governance` Check Runs. */
   GITHUB_APP_ID?: string;
   GITHUB_APP_PRIVATE_KEY?: string;
-  /** Optional GitHub/Google OAuth credentials for `better-auth`. */
+  /** GitHub & GitLab OAuth credentials for `better-auth` (OAuth-only authentication). */
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
-  GOOGLE_CLIENT_ID?: string;
-  GOOGLE_CLIENT_SECRET?: string;
+  GITLAB_CLIENT_ID?: string;
+  GITLAB_CLIENT_SECRET?: string;
+  /** Optional self-hosted GitLab issuer URL (defaults to https://gitlab.com). */
+  GITLAB_ISSUER?: string;
   /** Optional Cloudflare Hyperdrive binding pointing at Neon PostgreSQL. */
   HYPERDRIVE?: { connectionString: string };
   /** Fallback PostgreSQL connection string for local `wrangler dev`. */
@@ -113,8 +114,14 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
         ...(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET
           ? { github: { clientId: env.GITHUB_CLIENT_ID, clientSecret: env.GITHUB_CLIENT_SECRET } }
           : {}),
-        ...(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
-          ? { google: { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET } }
+        ...(env.GITLAB_CLIENT_ID && env.GITLAB_CLIENT_SECRET
+          ? {
+              gitlab: {
+                clientId: env.GITLAB_CLIENT_ID,
+                clientSecret: env.GITLAB_CLIENT_SECRET,
+                ...(env.GITLAB_ISSUER ? { issuer: env.GITLAB_ISSUER } : {}),
+              },
+            }
           : {}),
       });
 
@@ -123,76 +130,32 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
         const res = Response.json({
           turnstileSiteKey: env.TURNSTILE_SITE_KEY || null,
           inviteRequired: Boolean(env.SIGNUP_INVITE_CODE?.trim()),
-          signupDisabled: env.SIGNUP_DISABLED === "true",
+          passwordAuthEnabled: false,
           providers: {
             github: Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
-            google: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
+            gitlab: Boolean(env.GITLAB_CLIENT_ID && env.GITLAB_CLIENT_SECRET),
           },
         });
         return applyCors(request, res, env.ALLOWED_ORIGINS);
       }
 
-      // 2b. Self-hosted MIT `better-auth` endpoints with signup gate + Turnstile bot protection
+      // 2b. Self-hosted MIT `better-auth` endpoints (OAuth-only: GitHub & GitLab)
       if (url.pathname.startsWith("/api/auth/")) {
-        if (request.method === "POST" && url.pathname === "/api/auth/sign-up/email") {
-          const cloned = request.clone();
-          const body = (await cloned.json().catch(() => ({}))) as { email?: string };
-          const gate = evaluateSignupGate({
-            email: typeof body.email === "string" ? body.email : "",
-            signupDisabled: env.SIGNUP_DISABLED === "true",
-            ...(env.SIGNUP_ALLOWLIST ? { allowlistRaw: env.SIGNUP_ALLOWLIST } : {}),
-            ...(env.SIGNUP_INVITE_CODE ? { inviteCodeExpected: env.SIGNUP_INVITE_CODE } : {}),
-            inviteCodeProvided: request.headers.get("x-ezzo-invite-code"),
-          });
-          if (!gate.ok) {
-            return applyCors(
-              request,
-              Response.json({ message: gate.error, error: gate.error }, { status: gate.status }),
-              env.ALLOWED_ORIGINS,
-            );
-          }
-
-          if (env.TURNSTILE_SECRET) {
-            const verify = await verifyTurnstileToken({
-              secret: env.TURNSTILE_SECRET,
-              token: request.headers.get("cf-turnstile-response"),
-              remoteIp: request.headers.get("cf-connecting-ip"),
-              expectedAction: "signup",
-              expectedHostnames: extractAllowedHostnames(env.ALLOWED_ORIGINS),
-            });
-            if (!verify.ok) {
-              return applyCors(
-                request,
-                Response.json(
-                  { message: verify.error, error: verify.error },
-                  { status: verify.status },
-                ),
-                env.ALLOWED_ORIGINS,
-              );
-            }
-          }
-        } else if (
+        if (
           request.method === "POST" &&
-          url.pathname === "/api/auth/sign-in/email" &&
-          env.TURNSTILE_SECRET
+          (url.pathname === "/api/auth/sign-up/email" || url.pathname === "/api/auth/sign-in/email")
         ) {
-          const verify = await verifyTurnstileToken({
-            secret: env.TURNSTILE_SECRET,
-            token: request.headers.get("cf-turnstile-response"),
-            remoteIp: request.headers.get("cf-connecting-ip"),
-            expectedAction: "signin",
-            expectedHostnames: extractAllowedHostnames(env.ALLOWED_ORIGINS),
-          });
-          if (!verify.ok) {
-            return applyCors(
-              request,
-              Response.json(
-                { message: verify.error, error: verify.error },
-                { status: verify.status },
-              ),
-              env.ALLOWED_ORIGINS,
-            );
-          }
+          return applyCors(
+            request,
+            Response.json(
+              {
+                message: "Password authentication is disabled. Sign in with GitHub or GitLab.",
+                error: "Password authentication is disabled. Sign in with GitHub or GitLab.",
+              },
+              { status: 403 },
+            ),
+            env.ALLOWED_ORIGINS,
+          );
         }
 
         const authRes = await auth.handler(request);
