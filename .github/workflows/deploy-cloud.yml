@@ -104,6 +104,7 @@ jobs:
   deploy-cloud-app:
     name: Build & Deploy Cloud App Frontend (Cloudflare)
     needs: deploy-control-plane
+    if: ${{ always() && needs.deploy-control-plane.result == 'success' }}
     runs-on: ubuntu-latest
     environment:
       name: ${{ inputs.environment || 'staging' }}
