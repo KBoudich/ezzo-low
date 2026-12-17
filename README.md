@@ -19,8 +19,6 @@ An open-source, two-way visual cloud builder for **AWS** and **Cloudflare** — 
   <img src="./docs/media/ezzo-low-preview.gif" alt="ezzo-low — Live visual cloud canvas syncing two-way with SST v4 TypeScript" width="100%" />
 </a>
 
-*[Watch full 1080p HD launch video with music & SFX (`ezzo-low-launch.mp4`)](./docs/media/ezzo-low-launch.mp4)*
-
 </div>
 
 ---
