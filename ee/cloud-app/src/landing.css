@@ -12,7 +12,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  max-width: 1180px;
+  max-width: 1200px;
   width: 100%;
   margin: 0 auto;
   padding: 18px 24px;
@@ -31,8 +31,8 @@
 }
 
 .ez-brand-mark {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: 5px;
   border: 1px solid var(--line);
   background: var(--panel);
@@ -73,11 +73,15 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  transition: border-color 120ms ease, background-color 120ms ease;
+  transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
 }
 
 .ez-btn:hover:not(:disabled) {
   border-color: var(--accent);
+}
+
+.ez-btn:active:not(:disabled) {
+  transform: translateY(1px);
 }
 
 .ez-btn:focus-visible {
@@ -106,28 +110,29 @@
   filter: brightness(1.06);
 }
 
+/* Hero */
 .ez-hero {
-  max-width: 1180px;
+  max-width: 1200px;
   width: 100%;
   margin: 0 auto;
-  padding: 56px 24px 48px;
+  padding: 52px 24px 44px;
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.15fr);
-  gap: 48px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 44px;
   align-items: center;
 }
 
-@media (max-width: 920px) {
+@media (max-width: 960px) {
   .ez-hero {
     grid-template-columns: 1fr;
-    padding: 36px 20px 32px;
+    padding: 34px 20px 28px;
     gap: 32px;
   }
 }
 
 .ez-hero-title {
-  margin: 0 0 18px;
-  font-size: clamp(32px, 4.2vw, 48px);
+  margin: 0 0 16px;
+  font-size: clamp(32px, 4vw, 46px);
   line-height: 1.08;
   letter-spacing: -0.03em;
   font-weight: 700;
@@ -135,11 +140,11 @@
 }
 
 .ez-hero-lead {
-  margin: 0 0 28px;
-  font-size: 16px;
+  margin: 0 0 26px;
+  font-size: 15.5px;
   line-height: 1.6;
   color: var(--muted);
-  max-width: 52ch;
+  max-width: 50ch;
 }
 
 .ez-hero-cta {
@@ -147,13 +152,13 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  margin-bottom: 24px;
+  margin-bottom: 20px;
 }
 
 .ez-cmd-box {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: 7px;
@@ -166,10 +171,13 @@
 .ez-hero-note {
   margin: 0;
   font-size: 12.5px;
+  line-height: 1.5;
   color: var(--muted);
 }
 
+/* Live Architecture Blueprint */
 .ez-blueprint {
+  margin: 0;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--panel);
@@ -192,15 +200,22 @@
   font-weight: 600;
 }
 
-.ez-status-chip {
+.ez-cloud-pills {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 8px;
+}
+
+.ez-cloud-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
   border-radius: 99px;
   border: 1px solid var(--line);
   font-size: 11px;
   color: var(--ink);
+  background: var(--bg);
 }
 
 .ez-status-dot {
@@ -211,9 +226,12 @@
 }
 
 .ez-blueprint-canvas {
-  padding: 20px;
+  padding: 18px;
   background-color: var(--bg);
-  background-image: radial-gradient(color-mix(in srgb, var(--muted) 32%, transparent) 1px, transparent 1px);
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--muted) 30%, transparent) 1px,
+    transparent 1px
+  );
   background-size: 18px 18px;
 }
 
@@ -221,6 +239,38 @@
   display: block;
   width: 100%;
   height: auto;
+}
+
+.ez-link-flow {
+  stroke-dasharray: 5 5;
+  animation: ez-flow 1.8s linear infinite;
+}
+
+.ez-peer-cursor {
+  animation: ez-cursor-drift 7.5s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+.ez-node-focus {
+  transition: stroke 240ms ease, opacity 240ms ease;
+}
+
+@keyframes ez-flow {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+
+@keyframes ez-cursor-drift {
+  0%,
+  100% {
+    transform: translate(248px, 134px);
+  }
+  38% {
+    transform: translate(392px, 78px);
+  }
+  72% {
+    transform: translate(388px, 174px);
+  }
 }
 
 .ez-blueprint-foot {
@@ -236,56 +286,218 @@
   font-variant-numeric: tabular-nums;
 }
 
-.ez-specs {
-  max-width: 1180px;
+/* Interactive 4-Step Workflow */
+.ez-workflow {
+  max-width: 1200px;
   width: 100%;
   margin: 0 auto;
-  padding: 8px 24px 64px;
+  padding: 12px 24px 64px;
 }
 
-.ez-spec-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+.ez-workflow-shell {
   border-top: 1px solid var(--line);
+  padding-top: 28px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 32px;
+  align-items: start;
 }
 
 @media (max-width: 920px) {
-  .ez-spec-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 560px) {
-  .ez-spec-grid {
+  .ez-workflow-shell {
     grid-template-columns: 1fr;
+    gap: 24px;
   }
 }
 
-.ez-spec-item {
-  padding: 22px 20px 16px 0;
-  border-bottom: 1px solid var(--line);
+.ez-step-list {
+  display: flex;
+  flex-direction: column;
 }
 
-.ez-spec-num {
+.ez-step-btn {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 16px 14px;
+  color: var(--ink);
+  cursor: pointer;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  position: relative;
+  transition: background-color 160ms ease;
+}
+
+.ez-step-btn:hover {
+  background: color-mix(in srgb, var(--panel) 65%, transparent);
+}
+
+.ez-step-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.ez-step-btn[aria-selected="true"] {
+  background: var(--panel);
+}
+
+.ez-step-bar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2.5px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.ez-step-bar-fill {
+  width: 100%;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: top;
+  transform: scaleY(0);
+}
+
+.ez-step-btn[aria-selected="true"] .ez-step-bar-fill {
+  animation: ez-step-progress 5.5s linear forwards;
+}
+
+.ez-workflow-shell[data-paused="true"] .ez-step-btn[aria-selected="true"] .ez-step-bar-fill {
+  animation: none;
+  transform: scaleY(1);
+}
+
+@keyframes ez-step-progress {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+.ez-step-num {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: var(--muted);
+  padding-top: 2px;
+}
+
+.ez-step-btn[aria-selected="true"] .ez-step-num {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.ez-step-title {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  margin-bottom: 4px;
+}
+
+.ez-step-desc {
+  display: block;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* Live Step Preview Panel */
+.ez-stage {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  overflow: hidden;
+  min-height: 280px;
+  display: flex;
+  flex-direction: column;
+}
+
+.ez-stage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 11.5px;
   color: var(--muted);
-  margin-bottom: 8px;
 }
 
-.ez-spec-item h3 {
-  margin: 0 0 6px;
-  font-size: 14.5px;
-  font-weight: 600;
-  color: var(--ink);
-  letter-spacing: -0.01em;
+.ez-stage-body {
+  padding: 18px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  animation: ez-stage-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.ez-spec-item p {
+@keyframes ez-stage-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ez-stage-code {
   margin: 0;
-  font-size: 13px;
+  padding: 14px;
+  border-radius: 7px;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
   line-height: 1.55;
+  overflow-x: auto;
+}
+
+.ez-stage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  font-size: 12.5px;
+}
+
+.ez-stage-row strong {
+  color: var(--ink);
+}
+
+.ez-stage-tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
   color: var(--muted);
+}
+
+.ez-stage-tag.ok {
+  border-color: color-mix(in srgb, var(--ok) 45%, transparent);
+  color: var(--ok);
+}
+
+.ez-stage-tag.warn {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent);
 }
 
 .ez-footer {
@@ -294,7 +506,7 @@
 }
 
 .ez-footer-inner {
-  max-width: 1180px;
+  max-width: 1200px;
   margin: 0 auto;
   padding: 18px 24px;
   display: flex;
@@ -305,39 +517,47 @@
   color: var(--muted);
 }
 
-/* Auth Modal */
-.ez-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 200;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-}
-
-.ez-modal-scrim {
-  position: fixed;
-  inset: 0;
-  border: 0;
-  padding: 0;
-  background: rgb(0 0 0 / 0.64);
-  cursor: default;
-}
-
-.ez-modal {
-  position: relative;
-  z-index: 1;
-  width: 100%;
-  max-width: 400px;
+/* Native <dialog> Auth Modal (modern-web-guidance compliant) */
+dialog.ez-modal {
+  width: min(400px, calc(100vw - 32px));
+  padding: 24px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--panel);
   color: var(--ink);
-  padding: 24px;
+  box-shadow: 0 20px 50px rgb(0 0 0 / 0.35);
+  opacity: 0;
+  transform: translateY(8px) scale(0.98);
+  transition:
+    opacity 180ms ease-out,
+    transform 180ms ease-out,
+    display 180ms allow-discrete,
+    overlay 180ms allow-discrete;
+}
+
+dialog.ez-modal[open] {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+@starting-style {
+  dialog.ez-modal[open] {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+
+dialog.ez-modal:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.ez-modal::backdrop {
+  background: rgb(0 0 0 / 0.62);
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 .ez-modal-head {
@@ -347,7 +567,7 @@
   gap: 12px;
 }
 
-.ez-modal-head h2 {
+.ez-modal-head h1 {
   margin: 0;
   font-size: 18px;
   letter-spacing: -0.02em;
@@ -407,4 +627,19 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ez-link-flow,
+  .ez-peer-cursor,
+  .ez-step-btn[aria-selected="true"] .ez-step-bar-fill,
+  .ez-stage-body {
+    animation: none;
+  }
+  .ez-step-btn[aria-selected="true"] .ez-step-bar-fill {
+    transform: scaleY(1);
+  }
+  dialog.ez-modal {
+    transition: none;
+  }
 }
