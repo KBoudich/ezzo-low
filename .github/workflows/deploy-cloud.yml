@@ -53,7 +53,7 @@ jobs:
       - run: bun run check:oss
 
   migrate-db:
-    name: Migrate Neon PostgreSQL
+    name: Migrate PostgreSQL (StackGres)
     needs: preflight
     if: ${{ !inputs.skip_migrations }}
     runs-on: ubuntu-latest
@@ -87,12 +87,11 @@ jobs:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
       - name: Deploy ee/control-plane Worker & ProjectRoom Durable Objects
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: ee/control-plane
-          command: deploy --env ${{ inputs.environment || 'staging' }}
+        working-directory: ee/control-plane
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: bunx wrangler@4 deploy --env ${{ inputs.environment || 'staging' }}
       - name: Smoke check control-plane /health
         if: ${{ vars.CONTROL_PLANE_URL != '' }}
         env:
@@ -125,12 +124,11 @@ jobs:
           fi
           bun run --filter=@ezzo-low/ee-cloud-app build
       - name: Deploy ee/cloud-app Static Assets Worker
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: ee/cloud-app
-          command: deploy --env ${{ inputs.environment || 'staging' }}
+        working-directory: ee/cloud-app
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: bunx wrangler@4 deploy --env ${{ inputs.environment || 'staging' }}
       - name: Smoke check cloud-app frontend
         if: ${{ vars.CLOUD_APP_URL != '' }}
         env:
