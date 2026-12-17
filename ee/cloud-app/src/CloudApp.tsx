@@ -403,14 +403,20 @@ export function CloudApp() {
           isDevMode={ALLOW_LOCAL_DEV_MODE && user.id.startsWith("dev_")}
           onClose={() => setOrgModalOpen(false)}
           onSignOut={() => {
-            if (!user.id.startsWith("dev_")) {
-              void fetch(`${CONTROL_PLANE_URL}/api/auth/sign-out`, {
-                method: "POST",
-                credentials: "include",
-              });
-            }
-            setOrgModalOpen(false);
-            setUser(null);
+            void (async () => {
+              if (!user.id.startsWith("dev_")) {
+                await fetch(`${CONTROL_PLANE_URL}/api/auth/sign-out`, {
+                  method: "POST",
+                  credentials: "include",
+                  headers: { "content-type": "application/json" },
+                  body: "{}",
+                }).catch(() => {});
+              }
+              window.location.hash = "";
+              setOrgModalOpen(false);
+              setChecking(false);
+              setUser(null);
+            })();
           }}
         />
       )}
