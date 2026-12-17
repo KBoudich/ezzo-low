@@ -13,3 +13,4 @@ packages/web/public/esbuild.wasm
 .claude/
 .impeccable/
 .wrangler/
+brag-output*/

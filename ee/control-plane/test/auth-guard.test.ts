@@ -8,23 +8,21 @@ import {
 
 describe("Auth Hardening: Signup Gate & Cloudflare Turnstile Siteverify", () => {
   test("enforces email/domain allowlist, invite codes, and signup disable switch", () => {
-    expect(
-      isEmailAllowlisted("karim.boudich@gmail.com", "karim.boudich@gmail.com,*@ezzo.app"),
-    ).toBe(true);
-    expect(isEmailAllowlisted("ALICE@EZZO.APP", "karim.boudich@gmail.com,*@ezzo.app")).toBe(true);
-    expect(isEmailAllowlisted("bot@spam.xyz", "karim.boudich@gmail.com,*@ezzo.app")).toBe(false);
+    expect(isEmailAllowlisted("founder@example.com", "founder@example.com,*@ezzo.app")).toBe(true);
+    expect(isEmailAllowlisted("ALICE@EZZO.APP", "founder@example.com,*@ezzo.app")).toBe(true);
+    expect(isEmailAllowlisted("bot@spam.xyz", "founder@example.com,*@ezzo.app")).toBe(false);
 
     expect(
       evaluateSignupGate({
         email: "bot@spam.xyz",
-        allowlistRaw: "karim.boudich@gmail.com,*@ezzo.app",
+        allowlistRaw: "founder@example.com,*@ezzo.app",
       }).ok,
     ).toBe(false);
 
     expect(
       evaluateSignupGate({
         email: "alice@ezzo.app",
-        allowlistRaw: "karim.boudich@gmail.com,*@ezzo.app",
+        allowlistRaw: "founder@example.com,*@ezzo.app",
         inviteCodeExpected: "BETA-2026",
         inviteCodeProvided: "WRONG",
       }).ok,
@@ -33,7 +31,7 @@ describe("Auth Hardening: Signup Gate & Cloudflare Turnstile Siteverify", () => 
     expect(
       evaluateSignupGate({
         email: "alice@ezzo.app",
-        allowlistRaw: "karim.boudich@gmail.com,*@ezzo.app",
+        allowlistRaw: "founder@example.com,*@ezzo.app",
         inviteCodeExpected: "BETA-2026",
         inviteCodeProvided: "BETA-2026",
       }).ok,
