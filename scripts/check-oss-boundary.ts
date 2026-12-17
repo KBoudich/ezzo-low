@@ -2,11 +2,12 @@
 /**
  * Open-Core & OSS Licensing Guardrail.
  *
- * Verifies four invariants on every PR:
+ * Verifies five invariants on every PR:
  *  1. Every workspace under `packages/*` declares `"license": "MIT"`.
  *  2. Every workspace under `ee/*` declares `"license": "LicenseRef-ELv2"`.
  *  3. No source or test file under `packages/*` imports from `ee/*` or `@ezzo-low/ee-*`.
- *  4. No tracked source/config/doc file contains hardcoded `/Users/<name>/` local paths.
+ *  4. No workspace or source file under `ee/*` depends on or imports StackBlitz WebContainers.
+ *  5. No tracked source/config/doc file contains hardcoded `/Users/<name>/` local paths.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -45,6 +46,18 @@ function checkWorkspaceLicenses(dir: "packages" | "ee", expectedLicense: string)
         }
       }
     }
+    if (dir === "ee") {
+      for (const dep of [
+        ...Object.keys(pkg.dependencies ?? {}),
+        ...Object.keys(pkg.devDependencies ?? {}),
+      ]) {
+        if (dep === "@webcontainer/api") {
+          errors.push(
+            `${dir}/${entry}/package.json: commercial EE package must not depend on "${dep}"`,
+          );
+        }
+      }
+    }
   }
 }
 
@@ -72,6 +85,17 @@ for (const file of walkFiles(join(root, "packages"))) {
   const content = readFileSync(file, "utf8");
   if (eeImportPattern.test(content)) {
     errors.push(`${file.slice(root.length + 1)}: MIT package imports from ee/*`);
+  }
+}
+
+const webcontainerImportPattern =
+  /(?:\bfrom\s+|import\s*\(\s*)["'](@webcontainer\/api|@ezzo-low\/preview\/webcontainer)["']/;
+for (const file of walkFiles(join(root, "ee"))) {
+  const content = readFileSync(file, "utf8");
+  if (webcontainerImportPattern.test(content)) {
+    errors.push(
+      `${file.slice(root.length + 1)}: EE commercial package must not import StackBlitz WebContainer`,
+    );
   }
 }
 

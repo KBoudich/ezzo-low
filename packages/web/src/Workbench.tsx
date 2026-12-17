@@ -17,7 +17,6 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as Y from "yjs";
 import { errorText, LiveView, pastMessages, useAgentTurn } from "./agentTurn";
-import { api } from "./api";
 import { Busy } from "./Busy";
 import { MessageView } from "./Chat";
 import { CodeEditor } from "./CodeEditor";
@@ -27,6 +26,7 @@ import { keepDraft } from "./draft-files";
 import { errorSignature, HEAL_ROUNDS, healMessage, healQuietMs, nextHeal } from "./heal";
 import { buildRequest, changeRequest, isBlankSite, pendingPlanOf, STARTERS } from "./plan";
 import { SettingsForm, useSettings } from "./settings";
+import { useWorkspaceBackend } from "./workspaceBackend";
 
 /** Files the assistant wants to write. Shown in the editor and the preview before being accepted. */
 export type FileProposal = {
@@ -69,11 +69,18 @@ export function mergeToolbarProposal(
   };
 }
 
-async function createRuntime(template: Template): Promise<PreviewRuntime> {
+async function createRuntime(
+  template: Template,
+  backend: ReturnType<typeof useWorkspaceBackend>,
+  siteName: string,
+): Promise<PreviewRuntime> {
   if (template.preview === "bundler") return new BundlerRuntime();
-  // Loaded only when a project needs a real dev server, so nobody else downloads it.
+  if (backend.createNodePreviewRuntime) {
+    return backend.createNodePreviewRuntime({ siteName });
+  }
+  // Local MIT solo mode only: loaded lazily when a project needs a real dev server.
   const { WebContainerRuntime } = await import("@ezzo-low/preview/webcontainer");
-  return new WebContainerRuntime((packageJson) => api.previewLockfile(packageJson));
+  return new WebContainerRuntime((packageJson) => backend.api.previewLockfile(packageJson));
 }
 
 export function Workbench({
@@ -106,6 +113,7 @@ export function Workbench({
   onWrite: (changed: Files) => void;
   onClose: () => void;
 }) {
+  const backend = useWorkspaceBackend();
   const settings = useSettings();
   const [proposal, setProposal] = useState<FileProposal>();
   // What the assistant has written so far of a proposal it is still making: shown, run in the preview, never saved.
@@ -219,7 +227,7 @@ export function Workbench({
     try {
       await runtime.current?.stop();
       if (runId.current !== id) return;
-      const next = await createRuntime(template);
+      const next = await createRuntime(template, backend, node.name);
       if (runId.current !== id) {
         void next.stop();
         return;
@@ -235,7 +243,7 @@ export function Workbench({
       addError(String(err).slice(0, 2000));
       setPreview("failed");
     }
-  }, [template, addLog, addError]);
+  }, [template, backend, node.name, addLog, addError]);
 
   // A client-side project previews instantly, so start it straight away. One that needs a dev
   // server takes a while and downloads a runtime, so that waits for the user to ask.
@@ -720,10 +728,19 @@ export function Workbench({
           </div>
           {preview === "idle" && template.preview === "node" && (
             <div className="wb-note">
-              {template.label} needs a dev server. Starting the preview runs one inside this browser
-              tab with WebContainers (a StackBlitz runtime, not open source). The first start
-              installs the project's packages, usually in under a minute; later starts in this tab
-              take seconds.
+              {backend.capabilities.remotePreviews ? (
+                <>
+                  {template.label} needs a Node dev server. Starting the preview boots an isolated
+                  remote sandbox container for this workspace.
+                </>
+              ) : (
+                <>
+                  {template.label} needs a dev server. Starting the preview runs one inside this
+                  browser tab with WebContainers (a StackBlitz runtime, local non-commercial use).
+                  The first start installs the project's packages, usually in under a minute; later
+                  starts in this tab take seconds.
+                </>
+              )}
             </div>
           )}
           <iframe ref={frame} title="Preview" className={preview === "idle" ? "hidden" : ""} />

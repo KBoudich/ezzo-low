@@ -49,6 +49,7 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
       `${this.options.apiBaseUrl.replace(/\/+$/, "")}/rpc/sandboxes/start`,
       {
         method: "POST",
+        credentials: "include",
         headers: await this.headers(),
         body: JSON.stringify({ workspaceKey: this.options.workspaceKey, files }),
       },
@@ -68,6 +69,7 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
       `${this.options.apiBaseUrl.replace(/\/+$/, "")}/rpc/sandboxes/${encodeURIComponent(this.session.sessionId)}/files`,
       {
         method: "PATCH",
+        credentials: "include",
         headers: await this.headers(),
         body: JSON.stringify({ changed, removed }),
       },

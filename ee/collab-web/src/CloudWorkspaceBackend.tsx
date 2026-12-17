@@ -15,6 +15,7 @@ import {
 import { useEffect, useState } from "react";
 import { ControlPlaneClient } from "./controlPlaneClient";
 import { MultiplayerCursors, PresenceAvatars } from "./PresenceOverlay";
+import { RemoteSandboxRuntime } from "./RemoteSandboxRuntime";
 import { TeamSidebar } from "./TeamSidebar";
 import type { GovernanceSubscription } from "./useTeamState";
 
@@ -511,6 +512,14 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
     },
     api: cloudApi,
     liveSync: pool.liveSyncBridge(),
+    createNodePreviewRuntime: ({ siteName }) =>
+      new RemoteSandboxRuntime({
+        apiBaseUrl: options.controlPlaneBaseUrl ?? options.roomBaseUrl,
+        workspaceKey: siteName,
+        ...(options.getControlPlaneHeaders
+          ? { getAuthHeaders: options.getControlPlaneHeaders }
+          : {}),
+      }),
     slots: {
       renderHeaderExtras: (ctx) => (
         <CloudHeaderExtras
