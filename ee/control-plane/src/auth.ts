@@ -2,6 +2,15 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { organization } from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
+import {
+  baAccount,
+  baInvitation,
+  baMember,
+  baOrganization,
+  baSession,
+  baUser,
+  baVerification,
+} from "./db/authSchema";
 
 /**
  * Self-hosted MIT `better-auth` access control statements matching Ezzo Cloud RBAC:
@@ -85,7 +94,18 @@ export function createControlPlaneAuth(options: AuthFactoryOptions) {
     ...(options.trustedOrigins && options.trustedOrigins.length > 0
       ? { trustedOrigins: options.trustedOrigins }
       : {}),
-    database: drizzleAdapter(options.db, { provider: "pg" }),
+    database: drizzleAdapter(options.db, {
+      provider: "pg",
+      schema: {
+        user: baUser,
+        session: baSession,
+        account: baAccount,
+        verification: baVerification,
+        organization: baOrganization,
+        member: baMember,
+        invitation: baInvitation,
+      },
+    }),
     emailAndPassword: { enabled: true },
     socialProviders: {
       ...(options.github ? { github: options.github } : {}),
