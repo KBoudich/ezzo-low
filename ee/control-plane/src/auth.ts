@@ -2,6 +2,7 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { organization } from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
+import { isEmailAllowlisted } from "./authGuard";
 import {
   baAccount,
   baInvitation,
@@ -81,6 +82,8 @@ export interface AuthFactoryOptions {
   baseURL: string;
   /** Allowed frontend origins (e.g. `["https://app.ezzo.dev"]`) for cross-origin CSRF & cookies. */
   trustedOrigins?: string[];
+  /** Optional comma-separated allowlist enforced on ALL sign-ups (email + GitHub/Google OAuth). */
+  signupAllowlist?: string;
   github?: { clientId: string; clientSecret: string };
   google?: { clientId: string; clientSecret: string };
 }
@@ -111,6 +114,23 @@ export function createControlPlaneAuth(options: AuthFactoryOptions) {
       ...(options.github ? { github: options.github } : {}),
       ...(options.google ? { google: options.google } : {}),
     },
+    ...(options.signupAllowlist?.trim()
+      ? {
+          databaseHooks: {
+            user: {
+              create: {
+                before: async (user) => {
+                  if (!isEmailAllowlisted(user.email, options.signupAllowlist!)) {
+                    throw new Error(
+                      "This email is not on the invite allowlist for this environment.",
+                    );
+                  }
+                },
+              },
+            },
+          },
+        }
+      : {}),
     ...(isHttps
       ? {
           advanced: {
