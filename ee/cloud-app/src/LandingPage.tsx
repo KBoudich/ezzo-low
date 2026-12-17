@@ -168,30 +168,69 @@ export function LandingPage({
     <div className="ez-landing">
       <header className="ez-nav">
         <a className="ez-brand" href="/">
-          <span className="ez-brand-mark" aria-hidden="true">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <rect
-                x="1.5"
-                y="1.5"
-                width="5"
-                height="5"
-                rx="1"
-                stroke="currentColor"
-                strokeWidth="1.5"
-              />
-              <rect
-                x="9.5"
-                y="9.5"
-                width="5"
-                height="5"
-                rx="1"
-                stroke="var(--accent)"
-                strokeWidth="1.5"
-              />
-              <path d="M6.5 4h3a1.5 1.5 0 0 1 1.5 1.5v4" stroke="currentColor" strokeWidth="1.4" />
-            </svg>
+          <svg
+            className="ez-brand-logo"
+            width="30"
+            height="30"
+            viewBox="0 0 64 64"
+            fill="none"
+            aria-hidden="true"
+          >
+            <defs>
+              <linearGradient
+                id="ez-nav-bg"
+                x1="8"
+                y1="6"
+                x2="56"
+                y2="58"
+                gradientUnits="userSpaceOnUse"
+              >
+                <stop offset="0%" stopColor="#272520" />
+                <stop offset="100%" stopColor="#151412" />
+              </linearGradient>
+              <linearGradient
+                id="ez-nav-acc"
+                x1="16"
+                y1="16"
+                x2="48"
+                y2="48"
+                gradientUnits="userSpaceOnUse"
+              >
+                <stop offset="0%" stopColor="#fdba74" />
+                <stop offset="100%" stopColor="#ea580c" />
+              </linearGradient>
+            </defs>
+            <rect
+              x="2"
+              y="2"
+              width="60"
+              height="60"
+              rx="15"
+              fill="url(#ez-nav-bg)"
+              stroke="#3c3932"
+              strokeWidth="2"
+            />
+            <path d="M18 18V46" stroke="#ece9df" strokeWidth="4.5" strokeLinecap="round" />
+            <path d="M18 18H40" stroke="url(#ez-nav-acc)" strokeWidth="4.5" strokeLinecap="round" />
+            <circle cx="46" cy="18" r="4.5" fill="#fb923c" />
+            <path d="M18 32H34" stroke="#ece9df" strokeWidth="4.5" strokeLinecap="round" />
+            <rect
+              x="37"
+              y="27.5"
+              width="9"
+              height="9"
+              rx="2.5"
+              stroke="#fb923c"
+              strokeWidth="2.5"
+              fill="#151412"
+            />
+            <path d="M18 46H40" stroke="#93c5fd" strokeWidth="4.5" strokeLinecap="round" />
+            <circle cx="46" cy="46" r="4.5" fill="#93c5fd" />
+            <path d="M46 22.5V27.5" stroke="#6b6a63" strokeWidth="2" strokeDasharray="2 2" />
+          </svg>
+          <span className="ez-brand-wordmark">
+            <span className="ez-brand-accent">ezzo</span>-low
           </span>
-          <span>ezzo-low</span>
         </a>
         <nav className="ez-nav-actions" aria-label="Primary">
           <a

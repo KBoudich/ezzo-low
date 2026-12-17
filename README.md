@@ -1,6 +1,8 @@
 <div align="center">
 
-# ezzo-low
+<img src="./docs/media/logo.svg" alt="ezzo-low" width="240" />
+
+<br />
 
 **Design cloud architecture. Ship real SST v4 code.**
 
@@ -14,10 +16,10 @@ An open-source, two-way visual cloud builder for **AWS** and **Cloudflare** — 
 <br />
 
 <a href="./docs/media/ezzo-low-launch.mp4">
-  <img src="./docs/media/ezzo-low-launch.jpg" alt="ezzo-low — Two-way visual canvas and SST v4 TypeScript code sync" width="100%" />
+  <img src="./docs/media/ezzo-low-preview.gif" alt="ezzo-low — Live visual cloud canvas syncing two-way with SST v4 TypeScript" width="100%" />
 </a>
 
-*Click the preview above to watch the 20-second launch demo ([`docs/media/ezzo-low-launch.mp4`](./docs/media/ezzo-low-launch.mp4)).*
+*[Watch full 1080p HD launch video with music & SFX (`ezzo-low-launch.mp4`)](./docs/media/ezzo-low-launch.mp4)*
 
 </div>
 

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="ez-bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#272520" />
+      <stop offset="100%" stop-color="#151412" />
+    </linearGradient>
+    <linearGradient id="ez-accent" x1="16" y1="16" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fdba74" />
+      <stop offset="100%" stop-color="#ea580c" />
+    </linearGradient>
+  </defs>
+  <!-- Squircle container -->
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#ez-bg)" stroke="#3c3932" stroke-width="2" />
+  <!-- Architectural spine (left vertical bus) -->
+  <path d="M18 18V46" stroke="#ece9df" stroke-width="4.5" stroke-linecap="round" />
+  <!-- Top AWS / Terracotta rail + node -->
+  <path d="M18 18H40" stroke="url(#ez-accent)" stroke-width="4.5" stroke-linecap="round" />
+  <circle cx="46" cy="18" r="4.5" fill="#fb923c" />
+  <!-- Middle Two-Way Sync rail + accent connector -->
+  <path d="M18 32H34" stroke="#ece9df" stroke-width="4.5" stroke-linecap="round" />
+  <rect x="37" y="27.5" width="9" height="9" rx="2.5" stroke="#fb923c" stroke-width="2.5" fill="#151412" />
+  <!-- Bottom Cloudflare / Edge rail + node -->
+  <path d="M18 46H40" stroke="#93c5fd" stroke-width="4.5" stroke-linecap="round" />
+  <circle cx="46" cy="46" r="4.5" fill="#93c5fd" />
+  <!-- Subtle vertical link between top & middle nodes -->
+  <path d="M46 22.5V27.5" stroke="#6b6a63" stroke-width="2" stroke-dasharray="2 2" />
+</svg>

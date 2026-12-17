@@ -30,15 +30,20 @@
   text-decoration: none;
 }
 
-.ez-brand-mark {
-  width: 24px;
-  height: 24px;
-  border-radius: 5px;
-  border: 1px solid var(--line);
-  background: var(--panel);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.ez-brand-logo {
+  flex-shrink: 0;
+  border-radius: 7px;
+  display: block;
+}
+
+.ez-brand-wordmark {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.ez-brand-accent {
+  color: var(--accent);
 }
 
 .ez-nav-actions {
