@@ -231,7 +231,7 @@ export function OrgModal({
         </div>
         <button
           type="button"
-          className="ez-modal-close"
+          className="ez-org-close"
           onClick={() => dialogRef.current?.close()}
           aria-label="Close workspace settings"
         >
@@ -280,36 +280,44 @@ export function OrgModal({
         {tab === "workspace" && (
           <>
             <div className="ez-org-section">
-              <label htmlFor="ee-active-org" className="ez-org-label">
-                Active Organization
-              </label>
-              <select
-                id="ee-active-org"
-                className="ez-org-select"
-                value={activeOrgId}
-                onChange={(e) => setActiveOrgId(e.target.value)}
-              >
-                {orgs.length === 0 ? (
-                  <option value="">Personal Workspace</option>
-                ) : (
-                  orgs.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.name} ({o.slug})
-                    </option>
-                  ))
-                )}
-              </select>
+              <h2 className="ez-org-section-title">Active Organization</h2>
+              <div className="ez-org-field">
+                <label htmlFor="ee-active-org" className="ez-org-label">
+                  Current workspace
+                </label>
+                <select
+                  id="ee-active-org"
+                  className="ez-org-select"
+                  value={activeOrgId}
+                  onChange={(e) => setActiveOrgId(e.target.value)}
+                >
+                  {orgs.length === 0 ? (
+                    <option value="">Personal Workspace</option>
+                  ) : (
+                    orgs.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.name} ({o.slug})
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
               {!isDevMode && (
-                <form onSubmit={createOrg} className="ez-org-row">
-                  <input
-                    type="text"
-                    className="ez-org-input"
-                    placeholder="New organization name…"
-                    value={newOrgName}
-                    onChange={(e) => setNewOrgName(e.target.value)}
-                    style={{ flex: 1 }}
-                    disabled={busy}
-                  />
+                <form onSubmit={createOrg} className="ez-org-grid-action">
+                  <div className="ez-org-field">
+                    <label htmlFor="ee-new-org" className="ez-org-label">
+                      Create new organization
+                    </label>
+                    <input
+                      id="ee-new-org"
+                      type="text"
+                      className="ez-org-input"
+                      placeholder="Acme Platform"
+                      value={newOrgName}
+                      onChange={(e) => setNewOrgName(e.target.value)}
+                      disabled={busy}
+                    />
+                  </div>
                   <button
                     type="submit"
                     className="ez-org-btn"
@@ -322,36 +330,47 @@ export function OrgModal({
             </div>
 
             <form onSubmit={sendInvite} className="ez-org-section">
-              <span className="ez-org-label">Invite Teammate</span>
+              <h2 className="ez-org-section-title">Invite Teammate</h2>
               <p className="ez-org-hint">
                 Invite engineers by email with Architect, Builder, or Reviewer RBAC permissions.
               </p>
-              <div className="ez-org-row">
-                <input
-                  type="email"
-                  className="ez-org-input"
-                  placeholder="teammate@company.com"
-                  value={inviteEmail}
-                  onChange={(e) => setInviteEmail(e.target.value)}
-                  style={{ flex: 1 }}
-                  disabled={busy || isDevMode}
-                />
-                <select
-                  className="ez-org-select"
-                  value={inviteRole}
-                  onChange={(e) =>
-                    setInviteRole(e.target.value as "architect" | "builder" | "reviewer")
-                  }
-                  disabled={busy || isDevMode}
-                >
-                  <option value="architect">Architect</option>
-                  <option value="builder">Builder</option>
-                  <option value="reviewer">Reviewer</option>
-                </select>
+              <div className="ez-org-grid-main">
+                <div className="ez-org-field">
+                  <label htmlFor="ee-invite-email" className="ez-org-label">
+                    Email address
+                  </label>
+                  <input
+                    id="ee-invite-email"
+                    type="email"
+                    className="ez-org-input"
+                    placeholder="teammate@company.com"
+                    value={inviteEmail}
+                    onChange={(e) => setInviteEmail(e.target.value)}
+                    disabled={busy || isDevMode}
+                  />
+                </div>
+                <div className="ez-org-field">
+                  <label htmlFor="ee-invite-role" className="ez-org-label">
+                    Role
+                  </label>
+                  <select
+                    id="ee-invite-role"
+                    className="ez-org-select"
+                    value={inviteRole}
+                    onChange={(e) =>
+                      setInviteRole(e.target.value as "architect" | "builder" | "reviewer")
+                    }
+                    disabled={busy || isDevMode}
+                  >
+                    <option value="architect">Architect</option>
+                    <option value="builder">Builder</option>
+                    <option value="reviewer">Reviewer</option>
+                  </select>
+                </div>
               </div>
               <button
                 type="submit"
-                className="ez-org-btn primary"
+                className="ez-org-btn ez-org-btn-primary"
                 disabled={busy || isDevMode || !inviteEmail.trim() || !activeOrgId}
               >
                 Send Invite
@@ -362,59 +381,88 @@ export function OrgModal({
 
         {tab === "cloud" && (
           <form onSubmit={saveAccountPin} className="ez-org-section">
-            <span className="ez-org-label">Cloud Account Pinning (Admin / Owner)</span>
+            <h2 className="ez-org-section-title">Cloud Account Pinning</h2>
             <p className="ez-org-hint">
               Pin each stage to verified AWS &amp; Cloudflare account IDs so deploys never target
               the wrong account. Ezzo Cloud stores zero customer cloud keys.
             </p>
-            <div className="ez-org-row">
+            <div className="ez-org-grid-main">
+              <div className="ez-org-field">
+                <label htmlFor="ee-pin-stack" className="ez-org-label">
+                  Stack ID
+                </label>
+                <input
+                  id="ee-pin-stack"
+                  type="text"
+                  className="ez-org-input mono"
+                  placeholder="Open a stack or paste stack ID"
+                  value={pinStackId}
+                  onChange={(e) => setPinStackId(e.target.value)}
+                  disabled={busy}
+                />
+              </div>
+              <div className="ez-org-field">
+                <label htmlFor="ee-pin-stage" className="ez-org-label">
+                  Stage
+                </label>
+                <select
+                  id="ee-pin-stage"
+                  className="ez-org-select"
+                  value={pinStage}
+                  onChange={(e) => setPinStage(e.target.value as "dev" | "staging" | "prod")}
+                  disabled={busy}
+                >
+                  <option value="dev">dev</option>
+                  <option value="staging">staging</option>
+                  <option value="prod">prod</option>
+                </select>
+              </div>
+            </div>
+            <div className="ez-org-field">
+              <label htmlFor="ee-aws-id" className="ez-org-label">
+                AWS Account ID
+              </label>
               <input
+                id="ee-aws-id"
                 type="text"
-                className="ez-org-input"
-                placeholder="Stack ID"
-                value={pinStackId}
-                onChange={(e) => setPinStackId(e.target.value)}
-                style={{ flex: 1 }}
+                className="ez-org-input mono"
+                placeholder="123456789012"
+                value={awsAccountId}
+                onChange={(e) => setAwsAccountId(e.target.value)}
                 disabled={busy}
               />
-              <select
-                className="ez-org-select"
-                value={pinStage}
-                onChange={(e) => setPinStage(e.target.value as "dev" | "staging" | "prod")}
-                disabled={busy}
-              >
-                <option value="dev">dev</option>
-                <option value="staging">staging</option>
-                <option value="prod">prod</option>
-              </select>
             </div>
-            <input
-              type="text"
-              className="ez-org-input"
-              placeholder="AWS Account ID (12 digits, e.g. 123456789012)"
-              value={awsAccountId}
-              onChange={(e) => setAwsAccountId(e.target.value)}
-              disabled={busy}
-            />
-            <input
-              type="text"
-              className="ez-org-input"
-              placeholder="AWS OIDC Role ARN (optional)"
-              value={oidcRoleArn}
-              onChange={(e) => setOidcRoleArn(e.target.value)}
-              disabled={busy}
-            />
-            <input
-              type="text"
-              className="ez-org-input"
-              placeholder="Cloudflare Account ID (32 hex chars, optional)"
-              value={cfAccountId}
-              onChange={(e) => setCfAccountId(e.target.value)}
-              disabled={busy}
-            />
+            <div className="ez-org-field">
+              <label htmlFor="ee-oidc-arn" className="ez-org-label">
+                AWS OIDC Role ARN (optional)
+              </label>
+              <input
+                id="ee-oidc-arn"
+                type="text"
+                className="ez-org-input mono"
+                placeholder="arn:aws:iam::123456789012:role/ezzo-deploy"
+                value={oidcRoleArn}
+                onChange={(e) => setOidcRoleArn(e.target.value)}
+                disabled={busy}
+              />
+            </div>
+            <div className="ez-org-field">
+              <label htmlFor="ee-cf-id" className="ez-org-label">
+                Cloudflare Account ID (optional)
+              </label>
+              <input
+                id="ee-cf-id"
+                type="text"
+                className="ez-org-input mono"
+                placeholder="32-character hex account ID"
+                value={cfAccountId}
+                onChange={(e) => setCfAccountId(e.target.value)}
+                disabled={busy}
+              />
+            </div>
             <button
               type="submit"
-              className="ez-org-btn primary"
+              className="ez-org-btn ez-org-btn-primary"
               disabled={busy || !pinStackId.trim()}
             >
               Save Cloud Pin
@@ -424,28 +472,29 @@ export function OrgModal({
 
         {tab === "billing" && (
           <div className="ez-org-section">
-            <span className="ez-org-label">Team Subscription (Stripe)</span>
+            <h2 className="ez-org-section-title">Team Subscription (Stripe)</h2>
             <p className="ez-org-hint">
               Manage seats, invoices, and payment methods via Stripe Customer Portal.
             </p>
-            <div className="ez-org-row">
-              <label htmlFor="ee-seats" className="ez-org-label">
-                Seats
-              </label>
-              <input
-                id="ee-seats"
-                type="number"
-                className="ez-org-input"
-                min={1}
-                max={500}
-                value={seats}
-                onChange={(e) => setSeats(Math.max(1, Number(e.target.value) || 1))}
-                style={{ width: "76px" }}
-                disabled={busy}
-              />
+            <div className="ez-org-billing-row">
+              <div className="ez-org-field">
+                <label htmlFor="ee-seats" className="ez-org-label">
+                  Seats
+                </label>
+                <input
+                  id="ee-seats"
+                  type="number"
+                  className="ez-org-input"
+                  min={1}
+                  max={500}
+                  value={seats}
+                  onChange={(e) => setSeats(Math.max(1, Number(e.target.value) || 1))}
+                  disabled={busy}
+                />
+              </div>
               <button
                 type="button"
-                className="ez-org-btn primary"
+                className="ez-org-btn ez-org-btn-primary"
                 onClick={() => void openCheckout()}
                 disabled={busy || !activeOrgId}
               >
@@ -465,7 +514,7 @@ export function OrgModal({
       </div>
 
       <div className="ez-org-foot">
-        <button type="button" className="ez-org-btn danger" onClick={onSignOut}>
+        <button type="button" className="ez-org-btn ez-org-btn-danger" onClick={onSignOut}>
           Sign out
         </button>
         <button type="button" className="ez-org-btn" onClick={() => dialogRef.current?.close()}>

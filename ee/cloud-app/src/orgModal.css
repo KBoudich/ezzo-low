@@ -42,14 +42,15 @@
 
 /* Native <dialog> for Workspace / Org / Billing */
 dialog.ez-org-dialog {
-  width: min(480px, calc(100vw - 32px));
-  max-height: min(640px, calc(100dvh - 40px));
+  width: min(520px, calc(100vw - 32px));
+  max-height: min(680px, calc(100dvh - 40px));
   padding: 0;
+  margin: auto;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--panel);
   color: var(--ink);
-  box-shadow: 0 24px 56px rgb(0 0 0 / 0.42);
+  box-shadow: 0 24px 56px rgb(0 0 0 / 0.45);
   overflow: hidden;
   opacity: 0;
   transform: translateY(8px) scale(0.98);
@@ -84,134 +85,206 @@ dialog.ez-org-dialog::backdrop {
   overscroll-behavior: contain;
 }
 
-.ez-org-head {
+dialog.ez-org-dialog .ez-org-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px 20px 12px;
+  padding: 16px 20px 14px;
   border-bottom: 1px solid var(--line);
 }
 
-.ez-org-head h1 {
+dialog.ez-org-dialog .ez-org-head h1 {
   margin: 0;
   font-size: 16px;
   font-weight: 600;
   letter-spacing: -0.01em;
+  color: var(--ink);
 }
 
-.ez-org-user {
+dialog.ez-org-dialog .ez-org-user {
   font-size: 12px;
   color: var(--muted);
   margin-top: 2px;
 }
 
-.ez-org-tabs {
+dialog.ez-org-dialog .ez-org-close {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+dialog.ez-org-dialog .ez-org-close:hover {
+  background: var(--bg);
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+dialog.ez-org-dialog .ez-org-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+dialog.ez-org-dialog .ez-org-tabs {
   display: flex;
-  gap: 2px;
+  gap: 4px;
   padding: 0 20px;
   border-bottom: 1px solid var(--line);
   background: var(--bg);
 }
 
-.ez-org-tab {
+dialog.ez-org-dialog .ez-org-tab {
   font: inherit;
   font-size: 12.5px;
   font-weight: 500;
-  padding: 9px 12px;
+  padding: 10px 12px;
   border: 0;
   border-bottom: 2px solid transparent;
+  border-radius: 0;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
 }
 
-.ez-org-tab:hover {
+dialog.ez-org-dialog .ez-org-tab:hover {
   color: var(--ink);
 }
 
-.ez-org-tab[aria-selected="true"] {
+dialog.ez-org-dialog .ez-org-tab[aria-selected="true"] {
   color: var(--ink);
+  font-weight: 600;
   border-bottom-color: var(--accent);
 }
 
-.ez-org-body {
-  padding: 18px 20px;
+dialog.ez-org-dialog .ez-org-body {
+  padding: 18px 20px 20px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
   font-size: 13px;
 }
 
-.ez-org-section {
+dialog.ez-org-dialog .ez-org-section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 }
 
-.ez-org-section + .ez-org-section {
-  padding-top: 14px;
+dialog.ez-org-dialog .ez-org-section + .ez-org-section {
+  padding-top: 16px;
   border-top: 1px solid var(--line);
 }
 
-.ez-org-label {
-  font-size: 12px;
+dialog.ez-org-dialog .ez-org-section-title {
+  font-size: 13px;
   font-weight: 600;
   color: var(--ink);
+  margin: 0;
 }
 
-.ez-org-hint {
-  margin: 0;
+dialog.ez-org-dialog .ez-org-hint {
+  margin: -6px 0 0;
   font-size: 12px;
   color: var(--muted);
   line-height: 1.45;
 }
 
-.ez-org-row {
+dialog.ez-org-dialog .ez-org-field {
   display: flex;
-  gap: 8px;
-  align-items: center;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
 }
 
-.ez-org-input,
-.ez-org-select {
+dialog.ez-org-dialog .ez-org-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+dialog.ez-org-dialog .ez-org-grid-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 128px;
+  gap: 10px;
+  align-items: end;
+}
+
+dialog.ez-org-dialog .ez-org-grid-action {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+
+dialog.ez-org-dialog .ez-org-billing-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: end;
+}
+
+/* Override global styles.css element rules (input[type="text"], select, etc.) with higher specificity */
+dialog.ez-org-dialog input.ez-org-input,
+dialog.ez-org-dialog select.ez-org-select {
+  width: 100%;
+  height: 34px;
+  margin: 0;
   font: inherit;
   font-size: 12.5px;
-  padding: 7px 10px;
+  line-height: 1.2;
+  padding: 0 10px;
   border-radius: 6px;
   border: 1px solid var(--line);
   background: var(--bg);
   color: var(--ink);
   min-width: 0;
+  box-sizing: border-box;
 }
 
-.ez-org-input:focus,
-.ez-org-select:focus {
+dialog.ez-org-dialog input.ez-org-input.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+dialog.ez-org-dialog input.ez-org-input:focus,
+dialog.ez-org-dialog select.ez-org-select:focus {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
   border-color: transparent;
 }
 
-.ez-org-alert {
-  padding: 8px 10px;
+dialog.ez-org-dialog .ez-org-alert {
+  padding: 9px 11px;
   border-radius: 6px;
   font-size: 12px;
+  line-height: 1.4;
 }
 
-.ez-org-alert.err {
+dialog.ez-org-dialog .ez-org-alert.err {
   border: 1px solid color-mix(in srgb, var(--err) 45%, transparent);
   background: color-mix(in srgb, var(--err) 12%, transparent);
   color: var(--err);
 }
 
-.ez-org-alert.ok {
+dialog.ez-org-dialog .ez-org-alert.ok {
   border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent);
   background: color-mix(in srgb, var(--ok) 12%, transparent);
   color: var(--ok);
 }
 
-.ez-org-foot {
+dialog.ez-org-dialog .ez-org-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -221,45 +294,64 @@ dialog.ez-org-dialog::backdrop {
   background: var(--bg);
 }
 
-.ez-org-btn {
+dialog.ez-org-dialog .ez-org-btn {
+  height: 34px;
   font: inherit;
   font-size: 12.5px;
   font-weight: 600;
-  padding: 7px 13px;
+  padding: 0 14px;
   border-radius: 6px;
   border: 1px solid var(--line);
   background: var(--panel);
   color: var(--ink);
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
 }
 
-.ez-org-btn:hover:not(:disabled) {
+dialog.ez-org-dialog .ez-org-btn:hover:not(:disabled) {
   border-color: var(--accent);
 }
 
-.ez-org-btn:disabled {
+dialog.ez-org-dialog .ez-org-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+dialog.ez-org-dialog .ez-org-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
-.ez-org-btn.primary {
+dialog.ez-org-dialog .ez-org-btn-primary {
   background: var(--accent);
   border-color: var(--accent);
   color: #151412;
 }
 
 @media (prefers-color-scheme: light) {
-  .ez-org-btn.primary {
+  dialog.ez-org-dialog .ez-org-btn-primary {
     color: #ffffff;
   }
 }
 
-.ez-org-btn.danger {
+dialog.ez-org-dialog .ez-org-btn-danger {
   color: var(--err);
+  border-color: color-mix(in srgb, var(--err) 40%, var(--line));
 }
 
-.ez-org-btn.danger:hover:not(:disabled) {
+dialog.ez-org-dialog .ez-org-btn-danger:hover:not(:disabled) {
   border-color: var(--err);
+  background: color-mix(in srgb, var(--err) 10%, var(--panel));
+}
+
+@media (max-width: 520px) {
+  dialog.ez-org-dialog .ez-org-grid-main,
+  dialog.ez-org-dialog .ez-org-billing-row {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
