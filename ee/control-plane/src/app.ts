@@ -16,6 +16,12 @@ import {
   VoteBallot,
   WorkspaceRole,
 } from "./db/schema";
+import {
+  createUserGitClient,
+  type GitProviderKind,
+  type GitTokenResolver,
+  type UserGitClient,
+} from "./gitProvider";
 import { compareCounterProposal, evaluateProposalQuorum, generateAdrMarkdown } from "./governance";
 import { graphHash, threeWayMergeGraph } from "./graphDiff";
 import { computeProposalImpact, formatImpactMarkdown } from "./impact";
@@ -64,8 +70,11 @@ export interface ControlPlaneOptions {
   resolveActor: (request: Request) => Promise<AuthenticatedActor | null>;
   /** Broadcasts server-authoritative `0x02` governance events & `/evict` calls to `ProjectRoom` DOs. */
   rooms: RoomBroadcaster;
-  /** Optional 1:1 GitHub PR mirror adapter for stacks with `githubPrMirrorEnabled`. */
+  /** Optional 1:1 GitHub PR / GitLab MR mirror adapter for stacks with `githubPrMirrorEnabled`. */
   githubMirror?: GitHubMirrorAdapter;
+  /** Optional OAuth token resolver (`baAccount`) + Git client for GitHub/GitLab repo & CI/CD RPCs. */
+  gitTokens?: GitTokenResolver;
+  userGitClient?: UserGitClient;
   /** Optional Stripe Checkout & Customer Portal billing client. */
   billing?: StripeBillingClient;
   /** Optional Cloudflare Containers SSR preview sandbox orchestrator. */
@@ -237,6 +246,23 @@ function defaultMinDeployRoleForStage(stage: string): WorkspaceRole {
   return "architect";
 }
 
+const createGitRepoRequest = z.object({
+  name: z.string().min(1).max(100),
+  isPrivate: z.boolean().default(true),
+});
+
+const pushStackGitRequest = z.object({
+  repoFullName: z.string().min(3),
+  branch: z.string().min(1).optional(),
+});
+
+const triggerGitDeployRequest = z.object({
+  repoFullName: z.string().min(3),
+  ref: z.string().min(1).default("main"),
+  stage: z.string().min(1).default("staging"),
+  action: z.enum(["deploy", "remove"]).default("deploy"),
+});
+
 const createStackRequest = z.object({
   name: z.string().min(1).max(120),
   starter: z.enum(["orders", "links", "hybrid", "empty"]).default("orders"),
@@ -335,6 +361,8 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
     resolveActor,
     rooms,
     githubMirror,
+    gitTokens,
+    userGitClient = createUserGitClient(),
     billing,
     sandbox,
     stripeWebhookSecret,
@@ -512,6 +540,119 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
       const deleted = await store.deleteStack(stackId);
       return c.json({ ok: deleted });
     })
+
+    .get("/rpc/git/accounts", async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+      if (!gitTokens) return c.json({ providers: [] as GitProviderKind[] });
+      const providers = await gitTokens.getLinkedProviders(actor.userId);
+      return c.json({ providers });
+    })
+
+    .get("/rpc/git/:provider/repos", async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+      const provider = c.req.param("provider");
+      if (provider !== "github" && provider !== "gitlab") {
+        return c.json({ error: "Unsupported git provider" }, 400);
+      }
+      if (!gitTokens) return c.json({ error: "Git OAuth integration not configured" }, 503);
+      const token = await gitTokens.getAccessToken(actor.userId, provider);
+      if (!token) {
+        return c.json({ error: `No linked ${provider} OAuth account found` }, 403);
+      }
+      const repos = await userGitClient.listRepos(provider, token);
+      return c.json({ repos });
+    })
+
+    .post("/rpc/git/:provider/repos", zValidator("json", createGitRepoRequest), async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+      const provider = c.req.param("provider");
+      if (provider !== "github" && provider !== "gitlab") {
+        return c.json({ error: "Unsupported git provider" }, 400);
+      }
+      if (!gitTokens) return c.json({ error: "Git OAuth integration not configured" }, 503);
+      const token = await gitTokens.getAccessToken(actor.userId, provider);
+      if (!token) {
+        return c.json({ error: `No linked ${provider} OAuth account found` }, 403);
+      }
+      const body = c.req.valid("json");
+      const repo = await userGitClient.createRepo(provider, token, body);
+      return c.json({ repo }, 201);
+    })
+
+    .post(
+      "/rpc/git/:provider/stacks/:stackId/push",
+      zValidator("json", pushStackGitRequest),
+      async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+        const provider = c.req.param("provider");
+        if (provider !== "github" && provider !== "gitlab") {
+          return c.json({ error: "Unsupported git provider" }, 400);
+        }
+        if (!gitTokens) return c.json({ error: "Git OAuth integration not configured" }, 503);
+        const stackId = c.req.param("stackId");
+        const stack = await store.getStack(stackId);
+        if (!stack) return c.json({ error: "Stack not found" }, 404);
+        const membership = await store.getMembership(stack.orgId, actor.userId);
+        if (!membership || !canEditRole(membership.role)) {
+          return c.json({ error: "Editor role required to push stack" }, 403);
+        }
+        const token = await gitTokens.getAccessToken(actor.userId, provider);
+        if (!token) {
+          return c.json({ error: `No linked ${provider} OAuth account found` }, 403);
+        }
+        const body = c.req.valid("json");
+        const pushed = await userGitClient.pushStackAndCi(provider, token, {
+          repoFullName: body.repoFullName,
+          ...(body.branch ? { branch: body.branch } : {}),
+          stackName: stack.name,
+          graph: stack.headGraph ?? emptyGraph(stack.name),
+        });
+        return c.json(pushed);
+      },
+    )
+
+    .post(
+      "/rpc/git/:provider/stacks/:stackId/deploy",
+      zValidator("json", triggerGitDeployRequest),
+      async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+        const provider = c.req.param("provider");
+        if (provider !== "github" && provider !== "gitlab") {
+          return c.json({ error: "Unsupported git provider" }, 400);
+        }
+        if (!gitTokens) return c.json({ error: "Git OAuth integration not configured" }, 503);
+        const stackId = c.req.param("stackId");
+        const stack = await store.getStack(stackId);
+        if (!stack) return c.json({ error: "Stack not found" }, 404);
+        const membership = await store.getMembership(stack.orgId, actor.userId);
+        if (!membership) return c.json({ error: "Forbidden" }, 403);
+        const body = c.req.valid("json");
+        const envConfig = await store.getWorkspaceEnvironment(stack.workspaceId, body.stage);
+        const minRole = envConfig?.minDeployRole ?? defaultMinDeployRoleForStage(body.stage);
+        if (ROLE_RANK[membership.role] < ROLE_RANK[minRole]) {
+          return c.json(
+            { error: `Role "${minRole}" or higher required to deploy ${body.stage}` },
+            403,
+          );
+        }
+        const token = await gitTokens.getAccessToken(actor.userId, provider);
+        if (!token) {
+          return c.json({ error: `No linked ${provider} OAuth account found` }, 403);
+        }
+        const triggered = await userGitClient.triggerPipeline(provider, token, {
+          repoFullName: body.repoFullName,
+          ref: body.ref,
+          stage: body.stage,
+          action: body.action,
+        });
+        return c.json(triggered);
+      },
+    )
 
     .post("/rpc/rooms/token", zValidator("json", roomTokenRequest), async (c) => {
       const actor = await resolveActor(c.req.raw);

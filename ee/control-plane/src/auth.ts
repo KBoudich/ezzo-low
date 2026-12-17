@@ -76,16 +76,16 @@ export const roles = {
 };
 
 export interface AuthFactoryOptions {
-  /** Drizzle PostgreSQL database instance (e.g. Neon via Hyperdrive). */
+  /** Drizzle PostgreSQL database instance (e.g. StackGres PG16 via Hyperdrive or direct URL). */
   db: Parameters<typeof drizzleAdapter>[0];
   secret: string;
   baseURL: string;
-  /** Allowed frontend origins (e.g. `["https://app.ezzo.dev"]`) for cross-origin CSRF & cookies. */
+  /** Allowed frontend origins (e.g. `["https://low.ezzo.app"]`) for cross-origin CSRF & cookies. */
   trustedOrigins?: string[];
-  /** Optional comma-separated allowlist enforced on ALL sign-ups (email + GitHub/Google OAuth). */
+  /** Optional comma-separated allowlist enforced on OAuth sign-ups (e.g. `you@gmail.com,*@ezzo.app`). */
   signupAllowlist?: string;
   github?: { clientId: string; clientSecret: string };
-  google?: { clientId: string; clientSecret: string };
+  gitlab?: { clientId: string; clientSecret: string; issuer?: string };
 }
 
 /** Creates the self-hosted MIT `better-auth` instance mounted on the Cloudflare Worker Hono app. */
@@ -109,10 +109,33 @@ export function createControlPlaneAuth(options: AuthFactoryOptions) {
         invitation: baInvitation,
       },
     }),
-    emailAndPassword: { enabled: true },
+    // OAuth-only (GitHub & GitLab) — password registration is disabled to eliminate bot signups
+    emailAndPassword: { enabled: false },
+    account: {
+      accountLinking: {
+        enabled: true,
+        trustedProviders: ["github", "gitlab"],
+      },
+    },
     socialProviders: {
-      ...(options.github ? { github: options.github } : {}),
-      ...(options.google ? { google: options.google } : {}),
+      ...(options.github
+        ? {
+            github: {
+              ...options.github,
+              // Request repo & GitHub Actions workflow rights for one-click push, PRs & CI/CD
+              scope: ["read:user", "user:email", "repo", "workflow"],
+            },
+          }
+        : {}),
+      ...(options.gitlab
+        ? {
+            gitlab: {
+              ...options.gitlab,
+              // Request `api` scope for GitLab repo management, Merge Requests & CI/CD pipelines
+              scope: ["read_user", "api"],
+            },
+          }
+        : {}),
     },
     ...(options.signupAllowlist?.trim()
       ? {
