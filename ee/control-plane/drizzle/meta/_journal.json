@@ -29,6 +29,13 @@
       "when": 1797436480724,
       "tag": "0003_dapper_tarantula",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797534223352,
+      "tag": "0004_smooth_agent_brand",
+      "breakpoints": true
     }
   ]
 }
