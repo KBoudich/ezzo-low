@@ -1,10 +1,13 @@
 import { importRoomPrivateKey } from "@ezzo-low/collab/auth";
 import { type CollabEnv, ProjectRoom, default as roomWorker } from "@ezzo-low/collab/worker";
+import { and, eq } from "drizzle-orm";
 import { createControlPlaneApp, createDurableObjectBroadcaster } from "./app";
 import { createControlPlaneAuth } from "./auth";
 import { createStripeBillingClient } from "./billing";
+import { baAccount } from "./db/authSchema";
 import { DrizzleControlPlaneStore, type DrizzlePgDb } from "./db/drizzleStore";
 import { createGitHubAppMirror } from "./githubMirror";
+import { createUserGitClient, type GitProviderKind, type GitTokenResolver } from "./gitProvider";
 
 export { ProjectRoom };
 
@@ -196,6 +199,34 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
             })
           : undefined;
 
+      const gitTokens: GitTokenResolver = {
+        async getLinkedProviders(userId) {
+          const rows = await db
+            .select({ providerId: baAccount.providerId, accessToken: baAccount.accessToken })
+            .from(baAccount)
+            .where(eq(baAccount.userId, userId));
+          const out: GitProviderKind[] = [];
+          for (const r of rows) {
+            if ((r.providerId === "github" || r.providerId === "gitlab") && r.accessToken) {
+              out.push(r.providerId);
+            }
+          }
+          return out;
+        },
+        async getAccessToken(userId, provider) {
+          const rows = await db
+            .select({ accessToken: baAccount.accessToken })
+            .from(baAccount)
+            .where(and(eq(baAccount.userId, userId), eq(baAccount.providerId, provider)))
+            .limit(1);
+          return rows[0]?.accessToken ?? null;
+        },
+      };
+
+      const userGitClient = createUserGitClient({
+        ...(env.GITLAB_ISSUER ? { gitlabBaseUrl: env.GITLAB_ISSUER } : {}),
+      });
+
       const enforceLicense =
         env.BETTER_AUTH_URL.startsWith("https://") && env.ENFORCE_ENTERPRISE_LICENSE !== "false";
 
@@ -203,6 +234,8 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
         store,
         roomSigningKey: cachedPrivateKey,
         rooms,
+        gitTokens,
+        userGitClient,
         license: {
           enforce: enforceLicense,
           ...(env.EZZO_ENTERPRISE_LICENSE ? { token: env.EZZO_ENTERPRISE_LICENSE } : {}),

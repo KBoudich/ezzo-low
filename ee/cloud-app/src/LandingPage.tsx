@@ -753,8 +753,8 @@ Decision: Adopted Option B (-$32/mo idle)`}
           </button>
         </div>
         <p className="ez-modal-sub">
-          Continue with your Git provider to access shared workspaces, Change Proposals, and team
-          architecture reviews.
+          Sign in with GitHub or GitLab. We request repository and CI/CD permissions so you can push
+          stacks, open PRs/MRs, and trigger SST deploys directly from Ezzo Cloud.
         </p>
         {error && (
           <div className="ez-modal-error" role="alert">

@@ -118,8 +118,24 @@ export function createControlPlaneAuth(options: AuthFactoryOptions) {
       },
     },
     socialProviders: {
-      ...(options.github ? { github: options.github } : {}),
-      ...(options.gitlab ? { gitlab: options.gitlab } : {}),
+      ...(options.github
+        ? {
+            github: {
+              ...options.github,
+              // Request repo & GitHub Actions workflow rights for one-click push, PRs & CI/CD
+              scope: ["read:user", "user:email", "repo", "workflow"],
+            },
+          }
+        : {}),
+      ...(options.gitlab
+        ? {
+            gitlab: {
+              ...options.gitlab,
+              // Request `api` scope for GitLab repo management, Merge Requests & CI/CD pipelines
+              scope: ["read_user", "api"],
+            },
+          }
+        : {}),
     },
     ...(options.signupAllowlist?.trim()
       ? {
