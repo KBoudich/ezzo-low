@@ -298,6 +298,30 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
   };
 
   const nowIso = () => new Date().toISOString();
+  const stackSnapshots = new Map<
+    string,
+    Array<{
+      id: string;
+      label: string;
+      messageId?: string;
+      at: string;
+      graph: Graph;
+      code: string;
+      userFiles: Record<string, string>;
+    }>
+  >();
+  const siteSnapshots = new Map<
+    string,
+    Array<{
+      id: string;
+      label: string;
+      messageId?: string;
+      at: string;
+      site: string;
+      userFiles: Record<string, string>;
+    }>
+  >();
+
   const cloudApi: WorkspaceBackend["api"] = options.useRemoteStacks
     ? {
         ...LocalLoopbackBackend.api,
@@ -350,7 +374,71 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
         deleteStack: async (id) => client.deleteStack(id),
         profiles: async () => ({ cliAvailable: false, profiles: [] }),
         listChats: async () => [],
-        listSnapshots: async () => [],
+        listSnapshots: async (id, site) => {
+          if (site) {
+            return (siteSnapshots.get(`${id}:${site}`) ?? []).map(({ userFiles: _, ...s }) => s);
+          }
+          return (stackSnapshots.get(id) ?? []).map(({ id: sid, label, messageId, at }) => ({
+            id: sid,
+            label,
+            ...(messageId ? { messageId } : {}),
+            at,
+          }));
+        },
+        saveSnapshot: async (id, body) => {
+          const entry = {
+            id: `snap_${crypto.randomUUID().slice(0, 8)}`,
+            label: body.label,
+            ...(body.messageId ? { messageId: body.messageId } : {}),
+            at: nowIso(),
+            graph: structuredClone(body.graph),
+            code: body.code,
+            userFiles: { ...body.userFiles },
+          };
+          const list = stackSnapshots.get(id) ?? [];
+          list.unshift(entry);
+          stackSnapshots.set(id, list.slice(0, 30));
+          return {
+            id: entry.id,
+            label: entry.label,
+            ...(entry.messageId ? { messageId: entry.messageId } : {}),
+            at: entry.at,
+          };
+        },
+        readSnapshot: async (id, snapshotId) => {
+          const found = (stackSnapshots.get(id) ?? []).find((s) => s.id === snapshotId);
+          if (!found) throw new Error("Snapshot not found");
+          return found;
+        },
+        saveSiteSnapshot: async (id, body) => {
+          const key = `${id}:${body.site}`;
+          const entry = {
+            id: `site_${crypto.randomUUID().slice(0, 8)}`,
+            label: body.label,
+            ...(body.messageId ? { messageId: body.messageId } : {}),
+            at: nowIso(),
+            site: body.site,
+            userFiles: { ...body.userFiles },
+          };
+          const list = siteSnapshots.get(key) ?? [];
+          list.unshift(entry);
+          siteSnapshots.set(key, list.slice(0, 30));
+          return {
+            id: entry.id,
+            label: entry.label,
+            ...(entry.messageId ? { messageId: entry.messageId } : {}),
+            at: entry.at,
+            site: entry.site,
+          };
+        },
+        readSiteSnapshot: async (id, snapshotId) => {
+          for (const [key, list] of siteSnapshots.entries()) {
+            if (!key.startsWith(`${id}:`)) continue;
+            const found = list.find((s) => s.id === snapshotId);
+            if (found) return found;
+          }
+          throw new Error("Site snapshot not found");
+        },
         devView: async () => ({ deployed: false, resources: [], urls: [] }),
       }
     : LocalLoopbackBackend.api;

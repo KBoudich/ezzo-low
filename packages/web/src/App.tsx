@@ -1541,7 +1541,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   const restore = useCallback(
     async (snapshotId: string) => {
       try {
-        const snap = await api.readSnapshot(stackId, snapshotId);
+        const snap = await backend.api.readSnapshot(stackId, snapshotId);
         if (!(await checkpoint(`Before going back to "${snap.label}"`))) return;
         setProposal(undefined);
         live.current = { graph: snap.graph, code: snap.code };
@@ -1562,7 +1562,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         say(`Could not go back: ${String(err).replace(/^\w*Error: /, "")}`);
       }
     },
-    [stackId, checkpoint, say],
+    [stackId, checkpoint, say, backend.api.readSnapshot],
   );
 
   const goBack = (messageId: string) => {
@@ -1676,21 +1676,21 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     setSiteSnapshots([]);
     if (!siteRoot) return;
     let current = true;
-    api
+    backend.api
       .listSnapshots(stackId, siteRoot)
       .then((list) => current && setSiteSnapshots(list))
       .catch(() => {});
     return () => {
       current = false;
     };
-  }, [stackId, siteRoot]);
+  }, [backend.api, stackId, siteRoot]);
 
   /** Keeps the open site's files as they are now. Resolves to false (and says so) if they could not be kept. */
   const siteCheckpoint = useCallback(
     async (label: string, messageId?: string): Promise<boolean> => {
       if (!siteRoot) return false;
       try {
-        const snap = await api.saveSiteSnapshot(stackId, {
+        const snap = await backend.api.saveSiteSnapshot(stackId, {
           label: label.length > 200 ? `${label.slice(0, 199)}…` : label,
           ...(messageId ? { messageId } : {}),
           site: siteRoot,
@@ -1703,7 +1703,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         return false;
       }
     },
-    [stackId, siteRoot, say],
+    [backend.api, stackId, siteRoot, say],
   );
 
   /** Puts the open site's files back as they were, and nothing else. What is left behind is kept first. */
@@ -1711,7 +1711,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     async (snapshotId: string) => {
       if (!siteRoot) return;
       try {
-        const snap = await api.readSiteSnapshot(stackId, snapshotId);
+        const snap = await backend.api.readSiteSnapshot(stackId, snapshotId);
         if (snap.site !== siteRoot) throw new Error("That point belongs to another site");
         if (!(await siteCheckpoint(`Before going back to "${snap.label}"`))) return;
         setUserFiles((files) => replaceSite(files, siteRoot, snap.userFiles));
@@ -1720,7 +1720,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         say(`Could not go back: ${String(err).replace(/^\w*Error: /, "")}`);
       }
     },
-    [stackId, siteRoot, siteCheckpoint, say],
+    [backend.api, stackId, siteRoot, siteCheckpoint, say],
   );
   const goBackSite = (messageId: string) => {
     const snap = siteSnapshots.find((x) => x.messageId === messageId);
