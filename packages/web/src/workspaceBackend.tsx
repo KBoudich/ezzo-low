@@ -1,4 +1,5 @@
 import type { Graph } from "@ezzo-low/graph";
+import type { PreviewRuntime } from "@ezzo-low/preview";
 import { createContext, type ReactNode, useContext } from "react";
 import type * as Y from "yjs";
 import { api, watchRun } from "./api";
@@ -62,6 +63,13 @@ export interface WorkspaceBackend {
   readonly api: WorkspaceApi;
   readonly slots?: CollabExtensionSlots;
   readonly liveSync?: LiveGraphSyncBridge;
+  /**
+   * Optional Node/SSR preview runtime factory (e.g. `RemoteSandboxRuntime` in Ezzo Cloud).
+   * When provided, `Workbench` uses this instead of local StackBlitz WebContainers.
+   */
+  readonly createNodePreviewRuntime?: (ctx: {
+    siteName: string;
+  }) => Promise<PreviewRuntime> | PreviewRuntime;
 }
 
 /**
