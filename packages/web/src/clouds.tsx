@@ -55,8 +55,7 @@ export type PendingHomeMove = {
 };
 
 export type CloudToggleResult =
-  | { ok: true; graph: Graph; movesHome?: PendingHomeMove }
-  | { ok: false; reason: string };
+  { ok: true; graph: Graph; movesHome?: PendingHomeMove } | { ok: false; reason: string };
 
 /**
  * Turns a cloud on or off on `graph`. Turning off the cloud that holds `home` moves `home` to the remaining cloud and

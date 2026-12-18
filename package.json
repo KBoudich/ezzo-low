@@ -27,9 +27,9 @@
     "test:isolation": "bun scripts/isolation.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.8",
-    "@types/bun": "^1.4.4",
-    "playwright-core": "^1.65.1",
+    "@biomejs/biome": "2.6.11",
+    "@types/bun": "^1.4.5",
+    "playwright-core": "^1.66.0",
     "typescript": "^7.0.2"
   },
   "license": "MIT"

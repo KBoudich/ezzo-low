@@ -18,8 +18,7 @@ export const errorSignature = (errors: string[]): string =>
   [...new Set(errors.map((e) => e.trim().replace(/\d+/g, "#")))].sort().join("\n");
 
 export type HealStep =
-  | { action: "fix"; round: number }
-  | { action: "stop"; why: "clean" | "limit" | "same" };
+  { action: "fix"; round: number } | { action: "stop"; why: "clean" | "limit" | "same" };
 
 /**
  * Decide after the preview has settled.

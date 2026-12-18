@@ -35,8 +35,7 @@ export type DrawioEdge = {
 };
 
 export type ParseDrawioResult =
-  | { ok: true; cells: DrawioCell[]; edges: DrawioEdge[] }
-  | { ok: false; error: string };
+  { ok: true; cells: DrawioCell[]; edges: DrawioEdge[] } | { ok: false; error: string };
 
 export type CellClassification = {
   status: "mapped" | "unsupported" | "container" | "annotation";

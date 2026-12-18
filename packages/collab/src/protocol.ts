@@ -33,8 +33,7 @@ export interface PeerPresence {
 }
 
 export type AwarenessMessage =
-  | { kind: "update"; state: PeerPresence }
-  | { kind: "remove"; clientId: number };
+  { kind: "update"; state: PeerPresence } | { kind: "remove"; clientId: number };
 
 export interface GovernanceEvent {
   type: string;
@@ -43,8 +42,7 @@ export interface GovernanceEvent {
 }
 
 export type RoomControlEvent =
-  | { type: "role_updated"; role: "editor" | "viewer" }
-  | { type: "evicted"; reason: string };
+  { type: "role_updated"; role: "editor" | "viewer" } | { type: "evicted"; reason: string };
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();

@@ -3,13 +3,7 @@
  * form field; the others are edited as JSON.
  */
 export type ProviderControl =
-  | "string"
-  | "number"
-  | "switch"
-  | "select"
-  | "stringList"
-  | "stringMap"
-  | "complex";
+  "string" | "number" | "switch" | "select" | "stringList" | "stringMap" | "complex";
 
 export type ProviderArg = {
   name: string;
