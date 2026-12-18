@@ -1,11 +1,5 @@
 export type ShortcutAction =
-  | "copy"
-  | "paste"
-  | "duplicate"
-  | "selectAll"
-  | "tidy"
-  | "fit"
-  | "escape";
+  "copy" | "paste" | "duplicate" | "selectAll" | "tidy" | "fit" | "escape";
 
 export type ShortcutKeyEvent = {
   key: string;

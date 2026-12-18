@@ -672,8 +672,7 @@ const MAX_CALLS = 10;
 const MAX_REPAIRS = 2;
 
 export type DesignEvent =
-  | { type: "tool"; label: string }
-  | { type: "tool-done"; label: string; ok: boolean };
+  { type: "tool"; label: string } | { type: "tool-done"; label: string; ok: boolean };
 
 function designToolLabel(name: string, args: Record<string, unknown>): string {
   if (name === "describe_kind") return `Inspecting ${String(args.kind ?? "component")}`;

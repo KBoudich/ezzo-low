@@ -20,8 +20,7 @@ export const EnterpriseLicenseClaims = z.object({
 export type EnterpriseLicenseClaims = z.infer<typeof EnterpriseLicenseClaims>;
 
 export type LicenseVerificationResult =
-  | { ok: true; claims: EnterpriseLicenseClaims }
-  | { ok: false; reason: string };
+  { ok: true; claims: EnterpriseLicenseClaims } | { ok: false; reason: string };
 
 function b64urlEncode(bytes: Uint8Array): string {
   let binary = "";

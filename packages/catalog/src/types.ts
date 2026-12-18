@@ -2,15 +2,7 @@ import type { EdgeKind } from "@ezzo-low/graph";
 
 /** Which form control edits a prop. "complex" needs a nested form or JSON; "code-only" cannot be set from the canvas. */
 export type Control =
-  | "text"
-  | "number"
-  | "switch"
-  | "select"
-  | "duration"
-  | "size"
-  | "link"
-  | "code-only"
-  | "complex";
+  "text" | "number" | "switch" | "select" | "duration" | "size" | "link" | "code-only" | "complex";
 
 export type Prop = {
   name: string;
