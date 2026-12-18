@@ -216,7 +216,10 @@ export function SettingsForm() {
         <span>API key</span>
         <input
           type="password"
-          autoComplete="off"
+          name="ai-api-key"
+          autoComplete="new-password"
+          data-1p-ignore="true"
+          data-lpignore="true"
           placeholder="Your OpenRouter key"
           value={settings.apiKey}
           onChange={(e) => saveSettings({ ...settings, apiKey: e.target.value })}

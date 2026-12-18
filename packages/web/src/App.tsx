@@ -1896,6 +1896,10 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             </svg>
             <input
               type="search"
+              name="component-search"
+              autoComplete="off"
+              data-1p-ignore="true"
+              data-lpignore="true"
               aria-label="Search components"
               placeholder="Search components"
               value={query}

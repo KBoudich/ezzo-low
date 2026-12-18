@@ -379,6 +379,32 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
     }>
   >();
 
+  type StoredChat = Awaited<ReturnType<WorkspaceBackend["api"]["readChat"]>>;
+  const memoryChats = new Map<string, Map<string, StoredChat>>();
+  const chatStorageKey = (stackId: string) => `ezzo-cloud.chats.${stackId}`;
+  const readStoredChats = (stackId: string): Map<string, StoredChat> => {
+    try {
+      const raw = globalThis.localStorage?.getItem(chatStorageKey(stackId));
+      if (raw) {
+        const parsed = JSON.parse(raw) as StoredChat[];
+        if (Array.isArray(parsed)) {
+          return new Map(parsed.map((c) => [c.id, c]));
+        }
+      }
+    } catch {
+      // Fall back to in-memory map if storage is unavailable
+    }
+    return new Map(memoryChats.get(stackId) ?? []);
+  };
+  const writeStoredChats = (stackId: string, map: Map<string, StoredChat>) => {
+    memoryChats.set(stackId, new Map(map));
+    try {
+      globalThis.localStorage?.setItem(chatStorageKey(stackId), JSON.stringify([...map.values()]));
+    } catch {
+      // Quota exceeded or private mode — keep in-memory copy
+    }
+  };
+
   const cloudApi: WorkspaceBackend["api"] = options.useRemoteStacks
     ? {
         ...LocalLoopbackBackend.api,
@@ -430,7 +456,45 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
         },
         deleteStack: async (id) => client.deleteStack(id),
         profiles: async () => ({ cliAvailable: false, profiles: [] }),
-        listChats: async () => [],
+        listChats: async (id) => {
+          const map = readStoredChats(id);
+          return [...map.values()]
+            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+            .map(({ id: cid, title, updatedAt, messages }) => ({
+              id: cid,
+              title,
+              updatedAt,
+              messages: messages.length,
+            }));
+        },
+        readChat: async (id, chatId) => {
+          const found = readStoredChats(id).get(chatId);
+          if (!found) throw new Error("Conversation not found");
+          return found;
+        },
+        saveChat: async (id, chatId, body) => {
+          const map = readStoredChats(id);
+          const existing = map.get(chatId);
+          const revision = (existing?.revision ?? body.revision ?? 0) + 1;
+          const updatedAt = nowIso();
+          map.set(chatId, {
+            id: chatId,
+            title: body.title,
+            updatedAt,
+            revision,
+            messages: body.messages,
+            turns: body.turns,
+            ...(body.session ? { session: body.session } : {}),
+          });
+          writeStoredChats(id, map);
+          return { revision, updatedAt };
+        },
+        deleteChat: async (id, chatId) => {
+          const map = readStoredChats(id);
+          map.delete(chatId);
+          writeStoredChats(id, map);
+          return { ok: true };
+        },
         listSnapshots: async (id, site) => {
           if (site) {
             return (siteSnapshots.get(`${id}:${site}`) ?? []).map(({ userFiles: _, ...s }) => s);

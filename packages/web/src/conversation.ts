@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiError,
-  api,
   type ChatMessage,
   type ChatPart,
   type ChatSummary,
   type ChatTurn,
   type Conversation,
 } from "./api";
+import { useWorkspaceBackend } from "./workspaceBackend";
 
 /**
  * The conversation with the assistant for one stack, kept by the local server so it survives reloads, other
@@ -129,6 +129,7 @@ const withSession = (chat: Conversation): Current => ({
 });
 
 export function useConversation(stackId: string) {
+  const { api } = useWorkspaceBackend();
   const [current, setCurrent] = useState<Current>({ chatId: newId(), messages: [], turns: [] });
   const [chats, setChats] = useState<ChatSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -151,7 +152,7 @@ export function useConversation(stackId: string) {
         .listChats(stackId)
         .then(setChats)
         .catch(() => {}),
-    [stackId],
+    [api, stackId],
   );
 
   const show = useCallback((chat: Current, rev: number) => {
@@ -209,7 +210,7 @@ export function useConversation(stackId: string) {
       }
     });
     return saving.current;
-  }, [stackId, refreshList, show]);
+  }, [api, stackId, refreshList, show]);
 
   // Open the newest conversation, or bring over the one this browser kept before, or start an empty one.
   useEffect(() => {
@@ -247,7 +248,7 @@ export function useConversation(stackId: string) {
     return () => {
       cancelled = true;
     };
-  }, [stackId, show, save]);
+  }, [api, stackId, show, save]);
 
   // Save shortly after the conversation changes, and once more when leaving.
   // biome-ignore lint/correctness/useExhaustiveDependencies: each change of `current` restarts the wait on purpose
