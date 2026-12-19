@@ -15,14 +15,24 @@ interface PendingInvite {
   status: string;
 }
 
+interface OrgMember {
+  id: string;
+  role: string;
+  user?: {
+    name?: string;
+    email?: string;
+  };
+}
+
 type ModalTab = "workspace" | "cloud" | "billing";
 
 export interface OrgModalProps {
   controlPlaneUrl: string;
   userName: string;
+  userEmail?: string;
   isDevMode: boolean;
   activeOrgId: string;
-  onSelectOrg: (orgId: string) => void;
+  onSelectOrg: (orgId: string, orgName?: string) => void;
   onPendingInvitesChange?: (count: number) => void;
   onClose: () => void;
   onSignOut: () => void;
@@ -35,6 +45,7 @@ export interface OrgModalProps {
 export function OrgModal({
   controlPlaneUrl,
   userName,
+  userEmail,
   isDevMode,
   activeOrgId: initialOrgId,
   onSelectOrg,
@@ -45,6 +56,7 @@ export function OrgModal({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [tab, setTab] = useState<ModalTab>("workspace");
   const [orgs, setOrgs] = useState<OrgSummary[]>([]);
+  const [members, setMembers] = useState<OrgMember[]>([]);
   const [pendingInvites, setPendingInvites] = useState<PendingInvite[]>([]);
   const [activeOrgId, setActiveOrgId] = useState<string>(initialOrgId);
   const [newOrgName, setNewOrgName] = useState("");
@@ -99,9 +111,6 @@ export function OrgModal({
       if (orgsRes.ok) {
         const data = (await orgsRes.json()) as OrgSummary[];
         setOrgs(data);
-        if (data[0] && !activeOrgId) {
-          setActiveOrgId(data[0].id);
-        }
       }
       if (invRes.ok) {
         const raw = (await invRes.json()) as PendingInvite[];
@@ -114,22 +123,50 @@ export function OrgModal({
     }
   };
 
+  const loadMembers = async (orgId: string) => {
+    if (isDevMode || !orgId) {
+      setMembers([]);
+      return;
+    }
+    try {
+      const res = await fetch(
+        `${controlPlaneUrl}/api/auth/organization/get-full-organization?organizationId=${encodeURIComponent(orgId)}`,
+        { credentials: "include" },
+      );
+      if (res.ok) {
+        const data = (await res.json()) as { members?: OrgMember[] };
+        setMembers(Array.isArray(data.members) ? data.members : []);
+      } else {
+        setMembers([]);
+      }
+    } catch {
+      setMembers([]);
+    }
+  };
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: load once when modal opens
   useEffect(() => {
     void loadOrgsAndInvites();
   }, []);
 
-  const switchOrg = async (nextOrgId: string) => {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reload members when active org changes
+  useEffect(() => {
+    void loadMembers(activeOrgId);
+  }, [activeOrgId]);
+
+  const switchOrg = async (nextOrgId: string, knownName?: string) => {
     setActiveOrgId(nextOrgId);
-    if (!isDevMode && nextOrgId) {
+    const orgName =
+      knownName ?? orgs.find((o) => o.id === nextOrgId)?.name ?? (nextOrgId ? undefined : "");
+    if (!isDevMode) {
       await fetch(`${controlPlaneUrl}/api/auth/organization/set-active`, {
         method: "POST",
         credentials: "include",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ organizationId: nextOrgId }),
+        body: JSON.stringify({ organizationId: nextOrgId || null }),
       }).catch(() => {});
     }
-    onSelectOrg(nextOrgId);
+    onSelectOrg(nextOrgId, orgName);
   };
 
   const respondInvite = async (inv: PendingInvite, action: "accept" | "reject") => {
@@ -150,7 +187,7 @@ export function OrgModal({
       }
       await loadOrgsAndInvites();
       if (action === "accept") {
-        await switchOrg(inv.organizationId);
+        await switchOrg(inv.organizationId, inv.organizationName);
         setStatus(`Joined ${inv.organizationName ?? "organization"} as ${inv.role}.`);
       } else {
         setStatus("Invitation declined.");
@@ -192,9 +229,13 @@ export function OrgModal({
           body.message ?? body.error ?? `Failed to create organization (${res.status})`,
         );
       }
+      const created = (await res.json().catch(() => null)) as OrgSummary | null;
       setNewOrgName("");
       setStatus("Organization created.");
       await loadOrgsAndInvites();
+      if (created?.id) {
+        await switchOrg(created.id, created.name);
+      }
     });
   };
 
@@ -301,6 +342,7 @@ export function OrgModal({
           <h1 id="ez-org-title">Workspace Settings</h1>
           <div className="ez-org-user">
             Signed in as <b>{userName}</b>
+            {userEmail ? <span className="ez-org-email"> ({userEmail})</span> : null}
             {isDevMode ? " · Local Dev" : ""}
           </div>
         </div>
@@ -398,17 +440,29 @@ export function OrgModal({
                   value={activeOrgId}
                   onChange={(e) => void switchOrg(e.target.value)}
                 >
-                  {orgs.length === 0 ? (
-                    <option value="">Personal Workspace</option>
-                  ) : (
-                    orgs.map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.name} ({o.slug})
-                      </option>
-                    ))
-                  )}
+                  <option value="">Personal Workspace</option>
+                  {orgs.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.name} ({o.slug})
+                    </option>
+                  ))}
                 </select>
               </div>
+              {members.length > 0 && (
+                <ul className="ez-member-list" aria-label="Organization members">
+                  {members.map((m) => (
+                    <li key={m.id} className="ez-member-row">
+                      <span className="ez-member-name">
+                        {m.user?.name ?? "Member"}
+                        {m.user?.email ? (
+                          <span className="ez-member-email"> · {m.user.email}</span>
+                        ) : null}
+                      </span>
+                      <span className="ez-member-role">{m.role}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
               {!isDevMode && (
                 <form onSubmit={createOrg} className="ez-org-grid-action">
                   <div className="ez-org-field">
@@ -439,7 +493,9 @@ export function OrgModal({
             <form onSubmit={sendInvite} className="ez-org-section">
               <h2 className="ez-org-section-title">Invite Teammate</h2>
               <p className="ez-org-hint">
-                Invite engineers by email with Architect, Builder, or Reviewer RBAC permissions.
+                {activeOrgId
+                  ? "Invite engineers by email with Architect, Builder, or Reviewer RBAC permissions."
+                  : "Select or create an organization above to invite teammates."}
               </p>
               <div className="ez-org-grid-main">
                 <div className="ez-org-field">

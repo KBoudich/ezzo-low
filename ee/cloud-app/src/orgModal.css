@@ -394,6 +394,50 @@ dialog.ez-org-dialog .ez-org-btn-danger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--err) 10%, var(--panel));
 }
 
+dialog.ez-org-dialog .ez-org-email {
+  color: var(--muted);
+}
+
+dialog.ez-org-dialog .ez-member-list {
+  list-style: none;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+
+dialog.ez-org-dialog .ez-member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+dialog.ez-org-dialog .ez-member-name {
+  color: var(--ink);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+dialog.ez-org-dialog .ez-member-email {
+  color: var(--muted);
+}
+
+dialog.ez-org-dialog .ez-member-role {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  text-transform: capitalize;
+}
+
 @media (max-width: 520px) {
   dialog.ez-org-dialog .ez-org-grid-main,
   dialog.ez-org-dialog .ez-org-billing-row {

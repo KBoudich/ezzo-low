@@ -56,6 +56,13 @@ export function CloudApp() {
       return "";
     }
   });
+  const [activeOrgName, setActiveOrgName] = useState<string>(() => {
+    try {
+      return localStorage.getItem("ezzo-cloud.activeOrgName") ?? "";
+    } catch {
+      return "";
+    }
+  });
   const [pendingInvitesCount, setPendingInvitesCount] = useState(0);
   const [inStackView, setInStackView] = useState(() => window.location.hash.startsWith("#/stack/"));
 
@@ -106,11 +113,18 @@ export function CloudApp() {
     };
   }, [user]);
 
-  const selectOrg = (orgId: string) => {
+  const selectOrg = (orgId: string, orgName?: string) => {
     setActiveOrgId(orgId);
+    setActiveOrgName(orgId ? (orgName ?? "") : "");
     try {
-      if (orgId) localStorage.setItem("ezzo-cloud.activeOrgId", orgId);
-      else localStorage.removeItem("ezzo-cloud.activeOrgId");
+      if (orgId) {
+        localStorage.setItem("ezzo-cloud.activeOrgId", orgId);
+        if (orgName) localStorage.setItem("ezzo-cloud.activeOrgName", orgName);
+        else localStorage.removeItem("ezzo-cloud.activeOrgName");
+      } else {
+        localStorage.removeItem("ezzo-cloud.activeOrgId");
+        localStorage.removeItem("ezzo-cloud.activeOrgName");
+      }
     } catch {}
     if (window.location.hash.startsWith("#/stack/")) {
       window.location.hash = "";
@@ -226,7 +240,9 @@ export function CloudApp() {
           <span className="ez-home-avatar" aria-hidden="true">
             {initials}
           </span>
-          <span>{user.name}</span>
+          <span>
+            {activeOrgId ? activeOrgName || "Organization" : "Personal"} · {user.name}
+          </span>
           {pendingInvitesCount > 0 && (
             <span className="ez-invite-badge">
               {pendingInvitesCount} {pendingInvitesCount === 1 ? "invite" : "invites"}
@@ -238,6 +254,7 @@ export function CloudApp() {
         <OrgModal
           controlPlaneUrl={CONTROL_PLANE_URL}
           userName={user.name}
+          userEmail={user.email}
           isDevMode={ALLOW_LOCAL_DEV_MODE && user.id.startsWith("dev_")}
           activeOrgId={activeOrgId}
           onSelectOrg={selectOrg}
@@ -255,9 +272,11 @@ export function CloudApp() {
               }
               try {
                 localStorage.removeItem("ezzo-cloud.activeOrgId");
+                localStorage.removeItem("ezzo-cloud.activeOrgName");
               } catch {}
               window.location.hash = "";
               setActiveOrgId("");
+              setActiveOrgName("");
               setPendingInvitesCount(0);
               setOrgModalOpen(false);
               setChecking(false);
