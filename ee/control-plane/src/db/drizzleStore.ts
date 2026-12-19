@@ -17,6 +17,7 @@ import type {
   VoteRecord,
   WorkspaceEnvironmentRecord,
 } from "../store";
+import { baMember, baOrganization } from "./authSchema";
 import {
   type Anchor,
   auditLogs,
@@ -34,10 +35,25 @@ import {
   proposals,
   stacks,
   votes,
+  WORKSPACE_ROLES,
   type WorkspaceRole,
   workspaceEnvironments,
   workspaces,
 } from "./schema";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const BA_ORG_SLUG_PREFIX = "ba:";
+
+function normalizeWorkspaceRole(raw: string | null | undefined): WorkspaceRole {
+  if (!raw) return "builder";
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim().toLowerCase();
+    if ((WORKSPACE_ROLES as readonly string[]).includes(trimmed)) {
+      return trimmed as WorkspaceRole;
+    }
+  }
+  return "builder";
+}
 
 // Driver-agnostic Drizzle PostgreSQL database type (works with Neon HTTP/WS, Hyperdrive + pg/postgres-js)
 export type DrizzlePgDb = PgDatabase<PgQueryResultHKT, Record<string, unknown>>;
@@ -237,14 +253,115 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
     }));
   }
 
+  async resolveOrgId(orgIdOrExternalId: string, userId: string): Promise<string | null> {
+    if (UUID_RE.test(orgIdOrExternalId)) {
+      return orgIdOrExternalId;
+    }
+
+    const [baOrg] = await this.db
+      .select({ id: baOrganization.id, name: baOrganization.name })
+      .from(baOrganization)
+      .where(eq(baOrganization.id, orgIdOrExternalId))
+      .limit(1);
+    if (!baOrg) return null;
+
+    const [member] = await this.db
+      .select({ role: baMember.role })
+      .from(baMember)
+      .where(and(eq(baMember.organizationId, baOrg.id), eq(baMember.userId, userId)))
+      .limit(1);
+    if (!member) return null;
+
+    const slug = `${BA_ORG_SLUG_PREFIX}${baOrg.id}`;
+    await this.db
+      .insert(organizations)
+      .values({ slug, name: baOrg.name })
+      .onConflictDoNothing({ target: organizations.slug });
+
+    const [org] = await this.db
+      .select({ id: organizations.id })
+      .from(organizations)
+      .where(eq(organizations.slug, slug))
+      .limit(1);
+    if (!org) return null;
+
+    const existingWs = await this.db
+      .select({ id: workspaces.id })
+      .from(workspaces)
+      .where(eq(workspaces.orgId, org.id))
+      .limit(1);
+    if (!existingWs[0]) {
+      await this.db
+        .insert(workspaces)
+        .values({ orgId: org.id, slug: "default", name: "Default" })
+        .onConflictDoNothing();
+    }
+
+    await this.db
+      .insert(orgEntitlements)
+      .values({
+        orgId: org.id,
+        plan: "team",
+        status: "trialing",
+        seatLimit: 5,
+        policyDefaults: {
+          minArchitectApprovals: 1,
+          requireSecondPersonForSecurityWaiver: true,
+          dismissStaleApprovals: true,
+        },
+      })
+      .onConflictDoNothing({ target: orgEntitlements.orgId });
+
+    const role = normalizeWorkspaceRole(member.role);
+    await this.db
+      .insert(memberships)
+      .values({ orgId: org.id, userId, role })
+      .onConflictDoUpdate({
+        target: [memberships.orgId, memberships.userId],
+        set: { role },
+      });
+
+    return org.id;
+  }
+
   async getMembership(orgId: string, userId: string): Promise<MembershipRecord | null> {
+    let resolvedOrgId = orgId;
+    if (!UUID_RE.test(resolvedOrgId)) {
+      const mapped = await this.resolveOrgId(resolvedOrgId, userId);
+      if (!mapped) return null;
+      resolvedOrgId = mapped;
+    }
+
     const rows = await this.db
       .select()
       .from(memberships)
-      .where(and(eq(memberships.orgId, orgId), eq(memberships.userId, userId)))
+      .where(and(eq(memberships.orgId, resolvedOrgId), eq(memberships.userId, userId)))
       .limit(1);
     const row = rows[0];
-    return row ? { orgId: row.orgId, userId: row.userId, role: row.role } : null;
+    if (row) return { orgId: row.orgId, userId: row.userId, role: row.role };
+
+    // If this control-plane org is backed by a Better Auth organization, lazily sync newly accepted members
+    const [org] = await this.db
+      .select({ slug: organizations.slug })
+      .from(organizations)
+      .where(eq(organizations.id, resolvedOrgId))
+      .limit(1);
+    if (org?.slug.startsWith(BA_ORG_SLUG_PREFIX)) {
+      const synced = await this.resolveOrgId(org.slug.slice(BA_ORG_SLUG_PREFIX.length), userId);
+      if (synced) {
+        const syncedRows = await this.db
+          .select()
+          .from(memberships)
+          .where(and(eq(memberships.orgId, synced), eq(memberships.userId, userId)))
+          .limit(1);
+        const syncedRow = syncedRows[0];
+        if (syncedRow) {
+          return { orgId: syncedRow.orgId, userId: syncedRow.userId, role: syncedRow.role };
+        }
+      }
+    }
+
+    return null;
   }
 
   async listMemberships(orgId: string): Promise<MembershipRecord[]> {

@@ -428,7 +428,8 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
       const actor = await resolveActor(c.req.raw);
       if (!actor) return c.json({ error: "Unauthorized" }, 401);
 
-      const orgId = c.req.param("orgId");
+      const orgId = await store.resolveOrgId(c.req.param("orgId"), actor.userId);
+      if (!orgId) return c.json({ error: "Forbidden" }, 403);
       const membership = await store.getMembership(orgId, actor.userId);
       if (!membership) return c.json({ error: "Forbidden" }, 403);
 
@@ -448,7 +449,8 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
       const actor = await resolveActor(c.req.raw);
       if (!actor) return c.json({ error: "Unauthorized" }, 401);
 
-      const orgId = c.req.param("orgId");
+      const orgId = await store.resolveOrgId(c.req.param("orgId"), actor.userId);
+      if (!orgId) return c.json({ error: "Forbidden" }, 403);
       const membership = await store.getMembership(orgId, actor.userId);
       if (!membership || !canEditRole(membership.role)) {
         return c.json({ error: "Editor role required to create a stack" }, 403);
@@ -1578,7 +1580,8 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         if (!actor) return c.json({ error: "Unauthorized" }, 401);
         if (!billing) return c.json({ error: "Stripe billing is not configured" }, 503);
 
-        const orgId = c.req.param("orgId");
+        const orgId = await store.resolveOrgId(c.req.param("orgId"), actor.userId);
+        if (!orgId) return c.json({ error: "Forbidden" }, 403);
         const membership = await store.getMembership(orgId, actor.userId);
         if (!membership || !canAdminOrg(membership.role)) {
           return c.json({ error: "Admin or Owner role required to manage billing" }, 403);
@@ -1606,7 +1609,8 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         if (!actor) return c.json({ error: "Unauthorized" }, 401);
         if (!billing) return c.json({ error: "Stripe billing is not configured" }, 503);
 
-        const orgId = c.req.param("orgId");
+        const orgId = await store.resolveOrgId(c.req.param("orgId"), actor.userId);
+        if (!orgId) return c.json({ error: "Forbidden" }, 403);
         const membership = await store.getMembership(orgId, actor.userId);
         if (!membership || !canAdminOrg(membership.role)) {
           return c.json({ error: "Admin or Owner role required to manage billing" }, 403);
@@ -1860,7 +1864,8 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         const actor = await resolveActor(c.req.raw);
         if (!actor) return c.json({ error: "Unauthorized" }, 401);
 
-        const orgId = c.req.param("orgId");
+        const orgId = await store.resolveOrgId(c.req.param("orgId"), actor.userId);
+        if (!orgId) return c.json({ error: "Forbidden" }, 403);
         const targetUserId = c.req.param("userId");
         const actorMembership = await store.getMembership(orgId, actor.userId);
         if (!actorMembership || !canAdminOrg(actorMembership.role)) {

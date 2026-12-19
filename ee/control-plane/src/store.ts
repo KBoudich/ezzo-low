@@ -172,6 +172,8 @@ export interface ControlPlaneStore {
   updateStackHeadGraph(stackId: string, graph: Graph, name?: string): Promise<StackRecord | null>;
   deleteStack(stackId: string): Promise<boolean>;
   listStacksForOrg(orgId: string): Promise<StackRecord[]>;
+  /** Resolves either a native control-plane UUID orgId or a Better Auth organization ID into the control-plane UUID, syncing membership if authorized. */
+  resolveOrgId(orgIdOrExternalId: string, userId: string): Promise<string | null>;
   bootstrapPersonalOrg(input: {
     userId: string;
     name: string;
@@ -372,6 +374,10 @@ export class MemoryControlPlaneStore implements ControlPlaneStore {
 
   async listStacksForOrg(orgId: string): Promise<StackRecord[]> {
     return Array.from(this.stacks.values()).filter((s) => s.orgId === orgId);
+  }
+
+  async resolveOrgId(orgIdOrExternalId: string, _userId: string): Promise<string | null> {
+    return orgIdOrExternalId;
   }
 
   async bootstrapPersonalOrg(input: {
