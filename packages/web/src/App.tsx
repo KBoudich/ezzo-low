@@ -752,6 +752,33 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     const fromNode = g.nodes.find((n) => n.id === c.source);
     const toNode = g.nodes.find((n) => n.id === c.target);
     if (fromNode && toNode) {
+      // SST ApiGatewayV2 natively validates OpenAuth JWTs via `api.addAuthorizer({ jwt: { issuer: auth.url } })`
+      // without needing an intermediate Lambda function.
+      if (fromNode.kind === "aws.ApiGatewayV2" && toNode.kind === "aws.Auth") {
+        const apiRoutes = g.edges.filter((e) => e.kind === "route" && e.from === fromNode.id);
+        if (apiRoutes.length === 0) {
+          say(
+            `${fromNode.name} will use ${toNode.name} as its JWT authorizer once you add a route.`,
+          );
+          return "made";
+        }
+        const alreadyAllJwt = apiRoutes.every((e) => e.props.auth === "jwt");
+        if (alreadyAllJwt) {
+          say(`${fromNode.name} routes already use a JWT authorizer from ${toNode.name}.`);
+          return "exists";
+        }
+        const next: Graph = {
+          ...g,
+          edges: g.edges.map((e) =>
+            e.kind === "route" && e.from === fromNode.id && !e.props.auth
+              ? { ...e, props: { ...e.props, auth: "jwt" } }
+              : e,
+          ),
+        };
+        applyCanvas(withSignInCors(next));
+        say(`Protected ${fromNode.name} routes with a native JWT authorizer from ${toNode.name}.`);
+        return "made";
+      }
       const verdict = assessConnection(fromNode, toNode);
       // Not directly, but through a Function: say so, and offer to do it.
       if (!verdict.ok && verdict.detour) {
