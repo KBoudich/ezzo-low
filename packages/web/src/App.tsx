@@ -2526,6 +2526,14 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                       targetHandle: null,
                     })
                   }
+                  connectFrom={(sourceId) =>
+                    onConnect({
+                      source: sourceId,
+                      target: selNode.id,
+                      sourceHandle: null,
+                      targetHandle: null,
+                    })
+                  }
                   onRemove={() => void flow.deleteElements({ nodes: [{ id: selNode.id }] })}
                   openWorkbench={
                     sitePath && selTemplate && siteManaged
@@ -2680,6 +2688,7 @@ function NodeInspector({
   graph,
   update,
   connectTo,
+  connectFrom,
   openWorkbench,
   handWritten,
   onRemove,
@@ -2689,6 +2698,8 @@ function NodeInspector({
   update: (fn: (n: GNode) => GNode) => void;
   /** Makes the connection a drag from this component to `targetId` would make. */
   connectTo: (targetId: string) => Outcome;
+  /** Makes the connection a drag from `sourceId` to this component would make. */
+  connectFrom: (sourceId: string) => Outcome;
   /** Set when this component is a frontend we have a starter for. */
   openWorkbench?: () => void;
   /** A frontend with a starter whose folder was written by hand: no workbench, and the person is told why. */
@@ -2758,6 +2769,7 @@ function NodeInspector({
         view={connectionView(graph, node.id)}
         name={node.name}
         connectTo={connectTo}
+        connectFrom={connectFrom}
       />
       {isPulumiKind(node.kind) && isLinked(graph, node) && (
         <LinkSettings
