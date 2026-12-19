@@ -140,7 +140,13 @@ export function CloudApp() {
         });
         if (!res.ok) {
           const body = (await res.json().catch(() => ({}))) as { error?: string };
-          throw new Error(body.error ?? `Failed to get room token (${res.status})`);
+          const err = new Error(
+            body.error ?? `Failed to get room token (${res.status})`,
+          ) as Error & {
+            status?: number;
+          };
+          err.status = res.status;
+          throw err;
         }
         return (await res.json()) as { token: string; roomId: string };
       },

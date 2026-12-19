@@ -19,12 +19,16 @@ export interface ConnectOptions {
   doc?: Y.Doc;
   /** Optional Ed25519 Room JWT issued by the Control Plane. */
   token?: string;
+  /** Optional callback to mint a fresh Room JWT before reconnecting (prevents expired-JWT loops). */
+  refreshToken?: () => Promise<string | undefined>;
   /** Initial local awareness presence (userId, name, color, cursor, selection). */
   presence?: Omit<PeerPresence, "clientId" | "ts">;
   /** Base reconnect delay in milliseconds (default: 100). */
   reconnectDelayMs?: number;
-  /** Maximum reconnect delay in milliseconds (default: 2000). */
+  /** Maximum reconnect delay in milliseconds (default: 30000). */
   maxReconnectDelayMs?: number;
+  /** Maximum consecutive reconnect attempts before staying disconnected (default: 10). */
+  maxReconnectAttempts?: number;
 }
 
 export interface ProjectConnection {
@@ -78,14 +82,16 @@ export function connectProject(
 ): ProjectConnection {
   const doc = options.doc ?? new Y.Doc();
   const baseDelay = options.reconnectDelayMs ?? 100;
-  const maxDelay = options.maxReconnectDelayMs ?? 2000;
-  const wsUrl = toWebSocketUrl(url, projectId, options.token);
+  const maxDelay = options.maxReconnectDelayMs ?? 30_000;
+  const maxAttempts = options.maxReconnectAttempts ?? 10;
 
+  let currentToken = options.token;
   let currentStatus: ConnectionStatus = "connecting";
   let ws: WebSocket | null = null;
   let closedByUser = false;
   let evicted = false;
   let reconnectAttempts = 0;
+  let openSeq = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   let localPresence: PeerPresence = {
@@ -141,12 +147,16 @@ export function connectProject(
 
   const scheduleReconnect = (): void => {
     if (closedByUser || evicted || reconnectTimer !== null) return;
+    if (reconnectAttempts >= maxAttempts) {
+      setStatus("disconnected");
+      return;
+    }
     const delay = Math.min(maxDelay, baseDelay * 2 ** reconnectAttempts);
     reconnectAttempts += 1;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       if (!closedByUser && !evicted) {
-        openSocket();
+        void openSocket(true);
       }
     }, delay);
   };
@@ -205,10 +215,33 @@ export function connectProject(
     }
   };
 
-  const openSocket = (): void => {
+  const openSocket = async (shouldRefresh = false): Promise<void> => {
     clearReconnectTimer();
+    const seq = ++openSeq;
     setStatus("connecting");
 
+    if (shouldRefresh && options.refreshToken) {
+      try {
+        const nextToken = await options.refreshToken();
+        if (seq !== openSeq || closedByUser || evicted) return;
+        currentToken = nextToken;
+      } catch (err) {
+        if (seq !== openSeq || closedByUser || evicted) return;
+        const status = (err as { status?: number } | null)?.status;
+        if (status === 401 || status === 403) {
+          evicted = true;
+          setStatus("disconnected");
+          return;
+        }
+        setStatus("disconnected");
+        scheduleReconnect();
+        return;
+      }
+    }
+
+    if (seq !== openSeq || closedByUser || evicted) return;
+
+    const wsUrl = toWebSocketUrl(url, projectId, currentToken);
     const socket = new WebSocket(wsUrl);
     socket.binaryType = "arraybuffer";
     ws = socket;
@@ -257,6 +290,7 @@ export function connectProject(
 
   const disconnect = (): void => {
     closedByUser = true;
+    openSeq += 1;
     clearReconnectTimer();
     doc.off("update", onDocUpdate);
     const active = ws;
@@ -278,6 +312,7 @@ export function connectProject(
   const reconnect = (): void => {
     closedByUser = false;
     evicted = false;
+    reconnectAttempts = 0;
     clearReconnectTimer();
     const active = ws;
     ws = null;
@@ -289,10 +324,10 @@ export function connectProject(
       }
     }
     setStatus("disconnected");
-    openSocket();
+    void openSocket(Boolean(options.refreshToken));
   };
 
-  openSocket();
+  void openSocket(false);
 
   return {
     doc,

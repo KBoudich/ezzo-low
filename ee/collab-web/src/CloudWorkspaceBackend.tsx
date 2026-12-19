@@ -207,6 +207,7 @@ class SharedRoomPool {
         if (entry.cancelled) return;
         const conn = connectProject(this.options.roomBaseUrl, roomId, {
           token,
+          refreshToken: async () => (await this.options.fetchRoomToken(stackId, "main")).token,
           presence: {
             userId: this.options.localUser.userId,
             name: this.options.localUser.name,
