@@ -1,0 +1,177 @@
+<mxfile host="app.diagrams.net" modified="2026-12-05T23:37:00.000Z" agent="Antigravity" version="24.7.17" type="device">
+  <diagram id="amazon-flipkart-hybrid" name="Amazon.com / Flipkart — Hybrid Cloudflare + AWS">
+    <mxGraphModel dx="1560" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1560" pageHeight="900" background="#FFFFFF" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- Title & Subtitle -->
+        <mxCell id="title" value="Amazon.com / Flipkart — Hybrid Cloudflare + AWS E-Commerce Architecture" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=22;fontStyle=1;fontColor=#232F3E;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="30" y="14" width="930" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="Cloudflare Edge Storefront, Images/R2 &amp; Flash-Sale Buffer (Workers + Cache + Queues + Turnstile)  +  AWS Serverless Core (Lambda + DynamoDB + SQS + Aurora + SageMaker)" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=11.8;fontStyle=0;fontColor=#545B64;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="30" y="48" width="955" height="24" as="geometry" />
+        </mxCell>
+
+        <!-- Legend -->
+        <mxCell id="legend_box" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#D5DBDB;strokeWidth=1;" vertex="1" parent="1">
+          <mxGeometry x="995" y="16" width="525" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="legend_text" value="&lt;b&gt;Hybrid Flow:&lt;/b&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#F38020&quot;&gt;━━ Edge UI, Media &amp;amp; Cache (CF)&lt;/font&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#1A73E8&quot;&gt;━━ Catalog Read (DDB)&lt;/font&gt;&lt;br&gt;&lt;font color=&quot;#C2185B&quot;&gt;┅┅ Async Cart Buffer (CF Queues → SQS)&lt;/font&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#2E7D32&quot;&gt;━━ ACID Orders &amp;amp; Payments&lt;/font&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=10.5;fontColor=#232F3E;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="1003" y="20" width="509" height="48" as="geometry" />
+        </mxCell>
+
+        <!-- Shoppers -->
+        <mxCell id="shoppers" value="&lt;b&gt;Shoppers&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;Browse • Cart&lt;br&gt;Flash-Sale Buy&lt;/font&gt;" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#232F3E;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.users;" vertex="1" parent="1">
+          <mxGeometry x="34" y="295" width="66" height="66" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== CLOUDFLARE GLOBAL EDGE ==================== -->
+        <mxCell id="cf_edge" value="&lt;b&gt;☁️  Cloudflare Global Edge (Storefront UI, Zero-Egress Media &amp;amp; Bot Shield)&lt;/b&gt;" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;fillColor=#FFF8F0;strokeColor=#F38020;strokeWidth=2;verticalAlign=top;align=left;spacingLeft=16;spacingTop=8;fontSize=12;fontColor=#D9650B;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;" vertex="1" parent="1">
+          <mxGeometry x="160" y="90" width="445" height="655" as="geometry" />
+        </mxCell>
+
+        <!-- WAF + Bot Management + Turnstile -->
+        <mxCell id="cf_waf" value="&lt;b&gt;Cloudflare WAF + Bot Management + Turnstile&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• Blocks scraper &amp;amp; flash-sale checkout bots at edge&lt;br&gt;• TLS/mTLS termination &amp;amp; JWT validation&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#F38020;strokeWidth=1.5;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="22" y="50" width="400" height="80" as="geometry" />
+        </mxCell>
+
+        <!-- Workers + Static Assets + Workers Cache -->
+        <mxCell id="cf_worker" value="&lt;b&gt;Workers + Static Assets + Workers Cache&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• Serves static marketplace UI &amp;amp; hot product pages at edge&lt;br&gt;• Eliminates AWS ElastiCache for repetitive catalog reads&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF0E0;strokeColor=#F38020;strokeWidth=1.8;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="22" y="182" width="400" height="92" as="geometry" />
+        </mxCell>
+
+        <!-- Cloudflare Images + R2 -->
+        <mxCell id="cf_r2" value="&lt;b&gt;Cloudflare Images + R2 (Product Thumbnails)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• Zero-egress product photos auto-resized per device&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#F38020;strokeWidth=1.4;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="22" y="340" width="400" height="76" as="geometry" />
+        </mxCell>
+
+        <!-- Cloudflare Queues (Edge Cart Buffer) -->
+        <mxCell id="cf_queues" value="&lt;b&gt;Cloudflare Queues (Edge Add-to-Cart Buffer)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• Absorbs flash-sale cart write bursts at edge before AWS&lt;br&gt;• Batches cart mutations into AWS SQS cleanly&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FDF2F7;strokeColor=#C2185B;strokeWidth=1.5;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="22" y="492" width="400" height="92" as="geometry" />
+        </mxCell>
+
+        <!-- CF Internal Arrows -->
+        <mxCell id="e_waf_w" value="HTTPS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#F38020;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10;fontColor=#D9650B;labelBackgroundColor=#FFF8F0;" edge="1" parent="cf_edge" source="cf_waf" target="cf_worker">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_w_r2" value="Thumbnails" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#F38020;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10;fontColor=#D9650B;labelBackgroundColor=#FFF8F0;exitX=0.25;exitY=1;exitDx=0;exitDy=0;entryX=0.25;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="cf_edge" source="cf_worker" target="cf_r2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_w_q" value="Add to Cart" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#C2185B;strokeWidth=2;dashed=1;dashPattern=6 4;endArrow=classic;endFill=1;fontSize=10;fontColor=#C2185B;labelBackgroundColor=#FFF8F0;exitX=0.88;exitY=1;exitDx=0;exitDy=0;entryX=0.88;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="cf_edge" source="cf_worker" target="cf_queues">
+          <mxGeometry x="0.35" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="434" y="302" />
+              <mxPoint x="434" y="458" />
+              <mxPoint x="374" y="458" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- ==================== AWS CLOUD CORE ==================== -->
+        <mxCell id="aws_cloud" value="&lt;b&gt;AWS Cloud Core (Serverless Microservices, ACID Aurora &amp;amp; SageMaker ML)&lt;/b&gt;" style="points=[[0,0],[0.25,0],[0.5,0],[0.75,0],[1,0],[1,0.25],[1,0.5],[1,0.75],[1,1],[0.75,1],[0.5,1],[0.25,1],[0,1],[0,0.75],[0,0.5],[0,0.25]];outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12.5;fontStyle=0;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_aws_cloud_alt;strokeColor=#232F3E;fillColor=#FAFBFC;verticalAlign=top;align=left;spacingLeft=34;spacingTop=4;fontColor=#232F3E;dashed=0;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="710" y="90" width="645" height="655" as="geometry" />
+        </mxCell>
+
+        <!-- Lambda Catalog -->
+        <mxCell id="lambda_cat" value="&lt;b&gt;AWS Lambda&lt;/b&gt;&lt;br&gt;Catalog &amp;amp; Price" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="45" y="100" width="66" height="66" as="geometry" />
+        </mxCell>
+
+        <!-- DynamoDB -->
+        <mxCell id="ddb" value="&lt;b&gt;DynamoDB&lt;/b&gt;&lt;br&gt;Product Catalog" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#3B48CC;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.dynamodb;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="255" y="100" width="66" height="66" as="geometry" />
+        </mxCell>
+        <mxCell id="ddb_note" value="&lt;b&gt;NoSQL Product Catalog&lt;/b&gt;&lt;br&gt;• Descriptions, prices &amp;amp; ratings&lt;br&gt;• Only handles CF edge misses" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF3FC;strokeColor=#3B48CC;strokeWidth=1;align=left;spacingLeft=10;fontSize=10.5;fontColor=#232F3E;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="350" y="96" width="275" height="76" as="geometry" />
+        </mxCell>
+
+        <!-- Lambda Order & Payment -->
+        <mxCell id="lambda_order" value="&lt;b&gt;AWS Lambda&lt;/b&gt;&lt;br&gt;Order &amp;amp; Payment" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="45" y="270" width="66" height="66" as="geometry" />
+        </mxCell>
+
+        <!-- Aurora -->
+        <mxCell id="aurora" value="&lt;b&gt;Amazon Aurora&lt;/b&gt;&lt;br&gt;(ACID RDBMS)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#3B48CC;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.aurora;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="255" y="270" width="66" height="66" as="geometry" />
+        </mxCell>
+        <mxCell id="aurora_note" value="&lt;b&gt;Inventory, Persistent Cart &amp;amp; Orders&lt;/b&gt;&lt;br&gt;• Multi-AZ, Read Replicas &amp;amp; Global DB&lt;br&gt;• 24h stale cart hold releases stock" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF7EE;strokeColor=#2E7D32;strokeWidth=1;align=left;spacingLeft=10;fontSize=10.5;fontColor=#232F3E;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="350" y="266" width="275" height="76" as="geometry" />
+        </mxCell>
+
+        <!-- SQS -> Cart Lambda -->
+        <mxCell id="sqs" value="&lt;b&gt;Amazon SQS&lt;/b&gt;&lt;br&gt;Cart Queue" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#E7157B;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.sqs;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="45" y="505" width="66" height="66" as="geometry" />
+        </mxCell>
+
+        <mxCell id="lambda_cart" value="&lt;b&gt;AWS Lambda&lt;/b&gt;&lt;br&gt;Cart Processor" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="255" y="505" width="66" height="66" as="geometry" />
+        </mxCell>
+
+        <!-- SageMaker -->
+        <mxCell id="sagemaker" value="&lt;b&gt;SageMaker&lt;/b&gt;&lt;br&gt;Collab Filtering" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#01A88D;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.sagemaker;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="455" y="505" width="66" height="66" as="geometry" />
+        </mxCell>
+
+        <!-- AWS Internal Arrows -->
+        <mxCell id="e_lcat_ddb" value="Lookup" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10;fontColor=#1A73E8;labelBackgroundColor=#FAFBFC;" edge="1" parent="aws_cloud" source="lambda_cat" target="ddb">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_lord_aur" value="ACID Commit" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#2E7D32;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10;fontColor=#2E7D32;labelBackgroundColor=#FAFBFC;" edge="1" parent="aws_cloud" source="lambda_order" target="aurora">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_sqs_lcart" value="DB-Safe Poll" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#C2185B;strokeWidth=2;dashed=1;dashPattern=6 4;endArrow=classic;endFill=1;fontSize=10;fontColor=#C2185B;labelBackgroundColor=#FAFBFC;" edge="1" parent="aws_cloud" source="sqs" target="lambda_cart">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_lcart_aur" value="Update Cart" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#C2185B;strokeWidth=2;dashed=1;dashPattern=6 4;endArrow=classic;endFill=1;fontSize=10;fontColor=#C2185B;labelBackgroundColor=#FAFBFC;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="lambda_cart" target="aurora">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_aur_sm" value="ML Train" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#01A88D;strokeWidth=1.8;dashed=1;dashPattern=5 4;endArrow=classic;endFill=1;fontSize=10;fontColor=#01A88D;labelBackgroundColor=#FAFBFC;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="aurora_note" target="sagemaker">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== EXTERNAL 3RD-PARTY PAYMENTS ==================== -->
+        <mxCell id="pay_ext" value="&lt;b&gt;3rd-Party Payment&lt;br&gt;Gateway APIs&lt;/b&gt;&lt;br&gt;&lt;br&gt;• Visa&lt;br&gt;• MasterCard&lt;br&gt;• PayPal&lt;br&gt;&lt;br&gt;&lt;font color=&quot;#2E7D32&quot;&gt;&lt;b&gt;mTLS + JWT Auth&lt;/b&gt;&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF8E1;strokeColor=#F57F17;strokeWidth=1.5;align=center;verticalAlign=middle;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="1380" y="340" width="145" height="165" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== CROSS-CLOUD ARROWS ==================== -->
+        <mxCell id="e_shop_cf" value="HTTPS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#F38020;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#D9650B;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="shoppers" target="cf_waf">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_w_cat" value="Cache Miss" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#1A73E8;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.25;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="cf_worker" target="lambda_cat">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_w_ord" value="Checkout&lt;br&gt;(mTLS)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#2E7D32;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#2E7D32;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.75;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="cf_worker" target="lambda_order">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_q_sqs" value="Batch Cart&lt;br&gt;Writes" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#C2185B;strokeWidth=2;dashed=1;dashPattern=6 4;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#C2185B;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="cf_queues" target="sqs">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_ord_pay" value="Charge (mTLS + JWT)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#2E7D32;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#2E7D32;labelBackgroundColor=#FAFBFC;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="lambda_order" target="pay_ext">
+          <mxGeometry x="0.15" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="788" y="485" />
+              <mxPoint x="1340" y="485" />
+              <mxPoint x="1340" y="422" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- ==================== BOTTOM SUMMARY CARDS ==================== -->
+        <mxCell id="card_edge" value="&lt;b&gt;Edge Storefront, Media &amp;amp; Flash-Sale Protection&lt;/b&gt;&lt;br&gt;• &lt;b&gt;Workers Static Assets + Images/R2&lt;/b&gt; replace S3 + CloudFront with $0 media egress&lt;br&gt;• &lt;b&gt;Workers Cache + Bot Management + Turnstile&lt;/b&gt; absorb flash-sale browse &amp;amp; bot spikes" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="160" y="766" width="438" height="102" as="geometry" />
+        </mxCell>
+
+        <mxCell id="card_async" value="&lt;b&gt;Two-Stage Async Cart Buffering&lt;/b&gt;&lt;br&gt;• &lt;b&gt;Cloudflare Queues → AWS SQS → Cart Lambda&lt;/b&gt; smooths massive Add-to-Cart bursts&lt;br&gt;• Protects &lt;b&gt;Amazon Aurora&lt;/b&gt; ACID inventory &amp;amp; persistent cart tables from saturation" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="620" y="766" width="438" height="102" as="geometry" />
+        </mxCell>
+
+        <mxCell id="card_ml" value="&lt;b&gt;AWS Core ACID Payments &amp;amp; ML Recommendations&lt;/b&gt;&lt;br&gt;• &lt;b&gt;Order Lambda + Aurora&lt;/b&gt; handle ACID checkout &amp;amp; 3rd-party Visa/PayPal calls (mTLS + JWT)&lt;br&gt;• &lt;b&gt;Amazon SageMaker&lt;/b&gt; trains Collaborative Filtering models on purchase history" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="1080" y="766" width="445" height="102" as="geometry" />
+        </mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

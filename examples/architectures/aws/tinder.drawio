@@ -1,0 +1,194 @@
+<mxfile host="app.diagrams.net" modified="2026-12-05T00:45:00.000Z" agent="Antigravity" version="24.7.17" type="device">
+  <diagram id="tinder-aws-arch" name="Tinder AWS System Architecture">
+    <mxGraphModel dx="1480" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1480" pageHeight="900" background="#FFFFFF" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- Title & Subtitle -->
+        <mxCell id="title" value="Tinder — AWS System Architecture" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=22;fontStyle=1;fontColor=#232F3E;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="30" y="16" width="880" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="Image Storage (S3)  •  Geo-Location Match Search (Elasticsearch)  •  ML Recommendations &amp; Caching (TinVec + Redis)  •  Real-Time Chat (WebSockets)" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=12.5;fontStyle=0;fontColor=#545B64;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="30" y="50" width="900" height="24" as="geometry" />
+        </mxCell>
+
+        <!-- Legend -->
+        <mxCell id="legend_box" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#D5DBDB;strokeWidth=1;" vertex="1" parent="1">
+          <mxGeometry x="945" y="18" width="495" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="legend_text" value="&lt;b&gt;Flow Legend:&lt;/b&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#2E7D32&quot;&gt;━━ Image Upload&lt;/font&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#1A73E8&quot;&gt;━━ Match Search &amp;amp; Cache&lt;/font&gt;&lt;br&gt;&lt;font color=&quot;#D86613&quot;&gt;┅┅ ML Batch Pre-Compute&lt;/font&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#C2185B&quot;&gt;━━ Bi-Directional WebSocket Chat&lt;/font&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=11;fontColor=#232F3E;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="953" y="22" width="479" height="48" as="geometry" />
+        </mxCell>
+
+        <!-- Clients (Outside AWS Cloud) -->
+        <mxCell id="user_a" value="&lt;b&gt;User A (Tom)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;&quot; color=&quot;#545B64&quot;&gt;Upload Photos&lt;br&gt;Browse &amp;amp; Swipe&lt;/font&gt;" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#232F3E;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11.5;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.user;" vertex="1" parent="1">
+          <mxGeometry x="45" y="218" width="64" height="64" as="geometry" />
+        </mxCell>
+
+        <mxCell id="user_b" value="&lt;b&gt;User B (Sarah)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;&quot; color=&quot;#545B64&quot;&gt;Matched User&lt;br&gt;Real-Time Chat&lt;/font&gt;" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#232F3E;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11.5;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.user;" vertex="1" parent="1">
+          <mxGeometry x="45" y="618" width="64" height="64" as="geometry" />
+        </mxCell>
+
+        <!-- AWS Cloud Container -->
+        <mxCell id="aws_cloud" value="&lt;b&gt;AWS Cloud&lt;/b&gt;" style="points=[[0,0],[0.25,0],[0.5,0],[0.75,0],[1,0],[1,0.25],[1,0.5],[1,0.75],[1,1],[0.75,1],[0.5,1],[0.25,1],[0,1],[0,0.75],[0,0.5],[0,0.25]];outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=13;fontStyle=0;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_aws_cloud_alt;strokeColor=#232F3E;fillColor=#FAFBFC;verticalAlign=top;align=left;spacingLeft=34;spacingTop=4;fontColor=#232F3E;dashed=0;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="175" y="92" width="1265" height="660" as="geometry" />
+        </mxCell>
+
+        <!-- API Gateway (REST) -->
+        <mxCell id="apigw_rest" value="&lt;b&gt;Amazon API Gateway&lt;/b&gt;&lt;br&gt;(REST APIs)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#E7157B;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.api_gateway;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="45" y="120" width="76" height="76" as="geometry" />
+        </mxCell>
+
+        <!-- API Gateway (WebSocket) -->
+        <mxCell id="apigw_ws" value="&lt;b&gt;Amazon API Gateway&lt;/b&gt;&lt;br&gt;(WebSocket API)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#E7157B;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.api_gateway;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="45" y="522" width="76" height="76" as="geometry" />
+        </mxCell>
+
+        <!-- Amazon S3 (Image Storage) -->
+        <mxCell id="s3" value="&lt;b&gt;Amazon S3&lt;/b&gt;&lt;br&gt;Profile Images&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;america-male/ny/images/&lt;/font&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#7AA116;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.s3;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="295" y="48" width="76" height="76" as="geometry" />
+        </mxCell>
+
+        <!-- Lambda (S3 Event Trigger) -->
+        <mxCell id="lambda_s3" value="&lt;b&gt;AWS Lambda&lt;/b&gt;&lt;br&gt;Image Path Indexer" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="520" y="52" width="68" height="68" as="geometry" />
+        </mxCell>
+
+        <!-- Lambda (Profile & Match Search) -->
+        <mxCell id="lambda_search" value="&lt;b&gt;AWS Lambda&lt;/b&gt;&lt;br&gt;Profile &amp;amp; Match Search" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="295" y="218" width="76" height="76" as="geometry" />
+        </mxCell>
+
+        <!-- Lambda (Chat Service) -->
+        <mxCell id="lambda_chat" value="&lt;b&gt;AWS Lambda&lt;/b&gt;&lt;br&gt;Chat Message Service" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="295" y="522" width="76" height="76" as="geometry" />
+        </mxCell>
+
+        <!-- Amazon Elasticsearch Service -->
+        <mxCell id="es" value="&lt;b&gt;Amazon Elasticsearch&lt;/b&gt;&lt;br&gt;(OpenSearch)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#8C4FFF;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.elasticsearch_service;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="765" y="60" width="76" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="es_box" value="&lt;b&gt;Profiles, Image Paths &amp;amp; Geo-Search Store&lt;/b&gt;&lt;br&gt;• Stores user profiles, bio/interests &amp;amp; S3 image paths&lt;br&gt;• Built-in lat/lon radius search (e.g., 10–20 miles)&lt;br&gt;• Filters candidates by age, gender &amp;amp; location" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5EEFC;strokeColor=#8C4FFF;strokeWidth=1;align=left;spacingLeft=10;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="865" y="54" width="375" height="88" as="geometry" />
+        </mxCell>
+
+        <!-- Amazon ElastiCache (Redis) -->
+        <mxCell id="redis" value="&lt;b&gt;Amazon ElastiCache&lt;/b&gt;&lt;br&gt;(Redis)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#3B48CC;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.elasticache;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="765" y="218" width="76" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="redis_box" value="&lt;b&gt;Pre-Computed Match Cache (Redis)&lt;/b&gt;&lt;br&gt;• Stores pre-calculated match decks for frequent users&lt;br&gt;• Instant feed retrieval when user opens the app&lt;br&gt;• Offloads real-time search spikes on Elasticsearch" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF3FC;strokeColor=#3B48CC;strokeWidth=1;align=left;spacingLeft=10;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="865" y="212" width="375" height="88" as="geometry" />
+        </mxCell>
+
+        <!-- Amazon EC2 (ML Batch / TinVec) -->
+        <mxCell id="ec2_ml" value="&lt;b&gt;Amazon EC2&lt;/b&gt;&lt;br&gt;ML Batch (TinVec)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.ec2;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="765" y="370" width="76" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="ec2_ml_box" value="&lt;b&gt;Recommendation Engine (Batch ML)&lt;/b&gt;&lt;br&gt;• Collaborative Filtering (similar swipe-right behavior)&lt;br&gt;• Content-Based Filtering (NLP keyword extraction)&lt;br&gt;• TinVec Neural Net: adjusts user vectors → caches in Redis" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF6EC;strokeColor=#D86613;strokeWidth=1;align=left;spacingLeft=10;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="865" y="364" width="375" height="88" as="geometry" />
+        </mxCell>
+
+        <!-- Amazon DynamoDB (Chat & Matches) -->
+        <mxCell id="ddb" value="&lt;b&gt;Amazon DynamoDB&lt;/b&gt;&lt;br&gt;(Matches &amp;amp; Chat)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#3B48CC;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.dynamodb;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="765" y="522" width="76" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="ddb_box" value="&lt;b&gt;Matches &amp;amp; Chat Messages Table&lt;/b&gt;&lt;br&gt;• Records mutual right-swipes (matched pairs)&lt;br&gt;• Persists chat messages (sender, recipient, message)&lt;br&gt;• Supports high-throughput, low-latency messaging" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FDF2F7;strokeColor=#C2185B;strokeWidth=1;align=left;spacingLeft=10;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="865" y="516" width="375" height="88" as="geometry" />
+        </mxCell>
+
+        <!-- ARROWS -->
+        <!-- User A -> API GW REST -->
+        <mxCell id="e_usera_rest" value="HTTPS&lt;br&gt;REST" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=11;fontColor=#1A73E8;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="user_a" target="apigw_rest">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- User A <-> API GW WS -->
+        <mxCell id="e_usera_ws" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#C2185B;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;exitX=1;exitY=0.8;exitDx=0;exitDy=0;entryX=0;entryY=0.25;entryDx=0;entryDy=0;" edge="1" parent="1" source="user_a" target="apigw_ws">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="140" y="269" />
+              <mxPoint x="140" y="633" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- User B <-> API GW WS -->
+        <mxCell id="e_userb_ws" value="WSS&lt;br&gt;Bi-Directional" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#C2185B;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=11;fontColor=#C2185B;labelBackgroundColor=#FFFFFF;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="user_b" target="apigw_ws">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- API GW REST -> S3 (Direct) -->
+        <mxCell id="e_rest_s3" value="Direct Upload&lt;br&gt;(No Compute)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#2E7D32;strokeWidth=2;endArrow=classic;endFill=1;fontSize=11;fontColor=#2E7D32;labelBackgroundColor=#FAFBFC;exitX=1;exitY=0.25;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="apigw_rest" target="s3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- S3 -> Lambda S3 Trigger -->
+        <mxCell id="e_s3_lambda" value="S3 Event&lt;br&gt;(Put/Del)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#2E7D32;strokeWidth=2;endArrow=classic;endFill=1;fontSize=11;fontColor=#2E7D32;labelBackgroundColor=#FAFBFC;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="s3" target="lambda_s3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Lambda S3 -> Elasticsearch -->
+        <mxCell id="e_lambdas3_es" value="Save S3 Path&lt;br&gt;&amp;amp; Username" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#2E7D32;strokeWidth=2;endArrow=classic;endFill=1;fontSize=11;fontColor=#2E7D32;labelBackgroundColor=#FAFBFC;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.35;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="lambda_s3" target="es">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- API GW REST -> Lambda Search -->
+        <mxCell id="e_rest_search" value="Profile &amp;amp;&lt;br&gt;Match Search" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=11;fontColor=#1A73E8;labelBackgroundColor=#FAFBFC;exitX=1;exitY=0.75;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="apigw_rest" target="lambda_search">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Lambda Search -> Redis (Check Cache First) -->
+        <mxCell id="e_search_redis" value="1. Check Cached Matches (Frequent Users)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=11;fontColor=#1A73E8;labelBackgroundColor=#FAFBFC;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="lambda_search" target="redis">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Lambda Search -> Elasticsearch (Fallback Geo-Search) -->
+        <mxCell id="e_search_es" value="2. Geo-Search (Age, Gender, Radius)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=11;fontColor=#1A73E8;labelBackgroundColor=#FAFBFC;exitX=1;exitY=0.25;exitDx=0;exitDy=0;entryX=0;entryY=0.75;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="lambda_search" target="es">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="445" y="237" />
+              <mxPoint x="445" y="185" />
+              <mxPoint x="665" y="185" />
+              <mxPoint x="665" y="117" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- EC2 ML -> Redis (Pre-compute write) -->
+        <mxCell id="e_ml_redis" value="Pre-Compute&lt;br&gt;Top Matches" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#D86613;strokeWidth=2;dashed=1;dashPattern=6 4;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#D86613;labelBackgroundColor=#FAFBFC;exitX=0;exitY=0.35;exitDx=0;exitDy=0;entryX=0;entryY=0.75;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="ec2_ml" target="redis">
+          <mxGeometry x="-0.05" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="685" y="397" />
+              <mxPoint x="685" y="275" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- API GW WS <-> Lambda Chat -->
+        <mxCell id="e_ws_chat" value="Send / Push&lt;br&gt;Messages" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#C2185B;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=11;fontColor=#C2185B;labelBackgroundColor=#FAFBFC;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="apigw_ws" target="lambda_chat">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Lambda Chat <-> DynamoDB -->
+        <mxCell id="e_chat_ddb" value="Persist &amp;amp; Route Chat Messages (Sender → Recipient)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#C2185B;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=11;fontColor=#C2185B;labelBackgroundColor=#FAFBFC;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="lambda_chat" target="ddb">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Bottom Summary Cards -->
+        <mxCell id="card_storage" value="&lt;b&gt;Image Storage &amp;amp; Geo-Search Design&lt;/b&gt;&lt;br&gt;• &lt;b&gt;Object Storage (S3):&lt;/b&gt; Avoids expensive DB BLOBs; multi-AZ &amp;amp; elastic&lt;br&gt;• &lt;b&gt;Dynamic Paths:&lt;/b&gt; S3 → Lambda indexes paths in DB (no hardcoded URLs)&lt;br&gt;• &lt;b&gt;Elasticsearch:&lt;/b&gt; Native lat/lon geo-radius queries + age/gender filters" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="175" y="772" width="408" height="106" as="geometry" />
+        </mxCell>
+
+        <mxCell id="card_ml" value="&lt;b&gt;ML Recommendation Engine (TinVec)&lt;/b&gt;&lt;br&gt;• &lt;b&gt;Collaborative Filtering:&lt;/b&gt; Recommends profiles liked by similar users&lt;br&gt;• &lt;b&gt;Content-Based + NLP:&lt;/b&gt; Extracts keywords from bio/interests (cold start)&lt;br&gt;• &lt;b&gt;TinVec Vectors:&lt;/b&gt; Neural net updates vector distance on every swipe" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="603" y="772" width="410" height="106" as="geometry" />
+        </mxCell>
+
+        <mxCell id="card_chat_sec" value="&lt;b&gt;Real-Time Chat &amp;amp; Security Pillars&lt;/b&gt;&lt;br&gt;• &lt;b&gt;WebSockets:&lt;/b&gt; Persistent server-to-client push via API Gateway WSS&lt;br&gt;• &lt;b&gt;Security (if probed):&lt;/b&gt; AuthN &amp;amp; AuthZ, Encryption at Rest (S3/DB),&lt;br&gt;&amp;nbsp;&amp;nbsp;and Encryption in Transit (SSL/TLS)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="1033" y="772" width="407" height="106" as="geometry" />
+        </mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

@@ -1,0 +1,161 @@
+<mxfile host="app.diagrams.net" modified="2026-12-05T12:17:00.000Z" agent="Antigravity" version="24.7.17" type="device">
+  <diagram id="ticketmaster-fandango-aws" name="Fandango / Ticketmaster AWS Architecture">
+    <mxGraphModel dx="1440" dy="840" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1440" pageHeight="840" background="#FFFFFF" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- Title & Subtitle -->
+        <mxCell id="title" value="Fandango / Ticketmaster / Live Nation — AWS System Architecture" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=22;fontStyle=1;fontColor=#232F3E;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="30" y="16" width="880" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="Two-Segment Microservices Design  •  High-Scale Show Details (Redis + DynamoDB)  •  ACID Row-Locked Seat Reservation (Amazon RDS / Aurora)" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=12.5;fontStyle=0;fontColor=#545B64;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="30" y="50" width="900" height="24" as="geometry" />
+        </mxCell>
+
+        <!-- Legend -->
+        <mxCell id="legend_box" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#D5DBDB;strokeWidth=1;" vertex="1" parent="1">
+          <mxGeometry x="960" y="18" width="440" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="legend_text" value="&lt;b&gt;Flow Legend:&lt;/b&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#1A73E8&quot;&gt;━━ Show Details Read (Cache / NoSQL)&lt;/font&gt;&lt;br&gt;&lt;font color=&quot;#2E7D32&quot;&gt;━━ Seat Lock (Green User)&lt;/font&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#C62828&quot;&gt;━━ Concurrent Booking (Red User)&lt;/font&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=11;fontColor=#232F3E;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="968" y="22" width="424" height="48" as="geometry" />
+        </mxCell>
+
+        <!-- Users (Outside AWS Cloud) -->
+        <mxCell id="green_user" value="&lt;b&gt;Green User&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;&quot; color=&quot;#545B64&quot;&gt;1. Browse Movie Details&lt;br&gt;2. Lock Seat A1 (5 min)&lt;/font&gt;" style="sketch=0;outlineConnect=0;fontColor=#2E7D32;gradientColor=none;fillColor=#2E7D32;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11.5;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.user;" vertex="1" parent="1">
+          <mxGeometry x="45" y="218" width="64" height="64" as="geometry" />
+        </mxCell>
+
+        <mxCell id="red_user" value="&lt;b&gt;Red User&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;&quot; color=&quot;#545B64&quot;&gt;Concurrent Buyer&lt;br&gt;Sees Only Unlocked Seats&lt;/font&gt;" style="sketch=0;outlineConnect=0;fontColor=#C62828;gradientColor=none;fillColor=#C62828;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11.5;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.user;" vertex="1" parent="1">
+          <mxGeometry x="45" y="490" width="64" height="64" as="geometry" />
+        </mxCell>
+
+        <!-- AWS Cloud Container -->
+        <mxCell id="aws_cloud" value="&lt;b&gt;AWS Cloud&lt;/b&gt;" style="points=[[0,0],[0.25,0],[0.5,0],[0.75,0],[1,0],[1,0.25],[1,0.5],[1,0.75],[1,1],[0.75,1],[0.5,1],[0.25,1],[0,1],[0,0.75],[0,0.5],[0,0.25]];outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=13;fontStyle=0;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_aws_cloud_alt;strokeColor=#232F3E;fillColor=#FAFBFC;verticalAlign=top;align=left;spacingLeft=34;spacingTop=4;fontColor=#232F3E;dashed=0;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="180" y="92" width="1220" height="598" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== SEGMENT 1: MOVIE / SHOW DETAILS ==================== -->
+        <mxCell id="seg1_box" value="&lt;b&gt;Segment 1: Movie / Event Details Service&lt;/b&gt;  (Unpredictable, High-Read Traffic)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F3F8FF;strokeColor=#1A73E8;strokeWidth=1.5;dashed=1;verticalAlign=top;align=left;spacingLeft=14;spacingTop=8;fontSize=12;fontColor=#1A73E8;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="25" y="42" width="1170" height="276" as="geometry" />
+        </mxCell>
+
+        <!-- Segment 1 ALB -->
+        <mxCell id="alb_details" value="&lt;b&gt;Elastic Load&lt;br&gt;Balancer (ALB)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;Details API&lt;/font&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#8C4FFF;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.elastic_load_balancing;" vertex="1" parent="seg1_box">
+          <mxGeometry x="35" y="100" width="76" height="76" as="geometry" />
+        </mxCell>
+
+        <!-- Segment 1 ASG -->
+        <mxCell id="asg_details" value="&lt;b&gt;Auto Scaling Group&lt;/b&gt;" style="points=[[0,0],[0.25,0],[0.5,0],[0.75,0],[1,0],[1,0.25],[1,0.5],[1,0.75],[1,1],[0.75,1],[0.5,1],[0.25,1],[0,1],[0,0.75],[0,0.5],[0,0.25]];outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=11;fontStyle=0;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_auto_scaling_group;strokeColor=#D86613;fillColor=#FFF8F0;verticalAlign=top;align=left;spacingLeft=30;spacingTop=4;fontColor=#D86613;dashed=1;strokeWidth=1.2;" vertex="1" parent="seg1_box">
+          <mxGeometry x="210" y="52" width="210" height="190" as="geometry" />
+        </mxCell>
+
+        <mxCell id="ec2_details" value="&lt;b&gt;Amazon EC2&lt;/b&gt;&lt;br&gt;Details Microservice&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;(or Lambda / EKS)&lt;/font&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.ec2;" vertex="1" parent="asg_details">
+          <mxGeometry x="68" y="46" width="74" height="74" as="geometry" />
+        </mxCell>
+
+        <!-- ElastiCache Redis -->
+        <mxCell id="redis" value="&lt;b&gt;Amazon ElastiCache&lt;/b&gt;&lt;br&gt;(Redis)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#3B48CC;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.elasticache;" vertex="1" parent="seg1_box">
+          <mxGeometry x="640" y="34" width="72" height="72" as="geometry" />
+        </mxCell>
+        <mxCell id="redis_box" value="&lt;b&gt;Hot Show / Movie Cache (Redis)&lt;/b&gt;&lt;br&gt;• Caches repetitive movie details, cast &amp;amp; showtimes&lt;br&gt;• Returns popular event pages in sub-millisecond time" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#3B48CC;strokeWidth=1;align=left;spacingLeft=10;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="seg1_box">
+          <mxGeometry x="735" y="38" width="410" height="72" as="geometry" />
+        </mxCell>
+
+        <!-- DynamoDB -->
+        <mxCell id="ddb" value="&lt;b&gt;Amazon DynamoDB&lt;/b&gt;&lt;br&gt;(NoSQL Catalog)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#3B48CC;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.dynamodb;" vertex="1" parent="seg1_box">
+          <mxGeometry x="640" y="156" width="72" height="72" as="geometry" />
+        </mxCell>
+        <mxCell id="ddb_box" value="&lt;b&gt;Movie &amp;amp; Event Catalog (NoSQL)&lt;/b&gt;&lt;br&gt;• Stores movie name, cast, description &amp;amp; showtimes&lt;br&gt;• Scales seamlessly for unpredictable traffic spikes" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#3B48CC;strokeWidth=1;align=left;spacingLeft=10;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="seg1_box">
+          <mxGeometry x="735" y="160" width="410" height="72" as="geometry" />
+        </mxCell>
+
+        <!-- Segment 1 Arrows -->
+        <mxCell id="e_alb1_asg1" value="Route" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=11;fontColor=#1A73E8;labelBackgroundColor=#F3F8FF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.45;entryDx=0;entryDy=0;" edge="1" parent="seg1_box" source="alb_details" target="asg_details">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_asg1_redis" value="1. Check Cache First&lt;br&gt;(Popular Movies)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=11;fontColor=#1A73E8;labelBackgroundColor=#F3F8FF;exitX=1;exitY=0.25;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="seg1_box" source="asg_details" target="redis">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_asg1_ddb" value="2. Cache Miss Lookup&lt;br&gt;(Low-Latency Read)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=11;fontColor=#1A73E8;labelBackgroundColor=#F3F8FF;exitX=1;exitY=0.74;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="seg1_box" source="asg_details" target="ddb">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== SEGMENT 2: SEAT RESERVATION / BOOKING ==================== -->
+        <mxCell id="seg2_box" value="&lt;b&gt;Segment 2: Ticket &amp;amp; Seat Reservation Service&lt;/b&gt;  (Finite Capacity  •  Strict ACID Concurrency)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF8F2;strokeColor=#D86613;strokeWidth=1.5;dashed=1;verticalAlign=top;align=left;spacingLeft=14;spacingTop=8;fontSize=12;fontColor=#D86613;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="25" y="336" width="1170" height="240" as="geometry" />
+        </mxCell>
+
+        <!-- Segment 2 ALB -->
+        <mxCell id="alb_booking" value="&lt;b&gt;Elastic Load&lt;br&gt;Balancer (ALB)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;Booking API&lt;/font&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#8C4FFF;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.elastic_load_balancing;" vertex="1" parent="seg2_box">
+          <mxGeometry x="35" y="84" width="76" height="76" as="geometry" />
+        </mxCell>
+
+        <!-- Segment 2 ASG -->
+        <mxCell id="asg_booking" value="&lt;b&gt;Auto Scaling Group&lt;/b&gt;" style="points=[[0,0],[0.25,0],[0.5,0],[0.75,0],[1,0],[1,0.25],[1,0.5],[1,0.75],[1,1],[0.75,1],[0.5,1],[0.25,1],[0,1],[0,0.75],[0,0.5],[0,0.25]];outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=11;fontStyle=0;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_auto_scaling_group;strokeColor=#D86613;fillColor=#FFFFFF;verticalAlign=top;align=left;spacingLeft=30;spacingTop=4;fontColor=#D86613;dashed=1;strokeWidth=1.2;" vertex="1" parent="seg2_box">
+          <mxGeometry x="210" y="42" width="210" height="176" as="geometry" />
+        </mxCell>
+
+        <mxCell id="ec2_booking" value="&lt;b&gt;Amazon EC2&lt;/b&gt;&lt;br&gt;Booking Microservice&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;(or Lambda / EKS)&lt;/font&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.ec2;" vertex="1" parent="asg_booking">
+          <mxGeometry x="68" y="40" width="74" height="74" as="geometry" />
+        </mxCell>
+
+        <!-- Amazon RDS / Aurora -->
+        <mxCell id="rds" value="&lt;b&gt;Amazon RDS&lt;/b&gt;&lt;br&gt;(MySQL / Aurora)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#3B48CC;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.rds;" vertex="1" parent="seg2_box">
+          <mxGeometry x="640" y="84" width="76" height="76" as="geometry" />
+        </mxCell>
+
+        <!-- Row-Level Locking Table Visual -->
+        <mxCell id="rds_lock_box" value="&lt;b&gt;RDBMS Row-Level Seat Locking (5-Min Hold)&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#2E7D32&quot;&gt;&lt;b&gt;• Seat A1:&lt;/b&gt; LOCKED by Green User (5m checkout TTL)&lt;/font&gt;&lt;br&gt;&lt;font color=&quot;#C62828&quot;&gt;&lt;b&gt;• Seat A2:&lt;/b&gt; AVAILABLE → shown to Red User&lt;/font&gt;&lt;br&gt;• &lt;b&gt;Seat A3:&lt;/b&gt; BOOKED (Confirmed transaction)&lt;br&gt;&lt;font color=&quot;#545B64&quot;&gt;If payment times out (&amp;gt;5m), row lock auto-releases&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D86613;strokeWidth=1.2;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="seg2_box">
+          <mxGeometry x="735" y="56" width="410" height="128" as="geometry" />
+        </mxCell>
+
+        <!-- Segment 2 Arrows -->
+        <mxCell id="e_alb2_asg2" value="Route" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#D86613;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=11;fontColor=#D86613;labelBackgroundColor=#FFF8F2;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.45;entryDx=0;entryDy=0;" edge="1" parent="seg2_box" source="alb_booking" target="asg_booking">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_asg2_rds" value="ACID Row Lock (5 min)&lt;br&gt;Prevent Double-Booking" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#D86613;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=11;fontColor=#D86613;labelBackgroundColor=#FFF8F2;exitX=1;exitY=0.45;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="seg2_box" source="asg_booking" target="rds">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Client Arrows -->
+        <!-- Green User -> Details ALB -->
+        <mxCell id="e_green_details" value="Browse" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=11;fontColor=#1A73E8;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.35;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="green_user" target="alb_details">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Green User -> Booking ALB -->
+        <mxCell id="e_green_book" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#2E7D32;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;exitX=1;exitY=0.75;exitDx=0;exitDy=0;entryX=0;entryY=0.25;entryDx=0;entryDy=0;" edge="1" parent="1" source="green_user" target="alb_booking">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="145" y="266" />
+              <mxPoint x="145" y="531" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- Red User -> Booking ALB -->
+        <mxCell id="e_red_book" value="Reserve" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#C62828;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=11;fontColor=#C62828;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.65;entryDx=0;entryDy=0;" edge="1" parent="1" source="red_user" target="alb_booking">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Bottom Summary Cards -->
+        <mxCell id="card_split" value="&lt;b&gt;Why Two Separate Segments?&lt;/b&gt;&lt;br&gt;• &lt;b&gt;Details API (Unpredictable):&lt;/b&gt; Millions may view a blockbuster&lt;br&gt;&amp;nbsp;&amp;nbsp;movie → solved with Redis cache + DynamoDB NoSQL&lt;br&gt;• &lt;b&gt;Booking API (Finite Capacity):&lt;/b&gt; Bounded by physical theater seats" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="180" y="710" width="393" height="104" as="geometry" />
+        </mxCell>
+
+        <mxCell id="card_locking" value="&lt;b&gt;Concurrency Control via RDBMS Row Locking&lt;/b&gt;&lt;br&gt;• Each seat is a database row locked for &lt;b&gt;5 minutes&lt;/b&gt; on selection&lt;br&gt;• Concurrent users only see unlocked seats (no double-booking)&lt;br&gt;• Unfinished checkouts automatically release locks after timeout" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="593" y="710" width="394" height="104" as="geometry" />
+        </mxCell>
+
+        <mxCell id="card_compute" value="&lt;b&gt;Compute &amp;amp; Database Options (Interview Tips)&lt;/b&gt;&lt;br&gt;• &lt;b&gt;Compute Layer:&lt;/b&gt; ALB + EC2 ASG, API Gateway + Lambda, or EKS&lt;br&gt;• &lt;b&gt;Relational DB:&lt;/b&gt; Amazon RDS (MySQL/PostgreSQL) or Aurora&lt;br&gt;• &lt;b&gt;Independent Scaling:&lt;/b&gt; Read spikes never starve seat transactions" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="1007" y="710" width="393" height="104" as="geometry" />
+        </mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

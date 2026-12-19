@@ -1,0 +1,262 @@
+<mxfile host="app.diagrams.net" modified="2026-12-05T13:26:00.000Z" agent="Antigravity" version="24.7.17" type="device">
+  <diagram id="shopify-aws-arch" name="Shopify Multi-Tenant AWS Architecture">
+    <mxGraphModel dx="1560" dy="960" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1560" pageHeight="960" background="#FFFFFF" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- Title & Subtitle -->
+        <mxCell id="title" value="Shopify — Multi-Tenant AWS &amp; Kubernetes (EKS) System Architecture" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=22;fontStyle=1;fontColor=#232F3E;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="30" y="14" width="940" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="Cost-Effective Multi-Store Isolation (EKS Namespaces + Network Policies + Per-Store KMS)  •  Hybrid Read/ACID Data Tier  •  Streaming Analytics" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=12.5;fontStyle=0;fontColor=#545B64;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="30" y="48" width="950" height="24" as="geometry" />
+        </mxCell>
+
+        <!-- Legend -->
+        <mxCell id="legend_box" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#D5DBDB;strokeWidth=1;" vertex="1" parent="1">
+          <mxGeometry x="990" y="16" width="530" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="legend_text" value="&lt;b&gt;Flow Legend:&lt;/b&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#1A73E8&quot;&gt;━━ Storefront &amp;amp; Read Path&lt;/font&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#2E7D32&quot;&gt;━━ ACID Checkout &amp;amp; KMS&lt;/font&gt;&lt;br&gt;&lt;font color=&quot;#C2185B&quot;&gt;┅┅ Store Provisioning (IaC)&lt;/font&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#7B1FA2&quot;&gt;━━ Clickstream Analytics&lt;/font&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=11;fontColor=#232F3E;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="998" y="20" width="514" height="48" as="geometry" />
+        </mxCell>
+
+        <!-- External Actors -->
+        <mxCell id="shoppers" value="&lt;b&gt;Shoppers&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;allbirds.com&lt;br&gt;/browse /detail /buy&lt;/font&gt;" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#232F3E;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11.5;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.users;" vertex="1" parent="1">
+          <mxGeometry x="36" y="232" width="64" height="64" as="geometry" />
+        </mxCell>
+
+        <mxCell id="merchant" value="&lt;b&gt;New Merchant&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;Store Signup&lt;br&gt;($29/mo+ Plans)&lt;/font&gt;" style="sketch=0;outlineConnect=0;fontColor=#C2185B;gradientColor=none;fillColor=#C2185B;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11.5;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.user;" vertex="1" parent="1">
+          <mxGeometry x="36" y="564" width="64" height="64" as="geometry" />
+        </mxCell>
+
+        <!-- AWS Cloud Container -->
+        <mxCell id="aws_cloud" value="&lt;b&gt;AWS Cloud (Shared Multi-Store Account • Multi-AZ &amp;amp; Multi-Region Replicated)&lt;/b&gt;" style="points=[[0,0],[0.25,0],[0.5,0],[0.75,0],[1,0],[1,0.25],[1,0.5],[1,0.75],[1,1],[0.75,1],[0.5,1],[0.25,1],[0,1],[0,0.75],[0,0.5],[0,0.25]];outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=13;fontStyle=0;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_aws_cloud_alt;strokeColor=#232F3E;fillColor=#FAFBFC;verticalAlign=top;align=left;spacingLeft=34;spacingTop=4;fontColor=#232F3E;dashed=0;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="165" y="88" width="1355" height="742" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== COLUMN 1: EDGE & PROVISIONING ==================== -->
+        <mxCell id="route53" value="&lt;b&gt;Amazon Route 53&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;Custom Domain DNS&lt;/font&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#8C4FFF;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.route_53;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="38" y="108" width="72" height="72" as="geometry" />
+        </mxCell>
+
+        <mxCell id="alb" value="&lt;b&gt;ALB Ingress&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;mTLS + Path Routing&lt;br&gt;/browse /detail /buy&lt;/font&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#8C4FFF;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.elastic_load_balancing;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="38" y="295" width="72" height="72" as="geometry" />
+        </mxCell>
+
+        <mxCell id="cfn" value="&lt;b&gt;CloudFormation&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;IaC Store Onboarding&lt;/font&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#E7157B;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.cloudformation;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="38" y="452" width="72" height="72" as="geometry" />
+        </mxCell>
+
+        <mxCell id="ecr" value="&lt;b&gt;Amazon ECR&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;Plan-Tiered Images&lt;br&gt;(Basic / Med / Ent)&lt;/font&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.ecr;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="38" y="618" width="72" height="72" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== COLUMN 2: AMAZON EKS CLUSTER ==================== -->
+        <mxCell id="eks_cluster" value="&lt;b&gt;Amazon EKS (Kubernetes Cluster)&lt;/b&gt;  —  Shared Multi-Store Compute" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;fillColor=#FFF9F3;strokeColor=#D86613;strokeWidth=1.5;verticalAlign=top;align=left;spacingLeft=14;spacingTop=8;fontSize=12;fontColor=#D86613;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="195" y="46" width="510" height="530" as="geometry" />
+        </mxCell>
+
+        <!-- Store 1 Namespace -->
+        <mxCell id="ns1" value="&lt;b&gt;Namespace: Store 1 (e.g., Allbirds)&lt;/b&gt;  •  CPU/Mem Resource Quota" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#1A73E8;strokeWidth=1.2;dashed=1;verticalAlign=top;align=left;spacingLeft=12;spacingTop=6;fontSize=11;fontColor=#1A73E8;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;" vertex="1" parent="eks_cluster">
+          <mxGeometry x="20" y="46" width="470" height="190" as="geometry" />
+        </mxCell>
+
+        <mxCell id="s1_fe" value="&lt;b&gt;Frontend Pods&lt;/b&gt;&lt;br&gt;(React / Web UI)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF5FF;strokeColor=#1A73E8;strokeWidth=1;fontSize=11;fontColor=#232F3E;" vertex="1" parent="ns1">
+          <mxGeometry x="20" y="46" width="122" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="s1_svc" value="&lt;b&gt;K8s Service&lt;/b&gt;&lt;br&gt;(Internal LB)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F3E8FF;strokeColor=#7B1FA2;strokeWidth=1;fontSize=11;fontColor=#232F3E;" vertex="1" parent="ns1">
+          <mxGeometry x="180" y="46" width="104" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="s1_be" value="&lt;b&gt;Backend Pods&lt;/b&gt;&lt;br&gt;(Business Logic)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF7EE;strokeColor=#2E7D32;strokeWidth=1;fontSize=11;fontColor=#232F3E;" vertex="1" parent="ns1">
+          <mxGeometry x="322" y="46" width="128" height="56" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_s1_fe_svc" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=1.5;endArrow=classic;endFill=1;" edge="1" parent="ns1" source="s1_fe" target="s1_svc">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_s1_svc_be" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=1.5;endArrow=classic;endFill=1;" edge="1" parent="ns1" source="s1_svc" target="s1_be">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="s1_iso" value="&lt;b&gt;Isolation:&lt;/b&gt; K8s Network Policy (L3/L4) blocks cross-store traffic  •  Pod Security Group  •  &lt;b&gt;KMS Key #1&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#D5DBDB;strokeWidth=1;fontSize=10;fontColor=#545B64;" vertex="1" parent="ns1">
+          <mxGeometry x="20" y="122" width="430" height="44" as="geometry" />
+        </mxCell>
+
+        <!-- Store 2 Namespace -->
+        <mxCell id="ns2" value="&lt;b&gt;Namespace: Store 2 (e.g., Bombas)&lt;/b&gt;  •  CPU/Mem Resource Quota" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#00897B;strokeWidth=1.2;dashed=1;verticalAlign=top;align=left;spacingLeft=12;spacingTop=6;fontSize=11;fontColor=#00897B;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;" vertex="1" parent="eks_cluster">
+          <mxGeometry x="20" y="256" width="470" height="190" as="geometry" />
+        </mxCell>
+
+        <mxCell id="s2_fe" value="&lt;b&gt;Frontend Pods&lt;/b&gt;&lt;br&gt;(React / Web UI)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E0F2F1;strokeColor=#00897B;strokeWidth=1;fontSize=11;fontColor=#232F3E;" vertex="1" parent="ns2">
+          <mxGeometry x="20" y="46" width="122" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="s2_svc" value="&lt;b&gt;K8s Service&lt;/b&gt;&lt;br&gt;(Internal LB)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F3E8FF;strokeColor=#7B1FA2;strokeWidth=1;fontSize=11;fontColor=#232F3E;" vertex="1" parent="ns2">
+          <mxGeometry x="180" y="46" width="104" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="s2_be" value="&lt;b&gt;Backend Pods&lt;/b&gt;&lt;br&gt;(Business Logic)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF7EE;strokeColor=#2E7D32;strokeWidth=1;fontSize=11;fontColor=#232F3E;" vertex="1" parent="ns2">
+          <mxGeometry x="322" y="46" width="128" height="56" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_s2_fe_svc" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#00897B;strokeWidth=1.5;endArrow=classic;endFill=1;" edge="1" parent="ns2" source="s2_fe" target="s2_svc">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_s2_svc_be" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#00897B;strokeWidth=1.5;endArrow=classic;endFill=1;" edge="1" parent="ns2" source="s2_svc" target="s2_be">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="s2_iso" value="&lt;b&gt;Isolation:&lt;/b&gt; K8s Network Policy (L3/L4) blocks cross-store traffic  •  Pod Security Group  •  &lt;b&gt;KMS Key #2&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#D5DBDB;strokeWidth=1;fontSize=10;fontColor=#545B64;" vertex="1" parent="ns2">
+          <mxGeometry x="20" y="122" width="430" height="44" as="geometry" />
+        </mxCell>
+
+        <!-- Scaling Strip -->
+        <mxCell id="eks_scale" value="&lt;b&gt;Auto-Scaling &amp;amp; HA:&lt;/b&gt; HPA (Metrics Server)  •  Cluster Autoscaler (EC2 Nodes)  •  Multi-AZ Pod Topology" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF3E0;strokeColor=#ED7100;strokeWidth=1;fontSize=10.5;fontColor=#232F3E;" vertex="1" parent="eks_cluster">
+          <mxGeometry x="20" y="466" width="470" height="44" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== COLUMN 3: MANAGED DATA & KMS (OUTSIDE EKS) ==================== -->
+        <mxCell id="data_tier" value="&lt;b&gt;Managed Data, Cache &amp;amp; Encryption Layer&lt;/b&gt;  (Outside EKS Cluster)" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;fillColor=#F4F7FC;strokeColor=#3B48CC;strokeWidth=1.5;dashed=1;verticalAlign=top;align=left;spacingLeft=14;spacingTop=8;fontSize=12;fontColor=#3B48CC;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="820" y="46" width="510" height="530" as="geometry" />
+        </mxCell>
+
+        <!-- ElastiCache Redis -->
+        <mxCell id="redis" value="&lt;b&gt;ElastiCache&lt;/b&gt;&lt;br&gt;(Redis)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#3B48CC;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.elasticache;" vertex="1" parent="data_tier">
+          <mxGeometry x="24" y="48" width="66" height="66" as="geometry" />
+        </mxCell>
+        <mxCell id="redis_box" value="&lt;b&gt;Product Details Read Cache (Redis)&lt;/b&gt;&lt;br&gt;• Caches hot product details &amp;amp; pricing for viral drops&lt;br&gt;• Absorbs high browse-to-buy read ratios before DB" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#3B48CC;strokeWidth=1;align=left;spacingLeft=10;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="data_tier">
+          <mxGeometry x="112" y="48" width="376" height="74" as="geometry" />
+        </mxCell>
+
+        <!-- DynamoDB -->
+        <mxCell id="ddb" value="&lt;b&gt;DynamoDB&lt;/b&gt;&lt;br&gt;(Catalog)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#3B48CC;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.dynamodb;" vertex="1" parent="data_tier">
+          <mxGeometry x="24" y="166" width="66" height="66" as="geometry" />
+        </mxCell>
+        <mxCell id="ddb_box" value="&lt;b&gt;Product Details Store (NoSQL — Pay-as-You-Go)&lt;/b&gt;&lt;br&gt;• Separate per-store tables (no idle fixed server cost)&lt;br&gt;• Low-latency elastic scaling for browsing traffic" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#3B48CC;strokeWidth=1;align=left;spacingLeft=10;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="data_tier">
+          <mxGeometry x="112" y="166" width="376" height="74" as="geometry" />
+        </mxCell>
+
+        <!-- Shared RDS (MySQL / Aurora) -->
+        <mxCell id="rds" value="&lt;b&gt;Amazon RDS&lt;/b&gt;&lt;br&gt;(MySQL / Aurora)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#3B48CC;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.rds;" vertex="1" parent="data_tier">
+          <mxGeometry x="24" y="292" width="66" height="66" as="geometry" />
+        </mxCell>
+        <mxCell id="rds_box" value="&lt;b&gt;Shared Multi-Store Orders / ACID Transactions&lt;/b&gt;&lt;br&gt;• Shared MySQL/Aurora across stores (cost-effective)&lt;br&gt;• Live Rebalancing: hourly backup → spin up new DB →&lt;br&gt;&amp;nbsp;&amp;nbsp;replay tx logs (delta) → cutover hot store cleanly" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF7EE;strokeColor=#2E7D32;strokeWidth=1;align=left;spacingLeft=10;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="data_tier">
+          <mxGeometry x="112" y="284" width="376" height="90" as="geometry" />
+        </mxCell>
+
+        <!-- AWS KMS -->
+        <mxCell id="kms" value="&lt;b&gt;AWS KMS&lt;/b&gt;&lt;br&gt;(Per-Store Keys)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#DD344C;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.key_management_service;" vertex="1" parent="data_tier">
+          <mxGeometry x="24" y="422" width="66" height="66" as="geometry" />
+        </mxCell>
+        <mxCell id="kms_box" value="&lt;b&gt;App-Level Tenant Encryption (Data-at-Rest)&lt;/b&gt;&lt;br&gt;• Each store encrypts rows with its own KMS key before DB write&lt;br&gt;• Even on shared RDS, Store 2 cannot decrypt Store 1 data" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF2F4;strokeColor=#DD344C;strokeWidth=1;align=left;spacingLeft=10;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="data_tier">
+          <mxGeometry x="112" y="420" width="376" height="78" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== STREAMING ANALYTICS PIPELINE ==================== -->
+        <mxCell id="analytics_box" value="&lt;b&gt;Streaming Clickstream &amp;amp; Store Analytics Pipeline&lt;/b&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#F9F3FC;strokeColor=#7B1FA2;strokeWidth=1.5;dashed=1;verticalAlign=top;align=right;spacingRight=20;spacingTop=6;fontSize=12;fontColor=#7B1FA2;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="195" y="596" width="1135" height="128" as="geometry" />
+        </mxCell>
+
+        <mxCell id="kds" value="&lt;b&gt;Kinesis Data&lt;br&gt;Streams&lt;/b&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#8C4FFF;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.kinesis_data_streams;" vertex="1" parent="analytics_box">
+          <mxGeometry x="35" y="34" width="58" height="58" as="geometry" />
+        </mxCell>
+
+        <mxCell id="kdf" value="&lt;b&gt;Kinesis Data&lt;br&gt;Firehose&lt;/b&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#8C4FFF;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.kinesis_data_firehose;" vertex="1" parent="analytics_box">
+          <mxGeometry x="215" y="34" width="58" height="58" as="geometry" />
+        </mxCell>
+
+        <mxCell id="s3_lake" value="&lt;b&gt;Amazon S3&lt;/b&gt;&lt;br&gt;(Data Lake)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#7AA116;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.s3;" vertex="1" parent="analytics_box">
+          <mxGeometry x="395" y="34" width="58" height="58" as="geometry" />
+        </mxCell>
+
+        <mxCell id="analytics_consumers" value="&lt;b&gt;Downstream AWS Analytics &amp;amp; ML Services&lt;/b&gt;&lt;br&gt;• &lt;b&gt;Amazon EMR&lt;/b&gt; (Big Data Processing)   • &lt;b&gt;Amazon Athena&lt;/b&gt; (Ad-Hoc SQL Queries)&lt;br&gt;• &lt;b&gt;Amazon SageMaker&lt;/b&gt; (ML Models)      • &lt;b&gt;Amazon QuickSight&lt;/b&gt; (Merchant BI Dashboards)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#7B1FA2;strokeWidth=1;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="analytics_box">
+          <mxGeometry x="550" y="34" width="560" height="74" as="geometry" />
+        </mxCell>
+
+        <!-- Analytics Internal Arrows -->
+        <mxCell id="e_kds_kdf" value="Stream" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7B1FA2;strokeWidth=2;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#7B1FA2;labelBackgroundColor=#F9F3FC;" edge="1" parent="analytics_box" source="kds" target="kdf">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_kdf_s3" value="Deliver" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7B1FA2;strokeWidth=2;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#7B1FA2;labelBackgroundColor=#F9F3FC;" edge="1" parent="analytics_box" source="kdf" target="s3_lake">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_s3_consumers" value="Query / ML" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7B1FA2;strokeWidth=2;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#7B1FA2;labelBackgroundColor=#F9F3FC;" edge="1" parent="analytics_box" source="s3_lake" target="analytics_consumers">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== CROSS-TIER ARROWS ==================== -->
+        <!-- Shoppers -> Route 53 -->
+        <mxCell id="e_shoppers_r53" value="DNS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#1A73E8;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="shoppers" target="route53">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Route 53 -> ALB -->
+        <mxCell id="e_r53_alb" value="Resolve" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#1A73E8;labelBackgroundColor=#FAFBFC;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="route53" target="alb">
+          <mxGeometry y="14" relative="1" as="geometry">
+            <mxPoint y="18" as="offset" />
+          </mxGeometry>
+        </mxCell>
+
+        <!-- ALB -> EKS -->
+        <mxCell id="e_alb_eks" value="mTLS&lt;br&gt;Ingress" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#1A73E8;labelBackgroundColor=#FAFBFC;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.55;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="alb" target="eks_cluster">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Merchant -> CloudFormation -->
+        <mxCell id="e_merchant_cfn" value="Onboard" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#C2185B;strokeWidth=2;dashed=1;dashPattern=6 4;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#C2185B;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="merchant" target="cfn">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- CloudFormation -> EKS -->
+        <mxCell id="e_cfn_eks" value="Provision" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#C2185B;strokeWidth=2;dashed=1;dashPattern=6 4;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#C2185B;labelBackgroundColor=#FAFBFC;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.87;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="cfn" target="eks_cluster">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ECR -> CloudFormation (Pull Images) -->
+        <mxCell id="e_ecr_cfn" value="Images" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#C2185B;strokeWidth=1.8;dashed=1;dashPattern=6 4;endArrow=classic;endFill=1;fontSize=10;fontColor=#C2185B;labelBackgroundColor=#FAFBFC;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="ecr" target="cfn">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint y="16" as="offset" />
+          </mxGeometry>
+        </mxCell>
+
+        <!-- EKS -> Redis (1. Cache Check) -->
+        <mxCell id="e_eks_redis" value="1. Read Cache&lt;br&gt;(Hot Details)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#1A73E8;labelBackgroundColor=#FAFBFC;exitX=1;exitY=0.15;exitDx=0;exitDy=0;entryX=0;entryY=0.15;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="eks_cluster" target="data_tier">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- EKS -> DynamoDB (2. Catalog Lookup) -->
+        <mxCell id="e_eks_ddb" value="2. Catalog Read&lt;br&gt;(Cache Miss)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#1A73E8;labelBackgroundColor=#FAFBFC;exitX=1;exitY=0.38;exitDx=0;exitDy=0;entryX=0;entryY=0.38;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="eks_cluster" target="data_tier">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- EKS -> RDS (ACID Checkout) -->
+        <mxCell id="e_eks_rds" value="3. ACID Orders&lt;br&gt;(Encrypted)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#2E7D32;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#2E7D32;labelBackgroundColor=#FAFBFC;exitX=1;exitY=0.61;exitDx=0;exitDy=0;entryX=0;entryY=0.61;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="eks_cluster" target="data_tier">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- EKS -> KMS (Encrypt/Decrypt) -->
+        <mxCell id="e_eks_kms" value="Encrypt / Decrypt&lt;br&gt;(Per-Store Key)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#DD344C;strokeWidth=2;dashed=1;dashPattern=6 4;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#DD344C;labelBackgroundColor=#FAFBFC;exitX=1;exitY=0.86;exitDx=0;exitDy=0;entryX=0;entryY=0.86;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="eks_cluster" target="data_tier">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- EKS -> Kinesis Data Streams -->
+        <mxCell id="e_eks_kds" value="Clickstream Events" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7B1FA2;strokeWidth=2;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#7B1FA2;labelBackgroundColor=#FAFBFC;exitX=0.125;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="eks_cluster" target="kds">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== BOTTOM SUMMARY CARDS ==================== -->
+        <mxCell id="card_multi" value="&lt;b&gt;Multi-Tenant Cost vs. Isolation&lt;/b&gt;&lt;br&gt;• Dedicated AWS account/EKS per $29/mo store isn't cost-effective&lt;br&gt;• Share EKS + RDS; isolate via Namespaces, Quotas &amp;amp; Network Policies" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="165" y="848" width="438" height="90" as="geometry" />
+        </mxCell>
+
+        <mxCell id="card_rebalance" value="&lt;b&gt;Zero-Downtime RDS Store Rebalancing&lt;/b&gt;&lt;br&gt;• When Store 1 spikes on a shared RDS, restore Store 2's hourly backup&lt;br&gt;• Replay delta transaction logs to sync, then cutover Store 2 cleanly" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="623" y="848" width="438" height="90" as="geometry" />
+        </mxCell>
+
+        <mxCell id="card_ha_sec" value="&lt;b&gt;Security &amp;amp; High Availability&lt;/b&gt;&lt;br&gt;• &lt;b&gt;Security:&lt;/b&gt; mTLS in transit + per-store app-level KMS encryption at rest&lt;br&gt;• &lt;b&gt;HA:&lt;/b&gt; Multi-AZ pod topology + cross-region cluster &amp;amp; DB replication" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="1081" y="848" width="439" height="90" as="geometry" />
+        </mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

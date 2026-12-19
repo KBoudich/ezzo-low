@@ -1,0 +1,173 @@
+<mxfile host="app.diagrams.net" modified="2026-12-05T22:57:00.000Z" agent="Antigravity" version="24.7.17" type="device">
+  <diagram id="youtube-netflix-hybrid" name="YouTube / Netflix — Hybrid Cloudflare + AWS">
+    <mxGraphModel dx="1560" dy="920" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1560" pageHeight="920" background="#FFFFFF" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- Title & Subtitle -->
+        <mxCell id="title" value="YouTube / Netflix / Prime Video — Hybrid Cloudflare + AWS VOD Architecture" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=22;fontStyle=1;fontColor=#232F3E;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="30" y="14" width="940" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="Cloudflare Zero-Egress HLS Delivery (R2 + CDN Cache Reserve + Workers Static Assets)  +  AWS Parallel Transcoding &amp; AI Moderation (Step Functions + MediaConvert + Rekognition)" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=11.8;fontStyle=0;fontColor=#545B64;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="30" y="48" width="955" height="24" as="geometry" />
+        </mxCell>
+
+        <!-- Legend -->
+        <mxCell id="legend_box" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#D5DBDB;strokeWidth=1;" vertex="1" parent="1">
+          <mxGeometry x="995" y="16" width="525" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="legend_text" value="&lt;b&gt;Hybrid Flow:&lt;/b&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#2E7D32&quot;&gt;━━ Upload &amp;amp; Transcode (AWS → R2)&lt;/font&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#01A88D&quot;&gt;┅┅ AI Moderation&lt;/font&gt;&lt;br&gt;&lt;font color=&quot;#F38020&quot;&gt;━━ Zero-Egress HLS Streaming (CF)&lt;/font&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#1A73E8&quot;&gt;━━ Search Miss (CF → ES)&lt;/font&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=10.5;fontColor=#232F3E;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="1003" y="20" width="509" height="48" as="geometry" />
+        </mxCell>
+
+        <!-- Actors -->
+        <mxCell id="viewers" value="&lt;b&gt;Global Viewers&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;US / EU / India&lt;br&gt;HLS Playback&lt;/font&gt;" style="sketch=0;outlineConnect=0;fontColor=#F38020;gradientColor=none;fillColor=#F38020;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.users;" vertex="1" parent="1">
+          <mxGeometry x="34" y="236" width="64" height="64" as="geometry" />
+        </mxCell>
+
+        <mxCell id="creators" value="&lt;b&gt;Creators&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;Upload 4K .mp4&lt;br&gt;+ Metadata&lt;/font&gt;" style="sketch=0;outlineConnect=0;fontColor=#2E7D32;gradientColor=none;fillColor=#2E7D32;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.user;" vertex="1" parent="1">
+          <mxGeometry x="34" y="530" width="64" height="64" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== CLOUDFLARE GLOBAL EDGE ==================== -->
+        <mxCell id="cf_edge" value="&lt;b&gt;☁️  Cloudflare Global Edge (Zero-Egress HLS Storage &amp;amp; Edge Delivery)&lt;/b&gt;" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;fillColor=#FFF8F0;strokeColor=#F38020;strokeWidth=2;verticalAlign=top;align=left;spacingLeft=16;spacingTop=8;fontSize=12;fontColor=#D9650B;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;" vertex="1" parent="1">
+          <mxGeometry x="160" y="90" width="465" height="670" as="geometry" />
+        </mxCell>
+
+        <!-- CF CDN + Cache Reserve -->
+        <mxCell id="cf_cdn" value="&lt;b&gt;Cloudflare CDN + Cache Reserve (300+ PoPs)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• Persistent edge caching for viral HLS chunks (720p–4K)&lt;br&gt;• Delivers video chunk-by-chunk; stops transfer if viewer leaves&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF0E0;strokeColor=#F38020;strokeWidth=1.8;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="26" y="52" width="414" height="88" as="geometry" />
+        </mxCell>
+
+        <!-- CF Workers + Static Assets -->
+        <mxCell id="cf_workers" value="&lt;b&gt;Workers + Workers Static Assets (UI &amp;amp; Search Edge)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• Hosts static YouTube/Netflix web UI globally at edge&lt;br&gt;• Caches hot search results in Workers Cache; proxies misses&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#1A73E8;strokeWidth=1.5;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="26" y="198" width="414" height="88" as="geometry" />
+        </mxCell>
+
+        <!-- Cloudflare R2 (Encoded HLS Bucket) -->
+        <mxCell id="cf_r2" value="&lt;b&gt;Cloudflare R2 (Encoded HLS Video Origin — $0 Egress)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• S3-compatible bucket storing transcoded HLS chunks&lt;br&gt;• Eliminates petabyte-scale AWS S3 egress fees completely&lt;br&gt;• Optional: Cloudflare Stream for managed all-in-one video&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#F38020;strokeWidth=1.8;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="26" y="346" width="414" height="106" as="geometry" />
+        </mxCell>
+
+        <!-- CF Upload Proxy (Signed URL) -->
+        <mxCell id="cf_upload" value="&lt;b&gt;Cloudflare WAF + Presigned Upload Router&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• Authenticates creators (Cognito JWT) + DDoS protection&lt;br&gt;• Direct multipart 4K .mp4 upload into AWS S3 Raw Bucket&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F3FAF4;strokeColor=#2E7D32;strokeWidth=1.5;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="26" y="514" width="414" height="92" as="geometry" />
+        </mxCell>
+
+        <!-- CF Internal Arrows -->
+        <mxCell id="e_cdn_workers" value="UI &amp;amp; Search" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#1A73E8;labelBackgroundColor=#FFF8F0;exitX=0.25;exitY=1;exitDx=0;exitDy=0;entryX=0.25;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="cf_edge" source="cf_cdn" target="cf_workers">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_cdn_r2" value="HLS Edge Miss ($0 Egress)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#F38020;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10;fontColor=#D9650B;labelBackgroundColor=#FFF8F0;exitX=0.88;exitY=1;exitDx=0;exitDy=0;entryX=0.88;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="cf_edge" source="cf_cdn" target="cf_r2">
+          <mxGeometry x="0.25" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="450" y="164" />
+              <mxPoint x="450" y="316" />
+              <mxPoint x="390" y="316" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- ==================== AWS CLOUD CORE ==================== -->
+        <mxCell id="aws_cloud" value="&lt;b&gt;AWS Cloud Core (Parallel Transcoding, AI Moderation &amp;amp; Full-Text Search)&lt;/b&gt;" style="points=[[0,0],[0.25,0],[0.5,0],[0.75,0],[1,0],[1,0.25],[1,0.5],[1,0.75],[1,1],[0.75,1],[0.5,1],[0.25,1],[0,1],[0,0.75],[0,0.5],[0,0.25]];outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12.5;fontStyle=0;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_aws_cloud_alt;strokeColor=#232F3E;fillColor=#FAFBFC;verticalAlign=top;align=left;spacingLeft=34;spacingTop=4;fontColor=#232F3E;dashed=0;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="730" y="90" width="790" height="670" as="geometry" />
+        </mxCell>
+
+        <!-- Search Path (Top of AWS) -->
+        <mxCell id="apigw" value="&lt;b&gt;API Gateway&lt;/b&gt;&lt;br&gt;+ Cognito" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#E7157B;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.api_gateway;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="40" y="130" width="66" height="66" as="geometry" />
+        </mxCell>
+
+        <mxCell id="lambda_search" value="&lt;b&gt;AWS Lambda&lt;/b&gt;&lt;br&gt;Search Service" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="210" y="130" width="66" height="66" as="geometry" />
+        </mxCell>
+
+        <mxCell id="es" value="&lt;b&gt;Amazon Elasticsearch&lt;/b&gt;&lt;br&gt;(OpenSearch)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#8C4FFF;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.elasticsearch_service;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="415" y="130" width="66" height="66" as="geometry" />
+        </mxCell>
+        <mxCell id="es_note" value="&lt;b&gt;Metadata &amp;amp; Moderation Index&lt;/b&gt;&lt;br&gt;• Free-form title, desc, tags&lt;br&gt;• R2 HLS URLs + Explicit flag" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#8C4FFF;strokeWidth=1;align=left;spacingLeft=10;fontSize=10.5;fontColor=#232F3E;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="515" y="128" width="250" height="72" as="geometry" />
+        </mxCell>
+
+        <!-- Upload & Parallel Processing (Bottom of AWS) -->
+        <mxCell id="s3_raw" value="&lt;b&gt;Amazon S3&lt;/b&gt;&lt;br&gt;Raw 4K + Glacier&lt;br&gt;Cold Archive" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#7AA116;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.s3;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="40" y="516" width="66" height="66" as="geometry" />
+        </mxCell>
+
+        <mxCell id="step_fn" value="&lt;b&gt;AWS Step Functions&lt;/b&gt;&lt;br&gt;(via S3 → Lambda)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#E7157B;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.step_functions;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="215" y="516" width="66" height="66" as="geometry" />
+        </mxCell>
+
+        <mxCell id="mediaconvert" value="&lt;b&gt;Elemental&lt;br&gt;MediaConvert&lt;/b&gt;&lt;br&gt;720p–4K HLS" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.elemental_mediaconvert;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="415" y="346" width="66" height="66" as="geometry" />
+        </mxCell>
+
+        <mxCell id="rekognition" value="&lt;b&gt;Amazon Rekognition&lt;/b&gt;&lt;br&gt;Explicit Content ML" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#01A88D;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.rekognition;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="415" y="516" width="66" height="66" as="geometry" />
+        </mxCell>
+
+        <mxCell id="aws_proc_note" value="&lt;b&gt;Parallel Processing Benefits:&lt;/b&gt;&lt;br&gt;• MediaConvert outputs chunked HLS directly to R2&lt;br&gt;• Rekognition flags adult content in Elasticsearch&lt;br&gt;• S3 Lifecycle archives cold masters to Glacier" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F3FAF4;strokeColor=#2E7D32;strokeWidth=1;align=left;spacingLeft=10;fontSize=10.5;fontColor=#232F3E;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="515" y="492" width="250" height="96" as="geometry" />
+        </mxCell>
+
+        <!-- AWS Internal Arrows -->
+        <mxCell id="e_api_ls" value="Invoke" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10;fontColor=#1A73E8;labelBackgroundColor=#FAFBFC;" edge="1" parent="aws_cloud" source="apigw" target="lambda_search">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_ls_es" value="Search" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10;fontColor=#1A73E8;labelBackgroundColor=#FAFBFC;" edge="1" parent="aws_cloud" source="lambda_search" target="es">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_s3_sf" value="Trigger" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#2E7D32;strokeWidth=2;endArrow=classic;endFill=1;fontSize=10;fontColor=#2E7D32;labelBackgroundColor=#FAFBFC;" edge="1" parent="aws_cloud" source="s3_raw" target="step_fn">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_sf_mc" value="Encode" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#2E7D32;strokeWidth=2;endArrow=classic;endFill=1;fontSize=10;fontColor=#2E7D32;labelBackgroundColor=#FAFBFC;exitX=1;exitY=0.25;exitDx=0;exitDy=0;entryX=0;entryY=0.7;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="step_fn" target="mediaconvert">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_sf_rek" value="Scan" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#01A88D;strokeWidth=2;dashed=1;dashPattern=6 4;endArrow=classic;endFill=1;fontSize=10;fontColor=#01A88D;labelBackgroundColor=#FAFBFC;" edge="1" parent="aws_cloud" source="step_fn" target="rekognition">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_rek_es" value="Flag Explicit" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#01A88D;strokeWidth=1.8;dashed=1;dashPattern=6 4;endArrow=classic;endFill=1;fontSize=10;fontColor=#01A88D;labelBackgroundColor=#FAFBFC;exitX=0.8;exitY=0;exitDx=0;exitDy=0;entryX=0.8;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="rekognition" target="es">
+          <mxGeometry x="0.35" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="502" y="500" />
+              <mxPoint x="502" y="255" />
+              <mxPoint x="468" y="255" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- ==================== CROSS-CLOUD ARROWS ==================== -->
+        <mxCell id="e_viewers_cf" value="HTTPS / HLS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#F38020;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#D9650B;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="viewers" target="cf_cdn">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_creators_cf" value="Upload" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#2E7D32;strokeWidth=2;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#2E7D32;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="creators" target="cf_upload">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_workers_api" value="Search Miss&lt;br&gt;(mTLS)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#1A73E8;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="cf_workers" target="apigw">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_mc_r2" value="Write HLS Chunks (S3 API)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#2E7D32;strokeWidth=2;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#2E7D32;labelBackgroundColor=#FFFFFF;exitX=0;exitY=0.3;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="mediaconvert" target="cf_r2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_up_s3" value="4K .mp4&lt;br&gt;Multipart" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#2E7D32;strokeWidth=2;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#2E7D32;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="cf_upload" target="s3_raw">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== BOTTOM SUMMARY CARDS ==================== -->
+        <mxCell id="card_egress" value="&lt;b&gt;Massive Cost Win: Zero-Egress R2 + Cache Reserve&lt;/b&gt;&lt;br&gt;• Video egress is the #1 cost of VOD platforms at petabyte scale&lt;br&gt;• Storing transcoded HLS chunks in &lt;b&gt;Cloudflare R2&lt;/b&gt; behind &lt;b&gt;Cache Reserve&lt;/b&gt; eliminates S3 egress charges" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="160" y="782" width="438" height="104" as="geometry" />
+        </mxCell>
+
+        <mxCell id="card_aws" value="&lt;b&gt;Heavy Compute &amp;amp; AI Stay on AWS&lt;/b&gt;&lt;br&gt;• &lt;b&gt;Step Functions + Elemental MediaConvert&lt;/b&gt; handle custom 4K multi-bitrate HLS pipelines&lt;br&gt;• &lt;b&gt;Amazon Rekognition + OpenSearch&lt;/b&gt; provide frame-level moderation &amp;amp; full-text search" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="620" y="782" width="438" height="104" as="geometry" />
+        </mxCell>
+
+        <mxCell id="card_sec" value="&lt;b&gt;Cold Archival &amp;amp; End-to-End Security&lt;/b&gt;&lt;br&gt;• Raw 4K masters archive automatically via &lt;b&gt;S3 Lifecycle → Glacier&lt;/b&gt;&lt;br&gt;• &lt;b&gt;Cloudflare WAF + Cognito JWT + TLS + AWS KMS&lt;/b&gt; secure uploads, search &amp;amp; playback" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="1080" y="782" width="440" height="104" as="geometry" />
+        </mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

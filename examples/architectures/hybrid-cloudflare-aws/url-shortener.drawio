@@ -1,0 +1,161 @@
+<mxfile host="app.diagrams.net" modified="2026-12-05T22:50:00.000Z" agent="Antigravity" version="24.7.17" type="device">
+  <diagram id="url-shortener-hybrid" name="URL Shortener — Hybrid Cloudflare + AWS">
+    <mxGraphModel dx="1500" dy="860" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1500" pageHeight="860" background="#FFFFFF" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- Title & Subtitle -->
+        <mxCell id="title" value="URL Shortener (TinyURL / Bit.ly) — Hybrid Cloudflare + AWS Architecture" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=22;fontStyle=1;fontColor=#232F3E;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="30" y="14" width="900" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="Cloudflare Edge Redirects &amp; Click Analytics (Workers + KV + Analytics Engine)  +  AWS Core Base62 Counter-Range Generator (EC2 ASG + DynamoDB + EMR ZooKeeper)" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=12;fontStyle=0;fontColor=#545B64;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="30" y="48" width="945" height="24" as="geometry" />
+        </mxCell>
+
+        <!-- Legend -->
+        <mxCell id="legend_box" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#D5DBDB;strokeWidth=1;" vertex="1" parent="1">
+          <mxGeometry x="990" y="16" width="475" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="legend_text" value="&lt;b&gt;Hybrid Flow:&lt;/b&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#F38020&quot;&gt;━━ Edge Read / 301 Redirect (CF)&lt;/font&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#1A73E8&quot;&gt;━━ Shorten Write (AWS)&lt;/font&gt;&lt;br&gt;&lt;font color=&quot;#2E7D32&quot;&gt;┅┅ Async KV Replication&lt;/font&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#7B1FA2&quot;&gt;┅┅ 1M Counter Range (ZooKeeper)&lt;/font&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=10.5;fontColor=#232F3E;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="998" y="20" width="459" height="48" as="geometry" />
+        </mxCell>
+
+        <!-- Users -->
+        <mxCell id="users" value="&lt;b&gt;Global Users&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;GET /7-char (99%)&lt;br&gt;POST /shorten (1%)&lt;/font&gt;" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#232F3E;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.users;" vertex="1" parent="1">
+          <mxGeometry x="34" y="302" width="64" height="64" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== CLOUDFLARE GLOBAL EDGE ==================== -->
+        <mxCell id="cf_edge" value="&lt;b&gt;☁️  Cloudflare Global Edge (300+ PoPs — Sub-ms Redirects &amp;amp; DDoS Shield)&lt;/b&gt;" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;fillColor=#FFF8F0;strokeColor=#F38020;strokeWidth=2;verticalAlign=top;align=left;spacingLeft=16;spacingTop=8;fontSize=12.5;fontColor=#D9650B;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;" vertex="1" parent="1">
+          <mxGeometry x="160" y="90" width="490" height="615" as="geometry" />
+        </mxCell>
+
+        <!-- CF DNS + WAF + DDoS -->
+        <mxCell id="cf_waf" value="&lt;b&gt;Cloudflare DNS + WAF + DDoS&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;&quot; color=&quot;#545B64&quot;&gt;Anycast TLS termination • Blocks abusive link-spam bots&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#F38020;strokeWidth=1.5;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="30" y="54" width="430" height="58" as="geometry" />
+        </mxCell>
+
+        <!-- CF Workers -->
+        <mxCell id="cf_worker" value="&lt;b&gt;Cloudflare Workers (Edge Redirect &amp;amp; Router)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• GET /&amp;lt;7-char&amp;gt;: reads KV → instant 301/302 redirect at edge&lt;br&gt;• Emits click event via ctx.waitUntil() (zero added latency)&lt;br&gt;• POST /shorten or KV miss: proxies over mTLS to AWS ALB&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF0E0;strokeColor=#F38020;strokeWidth=1.8;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="30" y="168" width="430" height="106" as="geometry" />
+        </mxCell>
+
+        <!-- CF KV -->
+        <mxCell id="cf_kv" value="&lt;b&gt;Cloudflare Workers KV (Global Read Cache)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• Globally replicated key-value: short_url → long_url&lt;br&gt;• Serves 99% of redirects with &amp;lt;10ms latency (zero AWS hits)&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#F38020;strokeWidth=1.5;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="30" y="346" width="430" height="86" as="geometry" />
+        </mxCell>
+
+        <!-- CF Analytics Engine -->
+        <mxCell id="cf_analytics" value="&lt;b&gt;Workers Analytics Engine (Edge Click Analytics)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• High-cardinality click_count, country &amp;amp; referrer tracking&lt;br&gt;• Offloads write-heavy click counters from AWS database&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#F38020;strokeWidth=1.5;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="30" y="488" width="430" height="86" as="geometry" />
+        </mxCell>
+
+        <!-- CF Internal Arrows -->
+        <mxCell id="e_waf_worker" value="HTTPS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#F38020;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#D9650B;labelBackgroundColor=#FFF8F0;" edge="1" parent="cf_edge" source="cf_waf" target="cf_worker">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_worker_kv" value="1. Lookup short_url (Hit → 301)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#F38020;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#D9650B;labelBackgroundColor=#FFF8F0;exitX=0.3;exitY=1;exitDx=0;exitDy=0;entryX=0.3;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="cf_edge" source="cf_worker" target="cf_kv">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_worker_ae" value="Async Click Event" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#F38020;strokeWidth=1.8;dashed=1;dashPattern=6 4;endArrow=classic;endFill=1;fontSize=10;fontColor=#D9650B;labelBackgroundColor=#FFF8F0;exitX=0.82;exitY=1;exitDx=0;exitDy=0;entryX=0.82;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="cf_edge" source="cf_worker" target="cf_analytics">
+          <mxGeometry x="0.35" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="480" y="300" />
+              <mxPoint x="480" y="460" />
+              <mxPoint x="383" y="460" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- ==================== AWS CLOUD CORE ==================== -->
+        <mxCell id="aws_cloud" value="&lt;b&gt;AWS Cloud Core (Authoritative Write Path &amp;amp; Distributed ID Coordination)&lt;/b&gt;" style="points=[[0,0],[0.25,0],[0.5,0],[0.75,0],[1,0],[1,0.25],[1,0.5],[1,0.75],[1,1],[0.75,1],[0.5,1],[0.25,1],[0,1],[0,0.75],[0,0.5],[0,0.25]];outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12.5;fontStyle=0;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_aws_cloud_alt;strokeColor=#232F3E;fillColor=#FAFBFC;verticalAlign=top;align=left;spacingLeft=34;spacingTop=4;fontColor=#232F3E;dashed=0;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="760" y="90" width="705" height="615" as="geometry" />
+        </mxCell>
+
+        <!-- ALB -->
+        <mxCell id="alb" value="&lt;b&gt;Elastic Load&lt;br&gt;Balancer (ALB)&lt;/b&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#8C4FFF;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.elastic_load_balancing;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="35" y="185" width="72" height="72" as="geometry" />
+        </mxCell>
+
+        <!-- ASG (EC2 Base62 Generators) -->
+        <mxCell id="asg" value="&lt;b&gt;Auto Scaling Group (EC2)&lt;/b&gt;" style="points=[[0,0],[0.25,0],[0.5,0],[0.75,0],[1,0],[1,0.25],[1,0.5],[1,0.75],[1,1],[0.75,1],[0.5,1],[0.25,1],[0,1],[0,0.75],[0,0.5],[0,0.25]];outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=11;fontStyle=0;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_auto_scaling_group;strokeColor=#D86613;fillColor=#FFF8F0;verticalAlign=top;align=left;spacingLeft=30;spacingTop=4;fontColor=#D86613;dashed=1;strokeWidth=1.4;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="175" y="75" width="215" height="310" as="geometry" />
+        </mxCell>
+
+        <mxCell id="ec2_1" value="&lt;b&gt;EC2 App Server 1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;Range: 1–1M → Base62&lt;/font&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.ec2;" vertex="1" parent="asg">
+          <mxGeometry x="74" y="46" width="64" height="64" as="geometry" />
+        </mxCell>
+
+        <mxCell id="ec2_n" value="&lt;b&gt;EC2 App Server N&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;Range: (N-1)M+1–NM&lt;/font&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.ec2;" vertex="1" parent="asg">
+          <mxGeometry x="74" y="182" width="64" height="64" as="geometry" />
+        </mxCell>
+
+        <!-- DynamoDB -->
+        <mxCell id="ddb" value="&lt;b&gt;Amazon DynamoDB&lt;/b&gt;&lt;br&gt;Authoritative Store&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;PK: short_url (7-char)&lt;br&gt;long_url, created_at&lt;/font&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#3B48CC;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.dynamodb;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="550" y="135" width="72" height="72" as="geometry" />
+        </mxCell>
+
+        <!-- EMR ZooKeeper -->
+        <mxCell id="emr" value="&lt;b&gt;Amazon EMR&lt;/b&gt;&lt;br&gt;(Apache ZooKeeper)&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;3.5M Ranges of 1M IDs&lt;br&gt;(62⁷ ≈ 3.5T Keyspace)&lt;/font&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#8C4FFF;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.emr;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="550" y="340" width="72" height="72" as="geometry" />
+        </mxCell>
+
+        <!-- Lambda KV Sync -->
+        <mxCell id="lambda_sync" value="&lt;b&gt;AWS Lambda&lt;/b&gt;&lt;br&gt;DynamoDB Streams → CF KV Sync" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="250" y="468" width="66" height="66" as="geometry" />
+        </mxCell>
+
+        <!-- AWS Internal Arrows -->
+        <mxCell id="e_alb_asg" value="Route" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#1A73E8;labelBackgroundColor=#FAFBFC;" edge="1" parent="aws_cloud" source="alb" target="asg">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_asg_ddb" value="Save / Fallback Read" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#1A73E8;labelBackgroundColor=#FAFBFC;exitX=1;exitY=0.31;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="asg" target="ddb">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_asg_emr" value="Request 1M Range&lt;br&gt;(Boot / Exhaustion)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7B1FA2;strokeWidth=2;dashed=1;dashPattern=6 4;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#7B1FA2;labelBackgroundColor=#FAFBFC;exitX=1;exitY=0.82;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="asg" target="emr">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_ddb_sync" value="DDB Stream" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#2E7D32;strokeWidth=2;dashed=1;dashPattern=6 4;endArrow=classic;endFill=1;fontSize=10;fontColor=#2E7D32;labelBackgroundColor=#FAFBFC;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="ddb" target="lambda_sync">
+          <mxGeometry x="-0.2" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="586" y="295" />
+              <mxPoint x="465" y="295" />
+              <mxPoint x="465" y="501" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- ==================== CROSS-CLOUD ARROWS ==================== -->
+        <!-- Users -> CF WAF -->
+        <mxCell id="e_users_cf" value="HTTPS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#F38020;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#D9650B;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="users" target="cf_waf">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- CF Worker -> AWS ALB -->
+        <mxCell id="e_worker_alb" value="POST /shorten&lt;br&gt;or KV Miss&lt;br&gt;(mTLS / Argo)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#1A73E8;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="cf_worker" target="alb">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- AWS Lambda Sync -> CF KV -->
+        <mxCell id="e_sync_kv" value="Replicate New&lt;br&gt;Short URLs" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#2E7D32;strokeWidth=2;dashed=1;dashPattern=6 4;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#2E7D32;labelBackgroundColor=#FFFFFF;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.7;entryDx=0;entryDy=0;" edge="1" parent="1" source="lambda_sync" target="cf_kv">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== BOTTOM SUMMARY CARDS ==================== -->
+        <mxCell id="card_why" value="&lt;b&gt;Why Hybrid (Cloudflare Edge + AWS Core)?&lt;/b&gt;&lt;br&gt;• URL shorteners are &lt;b&gt;99% read-heavy&lt;/b&gt;: Workers + KV serve global redirects in &amp;lt;10ms&lt;br&gt;• Eliminates AWS ElastiCache (Redis) cluster cost &amp;amp; cross-region read latency" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="160" y="726" width="420" height="96" as="geometry" />
+        </mxCell>
+
+        <mxCell id="card_write" value="&lt;b&gt;Collision-Free Writes Stay on AWS&lt;/b&gt;&lt;br&gt;• &lt;b&gt;ZooKeeper on EMR&lt;/b&gt; + EC2 Base62 ranges guarantee zero ID collisions (`62⁷ ≈ 3.5T`)&lt;br&gt;• &lt;b&gt;DynamoDB Streams → Lambda&lt;/b&gt; pushes newly created links to Cloudflare KV globally" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="602" y="726" width="420" height="96" as="geometry" />
+        </mxCell>
+
+        <mxCell id="card_analytics" value="&lt;b&gt;Zero-Latency Edge Analytics &amp;amp; Security&lt;/b&gt;&lt;br&gt;• &lt;b&gt;Workers Analytics Engine&lt;/b&gt; records click counts without hammering DynamoDB&lt;br&gt;• &lt;b&gt;Cloudflare WAF + DDoS&lt;/b&gt; blocks malicious link-enumeration &amp;amp; spam bots at edge" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="1044" y="726" width="421" height="96" as="geometry" />
+        </mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

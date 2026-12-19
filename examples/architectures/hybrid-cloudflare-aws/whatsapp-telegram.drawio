@@ -1,0 +1,146 @@
+<mxfile host="app.diagrams.net" modified="2026-12-05T23:30:00.000Z" agent="Antigravity" version="24.7.17" type="device">
+  <diagram id="whatsapp-hybrid" name="WhatsApp / Telegram — Hybrid Cloudflare + AWS">
+    <mxGraphModel dx="1520" dy="880" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1520" pageHeight="880" background="#FFFFFF" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- Title & Subtitle -->
+        <mxCell id="title" value="WhatsApp / Telegram / Snapchat — Hybrid Cloudflare + AWS Architecture" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=22;fontStyle=1;fontColor=#232F3E;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="30" y="14" width="910" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="Cloudflare Edge WebSocket Hibernation &amp; Presence (Workers + Durable Objects + R2 Media)  +  AWS Durable Async Messaging &amp; History (SQS + DLQ + Lambda + DynamoDB + KMS)" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=11.8;fontStyle=0;fontColor=#545B64;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="30" y="48" width="945" height="24" as="geometry" />
+        </mxCell>
+
+        <!-- Legend -->
+        <mxCell id="legend_box" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#D5DBDB;strokeWidth=1;" vertex="1" parent="1">
+          <mxGeometry x="990" y="16" width="495" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="legend_text" value="&lt;b&gt;Hybrid Flow:&lt;/b&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#F38020&quot;&gt;━━ Edge WSS Chat, ✓✓ Receipts &amp;amp; Presence&lt;/font&gt;&lt;br&gt;&lt;font color=&quot;#1A73E8&quot;&gt;┅┅ Async Durable Persistence (SQS → DynamoDB)&lt;/font&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#C62828&quot;&gt;┅┅ DLQ Retry&lt;/font&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=10.5;fontColor=#232F3E;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="998" y="20" width="479" height="48" as="geometry" />
+        </mxCell>
+
+        <!-- Actors -->
+        <mxCell id="bob" value="&lt;b&gt;Bob (Sender)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;WSS Chat + 10s Ping&lt;br&gt;✓ / ✓✓ / Read&lt;/font&gt;" style="sketch=0;outlineConnect=0;fontColor=#1A73E8;gradientColor=none;fillColor=#1A73E8;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.user;" vertex="1" parent="1">
+          <mxGeometry x="34" y="210" width="64" height="64" as="geometry" />
+        </mxCell>
+
+        <mxCell id="tina" value="&lt;b&gt;Tina (Recipient)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;Instant WSS Push&lt;br&gt;Read ACK + Last Seen&lt;/font&gt;" style="sketch=0;outlineConnect=0;fontColor=#2E7D32;gradientColor=none;fillColor=#2E7D32;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.user;" vertex="1" parent="1">
+          <mxGeometry x="34" y="470" width="64" height="64" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== CLOUDFLARE GLOBAL EDGE ==================== -->
+        <mxCell id="cf_edge" value="&lt;b&gt;☁️  Cloudflare Global Edge (Stateful WebSockets, Presence &amp;amp; Receipts)&lt;/b&gt;" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;fillColor=#FFF8F0;strokeColor=#F38020;strokeWidth=2;verticalAlign=top;align=left;spacingLeft=16;spacingTop=8;fontSize=12;fontColor=#D9650B;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;" vertex="1" parent="1">
+          <mxGeometry x="160" y="90" width="490" height="635" as="geometry" />
+        </mxCell>
+
+        <!-- CF Workers WSS Router -->
+        <mxCell id="cf_worker" value="&lt;b&gt;Cloudflare Workers (WSS Edge Terminator + Auth)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• Terminates TLS/WSS at nearest PoP; validates JWT tokens&lt;br&gt;• Routes each user/conversation to its Durable Object coordinator&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#F38020;strokeWidth=1.5;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="26" y="54" width="438" height="82" as="geometry" />
+        </mxCell>
+
+        <!-- CF Durable Objects (Chat & Presence) -->
+        <mxCell id="cf_do" value="&lt;b&gt;Cloudflare Durable Objects (WebSocket Hibernation)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• Holds millions of idle WSS connections with near-zero compute cost&lt;br&gt;• Instant 1-to-1 delivery push (Bob → Tina) &amp;amp; ✓ / ✓✓ / Read ACKs&lt;br&gt;• Tracks 10s edge heartbeat &amp;amp; last_online_ts in DO SQLite storage&lt;br&gt;• Buffers offline messages &amp;amp; emits async events to AWS SQS&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF0E0;strokeColor=#F38020;strokeWidth=1.8;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="26" y="196" width="438" height="136" as="geometry" />
+        </mxCell>
+
+        <!-- CF Queues (Edge Burst Buffer) -->
+        <mxCell id="cf_queues" value="&lt;b&gt;Cloudflare Queues (Edge Outbox / Burst Buffer)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• Batches chat messages &amp;amp; presence snapshots for AWS archival&lt;br&gt;• Decouples real-time edge delivery from AWS backend write rate&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#1A73E8;strokeWidth=1.4;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="26" y="394" width="438" height="86" as="geometry" />
+        </mxCell>
+
+        <!-- CF R2 (Encrypted Media Attachments) -->
+        <mxCell id="cf_r2" value="&lt;b&gt;Cloudflare R2 (Voice Notes, Photos &amp;amp; Media — $0 Egress)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• Stores encrypted chat attachments with zero egress fees&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#F38020;strokeWidth=1.4;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="26" y="524" width="438" height="72" as="geometry" />
+        </mxCell>
+
+        <!-- CF Internal Arrows -->
+        <mxCell id="e_w_do" value="Route WSS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#F38020;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#D9650B;labelBackgroundColor=#FFF8F0;" edge="1" parent="cf_edge" source="cf_worker" target="cf_do">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_do_q" value="Async Outbox" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=1.8;dashed=1;dashPattern=6 4;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#1A73E8;labelBackgroundColor=#FFF8F0;" edge="1" parent="cf_edge" source="cf_do" target="cf_queues">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== AWS CLOUD CORE ==================== -->
+        <mxCell id="aws_cloud" value="&lt;b&gt;AWS Cloud Core (Durable Message History, Offline Retry &amp;amp; KMS Security)&lt;/b&gt;" style="points=[[0,0],[0.25,0],[0.5,0],[0.75,0],[1,0],[1,0.25],[1,0.5],[1,0.75],[1,1],[0.75,1],[0.5,1],[0.25,1],[0,1],[0,0.75],[0,0.5],[0,0.25]];outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12.5;fontStyle=0;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_aws_cloud_alt;strokeColor=#232F3E;fillColor=#FAFBFC;verticalAlign=top;align=left;spacingLeft=34;spacingTop=4;fontColor=#232F3E;dashed=0;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="755" y="90" width="730" height="635" as="geometry" />
+        </mxCell>
+
+        <!-- SQS + DLQ -->
+        <mxCell id="sqs" value="&lt;b&gt;Amazon SQS&lt;/b&gt;&lt;br&gt;Durable Queue&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;(3-AZ • Std / FIFO)&lt;/font&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#E7157B;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.sqs;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="45" y="215" width="68" height="68" as="geometry" />
+        </mxCell>
+
+        <mxCell id="dlq" value="&lt;b&gt;SQS DLQ&lt;/b&gt;&lt;br&gt;Undelivered Retry" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#C62828;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.sqs;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="51" y="388" width="56" height="56" as="geometry" />
+        </mxCell>
+
+        <!-- Lambda / EC2 Workers -->
+        <mxCell id="lambda_msg" value="&lt;b&gt;AWS Lambda&lt;/b&gt;&lt;br&gt;(or EC2 ASG)&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;Persist &amp;amp; Offline Push&lt;/font&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="225" y="215" width="68" height="68" as="geometry" />
+        </mxCell>
+
+        <!-- DynamoDB -->
+        <mxCell id="ddb" value="&lt;b&gt;Amazon DynamoDB&lt;/b&gt;&lt;br&gt;(Global NoSQL)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#3B48CC;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.dynamodb;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="405" y="135" width="68" height="68" as="geometry" />
+        </mxCell>
+        <mxCell id="ddb_box" value="&lt;b&gt;Durable Chat &amp;amp; Presence Store&lt;/b&gt;&lt;br&gt;• &lt;b&gt;Messages:&lt;/b&gt; msg_id, sender, recipient,&lt;br&gt;&amp;nbsp;&amp;nbsp;status (SENT → DELIVERED → READ)&lt;br&gt;• &lt;b&gt;Presence:&lt;/b&gt; user_id, last_online_ts&lt;br&gt;• Multi-AZ pay-as-you-go durability" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF3FC;strokeColor=#3B48CC;strokeWidth=1;align=left;spacingLeft=10;fontSize=10.5;fontColor=#232F3E;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="495" y="114" width="215" height="114" as="geometry" />
+        </mxCell>
+
+        <!-- KMS -->
+        <mxCell id="kms" value="&lt;b&gt;AWS KMS&lt;/b&gt;&lt;br&gt;At-Rest Keys" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#DD344C;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.key_management_service;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="408" y="340" width="62" height="62" as="geometry" />
+        </mxCell>
+        <mxCell id="kms_box" value="&lt;b&gt;Security &amp;amp; Encryption&lt;/b&gt;&lt;br&gt;• KMS encrypts SQS, DLQ &amp;amp; DynamoDB&lt;br&gt;• TLS/WSS end-to-end in transit" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF2F4;strokeColor=#DD344C;strokeWidth=1;align=left;spacingLeft=10;fontSize=10.5;fontColor=#232F3E;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="495" y="336" width="215" height="74" as="geometry" />
+        </mxCell>
+
+        <!-- Offline Push Note -->
+        <mxCell id="push_box" value="&lt;b&gt;Receipt &amp;amp; Offline Delivery Guarantee:&lt;/b&gt;&lt;br&gt;• Online users get sub-50ms edge WSS delivery via Durable Objects (✓✓ Delivered / Read)&lt;br&gt;• Offline users receive queued messages on reconnect or via mobile push (APNs/FCM)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF7EE;strokeColor=#2E7D32;strokeWidth=1;align=left;spacingLeft=12;fontSize=10.5;fontColor=#232F3E;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="45" y="510" width="665" height="86" as="geometry" />
+        </mxCell>
+
+        <!-- AWS Internal Arrows -->
+        <mxCell id="e_sqs_dlq" value="Failed" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#C62828;strokeWidth=1.8;dashed=1;dashPattern=5 4;endArrow=classic;endFill=1;fontSize=10;fontColor=#C62828;labelBackgroundColor=#FAFBFC;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="sqs" target="dlq">
+          <mxGeometry y="12" relative="1" as="geometry">
+            <mxPoint y="18" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_sqs_lam" value="Poll" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#1A73E8;labelBackgroundColor=#FAFBFC;" edge="1" parent="aws_cloud" source="sqs" target="lambda_msg">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_lam_ddb" value="Write History" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#1A73E8;labelBackgroundColor=#FAFBFC;exitX=1;exitY=0.35;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="lambda_msg" target="ddb">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== CROSS-CLOUD ARROWS ==================== -->
+        <mxCell id="e_bob_cf" value="WSS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#F38020;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#D9650B;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="bob" target="cf_worker">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_tina_cf" value="WSS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#2E7D32;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#2E7D32;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.65;entryDx=0;entryDy=0;" edge="1" parent="1" source="tina" target="cf_do">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_q_sqs" value="Batch Push&lt;br&gt;(mTLS)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;dashed=1;dashPattern=6 4;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#1A73E8;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="cf_queues" target="sqs">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== BOTTOM SUMMARY CARDS ==================== -->
+        <mxCell id="card_do" value="&lt;b&gt;Why Durable Objects Transform Chat&lt;/b&gt;&lt;br&gt;• &lt;b&gt;WebSocket Hibernation&lt;/b&gt; holds millions of open connections without paying for idle EC2/API GW minutes&lt;br&gt;• Sub-50ms edge routing for 1-to-1 chat, ✓✓ receipts &amp;amp; 10s presence pings" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="160" y="746" width="430" height="102" as="geometry" />
+        </mxCell>
+
+        <mxCell id="card_aws" value="&lt;b&gt;Durable Persistence &amp;amp; Retries on AWS&lt;/b&gt;&lt;br&gt;• &lt;b&gt;SQS + DLQ + Lambda → DynamoDB&lt;/b&gt; guarantees durable, KMS-encrypted chat history&lt;br&gt;• Decoupled batching prevents spiky chat storms from overloading DynamoDB write units" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="608" y="746" width="430" height="102" as="geometry" />
+        </mxCell>
+
+        <mxCell id="card_media" value="&lt;b&gt;Zero-Egress Media &amp;amp; Security&lt;/b&gt;&lt;br&gt;• &lt;b&gt;Cloudflare R2&lt;/b&gt; stores encrypted voice notes &amp;amp; photos with $0 egress fees&lt;br&gt;• End-to-end TLS/WSS in transit + &lt;b&gt;AWS KMS&lt;/b&gt; at rest across SQS, DLQ &amp;amp; DynamoDB" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="1056" y="746" width="429" height="102" as="geometry" />
+        </mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

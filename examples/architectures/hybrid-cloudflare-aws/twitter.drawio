@@ -1,0 +1,183 @@
+<mxfile host="app.diagrams.net" modified="2026-12-05T23:35:00.000Z" agent="Antigravity" version="24.7.17" type="device">
+  <diagram id="twitter-hybrid" name="Twitter (X) — Hybrid Cloudflare + AWS">
+    <mxGraphModel dx="1540" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1540" pageHeight="900" background="#FFFFFF" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- Title & Subtitle -->
+        <mxCell id="title" value="Twitter (X) — Hybrid Cloudflare + AWS Architecture" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=22;fontStyle=1;fontColor=#232F3E;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="30" y="14" width="900" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="Cloudflare Edge Celebrity/Trending Cache &amp; API Shield (Workers + KV + R2 Archive)  +  AWS Hybrid Fan-Out &amp; Real-Time Trending (SQS + EC2 ASG + DynamoDB/DAX + Kinesis)" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=11.8;fontStyle=0;fontColor=#545B64;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="30" y="48" width="950" height="24" as="geometry" />
+        </mxCell>
+
+        <!-- Legend -->
+        <mxCell id="legend_box" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#D5DBDB;strokeWidth=1;" vertex="1" parent="1">
+          <mxGeometry x="990" y="16" width="515" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="legend_text" value="&lt;b&gt;Hybrid Flow:&lt;/b&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#1A73E8&quot;&gt;━━ Tweet Fan-Out (SQS → ASG)&lt;/font&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#2E7D32&quot;&gt;━━ Edge Celebrity Merge &amp;amp; Feed&lt;/font&gt;&lt;br&gt;&lt;font color=&quot;#7B1FA2&quot;&gt;━━ Real-Time Trending (Kinesis → CF KV)&lt;/font&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#F38020&quot;&gt;┅┅ Zero-Egress R2 Archive&lt;/font&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=10.5;fontColor=#232F3E;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="998" y="20" width="499" height="48" as="geometry" />
+        </mxCell>
+
+        <!-- Actors -->
+        <mxCell id="users" value="&lt;b&gt;Posters &amp;amp;&lt;br&gt;Followers&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;Tina • Elon • Bob&lt;br&gt;(Cognito JWT)&lt;/font&gt;" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#232F3E;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.users;" vertex="1" parent="1">
+          <mxGeometry x="34" y="290" width="66" height="66" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== CLOUDFLARE GLOBAL EDGE ==================== -->
+        <mxCell id="cf_edge" value="&lt;b&gt;☁️  Cloudflare Global Edge (Celebrity Cache, Trending &amp;amp; API Shield)&lt;/b&gt;" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;fillColor=#FFF8F0;strokeColor=#F38020;strokeWidth=2;verticalAlign=top;align=left;spacingLeft=16;spacingTop=8;fontSize=12;fontColor=#D9650B;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;" vertex="1" parent="1">
+          <mxGeometry x="160" y="90" width="465" height="655" as="geometry" />
+        </mxCell>
+
+        <!-- API Shield + WAF + JWT -->
+        <mxCell id="cf_shield" value="&lt;b&gt;Cloudflare API Shield + WAF + DDoS&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• Validates Cognito JWT at the edge (blocks unauth floods)&lt;br&gt;• Enforces mTLS &amp;amp; rate limits on Tweet / Timeline endpoints&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#F38020;strokeWidth=1.5;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="24" y="50" width="417" height="82" as="geometry" />
+        </mxCell>
+
+        <!-- CF Workers (Hybrid Timeline Assembler) -->
+        <mxCell id="cf_worker" value="&lt;b&gt;Cloudflare Workers (Edge Feed &amp;amp; Celebrity Merger)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• POST /tweet: forwards async to AWS SQS&lt;br&gt;• GET /timeline: merges AWS pre-computed feed + cached&lt;br&gt;&amp;nbsp;&amp;nbsp;celebrity (&amp;lt;24h) tweets from Cloudflare KV at the edge&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF0E0;strokeColor=#F38020;strokeWidth=1.8;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="24" y="184" width="417" height="108" as="geometry" />
+        </mxCell>
+
+        <!-- CF KV (Celebrity Tweets & Trending Cache) -->
+        <mxCell id="cf_kv" value="&lt;b&gt;Cloudflare Workers KV (Celebrity &amp;amp; Trending Cache)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• Globally caches hot celebrity tweets (Elon Musk, etc.)&lt;br&gt;• Serves real-time #Trending lists pushed by AWS Kinesis&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF7EE;strokeColor=#2E7D32;strokeWidth=1.5;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="24" y="360" width="417" height="88" as="geometry" />
+        </mxCell>
+
+        <!-- CF R2 (Media & Tweet Archive) -->
+        <mxCell id="cf_r2" value="&lt;b&gt;Cloudflare R2 (Tweet Media &amp;amp; Cold Archive — $0 Egress)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• Zero-egress image/video attachments + Kinesis archive&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#F38020;strokeWidth=1.4;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="24" y="520" width="417" height="84" as="geometry" />
+        </mxCell>
+
+        <!-- CF Internal Arrows -->
+        <mxCell id="e_sh_w" value="Verified JWT" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#F38020;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#D9650B;labelBackgroundColor=#FFF8F0;" edge="1" parent="cf_edge" source="cf_shield" target="cf_worker">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_w_kv" value="Merge Celebrities + #Trending" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#2E7D32;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#2E7D32;labelBackgroundColor=#FFF8F0;" edge="1" parent="cf_edge" source="cf_worker" target="cf_kv">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== AWS CLOUD CORE ==================== -->
+        <mxCell id="aws_cloud" value="&lt;b&gt;AWS Cloud Core (Async Fan-Out Workers, Timeline Store &amp;amp; Kinesis Trending)&lt;/b&gt;" style="points=[[0,0],[0.25,0],[0.5,0],[0.75,0],[1,0],[1,0.25],[1,0.5],[1,0.75],[1,1],[0.75,1],[0.5,1],[0.25,1],[0,1],[0,0.75],[0,0.5],[0,0.25]];outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12.5;fontStyle=0;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_aws_cloud_alt;strokeColor=#232F3E;fillColor=#FAFBFC;verticalAlign=top;align=left;spacingLeft=34;spacingTop=4;fontColor=#232F3E;dashed=0;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="735" y="90" width="770" height="655" as="geometry" />
+        </mxCell>
+
+        <!-- SQS -->
+        <mxCell id="sqs" value="&lt;b&gt;Amazon SQS&lt;/b&gt;&lt;br&gt;Tweet / RT Queue" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#E7157B;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.sqs;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="38" y="130" width="66" height="66" as="geometry" />
+        </mxCell>
+
+        <!-- EC2 ASG -->
+        <mxCell id="asg" value="&lt;b&gt;EC2 Auto Scaling Group&lt;/b&gt;" style="points=[[0,0],[0.25,0],[0.5,0],[0.75,0],[1,0],[1,0.25],[1,0.5],[1,0.75],[1,1],[0.75,1],[0.5,1],[0.25,1],[0,1],[0,0.75],[0,0.5],[0,0.25]];outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=11;fontStyle=0;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_auto_scaling_group;strokeColor=#D86613;fillColor=#FFF8F0;verticalAlign=top;align=left;spacingLeft=30;spacingTop=4;fontColor=#D86613;dashed=1;strokeWidth=1.4;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="175" y="54" width="210" height="310" as="geometry" />
+        </mxCell>
+
+        <mxCell id="ec2_fan" value="&lt;b&gt;EC2 Fan-Out Workers&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;Active followers (10h)&lt;/font&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.ec2;" vertex="1" parent="asg">
+          <mxGeometry x="72" y="48" width="64" height="64" as="geometry" />
+        </mxCell>
+
+        <mxCell id="ec2_read" value="&lt;b&gt;Timeline Read API&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;Scales on SQS / CPU&lt;/font&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.ec2;" vertex="1" parent="asg">
+          <mxGeometry x="72" y="182" width="64" height="64" as="geometry" />
+        </mxCell>
+
+        <!-- Redis / DynamoDB + DAX -->
+        <mxCell id="ddb" value="&lt;b&gt;DynamoDB + DAX&lt;/b&gt;&lt;br&gt;(or 3× Redis)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#3B48CC;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.dynamodb;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="470" y="92" width="68" height="68" as="geometry" />
+        </mxCell>
+        <mxCell id="ddb_box" value="&lt;b&gt;Timelines, Followers &amp;amp; Tweets&lt;/b&gt;&lt;br&gt;• Pre-computed feeds (multi-AZ)&lt;br&gt;• DAX provides microsecond reads&lt;br&gt;• KMS encrypted at rest" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF3FC;strokeColor=#3B48CC;strokeWidth=1;align=left;spacingLeft=10;fontSize=10.5;fontColor=#232F3E;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="558" y="84" width="192" height="90" as="geometry" />
+        </mxCell>
+
+        <!-- Cognito -->
+        <mxCell id="cognito" value="&lt;b&gt;Amazon Cognito&lt;/b&gt;&lt;br&gt;User Pool (JWT)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#DD344C;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.cognito;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="472" y="242" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="cog_box" value="&lt;b&gt;Identity &amp;amp; KMS Security&lt;/b&gt;&lt;br&gt;• Issues JWT validated at CF edge&lt;br&gt;• KMS encrypts SQS, EBS, DDB" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF2F4;strokeColor=#DD344C;strokeWidth=1;align=left;spacingLeft=10;fontSize=10.5;fontColor=#232F3E;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="558" y="240" width="192" height="72" as="geometry" />
+        </mxCell>
+
+        <!-- Kinesis Trending & Archival Pipeline (Bottom of AWS) -->
+        <mxCell id="kin_box" value="&lt;b&gt;Real-Time Trending (#Hashtags) &amp;amp; Archival Pipeline&lt;/b&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#F9F3FC;strokeColor=#7B1FA2;strokeWidth=1.4;dashed=1;verticalAlign=top;align=right;spacingRight=16;spacingTop=6;fontSize=11.5;fontColor=#7B1FA2;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="38" y="420" width="712" height="205" as="geometry" />
+        </mxCell>
+
+        <mxCell id="kds" value="&lt;b&gt;Kinesis Streams&lt;/b&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#8C4FFF;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.kinesis_data_streams;" vertex="1" parent="kin_box">
+          <mxGeometry x="210" y="72" width="56" height="56" as="geometry" />
+        </mxCell>
+
+        <mxCell id="kda" value="&lt;b&gt;Kinesis Analytics&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;Top #Trends SQL&lt;/font&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#8C4FFF;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.kinesis_data_analytics;" vertex="1" parent="kin_box">
+          <mxGeometry x="455" y="28" width="52" height="52" as="geometry" />
+        </mxCell>
+
+        <mxCell id="kdf" value="&lt;b&gt;Kinesis Firehose&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;Archive → R2 / S3&lt;/font&gt;" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#8C4FFF;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.kinesis_data_firehose;" vertex="1" parent="kin_box">
+          <mxGeometry x="455" y="114" width="52" height="52" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_kds_kda" value="SQL" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7B1FA2;strokeWidth=2;endArrow=classic;endFill=1;fontSize=10;fontColor=#7B1FA2;labelBackgroundColor=#F9F3FC;" edge="1" parent="kin_box" source="kds" target="kda">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_kds_kdf" value="Archive" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#F38020;strokeWidth=1.8;dashed=1;dashPattern=6 4;endArrow=classic;endFill=1;fontSize=10;fontColor=#D9650B;labelBackgroundColor=#F9F3FC;" edge="1" parent="kin_box" source="kds" target="kdf">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- AWS Internal Arrows -->
+        <mxCell id="e_sqs_asg" value="Poll" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;endArrow=classic;endFill=1;fontSize=10;fontColor=#1A73E8;labelBackgroundColor=#FAFBFC;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.35;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="sqs" target="asg">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_asg_ddb" value="Fan-Out / Read" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10;fontColor=#1A73E8;labelBackgroundColor=#FAFBFC;exitX=1;exitY=0.24;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="asg" target="ddb">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_asg_kds" value="Stream #Tags" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7B1FA2;strokeWidth=2;endArrow=classic;endFill=1;fontSize=10;fontColor=#7B1FA2;labelBackgroundColor=#FAFBFC;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="aws_cloud" source="asg" target="kds">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== CROSS-CLOUD ARROWS ==================== -->
+        <mxCell id="e_users_cf" value="HTTPS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#F38020;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#D9650B;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="users" target="cf_shield">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_w_sqs" value="POST Tweet" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#1A73E8;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.25;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="cf_worker" target="sqs">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_w_asg" value="GET Base Feed" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#2E7D32;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#2E7D32;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.75;exitDx=0;exitDy=0;entryX=0;entryY=0.78;entryDx=0;entryDy=0;" edge="1" parent="1" source="cf_worker" target="asg">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_kda_kv" value="Push #Trending" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7B1FA2;strokeWidth=2;endArrow=classic;endFill=1;fontSize=10;fontColor=#7B1FA2;labelBackgroundColor=#FFFFFF;exitX=0;exitY=0.25;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="kda" target="cf_kv">
+          <mxGeometry x="-0.4" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1150" y="551" />
+              <mxPoint x="1150" y="485" />
+              <mxPoint x="680" y="485" />
+              <mxPoint x="680" y="494" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_kdf_r2" value="Archive to R2" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#F38020;strokeWidth=1.8;dashed=1;dashPattern=6 4;endArrow=classic;endFill=1;fontSize=10;fontColor=#D9650B;labelBackgroundColor=#FFFFFF;exitX=0;exitY=0.8;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="kdf" target="cf_r2">
+          <mxGeometry x="-0.2" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1150" y="666" />
+              <mxPoint x="1150" y="695" />
+              <mxPoint x="670" y="695" />
+              <mxPoint x="670" y="652" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- ==================== BOTTOM SUMMARY CARDS ==================== -->
+        <mxCell id="card_celeb" value="&lt;b&gt;Edge Celebrity Merge Solves Hot-Key Storms&lt;/b&gt;&lt;br&gt;• Celebrity tweets (&amp;lt;24h) &amp;amp; #Trending lists cache globally in &lt;b&gt;Cloudflare KV&lt;/b&gt;&lt;br&gt;• &lt;b&gt;Workers&lt;/b&gt; merges celebrity posts into Bob's timeline at the edge — zero AWS celebrity hot-key load" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="160" y="766" width="436" height="102" as="geometry" />
+        </mxCell>
+
+        <mxCell id="card_fan" value="&lt;b&gt;AWS Core Handles Fan-Out &amp;amp; Streaming SQL&lt;/b&gt;&lt;br&gt;• &lt;b&gt;SQS → EC2 ASG → DynamoDB + DAX&lt;/b&gt; pre-computes active follower feeds durably&lt;br&gt;• &lt;b&gt;Kinesis Data Streams + Analytics&lt;/b&gt; computes real-time #Trending without touching DB" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="616" y="766" width="436" height="102" as="geometry" />
+        </mxCell>
+
+        <mxCell id="card_sec" value="&lt;b&gt;Zero-Egress Archive &amp;amp; Edge Auth&lt;/b&gt;&lt;br&gt;• &lt;b&gt;Cloudflare API Shield&lt;/b&gt; verifies &lt;b&gt;Cognito JWTs&lt;/b&gt; &amp;amp; blocks bot floods before AWS&lt;br&gt;• &lt;b&gt;Kinesis Firehose → Cloudflare R2&lt;/b&gt; archives historical tweets &amp;amp; media with $0 egress" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="1072" y="766" width="433" height="102" as="geometry" />
+        </mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

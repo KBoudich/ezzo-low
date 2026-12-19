@@ -1,0 +1,146 @@
+<mxfile host="app.diagrams.net" modified="2026-12-05T22:52:00.000Z" agent="Antigravity" version="24.7.17" type="device">
+  <diagram id="ticketmaster-hybrid" name="Ticketmaster / Fandango — Hybrid Cloudflare + AWS">
+    <mxGraphModel dx="1500" dy="860" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1500" pageHeight="860" background="#FFFFFF" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- Title & Subtitle -->
+        <mxCell id="title" value="Fandango / Ticketmaster — Hybrid Cloudflare + AWS Architecture" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=22;fontStyle=1;fontColor=#232F3E;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="30" y="14" width="900" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="Cloudflare Edge Anti-Scalper Shield (Waiting Room + Turnstile + Workers Cache + Hyperdrive)  +  AWS Core ACID Seat Locking (DynamoDB + RDS / Aurora)" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=12;fontStyle=0;fontColor=#545B64;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="30" y="48" width="945" height="24" as="geometry" />
+        </mxCell>
+
+        <!-- Legend -->
+        <mxCell id="legend_box" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#D5DBDB;strokeWidth=1;" vertex="1" parent="1">
+          <mxGeometry x="990" y="16" width="475" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="legend_text" value="&lt;b&gt;Hybrid Flow:&lt;/b&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#1A73E8&quot;&gt;━━ Show Details Read (Edge Cache → DDB)&lt;/font&gt;&lt;br&gt;&lt;font color=&quot;#D86613&quot;&gt;━━ Queued Seat Booking (Waiting Room → Hyperdrive → RDS)&lt;/font&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=10.5;fontColor=#232F3E;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="998" y="20" width="459" height="48" as="geometry" />
+        </mxCell>
+
+        <!-- Users -->
+        <mxCell id="fans" value="&lt;b&gt;Concert / Movie Fans&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;&quot; color=&quot;#545B64&quot;&gt;Massive On-Sale Burst&lt;br&gt;(+ Scalper Bots)&lt;/font&gt;" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#232F3E;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.users;" vertex="1" parent="1">
+          <mxGeometry x="34" y="302" width="64" height="64" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== CLOUDFLARE GLOBAL EDGE ==================== -->
+        <mxCell id="cf_edge" value="&lt;b&gt;☁️  Cloudflare Global Edge (Bot Defense, Traffic Smoothing &amp;amp; Edge Caching)&lt;/b&gt;" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;fillColor=#FFF8F0;strokeColor=#F38020;strokeWidth=2;verticalAlign=top;align=left;spacingLeft=16;spacingTop=8;fontSize=12.5;fontColor=#D9650B;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;" vertex="1" parent="1">
+          <mxGeometry x="160" y="90" width="500" height="615" as="geometry" />
+        </mxCell>
+
+        <!-- Turnstile + Bot Management + WAF -->
+        <mxCell id="cf_bot" value="&lt;b&gt;Cloudflare Turnstile + Bot Management + WAF&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;Blocks automated ticket-scalper bots before they reach checkout&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#F38020;strokeWidth=1.5;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="28" y="54" width="444" height="62" as="geometry" />
+        </mxCell>
+
+        <!-- Segment 1 Edge: Workers Cache -->
+        <mxCell id="cf_cache" value="&lt;b&gt;Segment 1 Edge: Workers + Workers Cache (Show Details)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• Caches movie/concert descriptions, cast &amp;amp; showtimes globally&lt;br&gt;• Absorbs millions of browse reads without hitting AWS origin&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF5FF;strokeColor=#1A73E8;strokeWidth=1.5;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="28" y="164" width="444" height="90" as="geometry" />
+        </mxCell>
+
+        <!-- Segment 2 Edge: Waiting Room -->
+        <mxCell id="cf_wr" value="&lt;b&gt;Segment 2 Edge: Cloudflare Waiting Room&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• Queues bursty on-sale fans at the edge in fair FIFO order&lt;br&gt;• Meters admission rate to match finite theater/stadium capacity&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF0E0;strokeColor=#D86613;strokeWidth=1.8;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="28" y="328" width="444" height="92" as="geometry" />
+        </mxCell>
+
+        <!-- Cloudflare Hyperdrive -->
+        <mxCell id="cf_hyperdrive" value="&lt;b&gt;Cloudflare Workers + Hyperdrive (DB Connection Pooler)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;&quot; color=&quot;#545B64&quot;&gt;• Pools &amp;amp; multiplexes TCP/TLS connections from edge to AWS RDS&lt;br&gt;• Prevents connection exhaustion during peak seat-locking windows&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D86613;strokeWidth=1.5;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="cf_edge">
+          <mxGeometry x="28" y="486" width="444" height="92" as="geometry" />
+        </mxCell>
+
+        <!-- CF Internal Arrows -->
+        <mxCell id="e_bot_cache" value="Browse Traffic" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#1A73E8;labelBackgroundColor=#FFF8F0;exitX=0.25;exitY=1;exitDx=0;exitDy=0;entryX=0.25;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="cf_edge" source="cf_bot" target="cf_cache">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_bot_wr" value="Buy Tickets" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#D86613;strokeWidth=2;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#D86613;labelBackgroundColor=#FFF8F0;exitX=0.85;exitY=1;exitDx=0;exitDy=0;entryX=0.85;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="cf_edge" source="cf_bot" target="cf_wr">
+          <mxGeometry x="0.35" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="488" y="138" />
+              <mxPoint x="488" y="294" />
+              <mxPoint x="405" y="294" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_wr_hd" value="Admitted Buyers (Metered Rate)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#D86613;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#D86613;labelBackgroundColor=#FFF8F0;" edge="1" parent="cf_edge" source="cf_wr" target="cf_hyperdrive">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== AWS CLOUD CORE ==================== -->
+        <mxCell id="aws_cloud" value="&lt;b&gt;AWS Cloud Core (Catalog Origin &amp;amp; ACID Row-Locked Seat Inventory)&lt;/b&gt;" style="points=[[0,0],[0.25,0],[0.5,0],[0.75,0],[1,0],[1,0.25],[1,0.5],[1,0.75],[1,1],[0.75,1],[0.5,1],[0.25,1],[0,1],[0,0.75],[0,0.5],[0,0.25]];outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12.5;fontStyle=0;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_aws_cloud_alt;strokeColor=#232F3E;fillColor=#FAFBFC;verticalAlign=top;align=left;spacingLeft=34;spacingTop=4;fontColor=#232F3E;dashed=0;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="770" y="90" width="695" height="615" as="geometry" />
+        </mxCell>
+
+        <!-- Segment 1 AWS Box -->
+        <mxCell id="aws_seg1" value="&lt;b&gt;Segment 1 Origin: Show &amp;amp; Event Catalog&lt;/b&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#F3F8FF;strokeColor=#1A73E8;strokeWidth=1.4;dashed=1;verticalAlign=top;align=left;spacingLeft=12;spacingTop=6;fontSize=11.5;fontColor=#1A73E8;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="25" y="48" width="645" height="225" as="geometry" />
+        </mxCell>
+
+        <mxCell id="lambda_cat" value="&lt;b&gt;AWS Lambda&lt;/b&gt;&lt;br&gt;Catalog API" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;" vertex="1" parent="aws_seg1">
+          <mxGeometry x="38" y="72" width="68" height="68" as="geometry" />
+        </mxCell>
+
+        <mxCell id="ddb" value="&lt;b&gt;Amazon DynamoDB&lt;/b&gt;&lt;br&gt;(NoSQL Catalog)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#3B48CC;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.dynamodb;" vertex="1" parent="aws_seg1">
+          <mxGeometry x="215" y="72" width="68" height="68" as="geometry" />
+        </mxCell>
+
+        <mxCell id="ddb_desc" value="&lt;b&gt;Unpredictable Read Catalog&lt;/b&gt;&lt;br&gt;• Stores movie/event metadata, cast &amp;amp; showtimes&lt;br&gt;• Only receives edge cache misses from Cloudflare" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#3B48CC;strokeWidth=1;align=left;spacingLeft=10;spacingRight=8;fontSize=10.5;fontColor=#232F3E;" vertex="1" parent="aws_seg1">
+          <mxGeometry x="310" y="68" width="315" height="80" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_lcat_ddb" value="Fetch" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#1A73E8;labelBackgroundColor=#F3F8FF;" edge="1" parent="aws_seg1" source="lambda_cat" target="ddb">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Segment 2 AWS Box -->
+        <mxCell id="aws_seg2" value="&lt;b&gt;Segment 2 Origin: ACID Seat Reservation (Finite Capacity)&lt;/b&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#FFF8F2;strokeColor=#D86613;strokeWidth=1.4;dashed=1;verticalAlign=top;align=left;spacingLeft=12;spacingTop=6;fontSize=11.5;fontColor=#D86613;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="25" y="305" width="645" height="284" as="geometry" />
+        </mxCell>
+
+        <mxCell id="rds" value="&lt;b&gt;Amazon RDS / Aurora&lt;/b&gt;&lt;br&gt;(MySQL / PostgreSQL)" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#3B48CC;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=10.5;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.rds;" vertex="1" parent="aws_seg2">
+          <mxGeometry x="75" y="138" width="76" height="76" as="geometry" />
+        </mxCell>
+
+        <mxCell id="rds_lock" value="&lt;b&gt;RDBMS Row-Level Seat Locking (5-Min Checkout Hold)&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#2E7D32&quot;&gt;&lt;b&gt;• Seat A1:&lt;/b&gt; LOCKED by Green User (5m TTL)&lt;/font&gt;&lt;br&gt;&lt;font color=&quot;#C62828&quot;&gt;&lt;b&gt;• Seat A2:&lt;/b&gt; AVAILABLE → visible to Red User&lt;/font&gt;&lt;br&gt;• &lt;b&gt;Seat A3:&lt;/b&gt; BOOKED (Confirmed ACID transaction)&lt;br&gt;&lt;font color=&quot;#545B64&quot;&gt;Unfinished checkout releases row lock automatically&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D86613;strokeWidth=1.2;align=left;spacingLeft=12;spacingRight=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="aws_seg2">
+          <mxGeometry x="215" y="114" width="408" height="126" as="geometry" />
+        </mxCell>
+
+        <mxCell id="aws_seg2_note" value="&lt;b&gt;Protected by Cloudflare Edge:&lt;/b&gt; Waiting Room + Turnstile + Hyperdrive ensure RDS only sees human, rate-limited, pooled ACID transactions" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D5DBDB;strokeWidth=1;fontSize=10.5;fontColor=#545B64;" vertex="1" parent="aws_seg2">
+          <mxGeometry x="25" y="40" width="598" height="46" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== CROSS-CLOUD ARROWS ==================== -->
+        <!-- Fans -> CF Bot -->
+        <mxCell id="e_fans_cf" value="HTTPS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#F38020;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#D9650B;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="fans" target="cf_bot">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- CF Cache -> AWS Lambda Catalog -->
+        <mxCell id="e_cache_lcat" value="Cache Miss&lt;br&gt;(Argo / mTLS)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1A73E8;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#1A73E8;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="cf_cache" target="lambda_cat">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- CF Hyperdrive -> AWS RDS -->
+        <mxCell id="e_hd_rds" value="Pooled SQL&lt;br&gt;Row Lock (5m)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#D86613;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;fontSize=10.5;fontColor=#D86613;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="cf_hyperdrive" target="rds">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== BOTTOM SUMMARY CARDS ==================== -->
+        <mxCell id="card_wr" value="&lt;b&gt;Why Hybrid Shines for Ticketing&lt;/b&gt;&lt;br&gt;• &lt;b&gt;Cloudflare Waiting Room + Turnstile&lt;/b&gt; solve ticketing's #1 real-world problem:&lt;br&gt;&amp;nbsp;&amp;nbsp;100K-user on-sale bursts &amp;amp; scalper bots before traffic touches AWS" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="160" y="726" width="420" height="96" as="geometry" />
+        </mxCell>
+
+        <mxCell id="card_hd" value="&lt;b&gt;Edge Caching + Hyperdrive Connection Pooling&lt;/b&gt;&lt;br&gt;• &lt;b&gt;Workers Cache&lt;/b&gt; replaces AWS ElastiCache for show/movie details at edge&lt;br&gt;• &lt;b&gt;Hyperdrive&lt;/b&gt; multiplexes edge-to-RDS connections for fast ACID seat locks" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="602" y="726" width="420" height="96" as="geometry" />
+        </mxCell>
+
+        <mxCell id="card_acid" value="&lt;b&gt;ACID Concurrency Remains on AWS RDS / Aurora&lt;/b&gt;&lt;br&gt;• Finite seat inventory keeps strict &lt;b&gt;RDBMS 5-minute row locking&lt;/b&gt; on Aurora/RDS&lt;br&gt;• Zero double-booking while AWS compute stays small &amp;amp; cost-predictable" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8F9FA;strokeColor=#CBD5E1;strokeWidth=1;align=left;verticalAlign=top;spacingLeft=12;spacingRight=8;spacingTop=8;fontSize=11;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="1044" y="726" width="421" height="96" as="geometry" />
+        </mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

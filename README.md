@@ -67,6 +67,14 @@ Open **`http://localhost:5199`** in your browser.
 
 ---
 
+## Reference Architecture Examples (`examples/architectures/`)
+
+Browse **16 production-scale system design diagrams** (**8 AWS-only** + **8 Hybrid Cloudflare Edge + AWS Core**, each with `.png` + editable `.drawio` source) covering YouTube/Netflix, Twitter/X, WhatsApp, Tinder, Ticketmaster, Shopify, URL Shortener, and Amazon/Flipkart — ready to import directly into `ezzo-low` via **Import…** or the **AI Assistant**.
+
+See [`examples/architectures/README.md`](./examples/architectures/README.md) for the full classified index.
+
+---
+
 ## Team Collaboration (`ee/`)
 
 For engineering teams designing and shipping cloud infrastructure together, `ee/` adds **Ezzo Cloud** on top of the MIT core:
