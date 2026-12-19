@@ -171,9 +171,19 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
     name: string;
   }): Promise<{ orgId: string; workspaceId: string; role: WorkspaceRole }> {
     const existing = await this.db
-      .select()
+      .select({
+        orgId: memberships.orgId,
+        role: memberships.role,
+      })
       .from(memberships)
-      .where(eq(memberships.userId, input.userId))
+      .innerJoin(organizations, eq(memberships.orgId, organizations.id))
+      .where(
+        and(
+          eq(memberships.userId, input.userId),
+          sql`${organizations.slug} NOT LIKE ${`${BA_ORG_SLUG_PREFIX}%`}`,
+        ),
+      )
+      .orderBy(asc(organizations.createdAt))
       .limit(1);
     if (existing[0]) {
       const wsRows = await this.db
