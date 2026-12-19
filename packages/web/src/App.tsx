@@ -638,7 +638,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     });
     setRfEdges((prev) => {
       const old = new Map(prev.map((e) => [e.id, e]));
-      return shown.edges.map((e) => ({
+      const base: RFEdge[] = shown.edges.map((e) => ({
         ...old.get(e.id),
         id: e.id,
         source: e.from,
@@ -655,6 +655,40 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         markerEnd: { type: MarkerType.ArrowClosed },
         ariaLabel: edgeLook(e.kind).meaning,
       }));
+      // Visualize native SST JWT authorizers (`api.addAuthorizer({ jwt: { issuer: auth.url } })`)
+      // as an explicit `jwt auth` edge between ApiGatewayV2 and Auth.
+      const authNodes = shown.nodes.filter((n) => n.kind === "aws.Auth" && n.managed);
+      if (authNodes.length > 0) {
+        for (const api of shown.nodes) {
+          if (api.kind !== "aws.ApiGatewayV2") continue;
+          const hasJwt = shown.edges.some(
+            (e) => e.kind === "route" && e.from === api.id && e.props.auth === "jwt",
+          );
+          if (!hasJwt) continue;
+          const callers = shown.edges
+            .filter((e) => e.kind === "url" && e.to === api.id)
+            .map((e) => e.from);
+          const viaSite = shown.edges.find(
+            (e) =>
+              e.kind === "url" && callers.includes(e.from) && authNodes.some((a) => a.id === e.to),
+          );
+          const issuer = authNodes.find((a) => a.id === viaSite?.to) ?? authNodes[0];
+          if (!issuer) continue;
+          const id = `jwt-auth:${api.id}->${issuer.id}`;
+          base.push({
+            ...old.get(id),
+            id,
+            source: api.id,
+            target: issuer.id,
+            label: "jwt auth",
+            type: "smoothstep",
+            className: edgeLook("link").className,
+            markerEnd: { type: MarkerType.ArrowClosed },
+            ariaLabel: `JWT authorizer from ${issuer.name}`,
+          });
+        }
+      }
+      return base;
     });
   }, [graph, proposal]);
 
@@ -721,8 +755,25 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     if (proposal) return;
     const removed = new Set(changes.filter((c) => c.type === "remove").map((c) => c.id));
     const g = live.current.graph;
-    if (removed.size && g.edges.some((e) => removed.has(e.id)))
-      applyCanvas({ ...g, edges: g.edges.filter((e) => !removed.has(e.id)) });
+    const removedJwtApis = new Set(
+      [...removed]
+        .filter((id) => id.startsWith("jwt-auth:"))
+        .map((id) => id.slice("jwt-auth:".length).split("->")[0] ?? ""),
+    );
+    if (removed.size && (g.edges.some((e) => removed.has(e.id)) || removedJwtApis.size > 0)) {
+      applyCanvas({
+        ...g,
+        edges: g.edges
+          .filter((e) => !removed.has(e.id))
+          .map((e) => {
+            if (e.kind === "route" && removedJwtApis.has(e.from) && e.props.auth === "jwt") {
+              const { auth: _dropped, ...rest } = e.props;
+              return { ...e, props: rest };
+            }
+            return e;
+          }),
+      });
+    }
   };
 
   // React Flow calls this again whenever the handler's identity changes, so it must be stable
