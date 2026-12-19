@@ -49,6 +49,14 @@ export function CloudApp() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [orgModalOpen, setOrgModalOpen] = useState(false);
+  const [activeOrgId, setActiveOrgId] = useState<string>(() => {
+    try {
+      return localStorage.getItem("ezzo-cloud.activeOrgId") ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [pendingInvitesCount, setPendingInvitesCount] = useState(0);
   const [inStackView, setInStackView] = useState(() => window.location.hash.startsWith("#/stack/"));
 
   useEffect(() => {
@@ -81,6 +89,34 @@ export function CloudApp() {
     };
   }, [user]);
 
+  useEffect(() => {
+    if (!user || (ALLOW_LOCAL_DEV_MODE && user.id.startsWith("dev_"))) return;
+    let cancelled = false;
+    void fetch(`${CONTROL_PLANE_URL}/api/auth/organization/list-user-invitations`, {
+      credentials: "include",
+    })
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data: Array<{ status?: string }>) => {
+        if (cancelled || !Array.isArray(data)) return;
+        setPendingInvitesCount(data.filter((inv) => inv.status === "pending").length);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  const selectOrg = (orgId: string) => {
+    setActiveOrgId(orgId);
+    try {
+      if (orgId) localStorage.setItem("ezzo-cloud.activeOrgId", orgId);
+      else localStorage.removeItem("ezzo-cloud.activeOrgId");
+    } catch {}
+    if (window.location.hash.startsWith("#/stack/")) {
+      window.location.hash = "";
+    }
+  };
+
   const backend = useMemo(() => {
     if (!user) return null;
     const isDevBypass = ALLOW_LOCAL_DEV_MODE && user.id.startsWith("dev_");
@@ -89,6 +125,7 @@ export function CloudApp() {
       controlPlaneBaseUrl: CONTROL_PLANE_URL,
       localUser: { userId: user.id, name: user.name },
       useRemoteStacks: !isDevBypass,
+      ...(activeOrgId ? { orgId: activeOrgId } : {}),
       onOpenOrgSettings: () => setOrgModalOpen(true),
       ...(isDevBypass ? { getControlPlaneHeaders: () => ({ "x-test-user": user.id }) } : {}),
       fetchRoomToken: async (stackId, branch = "main") => {
@@ -108,7 +145,7 @@ export function CloudApp() {
         return (await res.json()) as { token: string; roomId: string };
       },
     });
-  }, [user]);
+  }, [user, activeOrgId]);
 
   if (checking) {
     return (
@@ -171,7 +208,7 @@ export function CloudApp() {
       .toUpperCase() || "U";
 
   return (
-    <WorkspaceBackendProvider backend={backend}>
+    <WorkspaceBackendProvider key={activeOrgId || "default"} backend={backend}>
       <App />
       {!inStackView && (
         <button
@@ -184,6 +221,11 @@ export function CloudApp() {
             {initials}
           </span>
           <span>{user.name}</span>
+          {pendingInvitesCount > 0 && (
+            <span className="ez-invite-badge">
+              {pendingInvitesCount} {pendingInvitesCount === 1 ? "invite" : "invites"}
+            </span>
+          )}
         </button>
       )}
       {orgModalOpen && (
@@ -191,6 +233,9 @@ export function CloudApp() {
           controlPlaneUrl={CONTROL_PLANE_URL}
           userName={user.name}
           isDevMode={ALLOW_LOCAL_DEV_MODE && user.id.startsWith("dev_")}
+          activeOrgId={activeOrgId}
+          onSelectOrg={selectOrg}
+          onPendingInvitesChange={setPendingInvitesCount}
           onClose={() => setOrgModalOpen(false)}
           onSignOut={() => {
             void (async () => {
@@ -202,7 +247,12 @@ export function CloudApp() {
                   body: "{}",
                 }).catch(() => {});
               }
+              try {
+                localStorage.removeItem("ezzo-cloud.activeOrgId");
+              } catch {}
               window.location.hash = "";
+              setActiveOrgId("");
+              setPendingInvitesCount(0);
               setOrgModalOpen(false);
               setChecking(false);
               setUser(null);

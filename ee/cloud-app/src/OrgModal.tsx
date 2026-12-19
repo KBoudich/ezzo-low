@@ -7,12 +7,23 @@ interface OrgSummary {
   slug: string;
 }
 
+interface PendingInvite {
+  id: string;
+  organizationId: string;
+  organizationName?: string;
+  role: string;
+  status: string;
+}
+
 type ModalTab = "workspace" | "cloud" | "billing";
 
 export interface OrgModalProps {
   controlPlaneUrl: string;
   userName: string;
   isDevMode: boolean;
+  activeOrgId: string;
+  onSelectOrg: (orgId: string) => void;
+  onPendingInvitesChange?: (count: number) => void;
   onClose: () => void;
   onSignOut: () => void;
 }
@@ -25,13 +36,17 @@ export function OrgModal({
   controlPlaneUrl,
   userName,
   isDevMode,
+  activeOrgId: initialOrgId,
+  onSelectOrg,
+  onPendingInvitesChange,
   onClose,
   onSignOut,
 }: OrgModalProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [tab, setTab] = useState<ModalTab>("workspace");
   const [orgs, setOrgs] = useState<OrgSummary[]>([]);
-  const [activeOrgId, setActiveOrgId] = useState<string>("");
+  const [pendingInvites, setPendingInvites] = useState<PendingInvite[]>([]);
+  const [activeOrgId, setActiveOrgId] = useState<string>(initialOrgId);
   const [newOrgName, setNewOrgName] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"architect" | "builder" | "reviewer">("builder");
@@ -68,20 +83,32 @@ export function OrgModal({
     };
   }, [onClose]);
 
-  const loadOrgs = async () => {
+  const loadOrgsAndInvites = async () => {
     if (isDevMode) {
       setOrgs([{ id: "org_dev", name: "Local Dev Org", slug: "local-dev" }]);
       setActiveOrgId("org_dev");
       return;
     }
     try {
-      const res = await fetch(`${controlPlaneUrl}/api/auth/organization/list`, {
-        credentials: "include",
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as OrgSummary[];
-      setOrgs(data);
-      if (data[0] && !activeOrgId) setActiveOrgId(data[0].id);
+      const [orgsRes, invRes] = await Promise.all([
+        fetch(`${controlPlaneUrl}/api/auth/organization/list`, { credentials: "include" }),
+        fetch(`${controlPlaneUrl}/api/auth/organization/list-user-invitations`, {
+          credentials: "include",
+        }),
+      ]);
+      if (orgsRes.ok) {
+        const data = (await orgsRes.json()) as OrgSummary[];
+        setOrgs(data);
+        if (data[0] && !activeOrgId) {
+          setActiveOrgId(data[0].id);
+        }
+      }
+      if (invRes.ok) {
+        const raw = (await invRes.json()) as PendingInvite[];
+        const pending = Array.isArray(raw) ? raw.filter((inv) => inv.status === "pending") : [];
+        setPendingInvites(pending);
+        onPendingInvitesChange?.(pending.length);
+      }
     } catch {
       // Ignore if auth backend is offline
     }
@@ -89,8 +116,47 @@ export function OrgModal({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: load once when modal opens
   useEffect(() => {
-    void loadOrgs();
+    void loadOrgsAndInvites();
   }, []);
+
+  const switchOrg = async (nextOrgId: string) => {
+    setActiveOrgId(nextOrgId);
+    if (!isDevMode && nextOrgId) {
+      await fetch(`${controlPlaneUrl}/api/auth/organization/set-active`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ organizationId: nextOrgId }),
+      }).catch(() => {});
+    }
+    onSelectOrg(nextOrgId);
+  };
+
+  const respondInvite = async (inv: PendingInvite, action: "accept" | "reject") => {
+    await run(async () => {
+      const endpoint =
+        action === "accept"
+          ? `${controlPlaneUrl}/api/auth/organization/accept-invitation`
+          : `${controlPlaneUrl}/api/auth/organization/reject-invitation`;
+      const res = await fetch(endpoint, {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ invitationId: inv.id }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { message?: string };
+        throw new Error(body.message ?? `Failed to ${action} invitation (${res.status})`);
+      }
+      await loadOrgsAndInvites();
+      if (action === "accept") {
+        await switchOrg(inv.organizationId);
+        setStatus(`Joined ${inv.organizationName ?? "organization"} as ${inv.role}.`);
+      } else {
+        setStatus("Invitation declined.");
+      }
+    });
+  };
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -123,7 +189,7 @@ export function OrgModal({
       if (!res.ok) throw new Error(`Failed to create organization (${res.status})`);
       setNewOrgName("");
       setStatus("Organization created.");
-      await loadOrgs();
+      await loadOrgsAndInvites();
     });
   };
 
@@ -279,6 +345,38 @@ export function OrgModal({
 
         {tab === "workspace" && (
           <>
+            {pendingInvites.length > 0 && (
+              <div className="ez-org-section">
+                <h2 className="ez-org-section-title">Pending Invitations</h2>
+                {pendingInvites.map((inv) => (
+                  <div key={inv.id} className="ez-invite-card">
+                    <div className="ez-invite-meta">
+                      <strong>{inv.organizationName ?? inv.organizationId}</strong>
+                      <span>Role: {inv.role}</span>
+                    </div>
+                    <div className="ez-invite-actions">
+                      <button
+                        type="button"
+                        className="ez-org-btn ez-org-btn-primary"
+                        disabled={busy}
+                        onClick={() => void respondInvite(inv, "accept")}
+                      >
+                        Accept
+                      </button>
+                      <button
+                        type="button"
+                        className="ez-org-btn"
+                        disabled={busy}
+                        onClick={() => void respondInvite(inv, "reject")}
+                      >
+                        Decline
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <div className="ez-org-section">
               <h2 className="ez-org-section-title">Active Organization</h2>
               <div className="ez-org-field">
@@ -289,7 +387,7 @@ export function OrgModal({
                   id="ee-active-org"
                   className="ez-org-select"
                   value={activeOrgId}
-                  onChange={(e) => setActiveOrgId(e.target.value)}
+                  onChange={(e) => void switchOrg(e.target.value)}
                 >
                   {orgs.length === 0 ? (
                     <option value="">Personal Workspace</option>
