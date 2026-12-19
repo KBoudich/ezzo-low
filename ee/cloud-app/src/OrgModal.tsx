@@ -186,7 +186,12 @@ export function OrgModal({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ name: newOrgName.trim(), slug: slug || `org-${Date.now()}` }),
       });
-      if (!res.ok) throw new Error(`Failed to create organization (${res.status})`);
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+        throw new Error(
+          body.message ?? body.error ?? `Failed to create organization (${res.status})`,
+        );
+      }
       setNewOrgName("");
       setStatus("Organization created.");
       await loadOrgsAndInvites();
@@ -205,9 +210,13 @@ export function OrgModal({
           organizationId: activeOrgId,
           email: inviteEmail.trim(),
           role: inviteRole,
+          resend: true,
         }),
       });
-      if (!res.ok) throw new Error(`Failed to send invite (${res.status})`);
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+        throw new Error(body.message ?? body.error ?? `Failed to send invite (${res.status})`);
+      }
       setStatus(`Invited ${inviteEmail.trim()} as ${inviteRole}.`);
       setInviteEmail("");
     });

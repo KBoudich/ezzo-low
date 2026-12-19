@@ -170,6 +170,7 @@ export function createControlPlaneAuth(options: AuthFactoryOptions) {
         ac,
         roles,
         creatorRole: "owner",
+        cancelPendingInvitationsOnReInvite: true,
       }),
     ],
   });
