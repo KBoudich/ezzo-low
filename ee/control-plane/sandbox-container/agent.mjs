@@ -68,11 +68,16 @@ function runInstall() {
       stdio: ["ignore", "pipe", "pipe"],
     });
     installProcess = child;
+    let outBuf = "";
     let errBuf = "";
     const timeout = setTimeout(() => {
       killChild(child);
-      reject(new Error("Dependency installation timed out after 90s"));
-    }, 90_000);
+      reject(new Error(`Dependency installation timed out after 60s. ${errBuf || outBuf}`.trim()));
+    }, 60_000);
+    // CRITICAL: drain both stdout and stderr so the 64 KiB OS pipe buffer never fills and deadlocks the child!
+    child.stdout.on("data", (d) => {
+      outBuf = (outBuf + d.toString()).slice(-2000);
+    });
     child.stderr.on("data", (d) => {
       errBuf = (errBuf + d.toString()).slice(-4000);
     });
@@ -87,7 +92,7 @@ function runInstall() {
       if (code === 0) resolve();
       else {
         const reason = signal ? `signal ${signal}` : `code ${code}`;
-        const err = new Error(errBuf || `bun install exited with ${reason}`);
+        const err = new Error(errBuf || outBuf || `bun install exited with ${reason}`);
         err.code = code;
         err.signal = signal;
         reject(err);
