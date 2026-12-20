@@ -213,7 +213,7 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
       let previewSessionId: string | null = previewMatch
         ? decodeURIComponent(previewMatch[1]!)
         : null;
-      let previewInnerPath: string = previewMatch ? previewMatch[2] || "/" : url.pathname;
+      const previewInnerPath: string = previewMatch ? previewMatch[2] || "/" : url.pathname;
 
       if (!previewSessionId && !isControlPlaneRoute && env.PREVIEW_SANDBOX) {
         // Resolve sessionId from short-lived HttpOnly cookie or Referer for root-relative SSR/Vite assets.

@@ -8,6 +8,8 @@ const AGENT_PORT = 4320;
 const DEV_PORT = 4321;
 
 let devProcess = null;
+let installProcess = null;
+let bootSeq = 0;
 let devStatus = "idle"; // idle | installing | starting | ready | failed
 let lastError = "";
 let lastPackageJson = "";
@@ -41,48 +43,100 @@ async function removeFiles(removed) {
   }
 }
 
-function killDevProcess() {
-  if (devProcess && !devProcess.killed) {
+function killChild(child) {
+  if (child && !child.killed) {
     try {
-      devProcess.kill("SIGTERM");
+      child.kill("SIGTERM");
     } catch {
       // ignore
     }
   }
+}
+
+function killDevProcess() {
+  killChild(installProcess);
+  installProcess = null;
+  killChild(devProcess);
   devProcess = null;
 }
 
-function runCommand(cmd, args) {
+function runInstall(maxSockets) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { cwd: WORKSPACE, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(
+      "npm",
+      [
+        "install",
+        "--no-audit",
+        "--no-fund",
+        "--prefer-offline",
+        "--progress=false",
+        `--maxsockets=${maxSockets}`,
+      ],
+      {
+        cwd: WORKSPACE,
+        env: {
+          ...process.env,
+          NODE_OPTIONS: "--max-old-space-size=512",
+          npm_config_maxsockets: String(maxSockets),
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    installProcess = child;
     let errBuf = "";
     child.stderr.on("data", (d) => {
       errBuf = (errBuf + d.toString()).slice(-4000);
     });
-    child.on("error", reject);
-    child.on("close", (code) => {
+    child.on("error", (err) => {
+      if (installProcess === child) installProcess = null;
+      reject(err);
+    });
+    child.on("close", (code, signal) => {
+      if (installProcess === child) installProcess = null;
       if (code === 0) resolve();
-      else reject(new Error(errBuf || `${cmd} exited with code ${code}`));
+      else {
+        const reason = signal ? `signal ${signal}` : `code ${code}`;
+        const err = new Error(errBuf || `npm exited with ${reason}`);
+        err.code = code;
+        err.signal = signal;
+        reject(err);
+      }
     });
   });
 }
 
 async function bootDevServer(packageJson) {
+  const seq = ++bootSeq;
   killDevProcess();
   lastError = "";
   try {
     if (packageJson && packageJson !== lastPackageJson) {
       devStatus = "installing";
-      await runCommand("npm", ["install", "--no-audit", "--no-fund", "--prefer-offline"]);
+      try {
+        await runInstall(4);
+      } catch (firstErr) {
+        if (seq !== bootSeq) return;
+        // Retry once with lower concurrency if cold-boot npm hit a transient signal/OOM or registry hiccup
+        await new Promise((r) => setTimeout(r, 1500));
+        if (seq !== bootSeq) return;
+        await runInstall(2);
+      }
+      if (seq !== bootSeq) return;
       lastPackageJson = packageJson;
     }
+    if (seq !== bootSeq) return;
     devStatus = "starting";
     const child = spawn(
       "npm",
       ["run", "dev", "--", "--host", "0.0.0.0", "--port", String(DEV_PORT)],
       {
         cwd: WORKSPACE,
-        env: { ...process.env, PORT: String(DEV_PORT), HOST: "0.0.0.0" },
+        env: {
+          ...process.env,
+          PORT: String(DEV_PORT),
+          HOST: "0.0.0.0",
+          NODE_OPTIONS: "--max-old-space-size=512",
+        },
         stdio: ["ignore", "pipe", "pipe"],
       },
     );
@@ -103,6 +157,7 @@ async function bootDevServer(packageJson) {
       }
     });
   } catch (err) {
+    if (seq !== bootSeq) return;
     devStatus = "failed";
     lastError = err instanceof Error ? err.message : String(err);
   }
