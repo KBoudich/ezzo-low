@@ -60,43 +60,34 @@ function killDevProcess() {
   devProcess = null;
 }
 
-function runInstall(maxSockets) {
+function runInstall() {
   return new Promise((resolve, reject) => {
-    const child = spawn(
-      "npm",
-      [
-        "install",
-        "--no-audit",
-        "--no-fund",
-        "--prefer-offline",
-        "--progress=false",
-        `--maxsockets=${maxSockets}`,
-      ],
-      {
-        cwd: WORKSPACE,
-        env: {
-          ...process.env,
-          NODE_OPTIONS: "--max-old-space-size=512",
-          npm_config_maxsockets: String(maxSockets),
-        },
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
+    const child = spawn("bun", ["install", "--no-progress"], {
+      cwd: WORKSPACE,
+      env: { ...process.env, BUN_INSTALL_CACHE_DIR: "/tmp/bun-cache" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     installProcess = child;
     let errBuf = "";
+    const timeout = setTimeout(() => {
+      killChild(child);
+      reject(new Error("Dependency installation timed out after 90s"));
+    }, 90_000);
     child.stderr.on("data", (d) => {
       errBuf = (errBuf + d.toString()).slice(-4000);
     });
     child.on("error", (err) => {
+      clearTimeout(timeout);
       if (installProcess === child) installProcess = null;
       reject(err);
     });
     child.on("close", (code, signal) => {
+      clearTimeout(timeout);
       if (installProcess === child) installProcess = null;
       if (code === 0) resolve();
       else {
         const reason = signal ? `signal ${signal}` : `code ${code}`;
-        const err = new Error(errBuf || `npm exited with ${reason}`);
+        const err = new Error(errBuf || `bun install exited with ${reason}`);
         err.code = code;
         err.signal = signal;
         reject(err);
@@ -113,13 +104,12 @@ async function bootDevServer(packageJson) {
     if (packageJson && packageJson !== lastPackageJson) {
       devStatus = "installing";
       try {
-        await runInstall(4);
+        await runInstall();
       } catch (_firstErr) {
         if (seq !== bootSeq) return;
-        // Retry once with lower concurrency if cold-boot npm hit a transient signal/OOM or registry hiccup
-        await new Promise((r) => setTimeout(r, 1500));
+        await new Promise((r) => setTimeout(r, 1000));
         if (seq !== bootSeq) return;
-        await runInstall(2);
+        await runInstall();
       }
       if (seq !== bootSeq) return;
       lastPackageJson = packageJson;
@@ -135,7 +125,7 @@ async function bootDevServer(packageJson) {
           ...process.env,
           PORT: String(DEV_PORT),
           HOST: "0.0.0.0",
-          NODE_OPTIONS: "--max-old-space-size=512",
+          NODE_OPTIONS: "--max-old-space-size=768",
         },
         stdio: ["ignore", "pipe", "pipe"],
       },
