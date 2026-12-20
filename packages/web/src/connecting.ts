@@ -56,11 +56,11 @@ export function markTargets(
     if (n.id === dragId) continue;
     const from = handleType === "source" ? dragged : n;
     const to = handleType === "source" ? n : dragged;
-    if (from.kind === "aws.ApiGatewayV2" && to.kind === "aws.Auth") {
+    if (from.kind === "aws.Auth" && to.kind === "aws.ApiGatewayV2") {
       marks.set(n.id, { state: "can", kind: "jwt auth" });
       continue;
     }
-    if (from.kind === "aws.Auth" && to.kind === "aws.ApiGatewayV2") {
+    if (from.kind === "aws.ApiGatewayV2" && to.kind === "aws.Auth") {
       marks.set(n.id, { state: "reverse" });
       continue;
     }

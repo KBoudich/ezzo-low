@@ -67,6 +67,27 @@ export function tidyLayout(
   const ids = new Set(ordered.map((n) => n.id));
   for (const e of [...graph.edges].sort((a, b) => a.id.localeCompare(b.id)))
     if (ids.has(e.from) && ids.has(e.to) && e.from !== e.to) g.setEdge(e.from, e.to);
+  // Place OpenAuth (`aws.Auth`) in front (to the left) of any HTTP API using it as a JWT authorizer.
+  const authNodes = ordered.filter((n) => n.kind === "aws.Auth" && n.managed);
+  if (authNodes.length > 0) {
+    for (const api of ordered) {
+      if (api.kind !== "aws.ApiGatewayV2") continue;
+      const hasJwt = graph.edges.some(
+        (e) => e.kind === "route" && e.from === api.id && e.props.auth === "jwt",
+      );
+      if (!hasJwt) continue;
+      const callers = graph.edges
+        .filter((e) => e.kind === "url" && e.to === api.id)
+        .map((e) => e.from);
+      const viaSite = graph.edges.find(
+        (e) => e.kind === "url" && callers.includes(e.from) && authNodes.some((a) => a.id === e.to),
+      );
+      const issuer = authNodes.find((a) => a.id === viaSite?.to) ?? authNodes[0];
+      if (issuer && ids.has(issuer.id) && ids.has(api.id) && issuer.id !== api.id) {
+        g.setEdge(issuer.id, api.id);
+      }
+    }
+  }
   // Each component belongs to one cluster; the cluster's own node holds the box dagre works out for it.
   const owned = new Set<string>();
   const live: Cluster[] = [];

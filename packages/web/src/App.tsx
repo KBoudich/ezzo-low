@@ -674,17 +674,17 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           );
           const issuer = authNodes.find((a) => a.id === viaSite?.to) ?? authNodes[0];
           if (!issuer) continue;
-          const id = `jwt-auth:${api.id}->${issuer.id}`;
+          const id = `jwt-auth:${issuer.id}->${api.id}`;
           base.push({
             ...old.get(id),
             id,
-            source: api.id,
-            target: issuer.id,
+            source: issuer.id,
+            target: api.id,
             label: "jwt auth",
             type: "smoothstep",
             className: edgeLook("link").className,
             markerEnd: { type: MarkerType.ArrowClosed },
-            ariaLabel: `JWT authorizer from ${issuer.name}`,
+            ariaLabel: `JWT authorizer from ${issuer.name} protecting ${api.name}`,
           });
         }
       }
@@ -758,7 +758,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     const removedJwtApis = new Set(
       [...removed]
         .filter((id) => id.startsWith("jwt-auth:"))
-        .map((id) => id.slice("jwt-auth:".length).split("->")[0] ?? ""),
+        .map((id) => id.slice("jwt-auth:".length).split("->")[1] ?? ""),
     );
     if (removed.size && (g.edges.some((e) => removed.has(e.id)) || removedJwtApis.size > 0)) {
       applyCanvas({
@@ -804,30 +804,35 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     const toNode = g.nodes.find((n) => n.id === c.target);
     if (fromNode && toNode) {
       // SST ApiGatewayV2 natively validates OpenAuth JWTs via `api.addAuthorizer({ jwt: { issuer: auth.url } })`
-      // without needing an intermediate Lambda function.
-      if (fromNode.kind === "aws.ApiGatewayV2" && toNode.kind === "aws.Auth") {
-        const apiRoutes = g.edges.filter((e) => e.kind === "route" && e.from === fromNode.id);
+      // without needing an intermediate Lambda function (accept either Auth -> Api or Api -> Auth).
+      const jwtPair =
+        fromNode.kind === "aws.Auth" && toNode.kind === "aws.ApiGatewayV2"
+          ? { api: toNode, auth: fromNode }
+          : fromNode.kind === "aws.ApiGatewayV2" && toNode.kind === "aws.Auth"
+            ? { api: fromNode, auth: toNode }
+            : undefined;
+      if (jwtPair) {
+        const { api, auth } = jwtPair;
+        const apiRoutes = g.edges.filter((e) => e.kind === "route" && e.from === api.id);
         if (apiRoutes.length === 0) {
-          say(
-            `${fromNode.name} will use ${toNode.name} as its JWT authorizer once you add a route.`,
-          );
+          say(`${api.name} will use ${auth.name} as its JWT authorizer once you add a route.`);
           return "made";
         }
         const alreadyAllJwt = apiRoutes.every((e) => e.props.auth === "jwt");
         if (alreadyAllJwt) {
-          say(`${fromNode.name} routes already use a JWT authorizer from ${toNode.name}.`);
+          say(`${api.name} routes already use a JWT authorizer from ${auth.name}.`);
           return "exists";
         }
         const next: Graph = {
           ...g,
           edges: g.edges.map((e) =>
-            e.kind === "route" && e.from === fromNode.id && !e.props.auth
+            e.kind === "route" && e.from === api.id && !e.props.auth
               ? { ...e, props: { ...e.props, auth: "jwt" } }
               : e,
           ),
         };
         applyCanvas(withSignInCors(next));
-        say(`Protected ${fromNode.name} routes with a native JWT authorizer from ${toNode.name}.`);
+        say(`Protected ${api.name} routes with a native JWT authorizer from ${auth.name}.`);
         return "made";
       }
       const verdict = assessConnection(fromNode, toNode);
