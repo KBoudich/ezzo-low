@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiError,
-  api,
   type DevView,
   type Identity,
   type RunKind,
@@ -10,6 +9,7 @@ import {
 } from "./api";
 import { Busy } from "./Busy";
 import { blockedReason } from "./run-hint";
+import { useWorkspaceBackend } from "./workspaceBackend";
 
 const PROFILE_KEY = "ezzo-low.awsProfile";
 const MAX_RENDERED_LINES = 3000;
@@ -49,6 +49,7 @@ export function DevStage({
   ensureSaved: () => Promise<void>;
   onClose: () => void;
 }) {
+  const { api, mode } = useWorkspaceBackend();
   const [profiles, setProfiles] = useState<{ cliAvailable: boolean; profiles: string[] }>();
   const [profile, setProfile] = useState(rememberedProfile);
   const [identity, setIdentity] = useState<Identity>();
@@ -75,7 +76,7 @@ export function DevStage({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [stackId]);
+  }, [api, stackId]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: set up once per stack; `follow` only touches state through setters and refs
   useEffect(() => {
@@ -86,15 +87,18 @@ export function DevStage({
       .catch((err) => setError(err.message));
     void refreshView();
     // Pick up a run that was started earlier and is still going (for example before a page reload).
-    void api.listRuns(stackId).then((runs) => {
-      const active = runs.find((r) => r.status === "running");
-      if (active && mounted.current) follow(active.id);
-    });
+    void api
+      .listRuns(stackId)
+      .then((runs) => {
+        const active = runs.find((r) => r.status === "running");
+        if (active && mounted.current) follow(active.id);
+      })
+      .catch(() => {});
     return () => {
       mounted.current = false;
       stop.current?.();
     };
-  }, [stackId, refreshView]);
+  }, [api, stackId, refreshView]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: scrolling follows the log on purpose
   useEffect(() => {
@@ -198,10 +202,22 @@ export function DevStage({
       <aside className="ds-side">
         <section>
           <h3>1 · Which AWS account?</h3>
-          {profiles && !profiles.cliAvailable && (
-            <div className="error">
-              The AWS CLI was not found. Install it and sign in, then reopen this panel.
+          {mode === "cloud" ? (
+            <div className="identity" role="status">
+              <b>Ezzo Cloud Dev Stage</b>
+              <span className="sub">
+                Browser-triggered deploys run via <b>Test in cloud</b> (GitHub Actions / GitLab CI
+                with OIDC). To deploy a personal <code>dev</code> stage directly from your laptop
+                AWS profile with pinned-account guards, run <code>npx ezzo connect</code> locally.
+              </span>
             </div>
+          ) : (
+            profiles &&
+            !profiles.cliAvailable && (
+              <div className="error">
+                The AWS CLI was not found. Install it and sign in, then reopen this panel.
+              </div>
+            )
           )}
           <label className="field">
             <span>AWS profile</span>

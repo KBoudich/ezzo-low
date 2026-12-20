@@ -581,6 +581,18 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
           throw new Error("Site snapshot not found");
         },
         devView: async () => ({ deployed: false, resources: [], urls: [] }),
+        listRuns: async () => [],
+        cancelRun: async () => ({ cancelled: false }),
+        identity: async () => {
+          throw new Error(
+            "Local AWS CLI profiles are only available in local mode or via `npx ezzo connect`.",
+          );
+        },
+        startRun: async () => {
+          throw new Error(
+            "Use Test in cloud (GitHub Actions / GitLab CI) or run `npx ezzo connect` locally.",
+          );
+        },
         awsRole: async () => ({ state: "none" as const }),
         github: async () => {
           const data = await cpRequest<{ providers: Array<"github" | "gitlab"> }>(

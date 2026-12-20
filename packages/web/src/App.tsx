@@ -103,7 +103,7 @@ import {
   type ViewId,
   visibleNodeIds,
 } from "./annotation";
-import { ApiError, api, type Saved, type SnapshotSummary, type StackContents } from "./api";
+import { ApiError, type Saved, type SnapshotSummary, type StackContents } from "./api";
 import { Chat, type Discussion, type Proposal } from "./Chat";
 import { CloudPreview } from "./CloudPreview";
 import { ConnectSection, type Outcome } from "./ConnectSection";
@@ -438,7 +438,8 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   useEffect(() => {
     let active = true;
     setRates(defaultRateBundle(region));
-    void api
+    if (backend.mode !== "local") return;
+    void backend.api
       .pricing(region)
       .then((bundle) => {
         if (active) setRates(bundle);
@@ -449,10 +450,14 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     return () => {
       active = false;
     };
-  }, [region]);
+  }, [backend.api, backend.mode, region]);
   const refreshRates = () => {
+    if (backend.mode !== "local") {
+      setRates(defaultRateBundle(region));
+      return;
+    }
     setRefreshingRates(true);
-    void api
+    void backend.api
       .pricing(region, true)
       .then((bundle) => setRates(bundle))
       .catch(() => {})
@@ -1730,6 +1735,10 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   useEffect(() => {
     const onHide = () => {
       if (!dirty.current) return;
+      if (backend.mode === "cloud") {
+        void flush().catch(() => {});
+        return;
+      }
       void fetch(`/api/stacks/${stackId}`, {
         method: "PUT",
         keepalive: true,
@@ -1739,7 +1748,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     };
     window.addEventListener("pagehide", onHide);
     return () => window.removeEventListener("pagehide", onHide);
-  }, [stackId]);
+  }, [backend.mode, flush, stackId]);
 
   const site = workbench ? graph.nodes.find((n) => n.id === workbench) : undefined;
   const siteTemplate = site ? templateFor(site.kind) : undefined;
