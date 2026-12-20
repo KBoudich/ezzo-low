@@ -114,7 +114,7 @@ async function bootDevServer(packageJson) {
       devStatus = "installing";
       try {
         await runInstall(4);
-      } catch (firstErr) {
+      } catch (_firstErr) {
         if (seq !== bootSeq) return;
         // Retry once with lower concurrency if cold-boot npm hit a transient signal/OOM or registry hiccup
         await new Promise((r) => setTimeout(r, 1500));
@@ -174,15 +174,43 @@ async function readJsonBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
 }
 
+function statusMessage(status, error) {
+  if (status === "failed") {
+    return `Preview failed to start: ${error || "check your package.json"}`;
+  }
+  if (status === "installing") {
+    return "Installing dependencies in ephemeral preview container…";
+  }
+  return "Starting SSR dev server…";
+}
+
 function loadingHtml(status, error) {
-  const msg =
-    status === "failed"
-      ? `Preview failed to start: ${error || "check your package.json"}`
-      : status === "installing"
-        ? "Installing dependencies in ephemeral preview container…"
-        : "Starting SSR dev server…";
-  const refresh = status === "failed" ? "" : '<meta http-equiv="refresh" content="2">';
-  return `<!doctype html><html><head><meta charset="utf-8">${refresh}<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#111110;color:#e7e5e4;font:14px/1.5 system-ui,sans-serif}div{max-width:420px;padding:24px;border:1px solid #292524;border-radius:10px;background:#1c1917}code{color:#fb923c}</style></head><body><div><strong>Ezzo Preview Sandbox</strong><p>${msg.replace(/</g, "&lt;")}</p></div></body></html>`;
+  const initialMsg = statusMessage(status, error).replace(/</g, "&lt;");
+  const failedAttr = status === "failed" ? "1" : "0";
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#111110;color:#e7e5e4;font:14px/1.5 system-ui,-apple-system,sans-serif}
+.card{max-width:420px;padding:24px 28px;border:1px solid #292524;border-radius:12px;background:#1c1917;box-shadow:0 8px 30px rgba(0,0,0,.35)}
+.row{display:flex;align-items:center;gap:12px;margin-bottom:8px}
+.spin{width:16px;height:16px;border:2px solid #44403c;border-top-color:#f97316;border-radius:50%;animation:s .8s linear infinite;flex:none}
+.spin.off{display:none}
+@keyframes s{to{transform:rotate(360deg)}}
+p{margin:0;color:#a8a29e;word-break:break-word}
+p.err{color:#fca5a5}
+</style></head><body><div class="card"><div class="row"><span id="sp" class="spin${status === "failed" ? " off" : ""}"></span><strong>Ezzo Preview Sandbox</strong></div><p id="msg" class="${status === "failed" ? "err" : ""}">${initialMsg}</p></div><script>
+(function(){
+  if (${failedAttr}) return;
+  var msg=document.getElementById("msg"),sp=document.getElementById("sp");
+  var timer=setInterval(async function(){
+    try{
+      var r=await fetch(location.href,{headers:{"x-ezzo-poll":"1"},cache:"no-store"});
+      if(r.status!==202){clearInterval(timer);location.reload();return;}
+      var d=await r.json();
+      if(d.message)msg.textContent=d.message;
+      if(d.status==="failed"){clearInterval(timer);sp.classList.add("off");msg.classList.add("err");}
+    }catch(_e){}
+  },2000);
+})();
+</script></body></html>`;
 }
 
 const server = http.createServer(async (req, res) => {
@@ -242,6 +270,19 @@ const server = http.createServer(async (req, res) => {
     },
   );
   proxyReq.on("error", () => {
+    if (req.headers["x-ezzo-poll"] === "1") {
+      res.writeHead(202, {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+      });
+      res.end(
+        JSON.stringify({
+          status: devStatus,
+          message: statusMessage(devStatus, lastError),
+        }),
+      );
+      return;
+    }
     res.writeHead(202, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
     res.end(loadingHtml(devStatus, lastError));
   });
