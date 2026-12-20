@@ -835,6 +835,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
       remotePreviews: true,
     },
     api: cloudApi,
+    aiProxyBaseUrl: `${cpBase}/rpc/ai`,
     liveSync: pool.liveSyncBridge(),
     createNodePreviewRuntime: ({ siteName }) =>
       new RemoteSandboxRuntime({

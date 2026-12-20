@@ -61,6 +61,8 @@ export interface WorkspaceBackend {
   readonly mode: WorkspaceMode;
   readonly capabilities: WorkspaceCapabilities;
   readonly api: WorkspaceApi;
+  /** Base URL of the server-side AI BYOK proxy (HttpOnly cookie + OpenRouter OAuth PKCE). */
+  readonly aiProxyBaseUrl?: string;
   readonly slots?: CollabExtensionSlots;
   readonly liveSync?: LiveGraphSyncBridge;
   /**
@@ -90,6 +92,7 @@ export const LocalLoopbackBackend: WorkspaceBackend = {
     ...api,
     watchRun,
   },
+  aiProxyBaseUrl: "/api/ai",
 };
 
 const WorkspaceBackendContext = createContext<WorkspaceBackend>(LocalLoopbackBackend);

@@ -19,6 +19,24 @@ export {
   siteLook,
   untrusted,
 } from "./agent";
+export {
+  AI_KEY_COOKIE,
+  AI_PKCE_COOKIE,
+  AI_PROXY_SENTINEL_KEY,
+  type AiByokHandlerOptions,
+  type AiKeyPayload,
+  type AiKeyStatus,
+  buildHttpOnlyCookie,
+  buildOpenRouterAuthUrl,
+  decryptAiKeyPayload,
+  encryptAiKeyPayload,
+  exchangeOpenRouterCode,
+  formatKeyHint,
+  generatePkcePair,
+  handleAiByokRequest,
+  parseCookieHeader,
+  sanitizeUpstreamBaseUrl,
+} from "./byok";
 export { describeChange } from "./describe";
 export {
   askToDesign,

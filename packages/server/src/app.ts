@@ -1,3 +1,4 @@
+import { handleAiByokRequest } from "@ezzo-low/ai/byok";
 import {
   blockingFindings,
   credentialsFor,
@@ -607,6 +608,22 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     const id = c.req.param("id");
     const { graph } = await store.read(id);
     return c.json(viewOf(await loadDevState(config.homeDir, id), graph));
+  });
+
+  // ---- BYOK AI key (AES-256-GCM HttpOnly cookie), 1-click OpenRouter OAuth PKCE & streaming proxy
+  const localAiSecret =
+    process.env.EZZO_LOW_AI_SECRET?.trim() || `${config.homeDir}:ezzo-local-byok-v1`;
+  app.all("/api/ai/*", async (c) => {
+    const res = await handleAiByokRequest(c.req.raw, {
+      prefix: "/api/ai",
+      secret: localAiSecret,
+      allowLocalhost: true,
+      secureCookie: false,
+      sameSite: "Lax",
+      ...(process.env.OPENROUTER_API_KEY ? { envFallbackKey: process.env.OPENROUTER_API_KEY } : {}),
+      defaultReturnUrl: "/",
+    });
+    return res ?? c.json({ error: "Not found" }, 404);
   });
 
   return { app, runs, store, previews, awsRole };

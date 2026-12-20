@@ -13,6 +13,7 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@ezzo-low/ai": "workspace:*",
     "@ezzo-low/catalog": "workspace:*",
     "@ezzo-low/deploy": "workspace:*",
     "@ezzo-low/finops": "workspace:*",

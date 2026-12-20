@@ -162,7 +162,7 @@ import { plainText } from "./plain-text";
 import { SecurityPanel } from "./SecurityPanel";
 import { AreaNode, ShapeContext, ShapeInspector, ShapeNode } from "./ShapeNodes";
 import { ServerDown, StackList } from "./Stacks";
-import { saveSettings, useModelCatalog, useSettings } from "./settings";
+import { saveSettings, useAiConnection, useModelCatalog, useSettings } from "./settings";
 import { filesAfterStackRestore, filesUnder, replaceSite } from "./siteScope";
 import { tidyLayout, wouldMove } from "./tidy";
 import { Workbench } from "./Workbench";
@@ -503,6 +503,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   const live = useRef({ graph, code });
   // Importing a picture or a draw.io file: an image waits for a yes before it is sent; the report shows what was understood.
   const settings = useSettings();
+  const ai = useAiConnection();
   const [pendingImage, setPendingImage] = useState<PendingImage>();
   const [reading, setReading] = useState(false);
   const [importError, setImportError] = useState<string>();
@@ -1180,9 +1181,10 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       });
     try {
       const result = await askToDesign({
-        apiKey: settings.apiKey,
+        apiKey: ai.apiKey,
         model: designModel,
-        baseUrl: settings.baseUrl,
+        baseUrl: ai.baseUrl,
+        fetch: ai.fetch,
         reading: s.reading,
         intent: s.intent,
         previous: s.design,
@@ -1266,8 +1268,10 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         file.name,
       );
     }
-    if (!settings.apiKey)
-      return say("Reading an image needs a model: add your key in the Assistant tab first.");
+    if (!ai.connected)
+      return say(
+        "Reading an image needs a model: connect OpenRouter or add a key in the Assistant tab first.",
+      );
     const mime = file.type as PendingImage["mime"];
     setPendingImage({ name: file.name, mime, dataUrl: await readFileAsDataUrl(file) });
   };
@@ -1276,9 +1280,10 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     setReading(true);
     setImportError(undefined);
     const result = await askToReadImage({
-      apiKey: settings.apiKey,
+      apiKey: ai.apiKey,
       model: readModel,
-      baseUrl: settings.baseUrl,
+      baseUrl: ai.baseUrl,
+      fetch: ai.fetch,
       image: { mime: pendingImage.mime, dataUrl: pendingImage.dataUrl },
       clouds: cloudsOf(live.current.graph),
     });
@@ -1291,9 +1296,10 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     }
     // The picture is only evidence of what the system is for: a second, text-only step designs the SST equivalent.
     const designed = await askToDesign({
-      apiKey: settings.apiKey,
+      apiKey: ai.apiKey,
       model: designModel,
-      baseUrl: settings.baseUrl,
+      baseUrl: ai.baseUrl,
+      fetch: ai.fetch,
       reading: readingText(result.reading),
       intent: result.reading.intent,
       clouds: cloudsFor(

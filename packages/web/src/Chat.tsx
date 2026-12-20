@@ -8,7 +8,7 @@ import { type ConversationHandle, message, view } from "./conversation";
 import { DesignReport, type LinkState, type PulumiLink } from "./DesignReport";
 import { readDesignReport } from "./designSession";
 import { formatUsd } from "./FinOpsPanel";
-import { ModelPicker, SettingsForm, useSettings } from "./settings";
+import { ModelPicker, SettingsForm, useAiConnection } from "./settings";
 
 /** A change the assistant suggests. Nothing on the canvas changes until it is accepted. */
 export type Proposal = {
@@ -75,8 +75,8 @@ export function Chat({
   onPropose: (p: Proposal | undefined) => void;
   onAccept: () => void;
 }) {
-  const settings = useSettings();
-  const [showSettings, setShowSettings] = useState(() => !settings.apiKey);
+  const ai = useAiConnection();
+  const [showSettings, setShowSettings] = useState(false);
   const { messages } = conversation;
   const [draft, setDraft] = useState("");
   useEffect(() => {
@@ -110,7 +110,7 @@ export function Chat({
   const send = async () => {
     const request = draft.trim();
     if (!request || busy) return;
-    if (!settings.apiKey) {
+    if (!ai.connected) {
       setShowSettings(true);
       return;
     }
@@ -179,7 +179,7 @@ export function Chat({
           title="API key and endpoint"
           onClick={() => setShowSettings((v) => !v)}
         >
-          {settings.apiKey ? "Key & endpoint" : "Add key"}
+          {ai.connected ? "Key & endpoint" : "Connect AI"}
         </button>
       </div>
       {showSettings && <SettingsForm />}
@@ -280,7 +280,7 @@ export function Chat({
         <textarea
           aria-label="Message to the assistant"
           placeholder={
-            !settings.apiKey
+            !ai.connected
               ? "Add an API key first"
               : talking
                 ? "Ask, push back, or change a decision in the imported design…"

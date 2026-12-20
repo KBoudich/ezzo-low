@@ -25,7 +25,7 @@ import { diffStat, lineDiff } from "./diff";
 import { keepDraft } from "./draft-files";
 import { errorSignature, HEAL_ROUNDS, healMessage, healQuietMs, nextHeal } from "./heal";
 import { buildRequest, changeRequest, isBlankSite, pendingPlanOf, STARTERS } from "./plan";
-import { SettingsForm, useSettings } from "./settings";
+import { SettingsForm, useAiConnection, useSettings } from "./settings";
 import { useWorkspaceBackend } from "./workspaceBackend";
 
 /** Files the assistant wants to write. Shown in the editor and the preview before being accepted. */
@@ -115,6 +115,7 @@ export function Workbench({
 }) {
   const backend = useWorkspaceBackend();
   const settings = useSettings();
+  const ai = useAiConnection();
   const [proposal, setProposal] = useState<FileProposal>();
   // What the assistant has written so far of a proposal it is still making: shown, run in the preview, never saved.
   const [drafting, setDrafting] = useState<Draft>();
@@ -128,7 +129,7 @@ export function Workbench({
   const [showDiff, setShowDiff] = useState(true);
   // While an accepted proposal is being kept and written, nothing else may change it.
   const [accepting, setAccepting] = useState(false);
-  const [showSettings, setShowSettings] = useState(() => !settings.apiKey);
+  const [showSettings, setShowSettings] = useState(false);
   const [preview, setPreview] = useState<PreviewState>("idle");
   const [updating, setUpdating] = useState(false);
   const [log, setLog] = useState<string[]>([]);
@@ -309,7 +310,7 @@ export function Workbench({
     const label = mode === "build" && pendingPlan ? pendingPlan.request : typed;
     // A ref, not only `busy`: two sends in the same frame both see busy as false.
     if (!request || busy || accepting || sending.current) return;
-    if (!settings.apiKey) return setShowSettings(true);
+    if (!ai.connected) return setShowSettings(true);
     sending.current = true;
     // Anything the person sends ends an automatic chain; a fix round continues it.
     const healing =
@@ -895,7 +896,9 @@ export function Workbench({
               ref={input}
               aria-label="Message to the assistant"
               placeholder={
-                settings.apiKey ? "Describe a screen or a change" : "Add an API key first"
+                ai.connected
+                  ? "Describe a screen or a change"
+                  : "Connect OpenRouter or add an API key first"
               }
               value={draft}
               rows={2}

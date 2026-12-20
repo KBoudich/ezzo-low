@@ -4,7 +4,7 @@ import type { ChatMessage } from "./api";
 import { Busy } from "./Busy";
 import { view } from "./conversation";
 import { designDigest } from "./designSession";
-import { useSettings } from "./settings";
+import { useAiConnection, useSettings } from "./settings";
 
 /** What the assistant is doing right now: the text so far and the tools it called. */
 export type Live = { text: string; steps: { label: string; done: boolean; ok: boolean }[] };
@@ -27,6 +27,7 @@ export function pastMessages(messages: ChatMessage[]): PastMessage[] {
  */
 export function useAgentTurn(options: { stopOnClose?: boolean } = {}) {
   const settings = useSettings();
+  const ai = useAiConnection();
   const [live, setLive] = useState<Live>();
   const controller = useRef<AbortController>(undefined);
   // Closing the workbench stops its request, so it does not keep spending the key for files nobody will see.
@@ -64,13 +65,22 @@ export function useAgentTurn(options: { stopOnClose?: boolean } = {}) {
           return { ...cur, steps };
         });
       try {
-        return await work({ model: modelFrom(settings), signal: abort.signal, onEvent });
+        return await work({
+          model: modelFrom({
+            apiKey: ai.apiKey,
+            model: settings.model,
+            baseUrl: ai.baseUrl,
+            fetch: ai.fetch,
+          }),
+          signal: abort.signal,
+          onEvent,
+        });
       } finally {
         controller.current = undefined;
         setLive(undefined);
       }
     },
-    [settings],
+    [ai.apiKey, ai.baseUrl, ai.fetch, settings.model],
   );
 
   return { live, run, stop: () => controller.current?.abort() };

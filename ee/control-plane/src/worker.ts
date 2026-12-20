@@ -1,3 +1,4 @@
+import { handleAiByokRequest } from "@ezzo-low/ai/byok";
 import { importRoomPrivateKey } from "@ezzo-low/collab/auth";
 import { type CollabEnv, ProjectRoom, default as roomWorker } from "@ezzo-low/collab/worker";
 import { and, eq } from "drizzle-orm";
@@ -52,6 +53,8 @@ export interface ControlPlaneWorkerEnv extends CollabEnv {
   SIGNUP_INVITE_CODE?: string;
   /** Set to `"true"` to disable public email/password sign-ups entirely. */
   SIGNUP_DISABLED?: string;
+  /** Optional dedicated secret for AES-256-GCM encryption of user AI key HttpOnly cookies (defaults to BETTER_AUTH_SECRET). */
+  AI_KEY_ENCRYPTION_SECRET?: string;
   /** Optional Cloudflare Turnstile widget sitekey (public) & secret (private) for bot protection. */
   TURNSTILE_SITE_KEY?: string;
   TURNSTILE_SECRET?: string;
@@ -72,7 +75,7 @@ function applyCors(request: Request, response: Response, allowedOriginsRaw?: str
   headers.set("access-control-allow-methods", "GET,POST,PATCH,PUT,DELETE,OPTIONS");
   headers.set(
     "access-control-allow-headers",
-    "content-type,authorization,cf-turnstile-response,x-ezzo-invite-code",
+    "content-type,authorization,cf-turnstile-response,x-ezzo-invite-code,x-title,x-ezzo-low",
   );
   return new Response(response.body, {
     status: response.status,
@@ -163,6 +166,33 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
 
         const authRes = await auth.handler(request);
         return applyCors(request, authRes, env.ALLOWED_ORIGINS);
+      }
+
+      // 2c. BYOK AI Key Management (AES-256-GCM HttpOnly cookie), OpenRouter OAuth PKCE & Streaming Proxy
+      if (url.pathname.startsWith("/rpc/ai/")) {
+        const isCallback = url.pathname === "/rpc/ai/oauth/openrouter/callback";
+        if (!isCallback) {
+          const session = await auth.api.getSession({ headers: request.headers }).catch(() => null);
+          if (!session?.user) {
+            return applyCors(
+              request,
+              Response.json({ error: "Unauthorized" }, { status: 401 }),
+              env.ALLOWED_ORIGINS,
+            );
+          }
+        }
+        const isHttps = env.BETTER_AUTH_URL.startsWith("https://");
+        const aiRes = await handleAiByokRequest(request, {
+          prefix: "/rpc/ai",
+          secret: env.AI_KEY_ENCRYPTION_SECRET || env.BETTER_AUTH_SECRET,
+          allowLocalhost: false,
+          secureCookie: isHttps,
+          sameSite: isHttps ? "None" : "Lax",
+          allowedReturnOrigins: trustedOrigins,
+          defaultReturnUrl: trustedOrigins[0] ?? env.BETTER_AUTH_URL,
+          publicBaseUrl: env.BETTER_AUTH_URL,
+        });
+        if (aiRes) return applyCors(request, aiRes, env.ALLOWED_ORIGINS);
       }
 
       // 3. Control Plane Hono RPC & Stripe Webhooks
