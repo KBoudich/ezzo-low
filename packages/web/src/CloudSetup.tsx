@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { type AwsRoleStatus, api, type Identity } from "./api";
+import type { AwsRoleStatus, Identity } from "./api";
+import { useWorkspaceBackend } from "./workspaceBackend";
 
 const PROFILE_KEY = "ezzo-low.awsProfile";
 const remembered = () => {
@@ -13,6 +14,7 @@ const message = (err: unknown) => (err instanceof Error ? err.message : String(e
 
 /** Creates a private GitHub repository for the stack and puts the project and the deploy workflows in it. */
 export function CreateRepository({ stackId, onDone }: { stackId: string; onDone: () => void }) {
+  const { api } = useWorkspaceBackend();
   const [name, setName] = useState(stackId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -63,6 +65,7 @@ export function PushLatest({
   ensureSaved: () => Promise<void>;
   disabled?: boolean;
 }) {
+  const { api } = useWorkspaceBackend();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string }>();
   return (
@@ -109,6 +112,7 @@ export function AwsAccess({
   branch: string;
   onStatus: (status: AwsRoleStatus | undefined) => void;
 }) {
+  const { api } = useWorkspaceBackend();
   const [profiles, setProfiles] = useState<{ cliAvailable: boolean; profiles: string[] }>();
   const [profile, setProfile] = useState(remembered);
   const [identity, setIdentity] = useState<Identity>();
@@ -125,7 +129,7 @@ export function AwsAccess({
     } catch (err) {
       setError(message(err));
     }
-  }, [stackId, onStatus]);
+  }, [api, stackId, onStatus]);
 
   useEffect(() => {
     void load();
@@ -133,7 +137,7 @@ export function AwsAccess({
       .profiles()
       .then(setProfiles)
       .catch((err) => setError(message(err)));
-  }, [load]);
+  }, [api, load]);
 
   const running = status?.state === "running";
   useEffect(() => {

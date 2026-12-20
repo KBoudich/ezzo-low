@@ -1,13 +1,8 @@
 import { credentialsFor, PROVIDER_REGISTRY, type RegistryProvider } from "@ezzo-low/catalog";
 import { useCallback, useEffect, useState } from "react";
-import {
-  type AwsRoleStatus,
-  api,
-  type GithubStatus,
-  type PreviewPhase,
-  type PreviewState,
-} from "./api";
+import type { AwsRoleStatus, GithubStatus, PreviewPhase, PreviewState } from "./api";
 import { AwsAccess, CreateRepository, PushLatest } from "./CloudSetup";
+import { useWorkspaceBackend } from "./workspaceBackend";
 
 const PHASE_LABEL: Record<PreviewPhase, string> = {
   ready: "Ready to deploy",
@@ -27,6 +22,7 @@ const TOKEN_PAGE =
 
 /** Connects GitHub: one link to create the token, one box to paste it. The server keeps it on this machine. */
 function ConnectGitHub({ onConnected }: { onConnected: () => void }) {
+  const { api } = useWorkspaceBackend();
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -188,6 +184,7 @@ export function CloudPreview({
   ensureSaved: () => Promise<void>;
   onClose: () => void;
 }) {
+  const { api } = useWorkspaceBackend();
   const [state, setState] = useState<PreviewState>();
   const [github, setGithub] = useState<GithubStatus>();
   const [role, setRole] = useState<AwsRoleStatus>();
@@ -205,7 +202,7 @@ export function CloudPreview({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [stackId]);
+  }, [api, stackId]);
 
   useEffect(() => {
     void load();

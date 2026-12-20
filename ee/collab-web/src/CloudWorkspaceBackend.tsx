@@ -380,6 +380,25 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
     }>
   >();
 
+  const cpBase = (options.controlPlaneBaseUrl ?? options.roomBaseUrl).replace(/\/+$/, "");
+  const cpRequest = async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
+    const authHeaders = (await options.getControlPlaneHeaders?.()) ?? {};
+    const res = await fetch(`${cpBase}${path}`, {
+      ...init,
+      credentials: "include",
+      headers: {
+        "content-type": "application/json",
+        ...authHeaders,
+        ...init.headers,
+      },
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+      throw new Error(body.error ?? body.message ?? `Control plane request failed (${res.status})`);
+    }
+    return res.json() as Promise<T>;
+  };
+
   type StoredChat = Awaited<ReturnType<WorkspaceBackend["api"]["readChat"]>>;
   const memoryChats = new Map<string, Map<string, StoredChat>>();
   const chatStorageKey = (stackId: string) => `ezzo-cloud.chats.${stackId}`;
@@ -562,6 +581,226 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
           throw new Error("Site snapshot not found");
         },
         devView: async () => ({ deployed: false, resources: [], urls: [] }),
+        awsRole: async () => ({ state: "none" as const }),
+        github: async () => {
+          const data = await cpRequest<{ providers: Array<"github" | "gitlab"> }>(
+            "/rpc/git/accounts",
+          );
+          const primary = data.providers.includes("github")
+            ? "github"
+            : (data.providers[0] ?? null);
+          return {
+            connected: Boolean(primary),
+            source: primary ? ("saved" as const) : null,
+            login: primary ? `${options.localUser.name} (${primary})` : null,
+          };
+        },
+        connectGithub: async () => {
+          throw new Error(
+            "In Ezzo Cloud, sign in with GitHub or GitLab OAuth to connect your repositories automatically.",
+          );
+        },
+        disconnectGithub: async () => ({ connected: false }),
+        preview: async (id) => {
+          const accounts = await cpRequest<{ providers: Array<"github" | "gitlab"> }>(
+            "/rpc/git/accounts",
+          ).catch(() => ({ providers: [] as Array<"github" | "gitlab"> }));
+          const connected = accounts.providers.length > 0;
+          let stored: {
+            provider: "github" | "gitlab";
+            owner: string;
+            name: string;
+            defaultBranch: string;
+            createdByUs?: boolean;
+            phase?:
+              | "ready"
+              | "starting"
+              | "deploying"
+              | "deployed"
+              | "removing"
+              | "removed"
+              | "failed"
+              | "unconfirmed";
+            runUrl?: string;
+          } | null = null;
+          try {
+            const raw = localStorage.getItem(`ezzo-cloud.preview.${id}`);
+            if (raw) stored = JSON.parse(raw);
+          } catch {
+            // ignore storage errors
+          }
+          return {
+            connected,
+            preview: stored
+              ? {
+                  repo: {
+                    owner: stored.owner,
+                    name: stored.name,
+                    defaultBranch: stored.defaultBranch || "main",
+                  },
+                  stage: "preview",
+                  phase: stored.phase ?? "ready",
+                  ...(stored.createdByUs ? { createdByUs: true } : {}),
+                  ...(stored.runUrl ? { runUrl: stored.runUrl } : {}),
+                }
+              : null,
+            view: null,
+            warnings: [],
+          };
+        },
+        createRepo: async (id, repoName) => {
+          const accounts = await cpRequest<{ providers: Array<"github" | "gitlab"> }>(
+            "/rpc/git/accounts",
+          );
+          const provider = accounts.providers.includes("github") ? "github" : accounts.providers[0];
+          if (!provider) {
+            throw new Error(
+              "No GitHub or GitLab OAuth account is linked. Sign in with GitHub or GitLab first.",
+            );
+          }
+          const created = await cpRequest<{
+            repo: { fullName: string; name: string; defaultBranch?: string; url?: string };
+          }>(`/rpc/git/${provider}/repos`, {
+            method: "POST",
+            body: JSON.stringify({
+              name: (repoName || id).trim(),
+              private: true,
+              description: "Managed by ezzo-low",
+            }),
+          });
+          const fullName = created.repo.fullName;
+          const [owner = options.localUser.name, name = created.repo.name] = fullName.split("/");
+          const defaultBranch = created.repo.defaultBranch || "main";
+          const pushed = await cpRequest<{ filesWritten?: number; commitSha?: string }>(
+            `/rpc/git/${provider}/stacks/${encodeURIComponent(id)}/push`,
+            {
+              method: "POST",
+              body: JSON.stringify({ repoFullName: fullName, branch: defaultBranch }),
+            },
+          );
+          const stored = {
+            provider,
+            owner,
+            name,
+            defaultBranch,
+            createdByUs: true,
+            phase: "ready" as const,
+          };
+          try {
+            localStorage.setItem(`ezzo-cloud.preview.${id}`, JSON.stringify(stored));
+          } catch {
+            // ignore storage errors
+          }
+          return {
+            preview: {
+              repo: { owner, name, defaultBranch },
+              stage: "preview",
+              phase: "ready" as const,
+              createdByUs: true,
+            },
+            files: pushed.filesWritten ?? 0,
+          };
+        },
+        linkPreview: async (id, owner, name) => {
+          const accounts = await cpRequest<{ providers: Array<"github" | "gitlab"> }>(
+            "/rpc/git/accounts",
+          );
+          const provider = accounts.providers.includes("github") ? "github" : accounts.providers[0];
+          if (!provider) {
+            throw new Error(
+              "No GitHub or GitLab OAuth account is linked. Sign in with GitHub or GitLab first.",
+            );
+          }
+          const stored = {
+            provider,
+            owner,
+            name,
+            defaultBranch: "main",
+            createdByUs: false,
+            phase: "ready" as const,
+          };
+          try {
+            localStorage.setItem(`ezzo-cloud.preview.${id}`, JSON.stringify(stored));
+          } catch {
+            // ignore storage errors
+          }
+          return {
+            preview: {
+              repo: { owner, name, defaultBranch: "main" },
+              stage: "preview",
+              phase: "ready" as const,
+            },
+          };
+        },
+        pushRepo: async (id) => {
+          const raw = localStorage.getItem(`ezzo-cloud.preview.${id}`);
+          const stored = raw
+            ? (JSON.parse(raw) as {
+                provider: "github" | "gitlab";
+                owner: string;
+                name: string;
+                defaultBranch: string;
+              })
+            : null;
+          if (!stored) throw new Error("Create or link a repository first.");
+          const pushed = await cpRequest<{ filesWritten?: number }>(
+            `/rpc/git/${stored.provider}/stacks/${encodeURIComponent(id)}/push`,
+            {
+              method: "POST",
+              body: JSON.stringify({
+                repoFullName: `${stored.owner}/${stored.name}`,
+                branch: stored.defaultBranch || "main",
+              }),
+            },
+          );
+          return { files: pushed.filesWritten ?? 0 };
+        },
+        runPreview: async (id, action) => {
+          const raw = localStorage.getItem(`ezzo-cloud.preview.${id}`);
+          const stored = raw
+            ? (JSON.parse(raw) as {
+                provider: "github" | "gitlab";
+                owner: string;
+                name: string;
+                defaultBranch: string;
+                createdByUs?: boolean;
+              })
+            : null;
+          if (!stored) throw new Error("Create or link a repository first.");
+          const triggered = await cpRequest<{ url?: string; runUrl?: string }>(
+            `/rpc/git/${stored.provider}/stacks/${encodeURIComponent(id)}/deploy`,
+            {
+              method: "POST",
+              body: JSON.stringify({
+                repoFullName: `${stored.owner}/${stored.name}`,
+                ref: stored.defaultBranch || "main",
+                stage: "preview",
+                action,
+              }),
+            },
+          );
+          const phase = action === "remove" ? ("removing" as const) : ("starting" as const);
+          const runUrl = triggered.runUrl ?? triggered.url;
+          const next = { ...stored, phase, ...(runUrl ? { runUrl } : {}) };
+          try {
+            localStorage.setItem(`ezzo-cloud.preview.${id}`, JSON.stringify(next));
+          } catch {
+            // ignore storage errors
+          }
+          return {
+            preview: {
+              repo: {
+                owner: stored.owner,
+                name: stored.name,
+                defaultBranch: stored.defaultBranch || "main",
+              },
+              stage: "preview",
+              phase,
+              ...(stored.createdByUs ? { createdByUs: true } : {}),
+              ...(runUrl ? { runUrl } : {}),
+            },
+          };
+        },
       }
     : LocalLoopbackBackend.api;
 
