@@ -837,10 +837,10 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
     api: cloudApi,
     aiProxyBaseUrl: `${cpBase}/rpc/ai`,
     liveSync: pool.liveSyncBridge(),
-    createNodePreviewRuntime: ({ siteName }) =>
+    createNodePreviewRuntime: ({ stackId, siteName }) =>
       new RemoteSandboxRuntime({
         apiBaseUrl: options.controlPlaneBaseUrl ?? options.roomBaseUrl,
-        workspaceKey: siteName,
+        workspaceKey: `${stackId}:${siteName}`,
         ...(options.getControlPlaneHeaders
           ? { getAuthHeaders: options.getControlPlaneHeaders }
           : {}),

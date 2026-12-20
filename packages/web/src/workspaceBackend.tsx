@@ -70,6 +70,7 @@ export interface WorkspaceBackend {
    * When provided, `Workbench` uses this instead of local StackBlitz WebContainers.
    */
   readonly createNodePreviewRuntime?: (ctx: {
+    stackId: string;
     siteName: string;
   }) => Promise<PreviewRuntime> | PreviewRuntime;
 }

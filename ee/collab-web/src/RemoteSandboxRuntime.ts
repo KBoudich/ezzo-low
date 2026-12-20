@@ -2,35 +2,47 @@ import type { Files } from "@ezzo-low/graph";
 import type { PreviewRuntime } from "@ezzo-low/preview";
 
 export interface RemoteSandboxOptions {
-  /** Base URL of the Cloudflare Containers (`@cloudflare/sandbox`) preview orchestrator API. */
+  /** Base URL of the Cloudflare Containers preview orchestrator API. */
   apiBaseUrl: string;
-  /** Stack or proposal identifier used to scope the ephemeral sandbox container. */
+  /** Stack + site identifier (`<stackId>:<siteName>`) used to scope the ephemeral sandbox container. */
   workspaceKey: string;
   /** Optional bearer token / auth header supplier. */
   getAuthHeaders?: () => Promise<Record<string, string>> | Record<string, string>;
   /** Custom fetch implementation (useful for tests). */
   fetchImpl?: typeof fetch;
+  /** Heartbeat interval in ms while the tab is visible (default: 60s). */
+  heartbeatIntervalMs?: number;
 }
 
 interface SandboxSession {
   sessionId: string;
   previewUrl: string;
+  expiresAt?: string;
 }
 
 /**
  * Commercial-safe `PreviewRuntime` for paid SSR starters (Astro, Next.js, React Router,
- * TanStack Start) backed by Cloudflare Containers (`@cloudflare/sandbox`), avoiding
- * StackBlitz `@webcontainer/api` commercial licensing while giving reviewers shareable preview URLs.
+ * TanStack Start) backed by Cloudflare Containers (`PreviewSandbox`), with:
+ * - Auth-gated preview proxy URLs (cannot be abused as public hosting)
+ * - Visible-tab-only heartbeat (lets idle containers auto-sleep in 3 min)
+ * - Automatic `pagehide` teardown (`DELETE` with `keepalive: true`)
+ * - Hard 20-minute max TTL enforced server-side
  */
 export class RemoteSandboxRuntime implements PreviewRuntime {
   readonly name = "cloudflare-sandbox";
   private session: SandboxSession | null = null;
   private frame: HTMLIFrameElement | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private pageHideHandler: (() => void) | null = null;
 
   constructor(private readonly options: RemoteSandboxOptions) {}
 
   get previewUrl(): string | null {
     return this.session?.previewUrl ?? null;
+  }
+
+  private get baseUrl(): string {
+    return this.options.apiBaseUrl.replace(/\/+$/, "");
   }
 
   private get fetcher(): (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> {
@@ -42,31 +54,81 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
     return { "content-type": "application/json", ...extra };
   }
 
+  private clearLifecycle(): void {
+    if (this.heartbeatTimer !== null) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+    if (this.pageHideHandler && typeof window !== "undefined") {
+      window.removeEventListener("pagehide", this.pageHideHandler);
+      this.pageHideHandler = null;
+    }
+  }
+
   async start(files: Files, frame: HTMLIFrameElement, log: (line: string) => void): Promise<void> {
+    this.clearLifecycle();
     this.frame = frame;
-    log("Booting remote Cloudflare Sandbox preview container…");
-    const res = await this.fetcher(
-      `${this.options.apiBaseUrl.replace(/\/+$/, "")}/rpc/sandboxes/start`,
-      {
-        method: "POST",
-        credentials: "include",
-        headers: await this.headers(),
-        body: JSON.stringify({ workspaceKey: this.options.workspaceKey, files }),
-      },
-    );
+    log("Booting ephemeral Cloudflare Container preview (20 min max, 3 min idle sleep)…");
+    const res = await this.fetcher(`${this.baseUrl}/rpc/sandboxes/start`, {
+      method: "POST",
+      credentials: "include",
+      headers: await this.headers(),
+      body: JSON.stringify({ workspaceKey: this.options.workspaceKey, files }),
+    });
     if (!res.ok) {
-      throw new Error(`Remote sandbox failed to start (${res.status})`);
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(body.error ?? `Remote sandbox failed to start (${res.status})`);
     }
     const data = (await res.json()) as SandboxSession;
     this.session = data;
     frame.src = data.previewUrl;
-    log(`Preview live at ${data.previewUrl}`);
+    log(`Preview live (auth-gated) at ${data.previewUrl}`);
+
+    // Send heartbeat only while tab is visible so background tabs auto-sleep in 3m ($0 idle)
+    const interval = this.options.heartbeatIntervalMs ?? 60_000;
+    this.heartbeatTimer = setInterval(() => {
+      if (!this.session) return;
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      const sid = this.session.sessionId;
+      void this.headers()
+        .then((hdrs) =>
+          this.fetcher(`${this.baseUrl}/rpc/sandboxes/${encodeURIComponent(sid)}/heartbeat`, {
+            method: "POST",
+            credentials: "include",
+            headers: hdrs,
+          }),
+        )
+        .then((r) => {
+          if (r.status === 410) {
+            log("Preview session reached the 20-minute limit. Click Start to launch a fresh one.");
+            void this.stop();
+          }
+        })
+        .catch(() => {});
+    }, interval);
+
+    // Best-effort teardown when the user closes or refreshes the tab
+    if (typeof window !== "undefined") {
+      const onHide = () => {
+        const active = this.session;
+        if (!active) return;
+        void globalThis
+          .fetch(`${this.baseUrl}/rpc/sandboxes/${encodeURIComponent(active.sessionId)}`, {
+            method: "DELETE",
+            credentials: "include",
+            keepalive: true,
+          })
+          .catch(() => {});
+      };
+      this.pageHideHandler = onHide;
+      window.addEventListener("pagehide", onHide);
+    }
   }
 
   async update(changed: Files, removed: string[] = []): Promise<void> {
     if (!this.session) throw new Error("Remote sandbox is not running");
     const res = await this.fetcher(
-      `${this.options.apiBaseUrl.replace(/\/+$/, "")}/rpc/sandboxes/${encodeURIComponent(this.session.sessionId)}/files`,
+      `${this.baseUrl}/rpc/sandboxes/${encodeURIComponent(this.session.sessionId)}/files`,
       {
         method: "PATCH",
         credentials: "include",
@@ -75,11 +137,13 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
       },
     );
     if (!res.ok) {
-      throw new Error(`Remote sandbox update failed (${res.status})`);
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(body.error ?? `Remote sandbox update failed (${res.status})`);
     }
   }
 
   async stop(): Promise<void> {
+    this.clearLifecycle();
     const active = this.session;
     this.session = null;
     if (this.frame) {
@@ -87,12 +151,10 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
       this.frame = null;
     }
     if (!active) return;
-    await this.fetcher(
-      `${this.options.apiBaseUrl.replace(/\/+$/, "")}/rpc/sandboxes/${encodeURIComponent(active.sessionId)}`,
-      {
-        method: "DELETE",
-        headers: await this.headers(),
-      },
-    ).catch(() => {});
+    await this.fetcher(`${this.baseUrl}/rpc/sandboxes/${encodeURIComponent(active.sessionId)}`, {
+      method: "DELETE",
+      credentials: "include",
+      headers: await this.headers(),
+    }).catch(() => {});
   }
 }

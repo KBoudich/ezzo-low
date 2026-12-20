@@ -12,13 +12,29 @@
       {
         "name": "PROJECT_ROOMS",
         "class_name": "ProjectRoom"
+      },
+      {
+        "name": "PREVIEW_SANDBOX",
+        "class_name": "PreviewSandbox"
       }
     ]
   },
+  "containers": [
+    {
+      "class_name": "PreviewSandbox",
+      "image": "./sandbox-container/Dockerfile",
+      "instance_type": "basic",
+      "max_instances": 10
+    }
+  ],
   "migrations": [
     {
       "tag": "v1",
       "new_sqlite_classes": ["ProjectRoom"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["PreviewSandbox"]
     }
   ],
   "r2_buckets": [
@@ -41,9 +57,21 @@
           {
             "name": "PROJECT_ROOMS",
             "class_name": "ProjectRoom"
+          },
+          {
+            "name": "PREVIEW_SANDBOX",
+            "class_name": "PreviewSandbox"
           }
         ]
       },
+      "containers": [
+        {
+          "class_name": "PreviewSandbox",
+          "image": "./sandbox-container/Dockerfile",
+          "instance_type": "basic",
+          "max_instances": 10
+        }
+      ],
       "r2_buckets": [
         {
           "binding": "SNAPSHOTS",
@@ -64,9 +92,21 @@
           {
             "name": "PROJECT_ROOMS",
             "class_name": "ProjectRoom"
+          },
+          {
+            "name": "PREVIEW_SANDBOX",
+            "class_name": "PreviewSandbox"
           }
         ]
       },
+      "containers": [
+        {
+          "class_name": "PreviewSandbox",
+          "image": "./sandbox-container/Dockerfile",
+          "instance_type": "basic",
+          "max_instances": 20
+        }
+      ],
       "r2_buckets": [
         {
           "binding": "SNAPSHOTS",

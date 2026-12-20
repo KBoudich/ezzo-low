@@ -9,8 +9,10 @@ import { baAccount } from "./db/authSchema";
 import { DrizzleControlPlaneStore, type DrizzlePgDb } from "./db/drizzleStore";
 import { createGitHubAppMirror } from "./githubMirror";
 import { createUserGitClient, type GitProviderKind, type GitTokenResolver } from "./gitProvider";
+import { PreviewSandbox, type PreviewSandboxMeta } from "./previewContainer";
+import { createContainerSandboxOrchestrator } from "./sandbox";
 
-export { ProjectRoom };
+export { PreviewSandbox, ProjectRoom };
 
 export interface ControlPlaneWorkerEnv extends CollabEnv {
   /** Base64url-encoded PKCS8 Ed25519 private key for minting 5-minute Room JWTs. */
@@ -53,6 +55,8 @@ export interface ControlPlaneWorkerEnv extends CollabEnv {
   SIGNUP_INVITE_CODE?: string;
   /** Set to `"true"` to disable public email/password sign-ups entirely. */
   SIGNUP_DISABLED?: string;
+  /** Optional Cloudflare Containers Durable Object binding for ephemeral SSR preview sandboxes. */
+  PREVIEW_SANDBOX?: DurableObjectNamespace;
   /** Optional dedicated secret for AES-256-GCM encryption of user AI key HttpOnly cookies (defaults to BETTER_AUTH_SECRET). */
   AI_KEY_ENCRYPTION_SECRET?: string;
   /** Optional Cloudflare Turnstile widget sitekey (public) & secret (private) for bot protection. */
@@ -195,6 +199,46 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
         if (aiRes) return applyCors(request, aiRes, env.ALLOWED_ORIGINS);
       }
 
+      // 2d. Auth-gated SSR Preview Sandbox Proxy (/rpc/sandboxes/:sessionId/preview/*)
+      // Blocks public/unauthenticated access so ephemeral preview containers cannot be abused as free hosting.
+      const previewMatch = /^\/rpc\/sandboxes\/([^/]+)\/preview(\/.*)?$/.exec(url.pathname);
+      if (previewMatch) {
+        if (!env.PREVIEW_SANDBOX) {
+          return applyCors(
+            request,
+            Response.json(
+              { error: "Remote preview sandboxes are not configured" },
+              { status: 503 },
+            ),
+            env.ALLOWED_ORIGINS,
+          );
+        }
+        const session = await auth.api.getSession({ headers: request.headers }).catch(() => null);
+        if (!session?.user) {
+          return new Response("Sign in to Ezzo Cloud to view this preview.", { status: 401 });
+        }
+        const sessionId = decodeURIComponent(previewMatch[1]!);
+        const innerPath = previewMatch[2] || "/";
+        const stub = env.PREVIEW_SANDBOX.get(env.PREVIEW_SANDBOX.idFromName(sessionId));
+        const metaRes = await stub.fetch("https://sandbox.internal/_do/meta");
+        if (!metaRes.ok) {
+          return new Response(
+            "Preview session expired or stopped. Click Start in the Workbench to launch a fresh preview.",
+            { status: metaRes.status === 410 ? 410 : 404 },
+          );
+        }
+        const { meta } = (await metaRes.json()) as { meta: PreviewSandboxMeta };
+        const previewStore = new DrizzleControlPlaneStore(db);
+        const membership = await previewStore.getMembership(meta.orgId, session.user.id);
+        if (!membership) {
+          return new Response("Forbidden: you are not a member of this workspace.", {
+            status: 403,
+          });
+        }
+        const forwardUrl = new URL(innerPath + url.search, "https://sandbox.internal");
+        return stub.fetch(new Request(forwardUrl.toString(), request));
+      }
+
       // 3. Control Plane Hono RPC & Stripe Webhooks
       if (!cachedPrivateKey) {
         cachedPrivateKey = await importRoomPrivateKey(env.ROOM_JWT_PRIVATE_KEY);
@@ -272,6 +316,14 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
           ...(env.EZZO_LICENSE_PUBLIC_KEY ? { publicKeyB64: env.EZZO_LICENSE_PUBLIC_KEY } : {}),
         },
         ...(billing ? { billing } : {}),
+        ...(env.PREVIEW_SANDBOX
+          ? {
+              sandbox: createContainerSandboxOrchestrator({
+                namespace: env.PREVIEW_SANDBOX,
+                controlPlaneBaseUrl: env.BETTER_AUTH_URL,
+              }),
+            }
+          : {}),
         ...(githubMirror ? { githubMirror } : {}),
         ...(env.STRIPE_WEBHOOK_SECRET ? { stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET } : {}),
         resolveActor: async (req) => {

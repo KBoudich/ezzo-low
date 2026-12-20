@@ -20,6 +20,7 @@
     "db:push": "drizzle-kit push"
   },
   "dependencies": {
+    "@cloudflare/containers": "^0.3.7",
     "@ezzo-low/ai": "workspace:*",
     "@ezzo-low/catalog": "workspace:*",
     "@ezzo-low/collab": "workspace:*",

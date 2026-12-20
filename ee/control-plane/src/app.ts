@@ -369,6 +369,8 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
     license,
   } = options;
   const ttl = options.roomTokenTtlSeconds ?? 300;
+  // Tracks each user's single active SSR preview container so starting a new one tears down the old one.
+  const activeSandboxByUser = new Map<string, string>();
 
   const healthPayload = async () => {
     if (!license?.enforce) {
@@ -1651,10 +1653,21 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         );
       }
 
+      // Guardrail: max 1 active preview sandbox per user (starting a new one stops any previous one)
+      const prevSessionId = activeSandboxByUser.get(actor.userId);
+      if (prevSessionId) {
+        activeSandboxByUser.delete(actor.userId);
+        await sandbox.stop(prevSessionId).catch(() => {});
+      }
+
       const session = await sandbox.start({
         workspaceKey: body.workspaceKey,
         files: body.files,
+        orgId: stack.orgId,
+        userId: actor.userId,
+        stackId,
       });
+      activeSandboxByUser.set(actor.userId, session.sessionId);
 
       await store.appendAuditLog({
         orgId: stack.orgId,
@@ -1666,6 +1679,24 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
       });
 
       return c.json(session, 201);
+    })
+
+    .post("/rpc/sandboxes/:sessionId/heartbeat", async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+      if (!sandbox) return c.json({ error: "Remote preview sandboxes are not configured" }, 503);
+
+      const sessionId = c.req.param("sessionId");
+      if (!sandbox.heartbeat) return c.json({ ok: true, remainingMs: 20 * 60 * 1000 });
+      try {
+        const result = await sandbox.heartbeat(sessionId);
+        return c.json({ ok: true, ...result });
+      } catch (err) {
+        if (activeSandboxByUser.get(actor.userId) === sessionId) {
+          activeSandboxByUser.delete(actor.userId);
+        }
+        return c.json({ error: err instanceof Error ? err.message : "Preview expired" }, 410);
+      }
     })
 
     .patch(
@@ -1693,6 +1724,9 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
       if (!sandbox) return c.json({ error: "Remote preview sandboxes are not configured" }, 503);
 
       const sessionId = c.req.param("sessionId");
+      if (activeSandboxByUser.get(actor.userId) === sessionId) {
+        activeSandboxByUser.delete(actor.userId);
+      }
       await sandbox.stop(sessionId);
       return c.json({ ok: true });
     })

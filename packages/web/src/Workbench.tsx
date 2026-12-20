@@ -72,11 +72,12 @@ export function mergeToolbarProposal(
 async function createRuntime(
   template: Template,
   backend: ReturnType<typeof useWorkspaceBackend>,
+  stackId: string,
   siteName: string,
 ): Promise<PreviewRuntime> {
   if (template.preview === "bundler") return new BundlerRuntime();
   if (backend.createNodePreviewRuntime) {
-    return backend.createNodePreviewRuntime({ siteName });
+    return backend.createNodePreviewRuntime({ stackId, siteName });
   }
   // Local MIT solo mode only: loaded lazily when a project needs a real dev server.
   const { WebContainerRuntime } = await import("@ezzo-low/preview/webcontainer");
@@ -84,6 +85,7 @@ async function createRuntime(
 }
 
 export function Workbench({
+  stackId,
   node,
   graph,
   template,
@@ -104,6 +106,8 @@ export function Workbench({
   /** The stack's one conversation; what is said here is saved in it too, marked with this site. */
   conversation: ConversationHandle;
   siteName: (id: string) => string;
+  /** Stack ID owning this site (used to scope remote preview sandboxes in Cloud mode). */
+  stackId?: string;
   node: GNode;
   /** The whole system, so the assistant knows what the site can call. */
   graph: Graph;
@@ -228,7 +232,7 @@ export function Workbench({
     try {
       await runtime.current?.stop();
       if (runId.current !== id) return;
-      const next = await createRuntime(template, backend, node.name);
+      const next = await createRuntime(template, backend, stackId ?? "", node.name);
       if (runId.current !== id) {
         void next.stop();
         return;
@@ -244,7 +248,7 @@ export function Workbench({
       addError(String(err).slice(0, 2000));
       setPreview("failed");
     }
-  }, [template, backend, node.name, addLog, addError]);
+  }, [template, backend, stackId, node.name, addLog, addError]);
 
   // A client-side project previews instantly, so start it straight away. One that needs a dev
   // server takes a while and downloads a runtime, so that waits for the user to ask.

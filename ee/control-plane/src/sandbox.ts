@@ -3,11 +3,20 @@ import type { Files } from "@ezzo-low/graph";
 export interface SandboxSessionInfo {
   sessionId: string;
   previewUrl: string;
+  /** ISO timestamp when the container will be force-destroyed (hard 20-minute TTL). */
+  expiresAt?: string;
 }
 
 export interface SandboxOrchestrator {
-  start(input: { workspaceKey: string; files: Files }): Promise<SandboxSessionInfo>;
+  start(input: {
+    workspaceKey: string;
+    files: Files;
+    orgId?: string;
+    userId?: string;
+    stackId?: string;
+  }): Promise<SandboxSessionInfo>;
   updateFiles(input: { sessionId: string; changed: Files; removed: string[] }): Promise<void>;
+  heartbeat?(sessionId: string): Promise<{ remainingMs: number }>;
   stop(sessionId: string): Promise<void>;
 }
 
@@ -96,6 +105,91 @@ export function createCloudflareSandboxOrchestrator(
     async stop(sessionId) {
       const handle = options.getSandboxHandle(sessionId);
       await handle.destroy();
+    },
+  };
+}
+
+export interface ContainerSandboxOrchestratorOptions {
+  /** Cloudflare `PreviewSandbox` Container Durable Object namespace binding. */
+  namespace: DurableObjectNamespace;
+  /** Public base URL of the Control Plane Worker (e.g. `https://low-staging-api.ezzo.app`). */
+  controlPlaneBaseUrl: string;
+}
+
+/**
+ * Production Cloudflare Containers (`PreviewSandbox`) orchestrator with built-in abuse guardrails:
+ * - Auth-gated preview URLs (`/rpc/sandboxes/:sessionId/preview/`), never public unauthenticated hosting
+ * - 3-minute idle auto-sleep (`sleepAfter = "3m"`)
+ * - Hard 20-minute max TTL enforced inside the Durable Object via scheduled `forceExpire`
+ */
+export function createContainerSandboxOrchestrator(
+  options: ContainerSandboxOrchestratorOptions,
+): SandboxOrchestrator {
+  const base = options.controlPlaneBaseUrl.replace(/\/+$/, "");
+
+  const stubFor = (sessionId: string) =>
+    options.namespace.get(options.namespace.idFromName(sessionId));
+
+  return {
+    async start({ workspaceKey, files, orgId, userId, stackId }) {
+      const slug = workspaceKey
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 24);
+      const suffix = crypto.randomUUID().slice(0, 8);
+      const sessionId = `sbx-${slug || "app"}-${suffix}`;
+
+      const res = await stubFor(sessionId).fetch("https://sandbox.internal/_do/start", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          sessionId,
+          orgId: orgId ?? "",
+          userId: userId ?? "",
+          stackId: stackId ?? workspaceKey.split(":")[0] ?? "",
+          files,
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error ?? `Preview container failed to start (${res.status})`);
+      }
+      const data = (await res.json()) as { meta?: { expiresAt?: number } };
+      return {
+        sessionId,
+        previewUrl: `${base}/rpc/sandboxes/${encodeURIComponent(sessionId)}/preview/`,
+        ...(data.meta?.expiresAt ? { expiresAt: new Date(data.meta.expiresAt).toISOString() } : {}),
+      };
+    },
+
+    async updateFiles({ sessionId, changed, removed }) {
+      const res = await stubFor(sessionId).fetch("https://sandbox.internal/_do/files", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ changed, removed }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error ?? `Preview container file update failed (${res.status})`);
+      }
+    },
+
+    async heartbeat(sessionId) {
+      const res = await stubFor(sessionId).fetch("https://sandbox.internal/_do/heartbeat", {
+        method: "POST",
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error ?? `Preview session expired (${res.status})`);
+      }
+      return (await res.json()) as { remainingMs: number };
+    },
+
+    async stop(sessionId) {
+      await stubFor(sessionId)
+        .fetch("https://sandbox.internal/_do/stop", { method: "DELETE" })
+        .catch(() => {});
     },
   };
 }

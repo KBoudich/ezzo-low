@@ -2723,6 +2723,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
       {site && siteTemplate && siteRoot && (
         <Workbench
           key={site.id}
+          stackId={stackId}
           node={site}
           graph={graph}
           template={siteTemplate as Template}

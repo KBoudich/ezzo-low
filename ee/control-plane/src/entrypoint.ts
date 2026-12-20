@@ -1,5 +1,5 @@
 import { connectPostgresDb } from "./db/connect";
-import { createControlPlaneWorker, ProjectRoom } from "./worker";
+import { createControlPlaneWorker, PreviewSandbox, ProjectRoom } from "./worker";
 
-export { ProjectRoom };
+export { PreviewSandbox, ProjectRoom };
 export default createControlPlaneWorker(connectPostgresDb);
