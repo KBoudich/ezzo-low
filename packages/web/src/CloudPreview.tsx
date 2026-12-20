@@ -272,7 +272,14 @@ export function CloudPreview({
           <h3>GitHub</h3>
           {github?.connected && !github.problem ? (
             <div className="identity">
-              <b>Connected{github.login ? ` as @${github.login}` : ""}</b>
+              <b>
+                Connected
+                {github.login
+                  ? github.login.includes(" ")
+                    ? ` · ${github.login}`
+                    : ` as @${github.login}`
+                  : ""}
+              </b>
               {github.source === "saved" ? (
                 <button
                   type="button"
@@ -325,7 +332,11 @@ export function CloudPreview({
             <div className="sub">Connect GitHub first, above.</div>
           ) : (
             <>
-              <CreateRepository stackId={stackId} onDone={() => void load()} />
+              <CreateRepository
+                stackId={stackId}
+                defaultName={stackName}
+                onDone={() => void load()}
+              />
               <details className="setup-alt">
                 <summary>I already have a repository</summary>
                 <form

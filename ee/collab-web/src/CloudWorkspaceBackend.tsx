@@ -399,6 +399,20 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
     return res.json() as Promise<T>;
   };
 
+  let cachedGitAccounts: {
+    at: number;
+    promise: Promise<{ providers: Array<"github" | "gitlab"> }>;
+  } | null = null;
+  const fetchGitAccounts = () => {
+    const now = Date.now();
+    if (cachedGitAccounts && now - cachedGitAccounts.at < 5_000) {
+      return cachedGitAccounts.promise;
+    }
+    const promise = cpRequest<{ providers: Array<"github" | "gitlab"> }>("/rpc/git/accounts");
+    cachedGitAccounts = { at: now, promise };
+    return promise;
+  };
+
   type StoredChat = Awaited<ReturnType<WorkspaceBackend["api"]["readChat"]>>;
   const memoryChats = new Map<string, Map<string, StoredChat>>();
   const chatStorageKey = (stackId: string) => `ezzo-cloud.chats.${stackId}`;
@@ -595,9 +609,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
         },
         awsRole: async () => ({ state: "none" as const }),
         github: async () => {
-          const data = await cpRequest<{ providers: Array<"github" | "gitlab"> }>(
-            "/rpc/git/accounts",
-          );
+          const data = await fetchGitAccounts();
           const primary = data.providers.includes("github")
             ? "github"
             : (data.providers[0] ?? null);
@@ -614,9 +626,9 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
         },
         disconnectGithub: async () => ({ connected: false }),
         preview: async (id) => {
-          const accounts = await cpRequest<{ providers: Array<"github" | "gitlab"> }>(
-            "/rpc/git/accounts",
-          ).catch(() => ({ providers: [] as Array<"github" | "gitlab"> }));
+          const accounts = await fetchGitAccounts().catch(() => ({
+            providers: [] as Array<"github" | "gitlab">,
+          }));
           const connected = accounts.providers.length > 0;
           let stored: {
             provider: "github" | "gitlab";
@@ -661,9 +673,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
           };
         },
         createRepo: async (id, repoName) => {
-          const accounts = await cpRequest<{ providers: Array<"github" | "gitlab"> }>(
-            "/rpc/git/accounts",
-          );
+          const accounts = await fetchGitAccounts();
           const provider = accounts.providers.includes("github") ? "github" : accounts.providers[0];
           if (!provider) {
             throw new Error(
@@ -714,9 +724,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
           };
         },
         linkPreview: async (id, owner, name) => {
-          const accounts = await cpRequest<{ providers: Array<"github" | "gitlab"> }>(
-            "/rpc/git/accounts",
-          );
+          const accounts = await fetchGitAccounts();
           const provider = accounts.providers.includes("github") ? "github" : accounts.providers[0];
           if (!provider) {
             throw new Error(

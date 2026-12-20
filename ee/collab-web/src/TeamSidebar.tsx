@@ -13,9 +13,14 @@ import { type GovernanceSubscription, useTeamState } from "./useTeamState";
 
 type Section = "comments" | "proposals" | "review";
 
-function describeAnchor(anchor: TeamAnchor): string {
-  if (anchor.kind === "node") return `Node ${anchor.nodeId}`;
-  if (anchor.kind === "node_prop") return `Node ${anchor.nodeId} · ${anchor.propPath}`;
+function describeAnchor(
+  anchor: TeamAnchor,
+  nodes: ReadonlyArray<{ id: string; name: string }> = [],
+): string {
+  const nodeName = (id?: string) =>
+    id ? (nodes.find((n) => n.id === id)?.name ?? `Node ${id}`) : "Node";
+  if (anchor.kind === "node") return nodeName(anchor.nodeId);
+  if (anchor.kind === "node_prop") return `${nodeName(anchor.nodeId)} · ${anchor.propPath}`;
   if (anchor.kind === "edge") return `Connection ${anchor.edgeId}`;
   if (anchor.kind === "code_range") {
     return `${anchor.filePath}:${anchor.fallbackLines?.[0] ?? 1}`;
@@ -233,7 +238,7 @@ export function TeamSidebar({ ctx, client, governanceBus }: TeamSidebarProps) {
             style={{ display: "flex", flexDirection: "column", gap: "6px" }}
           >
             <div className="sub" style={{ fontSize: "11px" }}>
-              Anchored to: <b>{describeAnchor(selectedAnchor)}</b>
+              Anchored to: <b>{describeAnchor(selectedAnchor, ctx.graph.nodes)}</b>
             </div>
             <textarea
               rows={2}
@@ -269,7 +274,7 @@ export function TeamSidebar({ ctx, client, governanceBus }: TeamSidebarProps) {
                   }}
                 >
                   <span className="pill" style={{ fontSize: "10px" }}>
-                    {describeAnchor(thread.anchor)}
+                    {describeAnchor(thread.anchor, ctx.graph.nodes)}
                   </span>
                   <button
                     type="button"

@@ -13,9 +13,23 @@ const remembered = () => {
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 /** Creates a private GitHub repository for the stack and puts the project and the deploy workflows in it. */
-export function CreateRepository({ stackId, onDone }: { stackId: string; onDone: () => void }) {
+export function CreateRepository({
+  stackId,
+  defaultName,
+  onDone,
+}: {
+  stackId: string;
+  defaultName?: string;
+  onDone: () => void;
+}) {
   const { api } = useWorkspaceBackend();
-  const [name, setName] = useState(stackId);
+  const initialName =
+    (defaultName ?? stackId)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || stackId;
+  const [name, setName] = useState(initialName);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   return (

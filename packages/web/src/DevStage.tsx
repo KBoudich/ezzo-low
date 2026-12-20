@@ -273,9 +273,13 @@ export function DevStage({
           <div className="actions">
             <button
               type="button"
-              disabled={running}
+              disabled={running || mode === "cloud"}
               onClick={() => void start("prepare")}
-              title="Install dependencies and SST's type files; needs no AWS"
+              title={
+                mode === "cloud"
+                  ? "Local CLI install is unavailable in Ezzo Cloud — use Test in cloud or npx ezzo connect"
+                  : "Install dependencies and SST's type files; needs no AWS"
+              }
             >
               Install
             </button>

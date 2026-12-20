@@ -140,7 +140,15 @@ export function connectionView(graph: Graph, id: string): ConnectionView {
           mark,
           text: badgeText(mark) ?? "",
           connected:
-            side === "source" && graph.edges.some((e) => e.from === id && e.to === otherId),
+            (side === "source" && graph.edges.some((e) => e.from === id && e.to === otherId)) ||
+            (mark.state === "can" &&
+              mark.kind === "jwt auth" &&
+              graph.edges.some(
+                (e) =>
+                  e.kind === "route" &&
+                  e.from === (side === "source" ? otherId : id) &&
+                  e.props.auth === "jwt",
+              )),
         };
       })
       .sort((a, b) => a.name.localeCompare(b.name));

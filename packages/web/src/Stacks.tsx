@@ -184,7 +184,7 @@ export function StackList({
                   <button
                     type="button"
                     onClick={() => setConfirmDelete(stack.id)}
-                    title="Delete this stack's folder"
+                    title={mode === "cloud" ? "Delete this stack" : "Delete this stack's folder"}
                   >
                     Delete
                   </button>
@@ -194,8 +194,9 @@ export function StackList({
           </ul>
         )}
         <p className="sub fine">
-          Deleting a stack removes its local folder only. A stack that may be deployed to dev is
-          refused until you remove the dev stage from its Dev stage panel.
+          {mode === "cloud"
+            ? "Deleting a stack removes it from this Ezzo Cloud workspace. Already-deployed cloud resources stay untouched until removed."
+            : "Deleting a stack removes its local folder only. A stack that may be deployed to dev is refused until you remove the dev stage from its Dev stage panel."}
         </p>
       </div>
     </div>
