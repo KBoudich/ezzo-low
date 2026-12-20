@@ -199,10 +199,38 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
         if (aiRes) return applyCors(request, aiRes, env.ALLOWED_ORIGINS);
       }
 
-      // 2d. Auth-gated SSR Preview Sandbox Proxy (/rpc/sandboxes/:sessionId/preview/*)
+      // 2d. Auth-gated SSR Preview Sandbox Proxy (/rpc/sandboxes/:sessionId/preview/*
+      //     + root-relative dev-server assets like /@vite/*, /src/*, /node_modules/*, /_next/*).
       // Blocks public/unauthenticated access so ephemeral preview containers cannot be abused as free hosting.
+      const isControlPlaneRoute =
+        url.pathname === "/health" ||
+        url.pathname.startsWith("/api/") ||
+        url.pathname.startsWith("/rpc/") ||
+        url.pathname.startsWith("/rooms/") ||
+        url.pathname.startsWith("/webhooks/");
+
       const previewMatch = /^\/rpc\/sandboxes\/([^/]+)\/preview(\/.*)?$/.exec(url.pathname);
-      if (previewMatch) {
+      let previewSessionId: string | null = previewMatch
+        ? decodeURIComponent(previewMatch[1]!)
+        : null;
+      let previewInnerPath: string = previewMatch ? previewMatch[2] || "/" : url.pathname;
+
+      if (!previewSessionId && !isControlPlaneRoute && env.PREVIEW_SANDBOX) {
+        // Resolve sessionId from short-lived HttpOnly cookie or Referer for root-relative SSR/Vite assets.
+        const cookieHeader = request.headers.get("Cookie") ?? "";
+        const cookieMatch = /(?:^|;\s*)ezzo_preview_sbx=([^;]+)/.exec(cookieHeader);
+        if (cookieMatch?.[1]) {
+          previewSessionId = decodeURIComponent(cookieMatch[1]);
+        } else {
+          const referer = request.headers.get("Referer") ?? "";
+          const refMatch = /\/rpc\/sandboxes\/([^/]+)\/preview\//.exec(referer);
+          if (refMatch?.[1]) {
+            previewSessionId = decodeURIComponent(refMatch[1]);
+          }
+        }
+      }
+
+      if (previewSessionId) {
         if (!env.PREVIEW_SANDBOX) {
           return applyCors(
             request,
@@ -217,9 +245,7 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
         if (!session?.user) {
           return new Response("Sign in to Ezzo Cloud to view this preview.", { status: 401 });
         }
-        const sessionId = decodeURIComponent(previewMatch[1]!);
-        const innerPath = previewMatch[2] || "/";
-        const stub = env.PREVIEW_SANDBOX.get(env.PREVIEW_SANDBOX.idFromName(sessionId));
+        const stub = env.PREVIEW_SANDBOX.get(env.PREVIEW_SANDBOX.idFromName(previewSessionId));
         const metaRes = await stub.fetch("https://sandbox.internal/_do/meta");
         if (!metaRes.ok) {
           return new Response(
@@ -235,8 +261,23 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
             status: 403,
           });
         }
-        const forwardUrl = new URL(innerPath + url.search, "https://sandbox.internal");
-        return stub.fetch(new Request(forwardUrl.toString(), request));
+        const forwardUrl = new URL(previewInnerPath + url.search, "https://sandbox.internal");
+        const proxied = await stub.fetch(new Request(forwardUrl.toString(), request));
+        if (!previewMatch) return proxied;
+
+        // Bind short-lived HttpOnly cookie so root-relative assets (/@vite/client, /src/*, /node_modules/*, /_next/*)
+        // requested by the preview iframe route back to this authenticated sandbox session.
+        const isHttps = env.BETTER_AUTH_URL.startsWith("https://");
+        const headers = new Headers(proxied.headers);
+        headers.append(
+          "Set-Cookie",
+          `ezzo_preview_sbx=${encodeURIComponent(previewSessionId)}; Path=/; HttpOnly; Max-Age=1200; SameSite=${isHttps ? "None; Secure" : "Lax"}`,
+        );
+        return new Response(proxied.body, {
+          status: proxied.status,
+          statusText: proxied.statusText,
+          headers,
+        });
       }
 
       // 3. Control Plane Hono RPC & Stripe Webhooks
