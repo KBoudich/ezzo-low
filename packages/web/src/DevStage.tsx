@@ -40,6 +40,7 @@ export function DevStage({
   stackName,
   region,
   ensureSaved,
+  onOpenCloudPreview,
   onClose,
 }: {
   stackId: string;
@@ -47,6 +48,8 @@ export function DevStage({
   region: string;
   /** Resolves once the latest edits are on disk, so a run never works from stale files. */
   ensureSaved: () => Promise<void>;
+  /** Switches directly to the OIDC-backed Test in cloud panel in Cloud mode. */
+  onOpenCloudPreview?: () => void;
   onClose: () => void;
 }) {
   const { api, mode } = useWorkspaceBackend();
@@ -200,144 +203,173 @@ export function DevStage({
       </div>
 
       <aside className="ds-side">
-        <section>
-          <h3>1 · Which AWS account?</h3>
-          {mode === "cloud" ? (
-            <div className="identity" role="status">
-              <b>Ezzo Cloud Dev Stage</b>
-              <span className="sub">
-                Browser-triggered deploys run via <b>Test in cloud</b> (GitHub Actions / GitLab CI
-                with OIDC). To deploy a personal <code>dev</code> stage directly from your laptop
-                AWS profile with pinned-account guards, run <code>npx ezzo connect</code> locally.
-              </span>
-            </div>
-          ) : (
-            profiles &&
-            !profiles.cliAvailable && (
-              <div className="error">
-                The AWS CLI was not found. Install it and sign in, then reopen this panel.
+        {mode === "cloud" ? (
+          <>
+            <section>
+              <h3>Ezzo Cloud Dev Stage</h3>
+              <div className="identity" role="status">
+                <b>Browser deploys use GitHub Actions / GitLab CI with OIDC</b>
+                <span className="sub">
+                  Ezzo Cloud never asks for raw AWS access keys in the browser. Use{" "}
+                  <b>Test in cloud</b> to create/link a repo and run OIDC-authenticated SST previews
+                  with automatic 24-hour teardown.
+                </span>
+                {onOpenCloudPreview && (
+                  <button
+                    type="button"
+                    className="primary"
+                    style={{ marginTop: 10 }}
+                    onClick={onOpenCloudPreview}
+                  >
+                    Open Test in cloud →
+                  </button>
+                )}
               </div>
-            )
-          )}
-          <label className="field">
-            <span>AWS profile</span>
-            <select
-              aria-label="AWS profile"
-              value={profile}
-              onChange={(e) => {
-                setProfile(e.target.value);
-                setIdentity(undefined);
-                setConfirm("");
-              }}
-            >
-              <option value="">Choose a profile</option>
-              {profiles?.profiles.map((name) => (
-                <option key={name}>{name}</option>
-              ))}
-            </select>
-          </label>
-          <button type="button" disabled={!profile || checking} onClick={() => void checkAccount()}>
-            {checking ? "Asking AWS…" : "Check account"}
-          </button>
-          {identityError && <div className="error">{identityError}</div>}
-          {identity && (
-            <div className="identity">
-              <div>
-                Account <b>{identity.account}</b>
-              </div>
-              <div className="sub break">{identity.arn}</div>
-              <label className="field stacked">
-                <span>Type the account id to allow changes</span>
-                <input
-                  type="text"
-                  aria-label="Confirm account id"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  placeholder={identity.account}
-                  value={confirm}
-                  onChange={(e) => setConfirm(e.target.value)}
-                />
-              </label>
-              {confirm && !confirmed && (
-                <div className="sub">Does not match the account above.</div>
-              )}
-              {confirmed && (
-                <div className="ok">Confirmed. Changes will go to this account only.</div>
-              )}
-            </div>
-          )}
-        </section>
-
-        <section>
-          <h3>2 · Run</h3>
-          <div className="actions">
-            <button
-              type="button"
-              disabled={running || mode === "cloud"}
-              onClick={() => void start("prepare")}
-              title={
-                mode === "cloud"
-                  ? "Local CLI install is unavailable in Ezzo Cloud — use Test in cloud or npx ezzo connect"
-                  : "Install dependencies and SST's type files; needs no AWS"
-              }
-            >
-              Install
-            </button>
-            {awsButtons.map(({ kind, title }) => (
-              <button
-                key={kind}
-                type="button"
-                className={kind === "deploy" ? "primary" : ""}
-                disabled={!confirmed || running}
-                title={title}
-                onClick={() => void start(kind)}
+            </section>
+            <section>
+              <h3>Local laptop dev stage</h3>
+              <p className="sub">
+                To deploy a personal <code>dev</code> stage directly from your local AWS profile
+                with pinned-account and stage-lease guardrails:
+              </p>
+              <pre
+                className="wb-console-body"
+                style={{ borderRadius: 6, border: "1px solid var(--line)" }}
               >
-                {KIND_LABEL[kind]}
+                npx ezzo connect --stack {stackId}
+              </pre>
+            </section>
+          </>
+        ) : (
+          <>
+            <section>
+              <h3>1 · Which AWS account?</h3>
+              {profiles && !profiles.cliAvailable && (
+                <div className="error">
+                  The AWS CLI was not found. Install it and sign in, then reopen this panel.
+                </div>
+              )}
+              <label className="field">
+                <span>AWS profile</span>
+                <select
+                  aria-label="AWS profile"
+                  value={profile}
+                  onChange={(e) => {
+                    setProfile(e.target.value);
+                    setIdentity(undefined);
+                    setConfirm("");
+                  }}
+                >
+                  <option value="">Choose a profile</option>
+                  {profiles?.profiles.map((name) => (
+                    <option key={name}>{name}</option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={!profile || checking}
+                onClick={() => void checkAccount()}
+              >
+                {checking ? "Asking AWS…" : "Check account"}
               </button>
-            ))}
-            {armRemove ? (
-              <span className="confirm">
-                Delete the dev resources?
+              {identityError && <div className="error">{identityError}</div>}
+              {identity && (
+                <div className="identity">
+                  <div>
+                    Account <b>{identity.account}</b>
+                  </div>
+                  <div className="sub break">{identity.arn}</div>
+                  <label className="field stacked">
+                    <span>Type the account id to allow changes</span>
+                    <input
+                      type="text"
+                      aria-label="Confirm account id"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      placeholder={identity.account}
+                      value={confirm}
+                      onChange={(e) => setConfirm(e.target.value)}
+                    />
+                  </label>
+                  {confirm && !confirmed && (
+                    <div className="sub">Does not match the account above.</div>
+                  )}
+                  {confirmed && (
+                    <div className="ok">Confirmed. Changes will go to this account only.</div>
+                  )}
+                </div>
+              )}
+            </section>
+
+            <section>
+              <h3>2 · Run</h3>
+              <div className="actions">
+                <button
+                  type="button"
+                  disabled={running}
+                  onClick={() => void start("prepare")}
+                  title="Install dependencies and SST's type files; needs no AWS"
+                >
+                  Install
+                </button>
+                {awsButtons.map(({ kind, title }) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    className={kind === "deploy" ? "primary" : ""}
+                    disabled={!confirmed || running}
+                    title={title}
+                    onClick={() => void start(kind)}
+                  >
+                    {KIND_LABEL[kind]}
+                  </button>
+                ))}
+                {armRemove ? (
+                  <span className="confirm">
+                    Delete the dev resources?
+                    <button
+                      type="button"
+                      className="danger"
+                      disabled={!confirmed || running}
+                      onClick={() => void start("remove")}
+                    >
+                      Yes, remove
+                    </button>
+                    <button type="button" onClick={() => setArmRemove(false)}>
+                      Cancel
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!confirmed || running}
+                    onClick={() => setArmRemove(true)}
+                    title="Delete everything this stack created in dev"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+              {blocked && <p className="sub blocked-why">{blocked}</p>}
+              <p className="sub fine">
+                Deploy creates real resources in the account above, in a stage called dev, and the
+                first deploy also sets up SST's own bucket there. Your cloud account is billed for
+                them while they exist. Remove deletes what Deploy created.
+              </p>
+              {running && (
                 <button
                   type="button"
                   className="danger"
-                  disabled={!confirmed || running}
-                  onClick={() => void start("remove")}
+                  onClick={() => run && void api.cancelRun(run.id)}
                 >
-                  Yes, remove
+                  Cancel the running {run && KIND_LABEL[run.kind].toLowerCase()}
                 </button>
-                <button type="button" onClick={() => setArmRemove(false)}>
-                  Cancel
-                </button>
-              </span>
-            ) : (
-              <button
-                type="button"
-                disabled={!confirmed || running}
-                onClick={() => setArmRemove(true)}
-                title="Delete everything this stack created in dev"
-              >
-                Remove
-              </button>
-            )}
-          </div>
-          {blocked && <p className="sub blocked-why">{blocked}</p>}
-          <p className="sub fine">
-            Deploy creates real resources in the account above, in a stage called dev, and the first
-            deploy also sets up SST's own bucket there. Your cloud account is billed for them while
-            they exist. Remove deletes what Deploy created.
-          </p>
-          {running && (
-            <button
-              type="button"
-              className="danger"
-              onClick={() => run && void api.cancelRun(run.id)}
-            >
-              Cancel the running {run && KIND_LABEL[run.kind].toLowerCase()}
-            </button>
-          )}
-          {error && <div className="error">{error}</div>}
-        </section>
+              )}
+              {error && <div className="error">{error}</div>}
+            </section>
+          </>
+        )}
 
         <section>
           <h3>3 · What is on dev</h3>

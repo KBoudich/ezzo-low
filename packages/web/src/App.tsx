@@ -2716,6 +2716,10 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           stackName={initial.meta.name}
           region={graph.app.region}
           ensureSaved={flush}
+          onOpenCloudPreview={() => {
+            setDevOpen(false);
+            setCloudOpen(true);
+          }}
           onClose={() => setDevOpen(false)}
         />
       )}
