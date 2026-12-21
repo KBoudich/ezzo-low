@@ -456,13 +456,15 @@ export class ControlPlaneClient {
     });
   }
 
-  getStack(stackId: string): Promise<{ stack: TeamStackRecord }> {
+  getStack(
+    stackId: string,
+  ): Promise<{ stack: TeamStackRecord; userFiles?: Record<string, string> }> {
     return this.request(`/rpc/stacks/${encodeURIComponent(stackId)}`);
   }
 
   saveStack(
     stackId: string,
-    input: { graph: Graph; name?: string },
+    input: { graph: Graph; name?: string; userFiles?: Record<string, string> },
   ): Promise<{ stack: TeamStackRecord }> {
     return this.request(`/rpc/stacks/${encodeURIComponent(stackId)}`, {
       method: "PUT",
