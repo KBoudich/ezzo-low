@@ -565,8 +565,14 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
       if (!token) {
         return c.json({ error: `No linked ${provider} OAuth account found` }, 403);
       }
-      const repos = await userGitClient.listRepos(provider, token);
-      return c.json({ repos });
+      try {
+        const repos = await userGitClient.listRepos(provider, token);
+        return c.json({ repos });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const status = msg.includes("(401)") ? 401 : msg.includes("(403)") ? 403 : 502;
+        return c.json({ error: msg }, status);
+      }
     })
 
     .post("/rpc/git/:provider/repos", zValidator("json", createGitRepoRequest), async (c) => {
@@ -582,8 +588,24 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         return c.json({ error: `No linked ${provider} OAuth account found` }, 403);
       }
       const body = c.req.valid("json");
-      const repo = await userGitClient.createRepo(provider, token, body);
-      return c.json({ repo }, 201);
+      try {
+        const repo = await userGitClient.createRepo(provider, token, body);
+        return c.json({ repo }, 201);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const status = msg.includes("(401)")
+          ? 401
+          : msg.includes("(403)")
+            ? 403
+            : msg.includes("(422)")
+              ? 422
+              : 502;
+        const hint =
+          status === 403 || status === 401
+            ? ` Sign out and sign back in with ${provider === "github" ? "GitHub" : "GitLab"} to grant repo & workflow permissions.`
+            : "";
+        return c.json({ error: `${msg}${hint}` }, status);
+      }
     })
 
     .post(
@@ -609,13 +631,27 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
           return c.json({ error: `No linked ${provider} OAuth account found` }, 403);
         }
         const body = c.req.valid("json");
-        const pushed = await userGitClient.pushStackAndCi(provider, token, {
-          repoFullName: body.repoFullName,
-          ...(body.branch ? { branch: body.branch } : {}),
-          stackName: stack.name,
-          graph: stack.headGraph ?? emptyGraph(stack.name),
-        });
-        return c.json(pushed);
+        try {
+          const pushed = await userGitClient.pushStackAndCi(provider, token, {
+            repoFullName: body.repoFullName,
+            ...(body.branch ? { branch: body.branch } : {}),
+            stackName: stack.name,
+            graph: stack.headGraph ?? emptyGraph(stack.name),
+          });
+          return c.json(pushed);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          const status = msg.includes("(401)")
+            ? 401
+            : msg.includes("(403)")
+              ? 403
+              : msg.includes("(404)")
+                ? 404
+                : msg.includes("(422)")
+                  ? 422
+                  : 502;
+          return c.json({ error: msg }, status);
+        }
       },
     )
 
@@ -648,13 +684,25 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         if (!token) {
           return c.json({ error: `No linked ${provider} OAuth account found` }, 403);
         }
-        const triggered = await userGitClient.triggerPipeline(provider, token, {
-          repoFullName: body.repoFullName,
-          ref: body.ref,
-          stage: body.stage,
-          action: body.action,
-        });
-        return c.json(triggered);
+        try {
+          const triggered = await userGitClient.triggerPipeline(provider, token, {
+            repoFullName: body.repoFullName,
+            ref: body.ref,
+            stage: body.stage,
+            action: body.action,
+          });
+          return c.json(triggered);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          const status = msg.includes("(401)")
+            ? 401
+            : msg.includes("(403)")
+              ? 403
+              : msg.includes("(404)")
+                ? 404
+                : 502;
+          return c.json({ error: msg }, status);
+        }
       },
     )
 
