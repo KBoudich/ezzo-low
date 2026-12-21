@@ -64,7 +64,10 @@ function runInstall() {
   return new Promise((resolve, reject) => {
     const child = spawn("bun", ["install", "--no-progress"], {
       cwd: WORKSPACE,
-      env: { ...process.env, BUN_INSTALL_CACHE_DIR: "/tmp/bun-cache" },
+      env: {
+        ...process.env,
+        BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR || "/opt/bun-cache",
+      },
       stdio: ["ignore", "pipe", "pipe"],
     });
     installProcess = child;
@@ -102,6 +105,17 @@ function runInstall() {
 }
 
 async function bootDevServer(packageJson) {
+  // Warm reuse: if the same dependencies are already installed and the dev server is live,
+  // keep it running so returning from Canvas -> Workbench is instant (<1s).
+  if (
+    devProcess &&
+    !devProcess.killed &&
+    devStatus === "ready" &&
+    packageJson &&
+    packageJson === lastPackageJson
+  ) {
+    return;
+  }
   const seq = ++bootSeq;
   killDevProcess();
   lastError = "";

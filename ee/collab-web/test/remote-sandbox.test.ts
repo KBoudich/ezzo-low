@@ -38,9 +38,15 @@ describe("RemoteSandboxRuntime (Cloudflare Containers SSR preview adapter)", () 
       body: { changed: { "src/index.astro": "<h1>Updated</h1>" }, removed: ["src/old.ts"] },
     });
 
+    // Soft stop (leaving Workbench -> Canvas) detaches iframe while keeping container warm for 3m idle window
     await runtime.stop();
     expect(frame.src).toBe("about:blank");
     expect(runtime.previewUrl).toBeNull();
-    expect(calls[2]?.method).toBe("DELETE");
+    expect(calls.length).toBe(2);
+
+    // Explicit destroy sends DELETE teardown
+    await runtime.start({ "src/index.astro": "<h1>Hi</h1>" }, frame, (l) => logs.push(l));
+    await runtime.stop({ destroy: true });
+    expect(calls[calls.length - 1]?.method).toBe("DELETE");
   });
 });

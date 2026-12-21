@@ -142,7 +142,7 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
     }
   }
 
-  async stop(): Promise<void> {
+  async stop(options?: { destroy?: boolean }): Promise<void> {
     this.clearLifecycle();
     const active = this.session;
     this.session = null;
@@ -150,7 +150,9 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
       this.frame.src = "about:blank";
       this.frame = null;
     }
-    if (!active) return;
+    // Keep the container warm when navigating Canvas <-> Workbench so returning within 3m is instant.
+    // Idle auto-sleep (3m), hard 20m TTL, and tab-close (`pagehide`) still enforce strict teardown.
+    if (!active || !options?.destroy) return;
     await this.fetcher(`${this.baseUrl}/rpc/sandboxes/${encodeURIComponent(active.sessionId)}`, {
       method: "DELETE",
       credentials: "include",

@@ -1653,13 +1653,7 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         );
       }
 
-      // Guardrail: max 1 active preview sandbox per user (starting a new one stops any previous one)
       const prevSessionId = activeSandboxByUser.get(actor.userId);
-      if (prevSessionId) {
-        activeSandboxByUser.delete(actor.userId);
-        await sandbox.stop(prevSessionId).catch(() => {});
-      }
-
       const session = await sandbox.start({
         workspaceKey: body.workspaceKey,
         files: body.files,
@@ -1667,6 +1661,10 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         userId: actor.userId,
         stackId,
       });
+      // Guardrail: max 1 active preview sandbox per user (stop previous only if switching to a different site)
+      if (prevSessionId && prevSessionId !== session.sessionId) {
+        await sandbox.stop(prevSessionId).catch(() => {});
+      }
       activeSandboxByUser.set(actor.userId, session.sessionId);
 
       await store.appendAuditLog({

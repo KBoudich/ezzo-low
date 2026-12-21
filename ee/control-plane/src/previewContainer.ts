@@ -58,16 +58,22 @@ export class PreviewSandbox extends Container {
         files: Record<string, string>;
       };
       const now = Date.now();
-      const meta: PreviewSandboxMeta = {
-        sessionId: body.sessionId,
-        orgId: body.orgId,
-        userId: body.userId,
-        stackId: body.stackId,
-        startedAt: now,
-        expiresAt: now + MAX_SANDBOX_TTL_MS,
-      };
-      await this.ctx.storage.put("meta", meta);
-      await this.schedule(Math.ceil(MAX_SANDBOX_TTL_MS / 1000), "forceExpire");
+      const existing = await this.ctx.storage.get<PreviewSandboxMeta>("meta");
+      const isWarmValid = existing && existing.userId === body.userId && now < existing.expiresAt;
+      const meta: PreviewSandboxMeta = isWarmValid
+        ? existing
+        : {
+            sessionId: body.sessionId,
+            orgId: body.orgId,
+            userId: body.userId,
+            stackId: body.stackId,
+            startedAt: now,
+            expiresAt: now + MAX_SANDBOX_TTL_MS,
+          };
+      if (!isWarmValid) {
+        await this.ctx.storage.put("meta", meta);
+        await this.schedule(Math.ceil(MAX_SANDBOX_TTL_MS / 1000), "forceExpire");
+      }
 
       const res = await this.containerFetch("http://container/_ezzo/start", {
         method: "POST",

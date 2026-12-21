@@ -130,15 +130,32 @@ export function createContainerSandboxOrchestrator(
   const stubFor = (sessionId: string) =>
     options.namespace.get(options.namespace.idFromName(sessionId));
 
+  async function deterministicSessionId(userId: string, workspaceKey: string): Promise<string> {
+    const slug = workspaceKey
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 20);
+    const data = new TextEncoder().encode(`${userId}:${workspaceKey}`);
+    const digest = await crypto.subtle.digest("SHA-256", data);
+    const hash = Array.from(new Uint8Array(digest))
+      .slice(0, 6)
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    return `sbx-${slug || "app"}-${hash}`;
+  }
+
   return {
     async start({ workspaceKey, files, orgId, userId, stackId }) {
-      const slug = workspaceKey
-        .toLowerCase()
-        .replace(/[^a-z0-9-]+/g, "-")
-        .replace(/^-|-$/g, "")
-        .slice(0, 24);
-      const suffix = crypto.randomUUID().slice(0, 8);
-      const sessionId = `sbx-${slug || "app"}-${suffix}`;
+      const sessionId = userId
+        ? await deterministicSessionId(userId, workspaceKey)
+        : `sbx-${
+            workspaceKey
+              .toLowerCase()
+              .replace(/[^a-z0-9-]+/g, "-")
+              .replace(/^-|-$/g, "")
+              .slice(0, 24) || "app"
+          }-${crypto.randomUUID().slice(0, 8)}`;
 
       const res = await stubFor(sessionId).fetch("https://sandbox.internal/_do/start", {
         method: "POST",
