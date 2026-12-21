@@ -33,6 +33,8 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
   private session: SandboxSession | null = null;
   private frame: HTMLIFrameElement | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private logTimer: ReturnType<typeof setInterval> | null = null;
+  private logSeq = 0;
   private pageHideHandler: (() => void) | null = null;
 
   constructor(private readonly options: RemoteSandboxOptions) {}
@@ -58,6 +60,10 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
     if (this.heartbeatTimer !== null) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
+    }
+    if (this.logTimer !== null) {
+      clearInterval(this.logTimer);
+      this.logTimer = null;
     }
     if (this.pageHideHandler && typeof window !== "undefined") {
       window.removeEventListener("pagehide", this.pageHideHandler);
@@ -106,6 +112,39 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
         })
         .catch(() => {});
     }, interval);
+
+    // Poll container stdout/stderr logs every 3s while visible so Workbench Console & auto-heal see real SSR errors
+    this.logSeq = 0;
+    this.logTimer = setInterval(() => {
+      if (!this.session) return;
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      const sid = this.session.sessionId;
+      void this.headers()
+        .then((hdrs) =>
+          this.fetcher(
+            `${this.baseUrl}/rpc/sandboxes/${encodeURIComponent(sid)}/logs?since=${this.logSeq}`,
+            {
+              method: "GET",
+              credentials: "include",
+              headers: hdrs,
+            },
+          ),
+        )
+        .then(async (r) => {
+          if (!r.ok) return;
+          const data = (await r.json()) as {
+            seq?: number;
+            entries?: Array<{ seq: number; text: string; isError: boolean }>;
+          };
+          if (typeof data.seq === "number" && data.seq > this.logSeq) {
+            this.logSeq = data.seq;
+          }
+          for (const entry of data.entries ?? []) {
+            log(entry.isError ? `error in preview: ${entry.text}` : entry.text);
+          }
+        })
+        .catch(() => {});
+    }, 3_000);
 
     // Best-effort teardown when the user closes or refreshes the tab
     if (typeof window !== "undefined") {

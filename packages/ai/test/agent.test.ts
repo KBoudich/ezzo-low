@@ -359,10 +359,13 @@ describe("the assistant as an agent on a site", () => {
     } as never);
     await runAgent({ model, graph, focus, request: "hi" });
     expect(offered.sort()).toEqual([
+      "delete_file",
+      "install_packages",
       "list_files",
       "propose_file_changes",
       "read_file",
       "read_preview_errors",
+      "search_files",
     ]);
   });
 
@@ -417,9 +420,9 @@ describe("the assistant as an agent on a site", () => {
     const loop = Array.from({ length: 20 }, () => [{ tool: "list_files", input: {} }]);
     const { model, prompts } = scripted(loop);
     const result = await runAgent({ model, graph, focus, request: "loop" });
-    expect(prompts.length).toBe(5);
-    expect(result.usage.calls).toBe(5);
-    expect(result.usage.input).toBe(50);
+    expect(prompts.length).toBe(10);
+    expect(result.usage.calls).toBe(10);
+    expect(result.usage.input).toBe(100);
   });
 
   test("file reads share one budget per request", async () => {

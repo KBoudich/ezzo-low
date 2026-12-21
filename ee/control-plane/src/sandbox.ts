@@ -7,6 +7,12 @@ export interface SandboxSessionInfo {
   expiresAt?: string;
 }
 
+export interface SandboxLogEntry {
+  seq: number;
+  text: string;
+  isError: boolean;
+}
+
 export interface SandboxOrchestrator {
   start(input: {
     workspaceKey: string;
@@ -17,6 +23,10 @@ export interface SandboxOrchestrator {
   }): Promise<SandboxSessionInfo>;
   updateFiles(input: { sessionId: string; changed: Files; removed: string[] }): Promise<void>;
   heartbeat?(sessionId: string): Promise<{ remainingMs: number }>;
+  getLogs?(
+    sessionId: string,
+    since?: number,
+  ): Promise<{ status: string; seq: number; entries: SandboxLogEntry[] }>;
   stop(sessionId: string): Promise<void>;
 }
 
@@ -201,6 +211,14 @@ export function createContainerSandboxOrchestrator(
         throw new Error(body.error ?? `Preview session expired (${res.status})`);
       }
       return (await res.json()) as { remainingMs: number };
+    },
+
+    async getLogs(sessionId, since = 0) {
+      const res = await stubFor(sessionId).fetch(
+        `https://sandbox.internal/_do/logs?since=${encodeURIComponent(String(since))}`,
+      );
+      if (!res.ok) return { status: "idle", seq: since, entries: [] };
+      return (await res.json()) as { status: string; seq: number; entries: SandboxLogEntry[] };
     },
 
     async stop(sessionId) {

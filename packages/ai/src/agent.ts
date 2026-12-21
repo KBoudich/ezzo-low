@@ -26,6 +26,7 @@ import {
   type Template,
 } from "@ezzo-low/templates";
 import {
+  generateText,
   jsonSchema,
   type LanguageModel,
   type ModelMessage,
@@ -111,7 +112,14 @@ export type CanvasProposal = {
   /** Estimated monthly cost impact of accepting this proposal. */
   costDelta?: CostDelta;
 };
-export type FilesProposal = { files: Files; rejected: string[] };
+export type FilesProposal = { files: Files; rejected: string[]; deleted?: string[] };
+
+export type PromptImage = {
+  /** Base64 data URL (`data:image/png;base64,...`) pasted or uploaded by the user. */
+  dataUrl: string;
+  /** Optional filename for display. */
+  name?: string;
+};
 
 export type AgentResult = {
   text: string;
@@ -126,9 +134,11 @@ export type AgentResult = {
 /**
  * Cost limits. Each step is one model call that resends everything so far (instructions, recent conversation,
  * files read), so the person's key pays for every step. Canvas work needs a proposal and at most one fix; a
- * site needs a few reads, a proposal and a fix.
+ * site may search, install packages, read files, propose changes and self-fix.
  */
-const MAX_STEPS = { canvas: 5, site: 5 } as const;
+const MAX_STEPS = { canvas: 5, site: 10 } as const;
+const VALID_NPM_PKG = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
+const VALID_NPM_VER = /^(\^|~|>=|<=|>|<)?[0-9a-zA-Z.*-]+$/;
 const MAX_FILE_CHARS = 20_000;
 /** All file reads in one turn together. */
 const MAX_READ_CHARS = 50_000;
@@ -239,9 +249,10 @@ Project: ${t.ai.summary}
 Work like this: the file list is below, so read only the files you need with read_file (several in one reply), then write everything with one propose_file_changes call, with your short explanation in the same reply. Every extra step costs the person money. Do only what was asked: for a change to a page that exists, keep its structure, states and styling and add just the requested part, as a few edits; do not restyle it or add features that were not requested. Give a new file or a rewrite as complete contents, and a small change to an existing file as edits (never a fragment as contents). If the tool rejects a path, fix it and call it again. After a change, if the person reports a problem, read_preview_errors shows what the preview says.
 Rules:
 ${t.ai.rules.map((r) => `- ${r}`).join("\n")}
-- Call the backend only through the existing client in ${t.ai.apiClient}. Do not change it, package.json or config files.
+- Call the backend only through the existing client in ${t.ai.apiClient}. Do not change it or config files directly; if you need an npm UI/utility package (e.g. framer-motion, recharts, zod, clsx), use install_packages.
 - ${t.ai.contract} lists what the backend offers (calls, methods, paths, which need sign-in). It is generated and locked. Call only what it lists. It says nothing about request or response bodies, so do not assume their shapes.
-- You may only write files under: ${t.ai.writable.join(", ")}
+- You may only write or delete files under: ${t.ai.writable.join(", ")}
+- Use search_files to locate existing components or classes quickly before editing.
 ${
   hasKit
     ? `
@@ -313,6 +324,8 @@ export async function runAgent(opts: {
   maxOutputTokens?: number;
   /** Site focus only: answer with a short page plan to confirm, and write nothing (no tools). */
   plan?: boolean;
+  /** Optional reference screenshots/mockups attached to the prompt for multimodal UI generation. */
+  images?: PromptImage[];
 }): Promise<AgentResult> {
   const emit = opts.onEvent ?? (() => {});
   const steps: string[] = [];
@@ -582,13 +595,134 @@ export async function runAgent(opts: {
           else next[p] = c;
         }
         // Only this call's rejections count: an earlier one the model has since fixed is not shown.
-        files = { files: next, rejected: checked.rejected };
+        files = {
+          files: next,
+          rejected: checked.rejected,
+          ...(files?.deleted?.length ? { deleted: files.deleted } : {}),
+        };
         // What this call leaves in the proposal; a write that put a file back to what it was is not in it.
         const staged = Object.keys(checked.files).filter((p) => p in next);
         if (checked.rejected.length === 0 && Object.keys(next).length > 0) proposed = true;
         return checked.rejected.length === 0
           ? { ok: true, staged }
           : { ok: false, staged, rejected: checked.rejected };
+      },
+    }),
+    search_files: tool({
+      description:
+        "Search across all site files for a text substring (case-insensitive). Returns matching file paths, line numbers, and snippets.",
+      inputSchema: jsonSchema<{ query: string }>({
+        type: "object",
+        required: ["query"],
+        properties: { query: { type: "string" } },
+      }),
+      execute: async ({ query }) => {
+        const needle = query.trim().toLowerCase();
+        if (!needle) return { error: "Query must not be empty." };
+        const hits: string[] = [];
+        for (const [path, content] of Object.entries(staged()).sort(([a], [b]) =>
+          a.localeCompare(b),
+        )) {
+          const lines = content.split("\n");
+          for (let i = 0; i < lines.length; i++) {
+            if (lines[i]!.toLowerCase().includes(needle)) {
+              hits.push(`${plainName(path)}:${i + 1}: ${lines[i]!.trim().slice(0, 140)}`);
+              if (hits.length >= 40) break;
+            }
+          }
+          if (hits.length >= 40) break;
+        }
+        return hits.length
+          ? untrusted("search", hits.join("\n")) + REMINDER
+          : `No matches for "${plainName(query)}".`;
+      },
+    }),
+    install_packages: tool({
+      description:
+        "Add npm packages to package.json dependencies (e.g. lucide-react, framer-motion, recharts, clsx, zod) so the preview container installs them with bun.",
+      inputSchema: jsonSchema<{ packages: { name: string; version?: string }[] }>({
+        type: "object",
+        required: ["packages"],
+        properties: {
+          packages: {
+            type: "array",
+            maxItems: 8,
+            items: {
+              type: "object",
+              required: ["name"],
+              properties: {
+                name: { type: "string" },
+                version: { type: "string" },
+              },
+            },
+          },
+        },
+      }),
+      execute: async ({ packages }) => {
+        const rawPkg = fileAt("package.json");
+        if (!rawPkg) return { ok: false, error: "package.json not found in this site." };
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = JSON.parse(rawPkg) as Record<string, unknown>;
+        } catch {
+          return { ok: false, error: "package.json is not valid JSON." };
+        }
+        const deps = { ...((parsed.dependencies as Record<string, string>) ?? {}) };
+        const added: string[] = [];
+        const rejected: string[] = [];
+        for (const entry of (packages ?? []).slice(0, 8)) {
+          const pkgName = String(entry?.name ?? "").trim();
+          const version = String(entry?.version ?? "latest").trim() || "latest";
+          if (!VALID_NPM_PKG.test(pkgName)) {
+            rejected.push(`Invalid npm package name: ${pkgName}`);
+            continue;
+          }
+          if (!VALID_NPM_VER.test(version)) {
+            rejected.push(`Invalid version for ${pkgName}: ${version}`);
+            continue;
+          }
+          deps[pkgName] = version;
+          added.push(`${pkgName}@${version}`);
+        }
+        if (added.length === 0) {
+          return { ok: false, error: rejected.join("; ") || "No valid packages provided." };
+        }
+        parsed.dependencies = Object.fromEntries(
+          Object.entries(deps).sort(([a], [b]) => a.localeCompare(b)),
+        );
+        const nextPkg = `${JSON.stringify(parsed, null, 2)}\n`;
+        const nextFiles = { ...(files?.files ?? {}), "package.json": nextPkg };
+        files = {
+          files: nextFiles,
+          rejected: files?.rejected ?? [],
+          ...(files?.deleted?.length ? { deleted: files.deleted } : {}),
+        };
+        return { ok: true, added, ...(rejected.length ? { rejected } : {}) };
+      },
+    }),
+    delete_file: tool({
+      description: "Stage deletion of an obsolete writable file in the site.",
+      inputSchema: jsonSchema<{ path: string }>({
+        type: "object",
+        required: ["path"],
+        properties: { path: { type: "string" } },
+      }),
+      execute: async ({ path: rawPath }) => {
+        const path = canonicalPath(rawPath);
+        if (!path) return { ok: false, error: `${rawPath} is not a valid project path.` };
+        if (isLocked(site.template, path)) return { ok: false, error: `${path} is locked.` };
+        if (!site.template.ai.writable.some((prefix) => path.startsWith(prefix))) {
+          return {
+            ok: false,
+            error: `${path} is outside writable paths (${site.template.ai.writable.join(", ")}).`,
+          };
+        }
+        if (!(path in staged())) return { ok: false, error: `${path} does not exist.` };
+        const nextFiles = { ...(files?.files ?? {}) };
+        delete nextFiles[path];
+        const deleted = [...new Set([...(files?.deleted ?? []), path])];
+        files = { files: nextFiles, rejected: files?.rejected ?? [], deleted };
+        return { ok: true, deleted: path };
       },
     }),
     read_preview_errors: tool({
@@ -614,12 +748,23 @@ export async function runAgent(opts: {
   const label = (name: string, input: unknown): string => {
     const i = (input ?? {}) as {
       path?: string;
+      query?: string;
+      packages?: { name?: string }[];
       files?: unknown[];
       operations?: unknown[];
       variants?: unknown[];
     };
     if (name === "read_file") return `Read ${i.path ?? "a file"}`;
     if (name === "list_files") return "Listed the files";
+    if (name === "search_files") return `Searched for "${(i.query ?? "").slice(0, 32)}"`;
+    if (name === "install_packages")
+      return `Installed ${
+        (i.packages ?? [])
+          .map((p) => p.name)
+          .filter(Boolean)
+          .join(", ") || "packages"
+      }`;
+    if (name === "delete_file") return `Removed ${i.path ?? "a file"}`;
     if (name === "read_preview_errors") return "Checked the preview for errors";
     if (name === "propose_file_changes") return `Proposed ${i.files?.length ?? 0} file(s)`;
     if (name === "propose_canvas_changes")
@@ -634,14 +779,22 @@ export async function runAgent(opts: {
     ? `Site files:\n${untrusted("file names", Object.keys(site.files).sort().map(plainName).join("\n"))}${site.proposed?.length ? `\n\nNot saved yet (an open proposal the person has not accepted; they are in the list above and you may build on them): ${site.proposed.map(plainName).join(", ")}` : ""}\n\nThe generated API client:\n${untrusted(site.template.ai.apiClient, site.files[site.template.ai.apiClient] ?? "(none)")}\n\nWhat the backend offers (generated, locked):\n${untrusted(site.template.ai.contract, site.files[site.template.ai.contract] ?? "(none)")}\n\nRequest: ${opts.request}`
     : userPrompt(opts.graph, opts.request, opts.turns ?? []);
 
+  const userContent: ModelMessage["content"] =
+    opts.images && opts.images.length > 0
+      ? [
+          { type: "text", text: context },
+          ...opts.images.slice(0, 4).map((img) => ({ type: "image" as const, image: img.dataUrl })),
+        ]
+      : context;
+
   const result = streamText({
     model: opts.model,
     instructions: site
       ? `${siteInstructions(site.template, site.name, siteHas(site.template, site.files))}${opts.plan ? `\n\n${planRules(siteLook(site.template, site.files))}` : ""}`
       : canvasInstructions(activeClouds),
-    messages: [...recent(opts.history ?? []), { role: "user", content: context }],
+    messages: [...recent(opts.history ?? []), { role: "user", content: userContent }],
     tools: site && opts.plan ? {} : tools,
-    temperature: 0,
+    temperature: site && !opts.plan ? 0.35 : 0,
     stopWhen: [
       stepCountIs(site && opts.plan ? 1 : site ? MAX_STEPS.site : MAX_STEPS.canvas),
       () => proposed,
@@ -707,7 +860,10 @@ export async function runAgent(opts: {
   return {
     text: text.trim(),
     ...(canvas ? { canvas } : {}),
-    ...(files && Object.keys(files.files).length + files.rejected.length > 0 ? { files } : {}),
+    ...(files &&
+    Object.keys(files.files).length + files.rejected.length + (files.deleted?.length ?? 0) > 0
+      ? { files }
+      : {}),
     steps,
     usage: {
       input: usage.inputTokens,
@@ -715,4 +871,31 @@ export async function runAgent(opts: {
       calls: (await result.steps).length,
     },
   };
+}
+
+/**
+ * Expands a short vibe-coding prompt into a crisp, concrete frontend specification aligned
+ * with the site's active Look and backend API contract (bolt.diy-style Prompt Enhancer).
+ */
+export async function enhancePrompt(opts: {
+  model: LanguageModel;
+  draft: string;
+  template: Template;
+  files: Files;
+  signal?: AbortSignal;
+}): Promise<string> {
+  const look = siteLook(opts.template, opts.files);
+  const contract = opts.files[opts.template.ai.contract] ?? "";
+  const { text } = await generateText({
+    model: opts.model,
+    temperature: 0.4,
+    ...(opts.signal ? { abortSignal: opts.signal } : {}),
+    system: `You are a senior product designer and frontend architect. Rewrite the user's brief UI prompt into a crisp, concrete, build-ready prompt (under 140 words) for a ${opts.template.label} app.
+- Specify clear visual hierarchy, layout sections, interactive states (loading, empty, error), and responsive behavior.
+- Respect the active look: ${look ? `${look.label} (${look.description})` : "the project's CSS variables"}.
+- Reference only real backend endpoints if listed in the contract; otherwise use clean interactive local state.
+- Output ONLY the improved prompt text — no preamble, no quotes, no Markdown fences.`,
+    prompt: `Contract:\n${contract.slice(0, 2000) || "(none)"}\n\nUser prompt:\n${opts.draft.trim()}`,
+  });
+  return text.trim() || opts.draft.trim();
 }

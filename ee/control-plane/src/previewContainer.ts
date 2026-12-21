@@ -114,6 +114,16 @@ export class PreviewSandbox extends Container {
       });
     }
 
+    // Internal DO logs poll (returns container stdout/stderr + error flags for Workbench Console & auto-heal)
+    if (url.pathname === "/_do/logs" && request.method === "GET") {
+      const meta = await this.ctx.storage.get<PreviewSandboxMeta>("meta");
+      if (!meta || Date.now() >= meta.expiresAt) {
+        return Response.json({ status: "expired", seq: 0, entries: [] }, { status: 410 });
+      }
+      const since = url.searchParams.get("since") ?? "0";
+      return this.containerFetch(`http://container/_ezzo/logs?since=${encodeURIComponent(since)}`);
+    }
+
     // Internal DO explicit stop
     if (url.pathname === "/_do/stop" && request.method === "DELETE") {
       const meta = await this.ctx.storage.get<PreviewSandboxMeta>("meta");

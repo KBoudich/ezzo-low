@@ -14,6 +14,23 @@ let bootSeq = 0;
 let devStatus = "idle"; // idle | installing | starting | ready | failed
 let lastError = "";
 let lastPackageJson = "";
+const logRing = []; // { seq: number, text: string, isError: boolean }
+let logSeq = 0;
+const ERROR_LINE_RE =
+  /\b(error|exception|syntaxerror|typeerror|referenceerror|cannot find|failed to|enoent|err!)\b/i;
+
+const ANSI_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[A-Za-z]`, "g");
+
+function pushLogs(chunk, fromStderr = false) {
+  const clean = chunk.toString().replace(ANSI_RE, "").replace(/\r/g, "\n");
+  for (const raw of clean.split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    const isError = fromStderr || ERROR_LINE_RE.test(line);
+    logRing.push({ seq: ++logSeq, text: line.slice(0, 500), isError });
+    if (logRing.length > 120) logRing.shift();
+  }
+}
 
 function safePath(relPath) {
   const normalized = String(relPath ?? "")
@@ -90,9 +107,11 @@ function runInstall() {
     // CRITICAL: drain both stdout and stderr so the 64 KiB OS pipe buffer never fills and deadlocks the child!
     child.stdout.on("data", (d) => {
       outBuf = (outBuf + d.toString()).slice(-2000);
+      pushLogs(d, false);
     });
     child.stderr.on("data", (d) => {
       errBuf = (errBuf + d.toString()).slice(-4000);
+      pushLogs(d, true);
     });
     child.on("error", (err) => {
       clearTimeout(timeout);
@@ -161,12 +180,14 @@ async function bootDevServer(packageJson) {
     );
     devProcess = child;
     child.stdout.on("data", (chunk) => {
+      pushLogs(chunk, false);
       const text = chunk.toString();
       if (text.includes("localhost") || text.includes(String(DEV_PORT)) || text.includes("ready")) {
         devStatus = "ready";
       }
     });
     child.stderr.on("data", (chunk) => {
+      pushLogs(chunk, true);
       lastError = (lastError + chunk.toString()).slice(-2000);
     });
     child.on("exit", (code) => {
@@ -239,6 +260,15 @@ const server = http.createServer(async (req, res) => {
   if (url === "/_ezzo/health" && req.method === "GET") {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ ok: true, status: devStatus, error: lastError || undefined }));
+    return;
+  }
+
+  if (url.startsWith("/_ezzo/logs") && req.method === "GET") {
+    const parsed = new URL(url, "http://container");
+    const since = Number(parsed.searchParams.get("since") ?? "0") || 0;
+    const entries = logRing.filter((e) => e.seq > since);
+    res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+    res.end(JSON.stringify({ status: devStatus, seq: logSeq, entries }));
     return;
   }
 

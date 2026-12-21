@@ -1716,6 +1716,18 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
       },
     )
 
+    .get("/rpc/sandboxes/:sessionId/logs", async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+      if (!sandbox) return c.json({ error: "Remote preview sandboxes are not configured" }, 503);
+
+      const sessionId = c.req.param("sessionId");
+      const since = Number(c.req.query("since") ?? "0") || 0;
+      if (!sandbox.getLogs) return c.json({ status: "running", seq: since, entries: [] });
+      const data = await sandbox.getLogs(sessionId, since);
+      return c.json(data);
+    })
+
     .delete("/rpc/sandboxes/:sessionId", async (c) => {
       const actor = await resolveActor(c.req.raw);
       if (!actor) return c.json({ error: "Unauthorized" }, 401);

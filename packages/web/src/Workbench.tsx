@@ -1,4 +1,11 @@
-import { type Draft, runAgent, siteHas } from "@ezzo-low/ai";
+import {
+  type Draft,
+  enhancePrompt,
+  modelFrom,
+  type PromptImage,
+  runAgent,
+  siteHas,
+} from "@ezzo-low/ai";
 import type { Files, Node as GNode, Graph } from "@ezzo-low/graph";
 import { BundlerRuntime, type PreviewRuntime } from "@ezzo-low/preview";
 import {
@@ -137,6 +144,69 @@ export function Workbench({
   const [preview, setPreview] = useState<PreviewState>("idle");
   const [updating, setUpdating] = useState(false);
   const [log, setLog] = useState<string[]>([]);
+  // Bolt-grade Vibe Studio state: preview-first tabs, responsive viewport, console drawer, vibe auto-apply, multimodal screenshots & prompt enhancer
+  const [tab, setTab] = useState<"preview" | "code" | "diff">("preview");
+  const [viewport, setViewport] = useState<"desktop" | "tablet" | "mobile">("desktop");
+  const [showConsole, setShowConsole] = useState(false);
+  const [vibeMode, setVibeMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("ezzo-low.vibeMode") !== "false";
+    } catch {
+      return true;
+    }
+  });
+  const [images, setImages] = useState<PromptImage[]>([]);
+  const [enhancing, setEnhancing] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const toggleVibeMode = (next: boolean) => {
+    setVibeMode(next);
+    try {
+      localStorage.setItem("ezzo-low.vibeMode", String(next));
+    } catch {
+      // ignore storage restrictions
+    }
+  };
+
+  const attachImageFiles = useCallback((fileList: FileList | File[]) => {
+    const incoming = Array.from(fileList).filter((f) => f.type.startsWith("image/"));
+    for (const file of incoming.slice(0, 4)) {
+      if (file.size > 4 * 1024 * 1024) continue;
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") {
+          const dataUrl = reader.result;
+          setImages((prev) => [
+            ...prev.slice(-3),
+            { dataUrl, name: file.name || "screenshot.png" },
+          ]);
+        }
+      };
+      reader.readAsDataURL(file);
+    }
+  }, []);
+
+  const handleEnhance = useCallback(async () => {
+    const raw = draft.trim();
+    if (!raw || busy || enhancing) return;
+    if (!ai.connected) return setShowSettings(true);
+    setEnhancing(true);
+    try {
+      const model = modelFrom({
+        apiKey: ai.apiKey,
+        model: settings.model,
+        baseUrl: ai.baseUrl,
+        fetch: ai.fetch,
+      });
+      const improved = await enhancePrompt({ model, draft: raw, template, files });
+      if (improved) setDraft(improved);
+      input.current?.focus();
+    } catch {
+      // Keep original draft on transient provider error
+    } finally {
+      setEnhancing(false);
+    }
+  }, [draft, busy, enhancing, ai, settings.model, template, files]);
 
   // What the editor and the preview show: the project plus anything proposed and not yet decided.
   // Only the finished files of a draft change what is shown; the text being typed does not, so the preview's
@@ -250,15 +320,15 @@ export function Workbench({
     }
   }, [template, backend, stackId, node.name, addLog, addError]);
 
-  // A client-side project previews instantly, so start it straight away. One that needs a dev
-  // server takes a while and downloads a runtime, so that waits for the user to ask.
+  // Auto-start client bundler previews AND warm Cloudflare Container SSR previews immediately on open.
+  // Local WebContainers remain opt-in to avoid heavy browser boot until requested.
   useEffect(() => {
-    if (template.preview === "bundler") void start();
+    if (template.preview === "bundler" || backend.capabilities.remotePreviews) void start();
     return () => {
       runId.current++;
       void runtime.current?.stop();
     };
-  }, [template, start]);
+  }, [template, backend.capabilities.remotePreviews, start]);
 
   // Push edits (typed or proposed) into the running preview shortly after they stop.
   useEffect(() => {
@@ -308,10 +378,12 @@ export function Workbench({
   /** `mode` "build" sends a confirmed plan as the request; otherwise a blank site gets a plan first. */
   const send = async (text?: string, round?: number, mode?: "build") => {
     const typed = (text ?? draft).trim();
-    const planning = round === undefined && mode !== "build" && blank && !proposal;
+    // In Vibe Mode (Auto-apply), skip the 2-turn Plan gate and stream directly into live code + preview!
+    const planning = !vibeMode && round === undefined && mode !== "build" && blank && !proposal;
     const waiting = blank ? pendingPlan : undefined;
     const request = planning && waiting ? changeRequest(waiting, typed) : typed;
     const label = mode === "build" && pendingPlan ? pendingPlan.request : typed;
+    const attachedImages = text === undefined ? images : [];
     // A ref, not only `busy`: two sends in the same frame both see busy as false.
     if (!request || busy || accepting || sending.current) return;
     if (!ai.connected) return setShowSettings(true);
@@ -329,12 +401,25 @@ export function Workbench({
     setCarried(previous);
     setProposal(undefined);
     // A request made by a button (a fix) must not wipe what the person is typing.
-    if (text === undefined) setDraft("");
+    if (text === undefined) {
+      setDraft("");
+      setImages([]);
+    }
     following.current = { picked: false };
     const focus = node.id;
     const { append } = conversation.writer();
     const past = pastMessages(messages);
-    append(message("user", mode === "build" ? "Build this plan." : typed, { focus }));
+    append(
+      message(
+        "user",
+        mode === "build"
+          ? "Build this plan."
+          : attachedImages.length > 0
+            ? `${typed} [${attachedImages.length} image${attachedImages.length > 1 ? "s" : ""} attached]`
+            : typed,
+        { focus },
+      ),
+    );
     if (planning) {
       try {
         const result = await run(({ model, signal, onEvent }) =>
@@ -385,6 +470,7 @@ export function Workbench({
           },
           request,
           history: past,
+          ...(attachedImages.length > 0 ? { images: attachedImages } : {}),
           onEvent: (e) => {
             if (e.type !== "draft") return onEvent(e);
             setDrafting((prev) => ({
@@ -437,17 +523,43 @@ export function Workbench({
         },
       );
       if (proposed && changed.length > 0) {
-        setProposal({
+        const nextProposal: FileProposal = {
           ...proposed,
           // The undo point is named after what the person asked for, not the long plan text.
           request: previous ? `${previous.request}, then: ${label}` : label,
           messageId: reply.id,
           base: Object.fromEntries(changed.map((p) => [p, files[p] ?? ""])),
-        });
+        };
         // The person's own pick stays; otherwise show what this turn changed.
         if (!following.current.picked) setOpen(thisTurn[0] ?? changed[0]!);
+        append(reply);
+        if (vibeMode && proposed.rejected.length === 0) {
+          // Vibe Mode (Auto-apply): immediately commit files with a 1-click Undo checkpoint on `reply.id`
+          setAccepting(true);
+          void onAccept(
+            nextProposal.files,
+            nextProposal.base,
+            nextProposal.request,
+            nextProposal.messageId,
+          )
+            .then((ok) => {
+              if (!ok) {
+                setProposal(nextProposal);
+                setShowDiff(true);
+                return;
+              }
+              setNotes(changeNotes(template.kit, files, nextProposal.files));
+              heal.current = healing ? { round: healing.round, last: healing.sig } : { round: 0 };
+              setArmed(true);
+              setTab("preview");
+            })
+            .finally(() => setAccepting(false));
+          return;
+        }
+        setProposal(nextProposal);
         setShowDiff(true);
         setFix(healing);
+        return;
       }
       if (!proposed || changed.length === 0) cancelHeal();
       append(reply);
@@ -564,6 +676,9 @@ export function Workbench({
           ? "Failed to start"
           : "Not started";
 
+  const proposalCount = proposal ? Object.keys(proposal.files).length : 0;
+  const draftPaths = draftFiles ? Object.keys(draftFiles) : [];
+
   return (
     <div className="workbench">
       <div className="wb-bar">
@@ -572,16 +687,62 @@ export function Workbench({
         </button>
         <b>{node.name}</b>
         <span className="pill">{template.label}</span>
-        <span className="pill">{String(node.props.path)}</span>
+        <div className="wb-tabs" role="tablist" aria-label="Workspace view">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "preview"}
+            className={tab === "preview" ? "on" : ""}
+            onClick={() => setTab("preview")}
+          >
+            Preview
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "code"}
+            className={tab === "code" ? "on" : ""}
+            onClick={() => setTab("code")}
+          >
+            Code
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "diff"}
+            className={tab === "diff" ? "on" : ""}
+            onClick={() => {
+              setTab("diff");
+              setShowDiff(true);
+            }}
+          >
+            Diff
+            {proposalCount > 0 && <span className="wb-badge">{proposalCount}</span>}
+          </button>
+        </div>
         <span className="wb-bar-end">
+          <label
+            className="wb-vibe-toggle"
+            title="Auto-apply AI changes directly to the live preview (every turn still saves a 1-click Undo checkpoint)"
+          >
+            <input
+              type="checkbox"
+              checked={vibeMode}
+              onChange={(e) => toggleVibeMode(e.target.checked)}
+            />
+            Auto-apply
+          </label>
           {hasKit && !(pieces.layout && pieces.motion && pieces.data) && (
             <button
               type="button"
               disabled={busy || accepting || !!proposal}
               title="Adds the kit pieces this site was made without (layout pieces, motion classes, data pieces). Shown as a change to accept."
-              onClick={() => proposeFiles(kitUpgrade(template.kit, shown), "Update the design kit")}
+              onClick={() => {
+                proposeFiles(kitUpgrade(template.kit, shown), "Update the design kit");
+                setTab("diff");
+              }}
             >
-              Update the design kit
+              Update kit
             </button>
           )}
           {hasKit ? (
@@ -622,145 +783,35 @@ export function Workbench({
               className="primary"
               disabled={busy || accepting || !!proposal}
               title="Adds a theme file (the site's look) and ready-made components, and loads them. Shown as a change to accept."
-              onClick={() => proposeFiles(kitUpgrade(template.kit, files), "Add the design kit")}
+              onClick={() => {
+                proposeFiles(kitUpgrade(template.kit, files), "Add the design kit");
+                setTab("diff");
+              }}
             >
-              Add the design kit
+              Add design kit
             </button>
           )}
+          <button
+            type="button"
+            className={showConsole ? "primary" : ""}
+            onClick={() => setShowConsole((s) => !s)}
+            title="Toggle live dev server & build console"
+          >
+            Console
+            {errorCount > 0 && <span className="wb-badge err">{errorCount}</span>}
+          </button>
         </span>
       </div>
 
-      <nav className="wb-files" aria-label="Files">
-        {paths.map((path) => (
-          <button
-            type="button"
-            key={path}
-            className={path === open ? "on" : ""}
-            style={{ paddingLeft: 10 + 10 * (path.split("/").length - 1) }}
-            onClick={() => pick(path)}
-            title={path}
-          >
-            {path.split("/").at(-1)}
-            {(proposal ?? carried)?.files[path] !== undefined && (
-              <span className="tag">proposed</span>
-            )}
-            {isGenerated(path) && <span className="tag">generated</span>}
-          </button>
-        ))}
-      </nav>
-
-      <div className="wb-editor">
-        <div className="bar">
-          <span>{open}</span>
-          <span>
-            {diff ? (
-              <>
-                <span className="diff-stat">
-                  +{diffStat(diff).added} −{diffStat(diff).removed}
-                </span>{" "}
-                <button type="button" onClick={() => setShowDiff((v) => !v)}>
-                  {showDiff ? "Show file" : "Show changes"}
-                </button>
-                <button
-                  type="button"
-                  disabled={accepting}
-                  onClick={() => dropFile(open)}
-                  title="Leave this file out of the proposal; the project keeps its own version"
-                >
-                  Drop
-                </button>
-              </>
-            ) : isGenerated(open) ? (
-              "generated from the canvas · read-only"
-            ) : drafting || carried ? (
-              "draft · nothing is saved until you accept"
-            ) : proposal ? (
-              "proposal · accept or discard to edit"
-            ) : (
-              "editable"
-            )}
-          </span>
-        </div>
-        {diff && showDiff ? (
-          <pre className="wb-diff" title={`Proposed changes to ${open}`}>
-            {diff.map((line, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: a fixed rendering of one diff
-              <div key={i} className={`d-${line.kind}`}>
-                <span className="d-sign">
-                  {line.kind === "add" ? "+" : line.kind === "del" ? "−" : " "}
-                </span>
-                {line.text || " "}
-              </div>
-            ))}
-          </pre>
-        ) : (
-          <CodeEditor
-            path={open}
-            readOnly={readOnly}
-            value={editorText(open)}
-            yText={readOnly ? undefined : getCollabFileText?.(open)}
-            onChange={(next) => onWrite({ [open]: next })}
-          />
-        )}
-      </div>
-
-      <div className="wb-right">
-        <div className="wb-preview">
-          <div className="bar">
-            <span>
-              Preview ·{" "}
-              {preview === "starting" ? (
-                <Busy label="Starting…" />
-              ) : preview === "running" && updating ? (
-                <Busy label="Updating…" />
-              ) : (
-                status
-              )}
-            </span>
-            {errorCount > 0 && !busy && (
-              <button
-                type="button"
-                className="primary"
-                onClick={() => void send("The preview shows errors. Read them and fix the cause.")}
-                title="Ask the assistant to read the preview's errors and fix them"
-              >
-                Fix {errorCount} error{errorCount > 1 ? "s" : ""}
-              </button>
-            )}
-            <button type="button" onClick={() => void start()} disabled={preview === "starting"}>
-              {preview === "idle" ? "Start" : "Restart"}
-            </button>
-          </div>
-          {preview === "idle" && template.preview === "node" && (
-            <div className="wb-note">
-              {backend.capabilities.remotePreviews ? (
-                <>
-                  {template.label} needs a Node dev server. Starting the preview boots an isolated
-                  remote sandbox container for this workspace.
-                </>
-              ) : (
-                <>
-                  {template.label} needs a dev server. Starting the preview runs one inside this
-                  browser tab with WebContainers (a StackBlitz runtime, local non-commercial use).
-                  The first start installs the project's packages, usually in under a minute; later
-                  starts in this tab take seconds.
-                </>
-              )}
-            </div>
-          )}
-          <iframe ref={frame} title="Preview" className={preview === "idle" ? "hidden" : ""} />
-          {(preview === "starting" || preview === "failed") && (
-            <pre className="wb-log">{log.slice(-12).join("\n")}</pre>
-          )}
-        </div>
-
+      {/* Left Column: Full-height AI Vibe Chat */}
+      <div className="wb-chat-col">
         <div className="chat">
           <div className="chat-log">
             {messages.length === 0 && (
               <div className="sub">
-                Ask for a screen or a change, for example "a page that lists orders with a form to
-                add one". The assistant can call your API through the generated client, which has a
-                function per route on the canvas.
+                Describe any page, layout, or change — or paste a reference screenshot directly into
+                the box below. Your backend API routes are wired automatically through the generated
+                client.
                 {blank && !busy && (
                   <div className="starters">
                     {STARTERS.map((st) => (
@@ -782,8 +833,34 @@ export function Workbench({
             {messages.map((m) => (
               <MessageView key={m.id} message={m} siteName={siteName} goBack={goBack(m.id)} />
             ))}
-            {live && <LiveView live={live} idle="Writing…" />}
-            {blank && pendingPlan && !busy && !proposal && (
+            {live && (
+              <>
+                <LiveView live={live} idle="Building…" />
+                {(draftPaths.length > 0 || writingPath) && (
+                  <div className="wb-artifact">
+                    <div className="wb-artifact-head">
+                      <span>Streaming files</span>
+                      <span>
+                        {draftPaths.length +
+                          (writingPath && !draftPaths.includes(writingPath) ? 1 : 0)}{" "}
+                        file(s)
+                      </span>
+                    </div>
+                    <ul>
+                      {draftPaths.map((p) => (
+                        <li key={p} className="done">
+                          {p}
+                        </li>
+                      ))}
+                      {writingPath && !draftPaths.includes(writingPath) && (
+                        <li className="writing">Writing {writingPath}…</li>
+                      )}
+                    </ul>
+                  </div>
+                )}
+              </>
+            )}
+            {!vibeMode && blank && pendingPlan && !busy && !proposal && (
               <div className="proposal">
                 <div className="sub">Nothing is written until you accept the page.</div>
                 <button
@@ -814,7 +891,7 @@ export function Workbench({
                 <button
                   type="button"
                   className="primary"
-                  title="Asks the assistant for one change that fixes these. Shown as a change to accept."
+                  title="Asks the assistant for one change that fixes these."
                   onClick={() => void send(designFixRequest(notes))}
                 >
                   Fix these
@@ -855,15 +932,14 @@ export function Workbench({
                       .then((ok) => {
                         if (!ok) return;
                         setProposal((p) => (p === accepted ? undefined : p));
-                        // Watch the preview: a fix continues the chain, any other accept starts one.
                         setFix(undefined);
-                        // Only the assistant's own proposals: a look or the kit (no message) is not for auto-fixing.
                         if (!accepted.messageId) return;
                         setNotes(changeNotes(template.kit, files, accepted.files));
                         heal.current = chain
                           ? { round: chain.round, last: chain.sig }
                           : { round: 0 };
                         setArmed(true);
+                        setTab("preview");
                       })
                       .finally(() => {
                         acceptLock.current = false;
@@ -889,6 +965,24 @@ export function Workbench({
             <div ref={end} />
           </div>
           {showSettings && <SettingsForm />}
+          {images.length > 0 && (
+            <div className="wb-attachments">
+              {images.map((img, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: short ephemeral attachment strip
+                <span key={i} className="wb-attach-chip">
+                  <img src={img.dataUrl} alt={img.name ?? "Attachment"} />
+                  <span>{(img.name ?? "image").slice(0, 18)}</span>
+                  <button
+                    type="button"
+                    aria-label="Remove image"
+                    onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
           <form
             className="chat-input"
             onSubmit={(e) => {
@@ -896,16 +990,37 @@ export function Workbench({
               void send();
             }}
           >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              style={{ display: "none" }}
+              onChange={(e) => {
+                if (e.target.files) attachImageFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
             <textarea
               ref={input}
               aria-label="Message to the assistant"
               placeholder={
                 ai.connected
-                  ? "Describe a screen or a change"
+                  ? "Describe a screen, paste a screenshot, or ask for a change…"
                   : "Connect OpenRouter or add an API key first"
               }
               value={draft}
-              rows={2}
+              rows={3}
+              onPaste={(e) => {
+                const items = e.clipboardData?.files;
+                if (items && items.length > 0) {
+                  const hasImg = Array.from(items).some((f) => f.type.startsWith("image/"));
+                  if (hasImg) {
+                    e.preventDefault();
+                    attachImageFiles(items);
+                  }
+                }
+              }}
               onChange={(e) => {
                 setDraft(e.target.value);
                 cancelHeal();
@@ -918,9 +1033,26 @@ export function Workbench({
               }}
             />
             <div className="chat-actions">
-              <button type="button" onClick={() => setShowSettings((s) => !s)}>
-                {showSettings ? "Hide settings" : settings.model}
-              </button>
+              <div className="wb-preview-bar-group">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  title="Attach a reference screenshot or UI mockup (or paste directly)"
+                >
+                  + Image
+                </button>
+                <button
+                  type="button"
+                  disabled={!draft.trim() || busy || enhancing}
+                  onClick={() => void handleEnhance()}
+                  title="Expand your short prompt into a structured, design-aware specification"
+                >
+                  {enhancing ? "Enhancing…" : "✨ Enhance"}
+                </button>
+                <button type="button" onClick={() => setShowSettings((s) => !s)}>
+                  {showSettings ? "Hide settings" : settings.model.split("/").at(-1)}
+                </button>
+              </div>
               {busy ? (
                 <button
                   type="button"
@@ -939,6 +1071,215 @@ export function Workbench({
             </div>
           </form>
         </div>
+      </div>
+
+      {/* Right Column: Full-Height Preview / Code / Diff + Toggleable Console */}
+      <div className="wb-workspace">
+        <div className="wb-workspace-main">
+          {/* Preview stays mounted even on Code/Diff tabs so switching never reloads the iframe */}
+          <div className={`wb-preview${tab !== "preview" ? " hidden-tab" : ""}`}>
+            <div className="bar">
+              <span className="wb-preview-bar-group">
+                Preview ·{" "}
+                {preview === "starting" ? (
+                  <Busy label="Starting…" />
+                ) : preview === "running" && updating ? (
+                  <Busy label="Updating…" />
+                ) : (
+                  status
+                )}
+              </span>
+              <div className="wb-vp-group">
+                {(["desktop", "tablet", "mobile"] as const).map((vp) => (
+                  <button
+                    key={vp}
+                    type="button"
+                    className={viewport === vp ? "on" : ""}
+                    onClick={() => setViewport(vp)}
+                  >
+                    {vp === "desktop" ? "Desktop" : vp === "tablet" ? "Tablet" : "Mobile"}
+                  </button>
+                ))}
+              </div>
+              <span className="wb-preview-bar-group">
+                {errorCount > 0 && !busy && (
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() =>
+                      void send("The preview shows errors. Read them and fix the cause.")
+                    }
+                    title="Ask the assistant to read the preview's errors and fix them"
+                  >
+                    Fix {errorCount} error{errorCount > 1 ? "s" : ""}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void start()}
+                  disabled={preview === "starting"}
+                >
+                  {preview === "idle" ? "Start" : "Restart"}
+                </button>
+              </span>
+            </div>
+            {preview === "idle" && template.preview === "node" && (
+              <div className="wb-note">
+                {backend.capabilities.remotePreviews ? (
+                  <>Booting isolated Cloudflare Container preview for {template.label}…</>
+                ) : (
+                  <>
+                    {template.label} needs a dev server. Click <b>Start</b> to run it locally with
+                    WebContainers (StackBlitz local non-commercial runtime).
+                  </>
+                )}
+              </div>
+            )}
+            <div className={`wb-stage vp-${viewport}`}>
+              <iframe ref={frame} title="Preview" className={preview === "idle" ? "hidden" : ""} />
+            </div>
+            {(preview === "starting" || preview === "failed") && log.length > 0 && (
+              <pre className="wb-log">{log.slice(-10).join("\n")}</pre>
+            )}
+          </div>
+
+          {tab !== "preview" && (
+            <div className="wb-code-split">
+              <nav className="wb-files" aria-label="Files">
+                {paths.map((path) => (
+                  <button
+                    type="button"
+                    key={path}
+                    className={path === open ? "on" : ""}
+                    style={{ paddingLeft: 10 + 10 * (path.split("/").length - 1) }}
+                    onClick={() => pick(path)}
+                    title={path}
+                  >
+                    {path.split("/").at(-1)}
+                    {(proposal ?? carried)?.files[path] !== undefined && (
+                      <span className="tag">proposed</span>
+                    )}
+                    {isGenerated(path) && <span className="tag">generated</span>}
+                  </button>
+                ))}
+              </nav>
+
+              <div className="wb-editor">
+                <div className="bar">
+                  <span>{open}</span>
+                  <span>
+                    {diff ? (
+                      <>
+                        <span className="diff-stat">
+                          +{diffStat(diff).added} −{diffStat(diff).removed}
+                        </span>{" "}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextShow = !showDiff;
+                            setShowDiff(nextShow);
+                            setTab(nextShow ? "diff" : "code");
+                          }}
+                        >
+                          {tab === "diff" && showDiff ? "Show file" : "Show changes"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={accepting}
+                          onClick={() => dropFile(open)}
+                          title="Leave this file out of the proposal; the project keeps its own version"
+                        >
+                          Drop
+                        </button>
+                      </>
+                    ) : isGenerated(open) ? (
+                      "generated from the canvas · read-only"
+                    ) : drafting || carried ? (
+                      "draft · nothing is saved until you accept"
+                    ) : proposal ? (
+                      "proposal · accept or discard to edit"
+                    ) : (
+                      "editable"
+                    )}
+                  </span>
+                </div>
+                {tab === "diff" && diff ? (
+                  <pre className="wb-diff" title={`Proposed changes to ${open}`}>
+                    {diff.map((line, i) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: a fixed rendering of one diff
+                      <div key={i} className={`d-${line.kind}`}>
+                        <span className="d-sign">
+                          {line.kind === "add" ? "+" : line.kind === "del" ? "−" : " "}
+                        </span>
+                        {line.text || " "}
+                      </div>
+                    ))}
+                  </pre>
+                ) : (
+                  <CodeEditor
+                    path={open}
+                    readOnly={readOnly}
+                    value={editorText(open)}
+                    yText={readOnly ? undefined : getCollabFileText?.(open)}
+                    onChange={(next) => onWrite({ [open]: next })}
+                  />
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {showConsole && (
+          <div className="wb-console">
+            <div className="bar">
+              <span>
+                Console ({log.length} line{log.length === 1 ? "" : "s"}
+                {errorCount > 0 ? ` · ${errorCount} error${errorCount === 1 ? "" : "s"}` : ""})
+              </span>
+              <span className="wb-preview-bar-group">
+                {errorCount > 0 && !busy && (
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() =>
+                      void send("The preview shows errors. Read them and fix the cause.")
+                    }
+                  >
+                    Fix with AI
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLog([]);
+                    errors.current = [];
+                    setErrorCount(0);
+                  }}
+                >
+                  Clear
+                </button>
+                <button type="button" onClick={() => setShowConsole(false)}>
+                  ×
+                </button>
+              </span>
+            </div>
+            <div className="wb-console-body">
+              {log.length === 0 ? (
+                <span className="muted">Waiting for preview output…</span>
+              ) : (
+                log.map((line, i) => (
+                  <div
+                    // biome-ignore lint/suspicious/noArrayIndexKey: append-only log stream
+                    key={i}
+                    className={`wb-console-line${line.startsWith("error in preview") ? " err" : ""}`}
+                  >
+                    {line}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
