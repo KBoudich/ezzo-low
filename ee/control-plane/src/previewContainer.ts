@@ -121,7 +121,13 @@ export class PreviewSandbox extends Container {
         return Response.json({ status: "expired", seq: 0, entries: [] }, { status: 410 });
       }
       const since = url.searchParams.get("since") ?? "0";
-      return this.containerFetch(`http://container/_ezzo/logs?since=${encodeURIComponent(since)}`);
+      try {
+        return await this.containerFetch(
+          `http://container/_ezzo/logs?since=${encodeURIComponent(since)}`,
+        );
+      } catch {
+        return Response.json({ status: "starting", seq: Number(since) || 0, entries: [] });
+      }
     }
 
     // Internal DO explicit stop
