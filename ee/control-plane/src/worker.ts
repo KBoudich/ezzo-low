@@ -330,11 +330,24 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
         },
         async getAccessToken(userId, provider) {
           const rows = await db
-            .select({ accessToken: baAccount.accessToken })
+            .select({
+              accountId: baAccount.accountId,
+              accessToken: baAccount.accessToken,
+            })
             .from(baAccount)
             .where(and(eq(baAccount.userId, userId), eq(baAccount.providerId, provider)))
             .limit(1);
-          return rows[0]?.accessToken ?? null;
+          const row = rows[0];
+          if (!row) return null;
+          try {
+            const res = await auth.api.getAccessToken({
+              body: { accountId: row.accountId, userId },
+            });
+            if (res?.accessToken) return res.accessToken;
+          } catch {
+            // Fall back to stored access token if Better Auth refresh is unavailable
+          }
+          return row.accessToken ?? null;
         },
       };
 
