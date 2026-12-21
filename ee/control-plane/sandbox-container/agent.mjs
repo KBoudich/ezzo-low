@@ -6,6 +6,7 @@ import path from "node:path";
 const WORKSPACE = "/workspace";
 const AGENT_PORT = 4320;
 const DEV_PORT = 4321;
+const proxyAgent = new http.Agent({ keepAlive: true, maxSockets: 16 });
 
 let devProcess = null;
 let installProcess = null;
@@ -272,39 +273,66 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // Reverse-proxy all preview traffic to local dev server on DEV_PORT
-  const proxyReq = http.request(
-    {
-      hostname: "127.0.0.1",
-      port: DEV_PORT,
-      path: url,
-      method: req.method,
-      headers: { ...req.headers, host: `localhost:${DEV_PORT}` },
-    },
-    (proxyRes) => {
-      devStatus = "ready";
-      res.writeHead(proxyRes.statusCode || 200, proxyRes.headers);
-      proxyRes.pipe(res);
-    },
-  );
-  proxyReq.on("error", () => {
-    if (req.headers["x-ezzo-poll"] === "1") {
+  // Reverse-proxy all preview traffic to local dev server on DEV_PORT.
+  // Use a bounded keep-alive agent + 1 quick retry when devStatus === "ready" so bursts of 30+
+  // parallel Vite/Astro ESM module requests on 0.25 vCPU never trip ECONNRESET -> 202 HTML.
+  const proxyAttempt = (attempt) => {
+    const proxyReq = http.request(
+      {
+        agent: proxyAgent,
+        hostname: "127.0.0.1",
+        port: DEV_PORT,
+        path: url,
+        method: req.method,
+        headers: { ...req.headers, host: `localhost:${DEV_PORT}` },
+      },
+      (proxyRes) => {
+        devStatus = "ready";
+        res.writeHead(proxyRes.statusCode || 200, proxyRes.headers);
+        proxyRes.pipe(res);
+      },
+    );
+    proxyReq.on("error", () => {
+      if (devStatus === "ready" && attempt < 2 && (req.method === "GET" || req.method === "HEAD")) {
+        setTimeout(() => proxyAttempt(attempt + 1), 150 * (attempt + 1));
+        return;
+      }
+      if (req.headers["x-ezzo-poll"] === "1") {
+        res.writeHead(202, {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+        });
+        res.end(
+          JSON.stringify({
+            status: devStatus,
+            message: statusMessage(devStatus, lastError),
+          }),
+        );
+        return;
+      }
+      // Never serve HTML loading page for JS/CSS subresource requests (avoids strict MIME errors)
+      const dest = req.headers["sec-fetch-dest"];
+      if (dest && dest !== "document" && dest !== "iframe") {
+        res.writeHead(503, {
+          "content-type": "text/plain; charset=utf-8",
+          "cache-control": "no-store",
+        });
+        res.end("Preview dev server is starting");
+        return;
+      }
       res.writeHead(202, {
-        "content-type": "application/json; charset=utf-8",
+        "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
       });
-      res.end(
-        JSON.stringify({
-          status: devStatus,
-          message: statusMessage(devStatus, lastError),
-        }),
-      );
-      return;
+      res.end(loadingHtml(devStatus, lastError));
+    });
+    if (req.method === "GET" || req.method === "HEAD") {
+      proxyReq.end();
+    } else {
+      req.pipe(proxyReq);
     }
-    res.writeHead(202, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-    res.end(loadingHtml(devStatus, lastError));
-  });
-  req.pipe(proxyReq);
+  };
+  proxyAttempt(0);
 });
 
 server.listen(AGENT_PORT, "0.0.0.0", () => {
