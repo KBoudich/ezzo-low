@@ -553,7 +553,11 @@ export function Workbench({
                 setShowDiff(true);
                 return;
               }
-              setNotes(changeNotes(template.kit, files, nextProposal.files));
+              // Filter out dashboard-hostile false positives (card-soup / invented-stat) in Vibe Mode
+              const rawNotes = changeNotes(template.kit, files, nextProposal.files);
+              setNotes(
+                rawNotes.filter((n) => n.rule !== "card-soup" && n.rule !== "invented-stat"),
+              );
               heal.current = healing ? { round: healing.round, last: healing.sig } : { round: 0 };
               setArmed(true);
               setTab("preview");

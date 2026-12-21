@@ -13,7 +13,7 @@ COPY agent.mjs /app/agent.mjs
 # install from local disk in ~1-2s with zero npm registry downloads.
 ENV BUN_INSTALL_CACHE_DIR=/opt/bun-cache
 RUN mkdir -p /workspace /opt/bun-cache /tmp/prewarm && \
-    printf '%s\n' '{"name":"prewarm","private":true,"dependencies":{"astro":"^5.18.2","astro-sst":"^3.1.4","next":"15.5.29","react":"^19.1.0","react-dom":"^19.1.0","lucide-react":"1.68.0","@fontsource-variable/urbanist":"5.3.0","@fontsource-variable/inter":"5.3.0","@fontsource-variable/plus-jakarta-sans":"5.3.0","@fontsource-variable/jetbrains-mono":"5.3.0","tailwindcss":"^3.4.17","postcss":"^8.4.49","autoprefixer":"^10.4.20","typescript":"^5.6.3"}}' > /tmp/prewarm/package.json && \
+    printf '%s\n' '{"name":"prewarm","private":true,"dependencies":{"astro":"^5.18.2","astro-sst":"^3.1.4","@tailwindcss/vite":"^4.1.0","next":"15.5.29","react":"^19.1.0","react-dom":"^19.1.0","lucide-react":"1.68.0","@fontsource-variable/urbanist":"5.3.0","@fontsource-variable/inter":"5.3.0","@fontsource-variable/plus-jakarta-sans":"5.3.0","@fontsource-variable/jetbrains-mono":"5.3.0","tailwindcss":"^4.1.0","postcss":"^8.4.49","autoprefixer":"^10.4.20","typescript":"^5.6.3"}}' > /tmp/prewarm/package.json && \
     cd /tmp/prewarm && bun install --no-save --no-progress && \
     rm -rf /tmp/prewarm && \
     chown -R node:node /workspace /app /opt/bun-cache

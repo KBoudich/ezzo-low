@@ -27,24 +27,32 @@ const files: Files = {
       scripts: { dev: "astro dev", build: "astro build" },
       dependencies: {
         ...Object.fromEntries(lookById(DEFAULT_LOOK).fonts.map((f) => [f.pkg, FONT_VERSION])),
+        "@tailwindcss/vite": "^4.1.0",
         astro: "^5.18.2",
         "astro-sst": "^3.1.4",
+        tailwindcss: "^4.1.0",
       },
     },
     null,
     2,
   )}\n`,
-  "astro.config.mjs": `import aws from "astro-sst";
+  "astro.config.mjs": `import tailwindcss from "@tailwindcss/vite";
+import aws from "astro-sst";
 import { defineConfig } from "astro/config";
 
-export default defineConfig({ output: "server", adapter: aws() });
+export default defineConfig({
+  output: "server",
+  adapter: aws(),
+  vite: { plugins: [tailwindcss()] },
+});
 `,
   "tsconfig.json": `${JSON.stringify({ extends: "astro/tsconfigs/strict" }, null, 2)}\n`,
   "src/env.d.ts": `/// <reference types="astro/client" />
 `,
   "src/styles/theme.css": themeCss(DEFAULT_LOOK),
   "src/styles/kit.css": ASTRO_KIT_CSS,
-  "src/styles/global.css": `/* Your own styles. The look itself lives in theme.css; the components in kit.css. */
+  "src/styles/global.css": `@import "tailwindcss";
+/* Your own styles. Tailwind v4 utilities + CSS variables from theme.css + kit.css classes are all available. */
 `,
   "src/layouts/Layout.astro": `---
 ${fontImports(DEFAULT_LOOK)}import "../styles/theme.css";
@@ -148,11 +156,11 @@ export const astro: Template = {
   },
   ai: {
     summary:
-      "Astro 5 with server rendering, TypeScript and plain CSS. Pages are .astro files in src/pages; src/layouts/Layout.astro wraps them and loads src/styles/theme.css (the look), kit.css (the components) and global.css (page-specific styles).",
+      "Astro 5 with server rendering, TypeScript, and Tailwind CSS v4 (@tailwindcss/vite). Pages live in src/pages/*.astro, reusable components in src/components/*.astro, and src/layouts/Layout.astro loads src/styles/theme.css (the look's CSS variables), kit.css, and global.css (Tailwind v4).",
     rules: [
-      "Write .astro components and pages. Use plain HTML forms and server-side code in the frontmatter; do not add UI frameworks or npm packages.",
+      "Write modular .astro components in src/components/ and compose them in src/pages/*.astro. Use Tailwind CSS v4 utilities paired with the Look's CSS variables (e.g. bg-[var(--surface)], text-[var(--ink)], border-[var(--line)], bg-[var(--accent)]) plus scoped <style> blocks when helpful.",
       "Every page must use the Layout component from src/layouts/Layout.astro.",
-      "Build pages from the classes in src/styles/kit.css; put page-specific CSS in src/styles/global.css or a scoped <style> block.",
+      "Use clean inline SVG icons (16-20px, stroke='currentColor', stroke-width='1.75') and rich client-side <script> interactivity (search, filter pills, sorting, modals/drawers, toast feedback).",
       ...DESIGN_RULES.map((r) => r.replace("the theme file", "src/styles/theme.css")),
     ],
     apiClient: "src/lib/api.ts",

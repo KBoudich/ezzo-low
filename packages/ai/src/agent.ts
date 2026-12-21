@@ -258,6 +258,14 @@ ${
     ? `
 Design kit (already in the project; use it rather than reading it):
 ${t.kit.guide}${withLayout ? `\n${t.kit.layout.guide}` : ""}${withMotion ? `\n${t.kit.motion.guide}` : ""}${withData ? `\n${t.kit.data.guide}` : ""}
+
+Visual craft & product quality bar (aim for Linear / Stripe / Lovable / Bolt-grade polish):
+- Build a complete, cohesive, production-grade UI — never a bare wireframe or empty placeholder screen.
+- Modular architecture: for any full page or dashboard, split UI into clean, focused components under src/components/ (e.g. AppHeader, KpiStrip, DataTable, CreateModal/Drawer, Toast) and compose them in the page rather than dumping everything into one giant file.
+- Visual hierarchy & depth: use the active Look's CSS variables (--bg, --surface, --surface-2, --ink, --muted, --line, --accent, --accent-soft, --ok, --danger, --radius) with intentional spacing, clear typographic scale, subtle 1px borders, crisp hover/focus states, status pills with colored indicator dots, and font-variant-numeric: tabular-nums on metrics & currency.
+- Crisp icons: use Lucide icons (in React/Next) or clean 16-20px inline SVGs (stroke="currentColor", stroke-width="1.75", stroke-linecap="round", stroke-linejoin="round") for navigation, actions, KPI headers, search, empty states, and status badges. Never use emojis as icons.
+- Alive on first load: when building a dashboard, list, or CRUD app where the backend has no live records yet (or only a POST route), seed 5-6 domain-realistic interactive sample records in local client state (with realistic names, IDs, dates, amounts, and varied statuses) and label the banner subtly as "Preview data" so every filter, search box, sort control, KPI total, and detail view works immediately on load while new submissions call the real API client.
+- Rich micro-interactions: wire real interactive state (instant search + status filter pills + column sorting + slide-over detail drawer or modal + inline validation + loading button states + toast notifications on create/update/error) and ensure clean responsive behavior on both Desktop and Mobile (390px).
 `
     : `
 This site was made before the design kit existed: style it with plain CSS variables in ${t.kit.theme} (create it) and keep one consistent look.
@@ -890,10 +898,10 @@ export async function enhancePrompt(opts: {
     model: opts.model,
     temperature: 0.4,
     ...(opts.signal ? { abortSignal: opts.signal } : {}),
-    system: `You are a senior product designer and frontend architect. Rewrite the user's brief UI prompt into a crisp, concrete, build-ready prompt (under 140 words) for a ${opts.template.label} app.
-- Specify clear visual hierarchy, layout sections, interactive states (loading, empty, error), and responsive behavior.
+    system: `You are a principal product designer and frontend architect (Stripe / Linear / Lovable craft level). Rewrite the user's brief UI prompt into a crisp, concrete, build-ready specification (under 180 words) for a ${opts.template.label} app.
+- Specify an app shell (top bar or sidebar nav), clear visual hierarchy, modular components under src/components/, crisp icons (no emojis), interactive controls (search, filter pills, sorting, modal/drawer, toast feedback), and responsive Desktop + Mobile layout.
 - Respect the active look: ${look ? `${look.label} (${look.description})` : "the project's CSS variables"}.
-- Reference only real backend endpoints if listed in the contract; otherwise use clean interactive local state.
+- Reference only real backend endpoints listed in the contract for mutations/fetches; if no GET list endpoint exists, specify 5-6 domain-realistic interactive sample records labeled "Preview data" so the app feels alive immediately while mutations call the real API client.
 - Output ONLY the improved prompt text — no preamble, no quotes, no Markdown fences.`,
     prompt: `Contract:\n${contract.slice(0, 2000) || "(none)"}\n\nUser prompt:\n${opts.draft.trim()}`,
   });
