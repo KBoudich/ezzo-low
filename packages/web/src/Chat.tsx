@@ -335,9 +335,14 @@ export function MessageView({
   const report = designUi ? readDesignReport(design) : undefined;
   const challenge = designUi?.challenge;
   const focus = m.metadata?.focus;
+  const isError = Boolean(m.metadata?.error);
+  const roleLabel = isError ? "Error" : m.role === "user" ? "You" : "Ezzo AI";
   return (
-    <div className={`msg ${m.metadata?.error ? "error" : m.role}`}>
-      {focus && <span className="msg-focus">{siteName ? siteName(focus) : focus}</span>}
+    <div className={`msg ${isError ? "error" : m.role}`}>
+      <div className="msg-head">
+        <span className={`msg-role ${isError ? "err" : m.role}`}>{roleLabel}</span>
+        {focus && <span className="msg-focus">{siteName ? siteName(focus) : focus}</span>}
+      </div>
       {image && <img className="msg-image" src={image.dataUrl} alt={`Picture: ${image.name}`} />}
       {steps.length > 0 && (
         <ul className="msg-steps">

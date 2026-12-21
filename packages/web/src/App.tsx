@@ -1971,6 +1971,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             {graph.nodes.length} parts · {graph.edges.length} links
           </span>
         </span>
+        <ThemeToggle />
       </header>
 
       <aside className="palette" aria-label="Component palette">
@@ -3522,6 +3523,42 @@ const idFromHash = (): string | undefined =>
 const openStack = (id?: string) => {
   location.hash = id ? `#/stack/${id}` : "";
 };
+
+const THEME_KEY = "ezzo-low.theme";
+function readInitialTheme(): "light" | "dark" {
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {
+    // ignore
+  }
+  return typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-color-scheme: dark)").matches
+    ? "dark"
+    : "light";
+}
+
+function ThemeToggle() {
+  const [theme, setTheme] = useState<"light" | "dark">(readInitialTheme);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem(THEME_KEY, theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+  return (
+    <button
+      type="button"
+      onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+      title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+      aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+    >
+      {theme === "dark" ? "☀ Light" : "☾ Dark"}
+    </button>
+  );
+}
 
 export function App() {
   const { api: workspaceApi } = useWorkspaceBackend();

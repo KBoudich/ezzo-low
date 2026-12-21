@@ -415,6 +415,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
 
   type StoredChat = Awaited<ReturnType<WorkspaceBackend["api"]["readChat"]>>;
   const memoryChats = new Map<string, Map<string, StoredChat>>();
+  const hydratedChats = new Set<string>();
   const chatStorageKey = (stackId: string) => `ezzo-cloud.chats.${stackId}`;
   const readStoredChats = (stackId: string): Map<string, StoredChat> => {
     try {
@@ -430,13 +431,48 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
     }
     return new Map(memoryChats.get(stackId) ?? []);
   };
-  const writeStoredChats = (stackId: string, map: Map<string, StoredChat>) => {
+  const writeStoredChats = (stackId: string, map: Map<string, StoredChat>, syncRemote = true) => {
     memoryChats.set(stackId, new Map(map));
+    const list = [...map.values()];
     try {
-      globalThis.localStorage?.setItem(chatStorageKey(stackId), JSON.stringify([...map.values()]));
+      globalThis.localStorage?.setItem(chatStorageKey(stackId), JSON.stringify(list));
     } catch {
       // Quota exceeded or private mode — keep in-memory copy
     }
+    if (syncRemote && options.useRemoteStacks) {
+      void cpRequest(`/rpc/stacks/${encodeURIComponent(stackId)}/chats`, {
+        method: "PUT",
+        body: JSON.stringify({ chats: list }),
+      }).catch(() => {});
+    }
+  };
+  const ensureChatsHydrated = async (stackId: string): Promise<Map<string, StoredChat>> => {
+    const local = readStoredChats(stackId);
+    if (!options.useRemoteStacks || hydratedChats.has(stackId)) return local;
+    hydratedChats.add(stackId);
+    try {
+      const remote = await cpRequest<{ chats?: StoredChat[] }>(
+        `/rpc/stacks/${encodeURIComponent(stackId)}/chats`,
+      );
+      if (Array.isArray(remote.chats) && remote.chats.length > 0) {
+        const merged = new Map(local);
+        for (const c of remote.chats) {
+          const prev = merged.get(c.id);
+          if (!prev || (c.updatedAt ?? "") > (prev.updatedAt ?? "")) {
+            merged.set(c.id, c);
+          }
+        }
+        writeStoredChats(stackId, merged, false);
+        return merged;
+      }
+      if (local.size > 0) {
+        // Backfill existing localStorage chats to R2 once so they become cloud-persisted
+        writeStoredChats(stackId, local, true);
+      }
+    } catch {
+      // Fall back to local cache if offline
+    }
+    return local;
   };
 
   const cloudApi: WorkspaceBackend["api"] = options.useRemoteStacks
@@ -494,7 +530,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
         deleteStack: async (id) => client.deleteStack(id),
         profiles: async () => ({ cliAvailable: false, profiles: [] }),
         listChats: async (id) => {
-          const map = readStoredChats(id);
+          const map = await ensureChatsHydrated(id);
           return [...map.values()]
             .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
             .map(({ id: cid, title, updatedAt, messages }) => ({
@@ -505,7 +541,8 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
             }));
         },
         readChat: async (id, chatId) => {
-          const found = readStoredChats(id).get(chatId);
+          const map = await ensureChatsHydrated(id);
+          const found = map.get(chatId);
           if (!found) throw new Error("Conversation not found");
           return found;
         },

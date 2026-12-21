@@ -142,6 +142,7 @@ export function Workbench({
   const [accepting, setAccepting] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [preview, setPreview] = useState<PreviewState>("idle");
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
   const [log, setLog] = useState<string[]>([]);
   // Bolt-grade Vibe Studio state: preview-first tabs, responsive viewport, console drawer, vibe auto-apply, multimodal screenshots & prompt enhancer
@@ -311,6 +312,10 @@ export function Workbench({
       sent.current = { ...latest.current };
       await next.start(sent.current, frame.current, addLog);
       if (runId.current !== id) return;
+      const liveUrl =
+        (next as { previewUrl?: string | null }).previewUrl ??
+        (frame.current?.src && frame.current.src.startsWith("http") ? frame.current.src : null);
+      setPreviewUrl(liveUrl);
       setPreview("running");
     } catch (err) {
       if (runId.current !== id) return;
@@ -1088,6 +1093,17 @@ export function Workbench({
                 ) : (
                   status
                 )}
+                {preview === "running" && previewUrl && (
+                  <a
+                    className="wb-url-pill"
+                    href={previewUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={`Open live preview in new tab: ${previewUrl}`}
+                  >
+                    {previewUrl.replace(/^https?:\/\//, "")} ↗
+                  </a>
+                )}
               </span>
               <div className="wb-vp-group">
                 {(["desktop", "tablet", "mobile"] as const).map((vp) => (
@@ -1118,7 +1134,7 @@ export function Workbench({
                   <button
                     type="button"
                     onClick={() => {
-                      if (!frame.current || !frame.current.src) return;
+                      if (!frame.current?.src) return;
                       const base = frame.current.src.split(/[?&]_r=/)[0]!;
                       const sep = base.includes("?") ? "&" : "?";
                       frame.current.src = `${base}${sep}_r=${Date.now()}`;

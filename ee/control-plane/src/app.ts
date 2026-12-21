@@ -68,10 +68,18 @@ export interface UserFilesStore {
   delete?(stackId: string): Promise<void>;
 }
 
+export interface StackChatsStore {
+  get(stackId: string): Promise<unknown[]>;
+  put(stackId: string, chats: unknown[]): Promise<void>;
+  delete?(stackId: string): Promise<void>;
+}
+
 export interface ControlPlaneOptions {
   store: ControlPlaneStore;
   /** Optional persistent store for stack frontend/handler `userFiles` (backed by R2 in production). */
   userFilesStore?: UserFilesStore;
+  /** Optional persistent store for stack AI conversations (backed by R2 in production). */
+  chatsStore?: StackChatsStore;
   /** Ed25519 private key used to mint short-lived (5-min) Room JWTs. */
   roomSigningKey: CryptoKey;
   /** Resolves the authenticated session user from a request (backed by self-hosted `better-auth`). */
@@ -391,6 +399,18 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
       memoryUserFiles.delete(stackId);
     },
   };
+  const memoryChats = new Map<string, unknown[]>();
+  const chatsStore: StackChatsStore = options.chatsStore ?? {
+    async get(stackId) {
+      return memoryChats.get(stackId) ?? [];
+    },
+    async put(stackId, chats) {
+      memoryChats.set(stackId, chats);
+    },
+    async delete(stackId) {
+      memoryChats.delete(stackId);
+    },
+  };
   const activeSandboxByUser = new Map<string, string>();
 
   const healthPayload = async () => {
@@ -568,8 +588,43 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
       }
 
       const deleted = await store.deleteStack(stackId);
-      if (deleted) await userFilesStore.delete?.(stackId).catch(() => {});
+      if (deleted) {
+        await userFilesStore.delete?.(stackId).catch(() => {});
+        await chatsStore.delete?.(stackId).catch(() => {});
+      }
       return c.json({ ok: deleted });
+    })
+
+    .get("/rpc/stacks/:stackId/chats", async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const stackId = c.req.param("stackId");
+      const stack = await store.getStack(stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+      const chats = await chatsStore.get(stackId);
+      return c.json({ chats });
+    })
+
+    .put("/rpc/stacks/:stackId/chats", async (c) => {
+      const actor = await resolveActor(c.req.raw);
+      if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+      const stackId = c.req.param("stackId");
+      const stack = await store.getStack(stackId);
+      if (!stack) return c.json({ error: "Stack not found" }, 404);
+      const membership = await store.getMembership(stack.orgId, actor.userId);
+      if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+      const body = (await c.req.json().catch(() => ({}))) as { chats?: unknown };
+      if (!Array.isArray(body.chats)) {
+        return c.json({ error: "chats must be an array" }, 400);
+      }
+      await chatsStore.put(stackId, body.chats.slice(0, 50));
+      return c.json({ ok: true });
     })
 
     .get("/rpc/git/accounts", async (c) => {
