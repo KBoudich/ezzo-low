@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 
@@ -31,8 +31,17 @@ function safePath(relPath) {
 async function writeFiles(files) {
   for (const [rel, content] of Object.entries(files ?? {})) {
     const target = safePath(rel);
+    const next = String(content);
+    try {
+      // Skip writing identical files so we don't bump mtime on astro.config.mjs / package.json
+      // and trigger an unnecessary dev-server restart on warm container resume.
+      const prev = await readFile(target, "utf8");
+      if (prev === next) continue;
+    } catch {
+      // File doesn't exist yet
+    }
     await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(target, String(content), "utf8");
+    await writeFile(target, next, "utf8");
   }
 }
 
