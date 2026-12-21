@@ -62,8 +62,16 @@ export interface GitHubMirrorAdapter {
   mergePullRequest(input: { repoFullName: string; prNumber: number }): Promise<void>;
 }
 
+export interface UserFilesStore {
+  get(stackId: string): Promise<Record<string, string>>;
+  put(stackId: string, files: Record<string, string>): Promise<void>;
+  delete?(stackId: string): Promise<void>;
+}
+
 export interface ControlPlaneOptions {
   store: ControlPlaneStore;
+  /** Optional persistent store for stack frontend/handler `userFiles` (backed by R2 in production). */
+  userFilesStore?: UserFilesStore;
   /** Ed25519 private key used to mint short-lived (5-min) Room JWTs. */
   roomSigningKey: CryptoKey;
   /** Resolves the authenticated session user from a request (backed by self-hosted `better-auth`). */
@@ -273,6 +281,7 @@ const createStackRequest = z.object({
 const saveStackRequest = z.object({
   graph: Graph,
   name: z.string().min(1).max(120).optional(),
+  userFiles: z.record(z.string(), z.string()).optional(),
 });
 
 const stripeEventSchema = z.object({
@@ -370,6 +379,18 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
   } = options;
   const ttl = options.roomTokenTtlSeconds ?? 300;
   // Tracks each user's single active SSR preview container so starting a new one tears down the old one.
+  const memoryUserFiles = new Map<string, Record<string, string>>();
+  const userFilesStore: UserFilesStore = options.userFilesStore ?? {
+    async get(stackId) {
+      return memoryUserFiles.get(stackId) ?? {};
+    },
+    async put(stackId, files) {
+      memoryUserFiles.set(stackId, files);
+    },
+    async delete(stackId) {
+      memoryUserFiles.delete(stackId);
+    },
+  };
   const activeSandboxByUser = new Map<string, string>();
 
   const healthPayload = async () => {
@@ -498,11 +519,13 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
       const membership = await store.getMembership(stack.orgId, actor.userId);
       if (!membership) return c.json({ error: "Forbidden" }, 403);
 
+      const userFiles = await userFilesStore.get(stackId);
       return c.json({
         stack: {
           ...stack,
           headGraph: stack.headGraph ?? emptyGraph(stack.name),
         },
+        userFiles,
       });
     })
 
@@ -526,6 +549,9 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
 
       const body = c.req.valid("json");
       const updated = await store.updateStackHeadGraph(stackId, body.graph, body.name);
+      if (body.userFiles !== undefined) {
+        await userFilesStore.put(stackId, body.userFiles);
+      }
       return c.json({ stack: updated });
     })
 
@@ -542,6 +568,7 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
       }
 
       const deleted = await store.deleteStack(stackId);
+      if (deleted) await userFilesStore.delete?.(stackId).catch(() => {});
       return c.json({ ok: deleted });
     })
 

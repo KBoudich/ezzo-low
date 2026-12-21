@@ -358,8 +358,50 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
       const enforceLicense =
         env.BETTER_AUTH_URL.startsWith("https://") && env.ENFORCE_ENTERPRISE_LICENSE !== "false";
 
+      const snapshotsR2 = env.SNAPSHOTS as
+        | {
+            get(key: string): Promise<{ json(): Promise<unknown> } | null>;
+            put(
+              key: string,
+              value: string,
+              opts?: { httpMetadata?: { contentType?: string } },
+            ): Promise<unknown>;
+            delete(key: string): Promise<void>;
+          }
+        | undefined;
+
       const app = createControlPlaneApp({
         store,
+        ...(snapshotsR2
+          ? {
+              userFilesStore: {
+                async get(stackId) {
+                  try {
+                    const obj = await snapshotsR2.get(`stacks/${stackId}/user-files.json`);
+                    if (!obj) return {};
+                    const parsed = await obj.json();
+                    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+                      ? (parsed as Record<string, string>)
+                      : {};
+                  } catch {
+                    return {};
+                  }
+                },
+                async put(stackId, files) {
+                  await snapshotsR2.put(
+                    `stacks/${stackId}/user-files.json`,
+                    JSON.stringify(files),
+                    {
+                      httpMetadata: { contentType: "application/json; charset=utf-8" },
+                    },
+                  );
+                },
+                async delete(stackId) {
+                  await snapshotsR2.delete(`stacks/${stackId}/user-files.json`);
+                },
+              },
+            }
+          : {}),
         roomSigningKey: cachedPrivateKey,
         rooms,
         gitTokens,

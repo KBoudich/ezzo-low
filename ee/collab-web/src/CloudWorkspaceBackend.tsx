@@ -464,7 +464,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
           };
         },
         readStack: async (id) => {
-          const { stack } = await client.getStack(id);
+          const { stack, userFiles } = await client.getStack(id);
           return {
             meta: {
               id: stack.id,
@@ -474,11 +474,14 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
             },
             graph: stack.headGraph,
             code: "",
-            userFiles: {},
+            userFiles: userFiles ?? {},
           };
         },
         saveStack: async (id, saved) => {
-          const { stack } = await client.saveStack(id, { graph: saved.graph });
+          const { stack } = await client.saveStack(id, {
+            graph: saved.graph,
+            userFiles: saved.userFiles,
+          });
           return {
             meta: {
               id: stack.id,
