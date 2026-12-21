@@ -32,7 +32,7 @@ import { diffStat, lineDiff } from "./diff";
 import { keepDraft } from "./draft-files";
 import { errorSignature, HEAL_ROUNDS, healMessage, healQuietMs, nextHeal } from "./heal";
 import { buildRequest, changeRequest, isBlankSite, pendingPlanOf, STARTERS } from "./plan";
-import { SettingsForm, useAiConnection, useSettings } from "./settings";
+import { ModelPicker, SettingsForm, useAiConnection, useSettings } from "./settings";
 import { useWorkspaceBackend } from "./workspaceBackend";
 
 /** Files the assistant wants to write. Shown in the editor and the preview before being accepted. */
@@ -811,6 +811,13 @@ export function Workbench({
       {/* Left Column: Full-height AI Vibe Chat */}
       <div className="wb-chat-col">
         <div className="chat">
+          <div className="chat-head">
+            <ModelPicker />
+            <button type="button" onClick={() => setShowSettings((s) => !s)}>
+              {showSettings ? "Hide key" : ai.connected ? "Key ✓" : "Connect AI"}
+            </button>
+          </div>
+          {showSettings && <SettingsForm />}
           <div className="chat-log">
             {messages.length === 0 && (
               <div className="sub">
@@ -969,7 +976,6 @@ export function Workbench({
             )}
             <div ref={end} />
           </div>
-          {showSettings && <SettingsForm />}
           {images.length > 0 && (
             <div className="wb-attachments">
               {images.map((img, i) => (
@@ -1053,9 +1059,6 @@ export function Workbench({
                   title="Expand your short prompt into a structured, design-aware specification"
                 >
                   {enhancing ? "Enhancing…" : "✨ Enhance"}
-                </button>
-                <button type="button" onClick={() => setShowSettings((s) => !s)}>
-                  {showSettings ? "Hide settings" : settings.model.split("/").at(-1)}
                 </button>
               </div>
               {busy ? (

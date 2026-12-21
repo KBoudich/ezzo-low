@@ -1,5 +1,5 @@
 import { AI_PROXY_SENTINEL_KEY, type AiKeyStatus, OPENROUTER } from "@ezzo-low/ai";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useWorkspaceBackend } from "./workspaceBackend";
 
 /**
@@ -316,32 +316,111 @@ export function ModelPicker() {
   const settings = useSettings();
   const ai = useAiConnection();
   const fetched = useModelList(ai.proxyBaseUrl, settings.baseUrl, ai.connected);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const rootRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+
   const all = fetched.length > 0 ? fetched : MODELS;
-  const ids = all.includes(settings.model) ? all : [settings.model, ...all];
-  const groups = new Map<string, string[]>();
-  for (const id of ids) groups.set(providerOf(id), [...(groups.get(providerOf(id)) ?? []), id]);
+  const ids = useMemo(
+    () => (all.includes(settings.model) ? all : [settings.model, ...all]),
+    [all, settings.model],
+  );
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return ids;
+    return ids.filter((id) => id.toLowerCase().includes(q));
+  }, [ids, query]);
+  const groups = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const id of filtered) {
+      const p = providerOf(id);
+      map.set(p, [...(map.get(p) ?? []), id]);
+    }
+    return map;
+  }, [filtered]);
+
+  useEffect(() => {
+    if (!open) return;
+    searchRef.current?.focus();
+    const onDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const shortName = settings.model.includes("/")
+    ? settings.model.slice(settings.model.indexOf("/") + 1)
+    : settings.model;
+
   return (
-    <select
-      className="model-picker"
-      aria-label="Model"
-      title={
-        fetched.length > 0
-          ? `${fetched.length} models available from this endpoint`
-          : "Suggestions only: the endpoint's model list could not be loaded"
-      }
-      value={settings.model}
-      onChange={(e) => saveSettings({ ...settings, model: e.target.value })}
-    >
-      {[...groups].map(([provider, list]) => (
-        <optgroup key={provider} label={provider}>
-          {list.map((id) => (
-            <option key={id} value={id}>
-              {id.includes("/") ? id.slice(id.indexOf("/") + 1) : id}
-            </option>
-          ))}
-        </optgroup>
-      ))}
-    </select>
+    <div className="model-picker-wrap" ref={rootRef}>
+      <button
+        type="button"
+        className="model-picker-btn"
+        aria-label="Choose model"
+        aria-expanded={open}
+        title={
+          fetched.length > 0
+            ? `${settings.model} (${fetched.length} models available)`
+            : `${settings.model} (suggestions only)`
+        }
+        onClick={() => {
+          setOpen((v) => !v);
+          setQuery("");
+        }}
+      >
+        <span className="model-picker-label">{shortName}</span>
+        <span className="model-picker-caret" aria-hidden="true">
+          ▾
+        </span>
+      </button>
+      {open && (
+        <div className="model-picker-pop">
+          <input
+            ref={searchRef}
+            type="search"
+            className="model-picker-search"
+            placeholder={`Search ${ids.length} models…`}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <div className="model-picker-list">
+            {groups.size === 0 ? (
+              <div className="model-picker-empty">No models match "{query}"</div>
+            ) : (
+              [...groups].map(([provider, list]) => (
+                <div key={provider} className="model-picker-group">
+                  <div className="model-picker-provider">{provider}</div>
+                  {list.map((id) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`model-picker-opt${id === settings.model ? " on" : ""}`}
+                      onClick={() => {
+                        saveSettings({ ...settings, model: id });
+                        setOpen(false);
+                        setQuery("");
+                      }}
+                    >
+                      {id.includes("/") ? id.slice(id.indexOf("/") + 1) : id}
+                    </button>
+                  ))}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
