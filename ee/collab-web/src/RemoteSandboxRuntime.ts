@@ -179,6 +179,18 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       throw new Error(body.error ?? `Remote sandbox update failed (${res.status})`);
     }
+    // Reload the cross-origin preview iframe cleanly after file sync (Vite HMR WebSocket is not
+    // proxied over HTTP, so bumping a cache-buster guarantees the user sees every vibe edit live).
+    if (this.frame && this.session) {
+      const previewUrl = this.session.previewUrl;
+      const targetFrame = this.frame;
+      const delayMs = "package.json" in changed ? 1800 : 450;
+      setTimeout(() => {
+        if (this.frame !== targetFrame || !this.session) return;
+        const sep = previewUrl.includes("?") ? "&" : "?";
+        targetFrame.src = `${previewUrl}${sep}_r=${Date.now()}`;
+      }, delayMs);
+    }
   }
 
   async stop(options?: { destroy?: boolean }): Promise<void> {

@@ -1114,6 +1114,20 @@ export function Workbench({
                     Fix {errorCount} error{errorCount > 1 ? "s" : ""}
                   </button>
                 )}
+                {preview === "running" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!frame.current || !frame.current.src) return;
+                      const base = frame.current.src.split(/[?&]_r=/)[0]!;
+                      const sep = base.includes("?") ? "&" : "?";
+                      frame.current.src = `${base}${sep}_r=${Date.now()}`;
+                    }}
+                    title="Reload preview"
+                  >
+                    ↻
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void start()}

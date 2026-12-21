@@ -105,13 +105,15 @@ function runInstall() {
       reject(new Error(`Dependency installation timed out after 60s. ${errBuf || outBuf}`.trim()));
     }, 60_000);
     // CRITICAL: drain both stdout and stderr so the 64 KiB OS pipe buffer never fills and deadlocks the child!
+    // Note: bun install writes normal progress lines ("Resolving dependencies", "Saved lockfile") to stderr,
+    // so only flag lines matching ERROR_LINE_RE as errors (avoiding false "Fix N errors" badges on healthy boots).
     child.stdout.on("data", (d) => {
       outBuf = (outBuf + d.toString()).slice(-2000);
       pushLogs(d, false);
     });
     child.stderr.on("data", (d) => {
       errBuf = (errBuf + d.toString()).slice(-4000);
-      pushLogs(d, true);
+      pushLogs(d, false);
     });
     child.on("error", (err) => {
       clearTimeout(timeout);
