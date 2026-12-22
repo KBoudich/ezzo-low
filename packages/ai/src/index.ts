@@ -39,6 +39,7 @@ export {
   formatKeyHint,
   generatePkcePair,
   handleAiByokRequest,
+  type KeyVerifyResult,
   type ProviderConnectionStatus,
   type ProviderKeyEntry,
   parseCookieHeader,

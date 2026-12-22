@@ -4,6 +4,7 @@ import {
   getProvider,
   inferProviderFromBaseUrl,
   isProviderId,
+  type KeyVerifyResult,
   OPENROUTER,
   PROVIDERS,
   type ProviderConnectionStatus,
@@ -190,7 +191,10 @@ export function useAiConnection() {
           ...(baseUrl ? { baseUrl } : {}),
         }),
       });
-      const body = (await res.json().catch(() => ({}))) as AiKeyStatus & { error?: string };
+      const body = (await res.json().catch(() => ({}))) as AiKeyStatus & {
+        error?: string;
+        verification?: KeyVerifyResult;
+      };
       if (!res.ok) throw new Error(body.error ?? `Failed to save key (${res.status})`);
       setKeyStatus(body);
       const savedBase = body.providers?.[provider]?.baseUrl;
@@ -201,6 +205,27 @@ export function useAiConnection() {
           baseUrl: savedBase,
           baseUrls: { ...current.baseUrls, [provider]: savedBase },
         });
+      }
+      return body;
+    },
+    [proxyBaseUrl],
+  );
+
+  const verifyKey = useCallback(
+    async (provider: ProviderId): Promise<KeyVerifyResult> => {
+      const res = await fetch(`${proxyBaseUrl}/key/verify`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json", "x-ezzo-low": "1" },
+        body: JSON.stringify({ provider }),
+      });
+      const body = (await res.json().catch(() => ({}))) as KeyVerifyResult & { error?: string };
+      if (!res.ok) {
+        return {
+          ok: false,
+          verified: false,
+          message: body.message ?? body.error ?? `Verification failed (${res.status})`,
+        };
       }
       return body;
     },
@@ -259,6 +284,7 @@ export function useAiConnection() {
     fetch: proxyFetch,
     refresh,
     saveKey,
+    verifyKey,
     disconnectKey,
     openRouterConnectUrl,
   };
@@ -268,11 +294,15 @@ export type ModelInfo = {
   id: string;
   /** Reads images: true or false when the endpoint says, undefined when it does not. */
   vision?: boolean;
+  /** Chain-of-thought / reasoning model (o3, R1, QwQ, etc.). */
+  reasoning?: boolean;
+  /** Curated top pick for architecture & vibe coding. */
+  recommended?: boolean;
 };
 
 /**
  * The endpoint's model list. OpenRouter says what each model accepts (`architecture.input_modalities`);
- * normalized proxy responses may also carry `vision` directly.
+ * normalized proxy responses may also carry `vision`, `reasoning`, and `recommended` directly.
  */
 export function parseModels(body: unknown): ModelInfo[] {
   const data = (body as { data?: unknown })?.data;
@@ -282,6 +312,8 @@ export function parseModels(body: unknown): ModelInfo[] {
     const rec = m as {
       id?: unknown;
       vision?: unknown;
+      reasoning?: unknown;
+      recommended?: unknown;
       architecture?: { input_modalities?: unknown };
     };
     if (typeof rec.id !== "string") continue;
@@ -295,6 +327,8 @@ export function parseModels(body: unknown): ModelInfo[] {
     out.push({
       id: rec.id,
       ...(vision !== undefined ? { vision } : {}),
+      ...(rec.reasoning === true ? { reasoning: true } : {}),
+      ...(rec.recommended === true ? { recommended: true } : {}),
     });
   }
   return out.sort((a, b) => a.id.localeCompare(b.id));
@@ -324,6 +358,8 @@ async function fetchModels(
   return getProvider(provider).staticModels.map((m) => ({
     id: m.id,
     ...(m.vision !== undefined ? { vision: m.vision } : {}),
+    ...(m.reasoning ? { reasoning: true } : {}),
+    ...(m.recommended ? { recommended: true } : {}),
   }));
 }
 
@@ -337,6 +373,8 @@ function useModelInfos(
     getProvider(provider).staticModels.map((m) => ({
       id: m.id,
       ...(m.vision !== undefined ? { vision: m.vision } : {}),
+      ...(m.reasoning ? { reasoning: true } : {}),
+      ...(m.recommended ? { recommended: true } : {}),
     })),
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-fetch catalog when key connection changes
@@ -346,6 +384,8 @@ function useModelInfos(
       spec.staticModels.map((m) => ({
         id: m.id,
         ...(m.vision !== undefined ? { vision: m.vision } : {}),
+        ...(m.reasoning ? { reasoning: true } : {}),
+        ...(m.recommended ? { recommended: true } : {}),
       })),
     );
     const controller = new AbortController();
@@ -362,15 +402,6 @@ function useModelInfos(
     };
   }, [proxyBaseUrl, provider, baseUrl, connected]);
   return models;
-}
-
-function useModelList(
-  proxyBaseUrl: string,
-  provider: ProviderId,
-  baseUrl: string,
-  connected: boolean,
-): string[] {
-  return useModelInfos(proxyBaseUrl, provider, baseUrl, connected).map((m) => m.id);
 }
 
 /** What the endpoint says about each model, for a picker that has to know which ones read images. */
@@ -447,28 +478,46 @@ export function ModelPicker() {
   const settings = useSettings();
   const ai = useAiConnection();
   const spec = getProvider(settings.provider);
-  const fetched = useModelList(ai.proxyBaseUrl, settings.provider, settings.baseUrl, ai.connected);
+  const fetched = useModelInfos(ai.proxyBaseUrl, settings.provider, settings.baseUrl, ai.connected);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  const staticIds = useMemo(() => spec.staticModels.map((m) => m.id), [spec]);
-  const all = fetched.length > 0 ? fetched : staticIds;
-  const ids = useMemo(
-    () => (all.includes(settings.model) ? all : [settings.model, ...all]),
+  const visibleProviders = useMemo(
+    () => PROVIDERS.filter((p) => !p.localOnly || ai.allowLocalhost),
+    [ai.allowLocalhost],
+  );
+
+  const staticInfos = useMemo<ModelInfo[]>(
+    () =>
+      spec.staticModels.map((m) => ({
+        id: m.id,
+        ...(m.vision !== undefined ? { vision: m.vision } : {}),
+        ...(m.reasoning ? { reasoning: true } : {}),
+        ...(m.recommended ? { recommended: true } : {}),
+      })),
+    [spec],
+  );
+  const all = fetched.length > 0 ? fetched : staticInfos;
+  const items = useMemo(
+    () => (all.some((m) => m.id === settings.model) ? all : [{ id: settings.model }, ...all]),
     [all, settings.model],
   );
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return ids;
-    return ids.filter((id) => id.toLowerCase().includes(q));
-  }, [ids, query]);
+    if (!q) return items;
+    return items.filter((m) => m.id.toLowerCase().includes(q));
+  }, [items, query]);
+  const recommended = useMemo(
+    () => (query.trim() ? [] : filtered.filter((m) => m.recommended)),
+    [filtered, query],
+  );
   const groups = useMemo(() => {
-    const map = new Map<string, string[]>();
-    for (const id of filtered) {
-      const p = settings.provider === "openrouter" ? groupOf(id, "other") : spec.label;
-      map.set(p, [...(map.get(p) ?? []), id]);
+    const map = new Map<string, ModelInfo[]>();
+    for (const m of filtered) {
+      const p = settings.provider === "openrouter" ? groupOf(m.id, "other") : spec.label;
+      map.set(p, [...(map.get(p) ?? []), m]);
     }
     return map;
   }, [filtered, settings.provider, spec.label]);
@@ -493,6 +542,31 @@ export function ModelPicker() {
   const shortName = settings.model.includes("/")
     ? settings.model.slice(settings.model.indexOf("/") + 1)
     : settings.model;
+
+  const renderOption = (m: ModelInfo, keyPrefix = "") => (
+    <button
+      key={`${keyPrefix}${m.id}`}
+      type="button"
+      className={`model-picker-opt${m.id === settings.model ? " on" : ""}`}
+      onClick={() => {
+        saveSettings({ ...settings, model: m.id });
+        setOpen(false);
+        setQuery("");
+      }}
+    >
+      <span className="model-opt-name">
+        {settings.provider === "openrouter" && m.id.includes("/")
+          ? m.id.slice(m.id.indexOf("/") + 1)
+          : m.id}
+      </span>
+      {(m.vision || m.reasoning) && (
+        <span className="model-opt-badges">
+          {m.vision && <span className="model-badge vision">Vision</span>}
+          {m.reasoning && <span className="model-badge reasoning">Reasoning</span>}
+        </span>
+      )}
+    </button>
+  );
 
   return (
     <div className="model-picker-wrap" ref={rootRef}>
@@ -526,9 +600,8 @@ export function ModelPicker() {
       {open && (
         <div className="model-picker-pop">
           <div className="model-picker-providers" role="tablist" aria-label="AI providers">
-            {PROVIDERS.map((p) => {
+            {visibleProviders.map((p) => {
               const pConnected = Boolean(ai.providers[p.id]?.connected);
-              const disabled = Boolean(p.localOnly && !ai.allowLocalhost);
               const active = p.id === settings.provider;
               return (
                 <button
@@ -536,15 +609,8 @@ export function ModelPicker() {
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  disabled={disabled}
-                  title={
-                    disabled
-                      ? `${p.label} requires local OSS CLI (cannot reach localhost from Cloud)`
-                      : pConnected
-                        ? `${p.label} (connected)`
-                        : `${p.label} (add key in Settings)`
-                  }
-                  className={`provider-chip${active ? " on" : ""}${disabled ? " off" : ""}`}
+                  title={pConnected ? `${p.label} (connected)` : `${p.label} (add key in Settings)`}
+                  className={`provider-chip${active ? " on" : ""}`}
                   onClick={() => {
                     selectProvider(p.id);
                     setQuery("");
@@ -566,33 +632,24 @@ export function ModelPicker() {
             ref={searchRef}
             type="search"
             className="model-picker-search"
-            placeholder={`Search ${ids.length} ${spec.label} models…`}
+            placeholder={`Search ${items.length} ${spec.label} models…`}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
           <div className="model-picker-list">
+            {recommended.length > 0 && (
+              <div className="model-picker-group">
+                <div className="model-picker-provider">Recommended</div>
+                {recommended.map((m) => renderOption(m, "rec:"))}
+              </div>
+            )}
             {groups.size === 0 ? (
               <div className="model-picker-empty">No models match &ldquo;{query}&rdquo;</div>
             ) : (
               [...groups].map(([providerGroup, list]) => (
                 <div key={providerGroup} className="model-picker-group">
                   <div className="model-picker-provider">{providerGroup}</div>
-                  {list.map((id) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className={`model-picker-opt${id === settings.model ? " on" : ""}`}
-                      onClick={() => {
-                        saveSettings({ ...settings, model: id });
-                        setOpen(false);
-                        setQuery("");
-                      }}
-                    >
-                      {settings.provider === "openrouter" && id.includes("/")
-                        ? id.slice(id.indexOf("/") + 1)
-                        : id}
-                    </button>
-                  ))}
+                  {list.map((m) => renderOption(m))}
                 </div>
               ))
             )}
@@ -624,6 +681,11 @@ export function SettingsForm() {
     setOkMsg(null);
   }, [settings.provider, pStatus.baseUrl, settings.baseUrls, spec.defaultBaseUrl]);
 
+  const visibleProviders = useMemo(
+    () => PROVIDERS.filter((p) => !p.localOnly || ai.allowLocalhost),
+    [ai.allowLocalhost],
+  );
+
   const handleSaveManual = async (e: React.FormEvent) => {
     e.preventDefault();
     if (spec.requiresKey && !draftKey.trim()) return;
@@ -632,13 +694,33 @@ export function SettingsForm() {
     setError(null);
     setOkMsg(null);
     try {
-      await ai.saveKey(
+      const saved = await ai.saveKey(
         settings.provider,
         draftKey.trim(),
         spec.editableBaseUrl ? draftUrl.trim() : spec.defaultBaseUrl,
       );
       setDraftKey("");
-      setOkMsg(`${spec.label} saved securely in HttpOnly cookie.`);
+      setOkMsg(saved.verification?.message ?? `${spec.label} saved securely in HttpOnly cookie.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleVerify = async () => {
+    setBusy(true);
+    setError(null);
+    setOkMsg(null);
+    try {
+      const res = await ai.verifyKey(settings.provider);
+      if (res.ok && res.verified) {
+        setOkMsg(res.message ?? `${spec.label} key verified.`);
+      } else if (!res.ok) {
+        setError(res.message ?? `${spec.label} key verification failed.`);
+      } else {
+        setOkMsg(res.message ?? `${spec.label} endpoint reached.`);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -665,29 +747,21 @@ export function SettingsForm() {
   return (
     <div className="chat-settings">
       <div className="provider-grid" role="tablist" aria-label="Select AI provider">
-        {PROVIDERS.map((p) => {
+        {visibleProviders.map((p) => {
           const pConnected = Boolean(ai.providers[p.id]?.connected);
           const active = p.id === settings.provider;
-          const localDisabled = Boolean(p.localOnly && !ai.allowLocalhost);
           return (
             <button
               key={p.id}
               type="button"
               role="tab"
               aria-selected={active}
-              className={`provider-chip${active ? " on" : ""}${localDisabled ? " off" : ""}`}
+              className={`provider-chip${active ? " on" : ""}`}
               onClick={() => selectProvider(p.id)}
-              title={
-                localDisabled
-                  ? `${p.label} (Local OSS CLI only)`
-                  : pConnected
-                    ? `${p.label} connected`
-                    : p.label
-              }
+              title={pConnected ? `${p.label} connected` : p.label}
             >
               <span className={`provider-dot${pConnected ? " on" : ""}`} aria-hidden="true" />
               <span>{p.label}</span>
-              {localDisabled && <span className="provider-tag">CLI</span>}
             </button>
           );
         })}
@@ -732,11 +806,16 @@ export function SettingsForm() {
                     : pStatus.baseUrl || spec.defaultBaseUrl}
                 </div>
               </div>
-              {pStatus.source !== "env" && pStatus.source !== "local" && (
-                <button type="button" disabled={busy} onClick={() => void handleDisconnect()}>
-                  Disconnect
+              <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                <button type="button" disabled={busy} onClick={() => void handleVerify()}>
+                  {busy ? "Checking…" : "Verify"}
                 </button>
-              )}
+                {pStatus.source !== "env" && pStatus.source !== "local" && (
+                  <button type="button" disabled={busy} onClick={() => void handleDisconnect()}>
+                    Disconnect
+                  </button>
+                )}
+              </div>
             </div>
           ) : spec.id === "openrouter" ? (
             <a
@@ -876,6 +955,12 @@ export function SettingsForm() {
       <div className="sub">
         All provider keys are encrypted together with AES-256-GCM inside an <b>HttpOnly</b> cookie
         (invisible to JavaScript) and never stored in <code>localStorage</code> or our database.
+        {!ai.allowLocalhost && (
+          <>
+            {" "}
+            Local runtimes (Ollama, LM Studio) are available via <code>npx ezzo-low</code>.
+          </>
+        )}
       </div>
     </div>
   );

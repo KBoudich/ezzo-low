@@ -445,6 +445,81 @@ function buildStatus(vault: AiKeyVault | null, opts: AiByokHandlerOptions): AiKe
   };
 }
 
+export interface KeyVerifyResult {
+  ok: boolean;
+  verified: boolean;
+  status?: number;
+  modelCount?: number;
+  message?: string;
+}
+
+async function verifyProviderKey(
+  providerId: ProviderId,
+  baseUrl: string,
+  apiKey: string | undefined,
+  fetchImpl: typeof fetch,
+): Promise<KeyVerifyResult> {
+  const spec = getProvider(providerId);
+  const headers: Record<string, string> = {};
+  if (spec.protocol === "anthropic") {
+    if (apiKey) headers["x-api-key"] = apiKey;
+    headers["anthropic-version"] = ANTHROPIC_VERSION;
+  } else if (apiKey) {
+    headers.authorization = `Bearer ${apiKey}`;
+  }
+
+  // OpenRouter's /models is public (returns 200 even with a bad key), so verify against /auth/key.
+  const verifyUrl =
+    providerId === "openrouter" && baseUrl === OPENROUTER
+      ? `${OPENROUTER}/auth/key`
+      : `${baseUrl}/models`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const res = await fetchImpl(verifyUrl, { headers, signal: controller.signal });
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        verified: false,
+        status: res.status,
+        message: `${spec.label} rejected this API key (${res.status}). Double-check the key and try again.`,
+      };
+    }
+    if (res.ok) {
+      let modelCount: number | undefined;
+      if (verifyUrl.endsWith("/models")) {
+        const json = await res.json().catch(() => null);
+        if (json) modelCount = normalizeModelsResponse(providerId, json).length;
+      }
+      return {
+        ok: true,
+        verified: true,
+        status: res.status,
+        ...(modelCount !== undefined ? { modelCount } : {}),
+        message:
+          modelCount !== undefined
+            ? `${spec.label} verified (${modelCount} models available).`
+            : `${spec.label} key verified.`,
+      };
+    }
+    return {
+      ok: true,
+      verified: false,
+      status: res.status,
+      message: `${spec.label} saved (verification returned ${res.status}).`,
+    };
+  } catch {
+    return {
+      ok: true,
+      verified: false,
+      message: `${spec.label} saved (could not reach endpoint to verify).`,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Framework-agnostic Web Fetch handler for multi-provider BYOK AI key management
  * (AES-256-GCM HttpOnly cookies), 1-click OpenRouter OAuth PKCE, and streaming
@@ -473,11 +548,16 @@ export async function handleAiByokRequest(
     return Response.json(buildStatus(vault, opts));
   }
 
-  // PUT <prefix>/key -> encrypt provider key/baseUrl into multi-provider HttpOnly cookie
+  // PUT <prefix>/key -> verify (when requested) and encrypt provider key/baseUrl into multi-provider HttpOnly cookie
   if (subPath === "/key" && request.method === "PUT") {
-    let body: { provider?: unknown; apiKey?: unknown; baseUrl?: unknown };
+    let body: { provider?: unknown; apiKey?: unknown; baseUrl?: unknown; verify?: unknown };
     try {
-      body = (await request.json()) as { provider?: unknown; apiKey?: unknown; baseUrl?: unknown };
+      body = (await request.json()) as {
+        provider?: unknown;
+        apiKey?: unknown;
+        baseUrl?: unknown;
+        verify?: unknown;
+      };
     } catch {
       return Response.json({ error: "Invalid JSON body" }, { status: 400 });
     }
@@ -516,6 +596,14 @@ export async function handleAiByokRequest(
       );
     }
 
+    let verification: KeyVerifyResult | undefined;
+    if (body.verify !== false && (apiKey || spec.localOnly)) {
+      verification = await verifyProviderKey(providerId, baseUrl, apiKey || undefined, fetchImpl);
+      if (!verification.ok) {
+        return Response.json({ error: verification.message }, { status: 400 });
+      }
+    }
+
     const existing = (await readVault()) ?? { v: 2 as const, keys: {} };
     const nextVault: AiKeyVault = {
       v: 2,
@@ -538,7 +626,43 @@ export async function handleAiByokRequest(
         sameSite: opts.sameSite,
       }),
     );
-    return new Response(JSON.stringify(buildStatus(nextVault, opts)), { status: 200, headers });
+    return new Response(
+      JSON.stringify({
+        ...buildStatus(nextVault, opts),
+        ...(verification ? { verification } : {}),
+      }),
+      { status: 200, headers },
+    );
+  }
+
+  // POST <prefix>/key/verify -> verify an already-connected provider key without exposing it
+  if (subPath === "/key/verify" && request.method === "POST") {
+    let body: { provider?: unknown } = {};
+    try {
+      body = (await request.json()) as { provider?: unknown };
+    } catch {
+      // default to openrouter
+    }
+    const providerId: ProviderId = isProviderId(body.provider) ? body.provider : "openrouter";
+    const vault = await readVault();
+    const resolved = resolveProviderAuth(providerId, vault, opts);
+    if (!resolved) {
+      return Response.json(
+        {
+          ok: false,
+          verified: false,
+          message: `No ${getProvider(providerId).label} key connected.`,
+        },
+        { status: 404 },
+      );
+    }
+    const result = await verifyProviderKey(
+      providerId,
+      resolved.baseUrl,
+      resolved.apiKey,
+      fetchImpl,
+    );
+    return Response.json(result, { status: result.ok ? 200 : 400 });
   }
 
   // DELETE <prefix>/key[?provider=<id>] -> clear one provider or entire HttpOnly cookie

@@ -172,14 +172,96 @@ describe("BYOK AES-256-GCM HttpOnly cookie & OpenRouter PKCE helpers", () => {
       data: [{ id: "models/gemini-2.5-pro" }, { id: "models/gemini-2.5-flash" }],
     });
     expect(googleModels).toEqual([
-      { id: "gemini-2.5-flash", vision: true },
-      { id: "gemini-2.5-pro", vision: true },
+      { id: "gemini-2.5-flash", vision: true, recommended: true },
+      { id: "gemini-2.5-pro", vision: true, recommended: true },
     ]);
 
     const openaiModels = normalizeModelsResponse("openai", {
-      data: [{ id: "gpt-4.1" }, { id: "text-embedding-3-small" }, { id: "tts-1" }],
+      data: [{ id: "gpt-4.1" }, { id: "o3" }, { id: "text-embedding-3-small" }, { id: "tts-1" }],
     });
-    expect(openaiModels.map((m) => m.id)).toEqual(["gpt-4.1"]);
+    expect(openaiModels).toEqual([
+      { id: "gpt-4.1", vision: true, recommended: true },
+      { id: "o3", vision: true, reasoning: true },
+    ]);
+  });
+
+  test("verifies provider API keys on save and via /key/verify, rejecting 401/403 keys", async () => {
+    const mockFetch: typeof fetch = (async (input, init) => {
+      const headers = new Headers(init?.headers);
+      const url = String(input);
+      if (url === "https://api.anthropic.com/v1/models") {
+        if (headers.get("x-api-key") === "sk-ant-valid-12345") {
+          return Response.json({ data: [{ id: "claude-sonnet-4-5-20250929" }] });
+        }
+        return Response.json({ error: "invalid_api_key" }, { status: 401 });
+      }
+      if (url === "https://openrouter.ai/api/v1/auth/key") {
+        return headers.get("authorization") === "Bearer sk-or-valid-12345"
+          ? Response.json({ data: { label: "ok" } })
+          : Response.json({ error: "unauthorized" }, { status: 401 });
+      }
+      return Response.json({ data: [] });
+    }) as typeof fetch;
+
+    const opts = {
+      prefix: "/rpc/ai",
+      secret,
+      allowLocalhost: false,
+      secureCookie: true,
+      sameSite: "None" as const,
+      defaultReturnUrl: "https://low-staging.ezzo.app",
+      fetchImpl: mockFetch,
+    };
+
+    // Invalid Anthropic key is rejected with 400 before setting cookie
+    const badRes = await handleAiByokRequest(
+      new Request("https://api.ezzo.app/rpc/ai/key", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: "anthropic", apiKey: "sk-ant-bad" }),
+      }),
+      opts,
+    );
+    expect(badRes?.status).toBe(400);
+    expect(badRes?.headers.get("set-cookie")).toBeNull();
+
+    // Valid Anthropic key is verified, saved, and returns model count
+    const goodRes = await handleAiByokRequest(
+      new Request("https://api.ezzo.app/rpc/ai/key", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: "anthropic", apiKey: "sk-ant-valid-12345" }),
+      }),
+      opts,
+    );
+    expect(goodRes?.status).toBe(200);
+    const saved = (await goodRes!.json()) as {
+      verification?: { ok: boolean; verified: boolean; modelCount?: number };
+    };
+    expect(saved.verification?.ok).toBe(true);
+    expect(saved.verification?.verified).toBe(true);
+    expect(saved.verification?.modelCount).toBe(1);
+
+    // POST /key/verify checks OpenRouter key via /auth/key
+    const vaultToken = await encryptAiKeyVault(
+      { v: 2, keys: { openrouter: { apiKey: "sk-or-valid-12345", source: "manual" } } },
+      secret,
+    );
+    const verifyRes = await handleAiByokRequest(
+      new Request("https://api.ezzo.app/rpc/ai/key/verify", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: `${AI_KEY_COOKIE}=${encodeURIComponent(vaultToken)}`,
+        },
+        body: JSON.stringify({ provider: "openrouter" }),
+      }),
+      opts,
+    );
+    expect(verifyRes?.status).toBe(200);
+    const verified = (await verifyRes!.json()) as { ok: boolean; verified: boolean };
+    expect(verified.ok).toBe(true);
+    expect(verified.verified).toBe(true);
   });
 
   test("generates PKCE S256 pair and builds OpenRouter authorization URL", async () => {

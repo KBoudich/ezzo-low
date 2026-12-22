@@ -19,6 +19,8 @@ export interface StaticModel {
   id: string;
   label?: string;
   vision?: boolean;
+  reasoning?: boolean;
+  recommended?: boolean;
 }
 
 export interface ProviderSpec {
@@ -52,12 +54,12 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     requiresKey: true,
     envVar: "OPENROUTER_API_KEY",
     staticModels: [
-      { id: "anthropic/claude-sonnet-4.5", vision: true },
-      { id: "anthropic/claude-haiku-4.5", vision: true },
+      { id: "anthropic/claude-sonnet-4.5", vision: true, recommended: true },
+      { id: "anthropic/claude-haiku-4.5", vision: true, recommended: true },
       { id: "anthropic/claude-opus-4.5", vision: true },
-      { id: "openai/gpt-4.1", vision: true },
+      { id: "openai/gpt-4.1", vision: true, recommended: true },
       { id: "openai/gpt-4o", vision: true },
-      { id: "google/gemini-2.5-pro", vision: true },
+      { id: "google/gemini-2.5-pro", vision: true, recommended: true },
       { id: "google/gemini-2.5-flash", vision: true },
       { id: "deepseek/deepseek-chat-v3-0324", vision: false },
       { id: "x-ai/grok-3", vision: false },
@@ -73,10 +75,25 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     requiresKey: true,
     envVar: "ANTHROPIC_API_KEY",
     staticModels: [
-      { id: "claude-sonnet-4-5-20250929", label: "Claude Sonnet 4.5", vision: true },
+      {
+        id: "claude-sonnet-4-5-20250929",
+        label: "Claude Sonnet 4.5",
+        vision: true,
+        recommended: true,
+      },
       { id: "claude-opus-4-5-20251101", label: "Claude Opus 4.5", vision: true },
-      { id: "claude-haiku-4-5-20251001", label: "Claude Haiku 4.5", vision: true },
-      { id: "claude-3-7-sonnet-20250219", label: "Claude 3.7 Sonnet", vision: true },
+      {
+        id: "claude-haiku-4-5-20251001",
+        label: "Claude Haiku 4.5",
+        vision: true,
+        recommended: true,
+      },
+      {
+        id: "claude-3-7-sonnet-20250219",
+        label: "Claude 3.7 Sonnet",
+        vision: true,
+        reasoning: true,
+      },
       { id: "claude-3-5-sonnet-20241022", label: "Claude 3.5 Sonnet", vision: true },
     ],
   },
@@ -90,12 +107,12 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     requiresKey: true,
     envVar: "OPENAI_API_KEY",
     staticModels: [
-      { id: "gpt-4.1", vision: true },
-      { id: "gpt-4.1-mini", vision: true },
+      { id: "gpt-4.1", vision: true, recommended: true },
+      { id: "gpt-4.1-mini", vision: true, recommended: true },
       { id: "gpt-4o", vision: true },
       { id: "gpt-4o-mini", vision: true },
-      { id: "o3", vision: true },
-      { id: "o4-mini", vision: true },
+      { id: "o3", vision: true, reasoning: true },
+      { id: "o4-mini", vision: true, reasoning: true },
     ],
   },
   {
@@ -108,8 +125,8 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     requiresKey: true,
     envVar: "GOOGLE_GENERATIVE_AI_API_KEY",
     staticModels: [
-      { id: "gemini-2.5-pro", vision: true },
-      { id: "gemini-2.5-flash", vision: true },
+      { id: "gemini-2.5-pro", vision: true, recommended: true },
+      { id: "gemini-2.5-flash", vision: true, recommended: true },
       { id: "gemini-2.0-flash", vision: true },
     ],
   },
@@ -123,8 +140,8 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     requiresKey: true,
     envVar: "DEEPSEEK_API_KEY",
     staticModels: [
-      { id: "deepseek-chat", label: "DeepSeek V3", vision: false },
-      { id: "deepseek-reasoner", label: "DeepSeek R1", vision: false },
+      { id: "deepseek-chat", label: "DeepSeek V3", vision: false, recommended: true },
+      { id: "deepseek-reasoner", label: "DeepSeek R1", vision: false, reasoning: true },
     ],
   },
   {
@@ -137,10 +154,10 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     requiresKey: true,
     envVar: "GROQ_API_KEY",
     staticModels: [
-      { id: "llama-3.3-70b-versatile", vision: false },
-      { id: "meta-llama/llama-4-scout-17b-16e-instruct", vision: true },
-      { id: "qwen-qwq-32b", vision: false },
-      { id: "deepseek-r1-distill-llama-70b", vision: false },
+      { id: "llama-3.3-70b-versatile", vision: false, recommended: true },
+      { id: "meta-llama/llama-4-scout-17b-16e-instruct", vision: true, recommended: true },
+      { id: "qwen-qwq-32b", vision: false, reasoning: true },
+      { id: "deepseek-r1-distill-llama-70b", vision: false, reasoning: true },
     ],
   },
   {
@@ -153,8 +170,8 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     requiresKey: true,
     envVar: "XAI_API_KEY",
     staticModels: [
-      { id: "grok-3", vision: false },
-      { id: "grok-3-mini", vision: false },
+      { id: "grok-3", vision: false, recommended: true },
+      { id: "grok-3-mini", vision: false, reasoning: true },
       { id: "grok-2-vision-1212", vision: true },
     ],
   },
@@ -168,8 +185,8 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     requiresKey: true,
     envVar: "MISTRAL_API_KEY",
     staticModels: [
-      { id: "mistral-large-latest", vision: false },
-      { id: "codestral-latest", vision: false },
+      { id: "mistral-large-latest", vision: false, recommended: true },
+      { id: "codestral-latest", vision: false, recommended: true },
       { id: "mistral-medium-latest", vision: false },
       { id: "pixtral-large-latest", vision: true },
     ],
@@ -184,10 +201,10 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     localOnly: true,
     editableBaseUrl: true,
     staticModels: [
-      { id: "qwen2.5-coder:14b", vision: false },
+      { id: "qwen2.5-coder:14b", vision: false, recommended: true },
       { id: "qwen2.5-coder:7b", vision: false },
       { id: "llama3.3:70b", vision: false },
-      { id: "deepseek-r1:14b", vision: false },
+      { id: "deepseek-r1:14b", vision: false, reasoning: true },
     ],
   },
   {
@@ -200,7 +217,7 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     localOnly: true,
     editableBaseUrl: true,
     staticModels: [
-      { id: "qwen2.5-coder-14b-instruct", vision: false },
+      { id: "qwen2.5-coder-14b-instruct", vision: false, recommended: true },
       { id: "llama-3.3-70b-instruct", vision: false },
     ],
   },
@@ -249,12 +266,16 @@ export function inferProviderFromBaseUrl(baseUrl: string | undefined): ProviderI
 export interface NormalizedModel {
   id: string;
   vision?: boolean;
+  reasoning?: boolean;
+  recommended?: boolean;
 }
+
+const REASONING_RE = /(^|\/)(o1|o3|o4|r1|qwq|deepseek-r1|deepseek-reasoner)|thinking|reasoner/i;
 
 /** Normalizes live `/models` responses across OpenRouter, OpenAI, Anthropic, Gemini, and Ollama. */
 export function normalizeModelsResponse(providerId: ProviderId, body: unknown): NormalizedModel[] {
   const spec = getProvider(providerId);
-  const staticVision = new Map(spec.staticModels.map((m) => [m.id, m.vision]));
+  const staticById = new Map(spec.staticModels.map((m) => [m.id, m]));
   const rawList = Array.isArray((body as { data?: unknown })?.data)
     ? (body as { data: unknown[] }).data
     : Array.isArray((body as { models?: unknown })?.models)
@@ -288,6 +309,7 @@ export function normalizeModelsResponse(providerId: ProviderId, body: unknown): 
     if (seen.has(id)) continue;
     seen.add(id);
 
+    const staticMeta = staticById.get(id);
     const modalities = rec.architecture?.input_modalities;
     let vision: boolean | undefined;
     if (Array.isArray(modalities)) {
@@ -296,10 +318,17 @@ export function normalizeModelsResponse(providerId: ProviderId, body: unknown): 
       vision = !id.startsWith("claude-2") && !id.startsWith("claude-instant");
     } else if (providerId === "google") {
       vision = id.includes("gemini");
-    } else if (staticVision.has(id)) {
-      vision = staticVision.get(id);
+    } else if (staticMeta?.vision !== undefined) {
+      vision = staticMeta.vision;
     }
-    out.push({ id, ...(vision !== undefined ? { vision } : {}) });
+    const reasoning = staticMeta?.reasoning ?? (REASONING_RE.test(id) ? true : undefined);
+    const recommended = staticMeta?.recommended;
+    out.push({
+      id,
+      ...(vision !== undefined ? { vision } : {}),
+      ...(reasoning ? { reasoning } : {}),
+      ...(recommended ? { recommended } : {}),
+    });
   }
 
   return out.sort((a, b) => a.id.localeCompare(b.id));
