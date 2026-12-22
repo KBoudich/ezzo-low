@@ -89,6 +89,8 @@ export {
   WIDE,
 } from "./prompt";
 export {
+  BEDROCK_REGIONS,
+  bedrockBaseUrl,
   getProvider,
   inferProviderFromBaseUrl,
   isProviderId,

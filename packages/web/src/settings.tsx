@@ -1,6 +1,8 @@
 import {
   AI_PROXY_SENTINEL_KEY,
   type AiKeyStatus,
+  BEDROCK_REGIONS,
+  bedrockBaseUrl,
   getProvider,
   inferProviderFromBaseUrl,
   isProviderId,
@@ -689,7 +691,7 @@ export function SettingsForm() {
   const handleSaveManual = async (e: React.FormEvent) => {
     e.preventDefault();
     if (spec.requiresKey && !draftKey.trim()) return;
-    if (spec.id === "custom" && !draftUrl.trim()) return;
+    if (spec.requiresBaseUrl && !draftUrl.trim()) return;
     setBusy(true);
     setError(null);
     setOkMsg(null);
@@ -876,12 +878,33 @@ export function SettingsForm() {
               onSubmit={(e) => void handleSaveManual(e)}
               style={{ display: "flex", flexDirection: "column", gap: 8 }}
             >
-              {spec.editableBaseUrl && (
+              {spec.id === "bedrock" && (
                 <label className="field stacked">
-                  <span>Endpoint URL</span>
+                  <span>AWS Region</span>
+                  <select
+                    value={
+                      /bedrock-runtime\.([a-z0-9-]+)\.amazonaws\.com/.exec(draftUrl)?.[1] ??
+                      "us-east-1"
+                    }
+                    onChange={(e) => setDraftUrl(bedrockBaseUrl(e.target.value))}
+                    disabled={busy}
+                  >
+                    {BEDROCK_REGIONS.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {spec.editableBaseUrl && spec.id !== "bedrock" && (
+                <label className="field stacked">
+                  <span>{spec.id === "azure" ? "Azure OpenAI endpoint" : "Endpoint URL"}</span>
                   <input
                     type="text"
-                    placeholder={spec.defaultBaseUrl || "https://api.example.com/v1"}
+                    placeholder={
+                      spec.baseUrlPlaceholder || spec.defaultBaseUrl || "https://api.example.com/v1"
+                    }
                     value={draftUrl}
                     onChange={(e) => setDraftUrl(e.target.value)}
                     disabled={busy}
@@ -922,10 +945,14 @@ export function SettingsForm() {
                 disabled={
                   busy ||
                   (spec.requiresKey && !draftKey.trim()) ||
-                  (spec.id === "custom" && !draftUrl.trim())
+                  (spec.requiresBaseUrl && !draftUrl.trim())
                 }
               >
-                {busy ? "Saving…" : spec.requiresKey ? `Save ${spec.label} key` : "Save endpoint"}
+                {busy
+                  ? "Verifying…"
+                  : spec.requiresKey
+                    ? `Verify & save ${spec.label} key`
+                    : "Save endpoint"}
               </button>
             </form>
           )}
@@ -933,7 +960,13 @@ export function SettingsForm() {
       )}
 
       <label className="field stacked">
-        <span>Model id, if it is not in the list</span>
+        <span>
+          {spec.id === "azure"
+            ? "Azure deployment name"
+            : spec.id === "bedrock"
+              ? "Bedrock inference profile / model id"
+              : "Model id, if it is not in the list"}
+        </span>
         <input
           type="text"
           value={settings.model}

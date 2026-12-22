@@ -5,15 +5,38 @@ export type ProviderId =
   | "anthropic"
   | "openai"
   | "google"
+  | "bedrock"
+  | "azure"
   | "deepseek"
   | "groq"
   | "xai"
   | "mistral"
+  | "together"
+  | "fireworks"
+  | "cerebras"
+  | "perplexity"
+  | "github"
   | "ollama"
   | "lmstudio"
   | "custom";
 
-export type ProviderProtocol = "openai-compatible" | "anthropic";
+export type ProviderProtocol = "openai-compatible" | "anthropic" | "azure";
+
+export const BEDROCK_REGIONS = [
+  "us-east-1",
+  "us-west-2",
+  "eu-west-1",
+  "eu-central-1",
+  "eu-north-1",
+  "ap-northeast-1",
+  "ap-southeast-1",
+  "ap-south-1",
+] as const;
+
+export function bedrockBaseUrl(region = "us-east-1"): string {
+  const safe = /^[a-z]{2}-[a-z]+-\d$/.test(region.trim()) ? region.trim() : "us-east-1";
+  return `https://bedrock-runtime.${safe}.amazonaws.com/openai/v1`;
+}
 
 export interface StaticModel {
   id: string;
@@ -37,6 +60,10 @@ export interface ProviderSpec {
   localOnly?: boolean;
   /** Whether the user can customize the endpoint URL in Settings. */
   editableBaseUrl?: boolean;
+  /** True when the provider requires an explicit endpoint URL (e.g. Azure OpenAI, Custom). */
+  requiresBaseUrl?: boolean;
+  /** Optional placeholder shown in the endpoint URL input. */
+  baseUrlPlaceholder?: string;
   /** Optional local environment variable fallback in OSS mode. */
   envVar?: string;
   /** Curated static models shown immediately before or when live /models fails. */
@@ -131,6 +158,68 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     ],
   },
   {
+    id: "bedrock",
+    label: "AWS Bedrock",
+    protocol: "openai-compatible",
+    defaultBaseUrl: bedrockBaseUrl("us-east-1"),
+    defaultModel: "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    apiKeyUrl: "https://console.aws.amazon.com/bedrock/home#/api-keys",
+    requiresKey: true,
+    editableBaseUrl: true,
+    baseUrlPlaceholder: "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+    envVar: "AWS_BEARER_TOKEN_BEDROCK",
+    staticModels: [
+      {
+        id: "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        label: "Claude Sonnet 4.5 (Bedrock)",
+        vision: true,
+        recommended: true,
+      },
+      {
+        id: "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+        label: "Claude Haiku 4.5 (Bedrock)",
+        vision: true,
+        recommended: true,
+      },
+      {
+        id: "us.amazon.nova-pro-v1:0",
+        label: "Amazon Nova Pro",
+        vision: true,
+      },
+      {
+        id: "us.meta.llama3-3-70b-instruct-v1:0",
+        label: "Llama 3.3 70B",
+        vision: false,
+      },
+      {
+        id: "us.deepseek.r1-v1:0",
+        label: "DeepSeek R1",
+        vision: false,
+        reasoning: true,
+      },
+    ],
+  },
+  {
+    id: "azure",
+    label: "Azure OpenAI",
+    protocol: "azure",
+    defaultBaseUrl: "",
+    defaultModel: "gpt-4.1",
+    apiKeyUrl: "https://ai.azure.com/",
+    requiresKey: true,
+    editableBaseUrl: true,
+    requiresBaseUrl: true,
+    baseUrlPlaceholder: "https://your-resource.openai.azure.com/openai/v1",
+    envVar: "AZURE_OPENAI_API_KEY",
+    staticModels: [
+      { id: "gpt-4.1", vision: true, recommended: true },
+      { id: "gpt-4o", vision: true, recommended: true },
+      { id: "gpt-4o-mini", vision: true },
+      { id: "o3", vision: true, reasoning: true },
+      { id: "o4-mini", vision: true, reasoning: true },
+    ],
+  },
+  {
     id: "deepseek",
     label: "DeepSeek",
     protocol: "openai-compatible",
@@ -192,6 +281,88 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     ],
   },
   {
+    id: "together",
+    label: "Together AI",
+    protocol: "openai-compatible",
+    defaultBaseUrl: "https://api.together.xyz/v1",
+    defaultModel: "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+    apiKeyUrl: "https://api.together.xyz/settings/api-keys",
+    requiresKey: true,
+    envVar: "TOGETHER_API_KEY",
+    staticModels: [
+      { id: "meta-llama/Llama-3.3-70B-Instruct-Turbo", vision: false, recommended: true },
+      { id: "Qwen/Qwen2.5-Coder-32B-Instruct", vision: false, recommended: true },
+      { id: "deepseek-ai/DeepSeek-V3", vision: false },
+      { id: "deepseek-ai/DeepSeek-R1", vision: false, reasoning: true },
+    ],
+  },
+  {
+    id: "fireworks",
+    label: "Fireworks",
+    protocol: "openai-compatible",
+    defaultBaseUrl: "https://api.fireworks.ai/inference/v1",
+    defaultModel: "accounts/fireworks/models/deepseek-v3",
+    apiKeyUrl: "https://fireworks.ai/account/api-keys",
+    requiresKey: true,
+    envVar: "FIREWORKS_API_KEY",
+    staticModels: [
+      { id: "accounts/fireworks/models/deepseek-v3", vision: false, recommended: true },
+      {
+        id: "accounts/fireworks/models/qwen2p5-coder-32b-instruct",
+        vision: false,
+        recommended: true,
+      },
+      { id: "accounts/fireworks/models/llama-v3p3-70b-instruct", vision: false },
+      { id: "accounts/fireworks/models/deepseek-r1", vision: false, reasoning: true },
+    ],
+  },
+  {
+    id: "cerebras",
+    label: "Cerebras",
+    protocol: "openai-compatible",
+    defaultBaseUrl: "https://api.cerebras.ai/v1",
+    defaultModel: "llama-3.3-70b",
+    apiKeyUrl: "https://cloud.cerebras.ai/",
+    requiresKey: true,
+    envVar: "CEREBRAS_API_KEY",
+    staticModels: [
+      { id: "llama-3.3-70b", vision: false, recommended: true },
+      { id: "qwen-3-32b", vision: false, recommended: true },
+      { id: "llama3.1-8b", vision: false },
+    ],
+  },
+  {
+    id: "perplexity",
+    label: "Perplexity",
+    protocol: "openai-compatible",
+    defaultBaseUrl: "https://api.perplexity.ai",
+    defaultModel: "sonar-pro",
+    apiKeyUrl: "https://www.perplexity.ai/settings/api",
+    requiresKey: true,
+    envVar: "PERPLEXITY_API_KEY",
+    staticModels: [
+      { id: "sonar-pro", vision: false, recommended: true },
+      { id: "sonar", vision: false },
+      { id: "sonar-reasoning-pro", vision: false, reasoning: true },
+    ],
+  },
+  {
+    id: "github",
+    label: "GitHub Models",
+    protocol: "openai-compatible",
+    defaultBaseUrl: "https://models.inference.ai.azure.com",
+    defaultModel: "gpt-4.1",
+    apiKeyUrl: "https://github.com/settings/tokens",
+    requiresKey: true,
+    envVar: "GITHUB_MODELS_TOKEN",
+    staticModels: [
+      { id: "gpt-4.1", vision: true, recommended: true },
+      { id: "gpt-4o", vision: true, recommended: true },
+      { id: "Llama-3.3-70B-Instruct", vision: false },
+      { id: "DeepSeek-R1", vision: false, reasoning: true },
+    ],
+  },
+  {
     id: "ollama",
     label: "Ollama",
     protocol: "openai-compatible",
@@ -229,6 +400,8 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     defaultModel: "gpt-4o",
     requiresKey: false,
     editableBaseUrl: true,
+    requiresBaseUrl: true,
+    baseUrlPlaceholder: "https://api.example.com/v1",
     staticModels: [],
   },
 ] as const;
@@ -254,10 +427,18 @@ export function inferProviderFromBaseUrl(baseUrl: string | undefined): ProviderI
   if (clean.includes("api.anthropic.com")) return "anthropic";
   if (clean.includes("api.openai.com")) return "openai";
   if (clean.includes("generativelanguage.googleapis.com")) return "google";
+  if (clean.includes("bedrock-runtime.") && clean.includes(".amazonaws.com")) return "bedrock";
+  if (clean.includes(".openai.azure.com") || clean.includes(".services.ai.azure.com"))
+    return "azure";
   if (clean.includes("api.deepseek.com")) return "deepseek";
   if (clean.includes("api.groq.com")) return "groq";
   if (clean.includes("api.x.ai")) return "xai";
   if (clean.includes("api.mistral.ai")) return "mistral";
+  if (clean.includes("api.together.xyz")) return "together";
+  if (clean.includes("api.fireworks.ai")) return "fireworks";
+  if (clean.includes("api.cerebras.ai")) return "cerebras";
+  if (clean.includes("api.perplexity.ai")) return "perplexity";
+  if (clean.includes("models.inference.ai.azure.com")) return "github";
   if (clean.includes(":11434")) return "ollama";
   if (clean.includes(":1234")) return "lmstudio";
   return "custom";

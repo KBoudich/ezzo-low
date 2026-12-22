@@ -13,7 +13,12 @@ import {
   parseCookieHeader,
   sanitizeUpstreamBaseUrl,
 } from "../src/byok";
-import { inferProviderFromBaseUrl, normalizeModelsResponse, PROVIDERS } from "../src/providers";
+import {
+  bedrockBaseUrl,
+  inferProviderFromBaseUrl,
+  normalizeModelsResponse,
+  PROVIDERS,
+} from "../src/providers";
 
 describe("BYOK AES-256-GCM HttpOnly cookie & OpenRouter PKCE helpers", () => {
   const secret = "test-worker-secret-32-bytes-minimum-key";
@@ -262,6 +267,90 @@ describe("BYOK AES-256-GCM HttpOnly cookie & OpenRouter PKCE helpers", () => {
     const verified = (await verifyRes!.json()) as { ok: boolean; verified: boolean };
     expect(verified.ok).toBe(true);
     expect(verified.verified).toBe(true);
+  });
+
+  test("supports AWS Bedrock regional endpoint and Azure OpenAI api-key + /openai/v1 normalization", async () => {
+    expect(PROVIDERS.length).toBe(18);
+    expect(bedrockBaseUrl("eu-central-1")).toBe(
+      "https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1",
+    );
+    expect(
+      inferProviderFromBaseUrl("https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1"),
+    ).toBe("bedrock");
+    expect(inferProviderFromBaseUrl("https://acme.openai.azure.com/openai/v1")).toBe("azure");
+
+    const seen: { url: string; headers: Record<string, string> }[] = [];
+    const mockFetch: typeof fetch = (async (input, init) => {
+      const headers: Record<string, string> = {};
+      new Headers(init?.headers).forEach((v, k) => {
+        headers[k.toLowerCase()] = v;
+      });
+      seen.push({ url: String(input), headers });
+      return Response.json({ data: [{ id: "gpt-4.1" }] });
+    }) as typeof fetch;
+
+    const opts = {
+      prefix: "/rpc/ai",
+      secret,
+      allowLocalhost: false,
+      secureCookie: true,
+      sameSite: "None" as const,
+      defaultReturnUrl: "https://low-staging.ezzo.app",
+      fetchImpl: mockFetch,
+    };
+
+    // Saving Azure OpenAI with bare resource URL auto-appends /openai/v1 and uses api-key header
+    const putAzure = await handleAiByokRequest(
+      new Request("https://api.ezzo.app/rpc/ai/key", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          provider: "azure",
+          apiKey: "azure-secret-key-9999",
+          baseUrl: "https://acme.openai.azure.com",
+        }),
+      }),
+      opts,
+    );
+    expect(putAzure?.status).toBe(200);
+    expect(seen[0]?.url).toBe("https://acme.openai.azure.com/openai/v1/models");
+    expect(seen[0]?.headers["api-key"]).toBe("azure-secret-key-9999");
+    expect(seen[0]?.headers.authorization).toBeUndefined();
+
+    // Extract cookie and call /p/azure/chat/completions
+    const setCookie = putAzure!.headers.get("set-cookie") ?? "";
+    const cookieVal = /ezzo_ai_key=([^;]+)/.exec(setCookie)?.[1] ?? "";
+    const chatAzure = await handleAiByokRequest(
+      new Request("https://api.ezzo.app/rpc/ai/p/azure/chat/completions", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: `${AI_KEY_COOKIE}=${cookieVal}`,
+        },
+        body: JSON.stringify({ model: "gpt-4.1", messages: [] }),
+      }),
+      opts,
+    );
+    expect(chatAzure?.status).toBe(200);
+    expect(seen[1]?.url).toBe("https://acme.openai.azure.com/openai/v1/chat/completions");
+    expect(seen[1]?.headers["api-key"]).toBe("azure-secret-key-9999");
+
+    // AWS Bedrock uses regional OpenAI-compat endpoint with Bearer token
+    const putBedrock = await handleAiByokRequest(
+      new Request("https://api.ezzo.app/rpc/ai/key", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          provider: "bedrock",
+          apiKey: "ABSK-bedrock-key-1234",
+          baseUrl: bedrockBaseUrl("eu-west-1"),
+        }),
+      }),
+      opts,
+    );
+    expect(putBedrock?.status).toBe(200);
+    expect(seen[2]?.url).toBe("https://bedrock-runtime.eu-west-1.amazonaws.com/openai/v1/models");
+    expect(seen[2]?.headers.authorization).toBe("Bearer ABSK-bedrock-key-1234");
   });
 
   test("generates PKCE S256 pair and builds OpenRouter authorization URL", async () => {

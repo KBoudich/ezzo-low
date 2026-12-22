@@ -453,6 +453,14 @@ export interface KeyVerifyResult {
   message?: string;
 }
 
+function normalizeProviderBaseUrl(providerId: ProviderId, baseUrl: string): string {
+  const clean = baseUrl.replace(/\/+$/, "");
+  if (providerId === "azure" && !/\/openai(\/|$)/i.test(clean)) {
+    return `${clean}/openai/v1`;
+  }
+  return clean;
+}
+
 async function verifyProviderKey(
   providerId: ProviderId,
   baseUrl: string,
@@ -464,6 +472,8 @@ async function verifyProviderKey(
   if (spec.protocol === "anthropic") {
     if (apiKey) headers["x-api-key"] = apiKey;
     headers["anthropic-version"] = ANTHROPIC_VERSION;
+  } else if (spec.protocol === "azure") {
+    if (apiKey) headers["api-key"] = apiKey;
   } else if (apiKey) {
     headers.authorization = `Bearer ${apiKey}`;
   }
@@ -579,16 +589,19 @@ export async function handleAiByokRequest(
     if (spec.requiresKey && !apiKey) {
       return Response.json({ error: `${spec.label} API key is required` }, { status: 400 });
     }
-    if (providerId === "custom" && !rawBaseUrl) {
-      return Response.json({ error: "Custom provider endpoint URL is required" }, { status: 400 });
+    if (spec.requiresBaseUrl && !rawBaseUrl) {
+      return Response.json({ error: `${spec.label} endpoint URL is required` }, { status: 400 });
     }
 
     let baseUrl: string;
     try {
-      baseUrl = sanitizeUpstreamBaseUrl(rawBaseUrl || spec.defaultBaseUrl, {
-        allowLocalhost: opts.allowLocalhost,
-        fallback: spec.defaultBaseUrl || OPENROUTER,
-      });
+      baseUrl = normalizeProviderBaseUrl(
+        providerId,
+        sanitizeUpstreamBaseUrl(rawBaseUrl || spec.defaultBaseUrl, {
+          allowLocalhost: opts.allowLocalhost,
+          fallback: spec.defaultBaseUrl || OPENROUTER,
+        }),
+      );
     } catch (err) {
       return Response.json(
         { error: err instanceof Error ? err.message : "Invalid endpoint URL" },
@@ -817,6 +830,8 @@ export async function handleAiByokRequest(
     if (spec.protocol === "anthropic") {
       if (resolved?.apiKey) upstreamHeaders["x-api-key"] = resolved.apiKey;
       upstreamHeaders["anthropic-version"] = ANTHROPIC_VERSION;
+    } else if (spec.protocol === "azure") {
+      if (resolved?.apiKey) upstreamHeaders["api-key"] = resolved.apiKey;
     } else if (resolved?.apiKey) {
       upstreamHeaders.authorization = `Bearer ${resolved.apiKey}`;
     }
@@ -888,7 +903,11 @@ export async function handleAiByokRequest(
       "x-title": "ezzo-low",
     };
     if (resolved.apiKey) {
-      upstreamHeaders.authorization = `Bearer ${resolved.apiKey}`;
+      if (spec.protocol === "azure") {
+        upstreamHeaders["api-key"] = resolved.apiKey;
+      } else {
+        upstreamHeaders.authorization = `Bearer ${resolved.apiKey}`;
+      }
     }
     const upstream = await fetchImpl(`${resolved.baseUrl}/chat/completions`, {
       method: "POST",
