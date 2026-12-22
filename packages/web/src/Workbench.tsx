@@ -355,7 +355,7 @@ export function Workbench({
       if (runId.current !== id) return;
       const liveUrl =
         (next as { previewUrl?: string | null }).previewUrl ??
-        (frame.current?.src && frame.current.src.startsWith("http") ? frame.current.src : null);
+        (frame.current?.src?.startsWith("http") ? frame.current.src : null);
       setPreviewUrl(liveUrl);
       setPreview("running");
     } catch (err) {
@@ -432,7 +432,7 @@ export function Workbench({
         responseBody?: unknown;
         error?: string;
       } | null;
-      if (!msg || msg.type !== "ezzo-api-trace" || !msg.method || !msg.path) return;
+      if (msg?.type !== "ezzo-api-trace" || !msg.method || !msg.path) return;
       setApiTraces((prev) => [
         {
           id: msg.id ?? `${Date.now()}-${prev.length}`,

@@ -117,7 +117,7 @@ export async function decryptAiKeyPayload(
   secret: string,
 ): Promise<AiKeyPayload | null> {
   const decoded = await decryptJson(token, secret);
-  if (!decoded || decoded.version !== "v1") return null;
+  if (decoded?.version !== "v1") return null;
   const parsed = decoded.data as Partial<AiKeyPayload>;
   if (typeof parsed.apiKey !== "string" || parsed.apiKey.trim().length === 0) return null;
   return {

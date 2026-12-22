@@ -19,5 +19,7 @@ Please include:
 ## Security Architecture Notes
 
 - **Local solo server (`@ezzo-low/server`)** binds strictly to `127.0.0.1` and enforces `Host`/`Origin` guards.
+- **BYOK AI key vault (`packages/ai/src/byok.ts`):** User API keys are never persisted in `localStorage` or any database. Keys are encrypted with **AES-256-GCM** inside an **`HttpOnly`** cookie (`Secure; SameSite=None` in Cloud, `SameSite=Lax` locally) and injected server-side by the streaming AI proxy with strict SSRF protection blocking private/loopback endpoints in Cloud mode.
+- **Ephemeral SSR Preview Sandboxes (`ee/control-plane`):** Preview containers run isolated per user session behind an auth-gated proxy, with a 20-minute hard TTL, 3-minute idle auto-sleep, and per-user concurrency caps.
 - **Cloud collaboration (`packages/collab`, `ee/control-plane`)** separates editing state (Yjs CRDT) from governance/RBAC/deploy locks (PostgreSQL + server-signed `0x02` frames). Client-sent governance frames are dropped at the Durable Object edge.
 - **Cloud credentials:** Ezzo Cloud never stores customer AWS or Cloudflare secret keys; production deploys run via short-lived GitHub OIDC roles pinned to verified cloud account IDs.
