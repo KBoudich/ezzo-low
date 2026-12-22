@@ -1,14 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import {
+  AI_KEY_COOKIE,
   buildHttpOnlyCookie,
   buildOpenRouterAuthUrl,
   decryptAiKeyPayload,
+  decryptAiKeyVault,
   encryptAiKeyPayload,
+  encryptAiKeyVault,
   formatKeyHint,
   generatePkcePair,
+  handleAiByokRequest,
   parseCookieHeader,
   sanitizeUpstreamBaseUrl,
 } from "../src/byok";
+import { inferProviderFromBaseUrl, normalizeModelsResponse, PROVIDERS } from "../src/providers";
 
 describe("BYOK AES-256-GCM HttpOnly cookie & OpenRouter PKCE helpers", () => {
   const secret = "test-worker-secret-32-bytes-minimum-key";
@@ -32,11 +37,149 @@ describe("BYOK AES-256-GCM HttpOnly cookie & OpenRouter PKCE helpers", () => {
       source: "oauth",
     });
 
+    // Transparently migrates legacy v1 cookie into v2 multi-provider vault
+    const migrated = await decryptAiKeyVault(encrypted, secret);
+    expect(migrated).toEqual({
+      v: 2,
+      keys: {
+        openrouter: {
+          apiKey: "sk-or-v1-secret-test-key-1234",
+          baseUrl: "https://openrouter.ai/api/v1",
+          source: "oauth",
+        },
+      },
+    });
+
     // Wrong secret fails cleanly
     expect(await decryptAiKeyPayload(encrypted, "different-secret")).toBeNull();
     // Tampered ciphertext fails authentication tag check
     const tampered = `${encrypted.slice(0, -2)}AA`;
     expect(await decryptAiKeyPayload(tampered, secret)).toBeNull();
+  });
+
+  test("encrypts and decrypts multi-provider v2 vault and supports per-provider proxy routing", async () => {
+    const vaultToken = await encryptAiKeyVault(
+      {
+        v: 2,
+        keys: {
+          openrouter: { apiKey: "sk-or-v1-111122223333", source: "oauth" },
+          anthropic: { apiKey: "sk-ant-api03-abcdef9876", source: "manual" },
+          openai: { apiKey: "sk-proj-openai-5555", source: "manual" },
+        },
+      },
+      secret,
+    );
+    expect(vaultToken.startsWith("v2.")).toBe(true);
+    const decoded = await decryptAiKeyVault(vaultToken, secret);
+    expect(Object.keys(decoded?.keys ?? {}).sort()).toEqual(["anthropic", "openai", "openrouter"]);
+
+    const seen: { url: string; headers: Record<string, string> }[] = [];
+    const mockFetch: typeof fetch = (async (input, init) => {
+      const headers: Record<string, string> = {};
+      new Headers(init?.headers).forEach((v, k) => {
+        headers[k.toLowerCase()] = v;
+      });
+      seen.push({ url: String(input), headers });
+      if (String(input).endsWith("/models")) {
+        return Response.json({
+          data: [{ id: "models/gemini-2.5-pro" }, { id: "claude-sonnet-4-5-20250929" }],
+        });
+      }
+      return Response.json({ id: "msg_1", content: [] });
+    }) as typeof fetch;
+
+    const opts = {
+      prefix: "/rpc/ai",
+      secret,
+      allowLocalhost: false,
+      secureCookie: true,
+      sameSite: "None" as const,
+      defaultReturnUrl: "https://low-staging.ezzo.app",
+      fetchImpl: mockFetch,
+    };
+
+    // GET /key returns per-provider statuses without leaking secrets
+    const statusRes = await handleAiByokRequest(
+      new Request("https://api.ezzo.app/rpc/ai/key", {
+        headers: { cookie: `${AI_KEY_COOKIE}=${encodeURIComponent(vaultToken)}` },
+      }),
+      opts,
+    );
+    const status = (await statusRes!.json()) as {
+      connected: boolean;
+      allowLocalhost: boolean;
+      providers: Record<string, { connected: boolean; hint?: string }>;
+    };
+    expect(status.connected).toBe(true);
+    expect(status.allowLocalhost).toBe(false);
+    expect(status.providers.anthropic?.connected).toBe(true);
+    expect(status.providers.anthropic?.hint).toBe("sk-ant…9876");
+    expect(status.providers.openai?.connected).toBe(true);
+    expect(status.providers.ollama?.connected).toBe(false);
+
+    // POST /p/anthropic/messages injects x-api-key + anthropic-version
+    const antRes = await handleAiByokRequest(
+      new Request("https://api.ezzo.app/rpc/ai/p/anthropic/messages", {
+        method: "POST",
+        headers: {
+          cookie: `${AI_KEY_COOKIE}=${encodeURIComponent(vaultToken)}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ model: "claude-sonnet-4-5-20250929", messages: [] }),
+      }),
+      opts,
+    );
+    expect(antRes?.status).toBe(200);
+    expect(seen[0]?.url).toBe("https://api.anthropic.com/v1/messages");
+    expect(seen[0]?.headers["x-api-key"]).toBe("sk-ant-api03-abcdef9876");
+    expect(seen[0]?.headers["anthropic-version"]).toBe("2023-06-01");
+
+    // Blocking local-only provider in Cloud mode
+    const ollamaCloud = await handleAiByokRequest(
+      new Request("https://api.ezzo.app/rpc/ai/key", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: "ollama", baseUrl: "http://localhost:11434/v1" }),
+      }),
+      opts,
+    );
+    expect(ollamaCloud?.status).toBe(400);
+
+    // Local OSS mode enables Ollama keyless out of the box
+    const localOllamaRes = await handleAiByokRequest(
+      new Request("http://localhost:3000/api/ai/p/ollama/chat/completions", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "qwen2.5-coder:14b", messages: [] }),
+      }),
+      { ...opts, prefix: "/api/ai", allowLocalhost: true, secureCookie: false, sameSite: "Lax" },
+    );
+    expect(localOllamaRes?.status).toBe(200);
+    expect(seen[1]?.url).toBe("http://localhost:11434/v1/chat/completions");
+    expect(seen[1]?.headers.authorization).toBeUndefined();
+  });
+
+  test("normalizes provider models and infers providers from base URLs", () => {
+    expect(PROVIDERS.length).toBeGreaterThanOrEqual(11);
+    expect(inferProviderFromBaseUrl("https://api.anthropic.com/v1")).toBe("anthropic");
+    expect(inferProviderFromBaseUrl("https://api.openai.com/v1")).toBe("openai");
+    expect(
+      inferProviderFromBaseUrl("https://generativelanguage.googleapis.com/v1beta/openai"),
+    ).toBe("google");
+    expect(inferProviderFromBaseUrl("http://localhost:11434/v1")).toBe("ollama");
+
+    const googleModels = normalizeModelsResponse("google", {
+      data: [{ id: "models/gemini-2.5-pro" }, { id: "models/gemini-2.5-flash" }],
+    });
+    expect(googleModels).toEqual([
+      { id: "gemini-2.5-flash", vision: true },
+      { id: "gemini-2.5-pro", vision: true },
+    ]);
+
+    const openaiModels = normalizeModelsResponse("openai", {
+      data: [{ id: "gpt-4.1" }, { id: "text-embedding-3-small" }, { id: "tts-1" }],
+    });
+    expect(openaiModels.map((m) => m.id)).toEqual(["gpt-4.1"]);
   });
 
   test("generates PKCE S256 pair and builds OpenRouter authorization URL", async () => {

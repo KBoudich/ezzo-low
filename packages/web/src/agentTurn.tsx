@@ -69,6 +69,7 @@ export function useAgentTurn(options: { stopOnClose?: boolean } = {}) {
           model: modelFrom({
             apiKey: ai.apiKey,
             model: settings.model,
+            provider: settings.provider,
             baseUrl: ai.baseUrl,
             fetch: ai.fetch,
           }),
@@ -80,7 +81,7 @@ export function useAgentTurn(options: { stopOnClose?: boolean } = {}) {
         setLive(undefined);
       }
     },
-    [ai.apiKey, ai.baseUrl, ai.fetch, settings.model],
+    [ai.apiKey, ai.baseUrl, ai.fetch, settings.model, settings.provider],
   );
 
   return { live, run, stop: () => controller.current?.abort() };

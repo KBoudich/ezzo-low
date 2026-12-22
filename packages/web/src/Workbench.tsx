@@ -196,6 +196,7 @@ export function Workbench({
       const model = modelFrom({
         apiKey: ai.apiKey,
         model: settings.model,
+        provider: settings.provider,
         baseUrl: ai.baseUrl,
         fetch: ai.fetch,
       });
@@ -207,7 +208,7 @@ export function Workbench({
     } finally {
       setEnhancing(false);
     }
-  }, [draft, busy, enhancing, ai, settings.model, template, files]);
+  }, [draft, busy, enhancing, ai, settings.model, settings.provider, template, files]);
 
   // What the editor and the preview show: the project plus anything proposed and not yet decided.
   // Only the finished files of a draft change what is shown; the text being typed does not, so the preview's

@@ -1,3 +1,4 @@
+import { PROVIDERS, type ProviderId } from "@ezzo-low/ai";
 import { handleAiByokRequest } from "@ezzo-low/ai/byok";
 import {
   blockingFindings,
@@ -610,9 +611,15 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     return c.json(viewOf(await loadDevState(config.homeDir, id), graph));
   });
 
-  // ---- BYOK AI key (AES-256-GCM HttpOnly cookie), 1-click OpenRouter OAuth PKCE & streaming proxy
+  // ---- BYOK AI key (AES-256-GCM HttpOnly cookie), 1-click OpenRouter OAuth PKCE & multi-provider proxy
   const localAiSecret =
     process.env.EZZO_LOW_AI_SECRET?.trim() || `${config.homeDir}:ezzo-local-byok-v1`;
+  const envFallbackKeys: Partial<Record<ProviderId, string>> = {};
+  for (const spec of PROVIDERS) {
+    if (spec.envVar && process.env[spec.envVar]?.trim()) {
+      envFallbackKeys[spec.id] = process.env[spec.envVar]!.trim();
+    }
+  }
   app.all("/api/ai/*", async (c) => {
     const res = await handleAiByokRequest(c.req.raw, {
       prefix: "/api/ai",
@@ -620,7 +627,7 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
       allowLocalhost: true,
       secureCookie: false,
       sameSite: "Lax",
-      ...(process.env.OPENROUTER_API_KEY ? { envFallbackKey: process.env.OPENROUTER_API_KEY } : {}),
+      envFallbackKeys,
       defaultReturnUrl: "/",
     });
     return res ?? c.json({ error: "Not found" }, 404);

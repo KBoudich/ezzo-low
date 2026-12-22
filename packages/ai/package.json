@@ -16,6 +16,7 @@
     "compare-eval": "bun --env-file=../../.env.local scripts/compare-eval.ts"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.127",
     "@ai-sdk/openai-compatible": "3.0.105",
     "@ezzo-low/catalog": "workspace:*",
     "@ezzo-low/finops": "workspace:*",

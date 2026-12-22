@@ -79,7 +79,7 @@ function applyCors(request: Request, response: Response, allowedOriginsRaw?: str
   headers.set("access-control-allow-methods", "GET,POST,PATCH,PUT,DELETE,OPTIONS");
   headers.set(
     "access-control-allow-headers",
-    "content-type,authorization,cf-turnstile-response,x-ezzo-invite-code,x-title,x-ezzo-low",
+    "content-type,authorization,cf-turnstile-response,x-ezzo-invite-code,x-title,x-ezzo-low,x-api-key,anthropic-version,anthropic-beta,anthropic-dangerous-direct-browser-access",
   );
   return new Response(response.body, {
     status: response.status,

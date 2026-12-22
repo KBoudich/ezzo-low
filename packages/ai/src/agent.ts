@@ -1,3 +1,4 @@
+import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { blockingFindings, REPAIRABLE, securityFindings } from "@ezzo-low/catalog";
 import {
@@ -40,6 +41,7 @@ import { canonicalPath, checkWrites, isLocked } from "./frontend";
 import { OPENROUTER } from "./model";
 import { applyOps, opsJsonSchema, placeNew } from "./ops";
 import { CLOUDFLARE_PALETTE, canvasRules, type Turn, userPrompt, WIDE } from "./prompt";
+import { getProvider, type ProviderId } from "./providers";
 
 /**
  * The assistant as an agent: one conversation, a tool loop, streamed. It runs in the browser with the person's
@@ -280,16 +282,31 @@ Sign-in: ${t.ai.auth} exports signIn(), signOut(), currentUser() (an { id, email
 ${SAFETY}`;
 }
 
-/** The model, from the person's own settings. Any OpenAI-compatible endpoint: OpenRouter, a provider, Ollama. */
+/**
+ * Creates a Vercel AI SDK LanguageModel for the selected provider.
+ * Uses native `@ai-sdk/anthropic` for Anthropic (Messages API) and `@ai-sdk/openai-compatible`
+ * for OpenRouter, OpenAI, Google Gemini, DeepSeek, Groq, xAI, Mistral, Ollama, LM Studio, and Custom.
+ */
 export function modelFrom(opts: {
   apiKey: string;
   model: string;
+  provider?: ProviderId;
   baseUrl?: string;
   fetch?: typeof fetch;
 }): LanguageModel {
+  const spec = getProvider(opts.provider);
+  const baseURL = (opts.baseUrl ?? spec.defaultBaseUrl ?? OPENROUTER).replace(/\/+$/, "");
+  if (spec.protocol === "anthropic") {
+    const anthropic = createAnthropic({
+      baseURL,
+      apiKey: opts.apiKey,
+      ...(opts.fetch ? { fetch: opts.fetch } : {}),
+    });
+    return anthropic(opts.model);
+  }
   const provider = createOpenAICompatible({
-    name: "byok",
-    baseURL: (opts.baseUrl ?? OPENROUTER).replace(/\/+$/, ""),
+    name: spec.id,
+    baseURL,
     apiKey: opts.apiKey,
     headers: { "X-Title": "ezzo-low" },
     includeUsage: true,

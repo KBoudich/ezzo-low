@@ -1,9 +1,19 @@
 import { OPENROUTER } from "./model";
+import {
+  getProvider,
+  inferProviderFromBaseUrl,
+  isProviderId,
+  normalizeModelsResponse,
+  PROVIDER_IDS,
+  type ProviderId,
+} from "./providers";
 
 export const AI_KEY_COOKIE = "ezzo_ai_key";
 export const AI_PKCE_COOKIE = "ezzo_ai_pkce";
-/** Sentinel passed to the OpenAI-compatible SDK when the server proxy injects the real key from the HttpOnly cookie. */
+/** Sentinel passed to the AI SDK when the server proxy injects the real key from the HttpOnly cookie. */
 export const AI_PROXY_SENTINEL_KEY = "ezzo-httponly-proxy";
+
+const ANTHROPIC_VERSION = "2023-06-01";
 
 export interface AiKeyPayload {
   apiKey: string;
@@ -11,11 +21,31 @@ export interface AiKeyPayload {
   source: "oauth" | "manual";
 }
 
-export interface AiKeyStatus {
+export interface ProviderKeyEntry {
+  apiKey?: string;
+  baseUrl?: string;
+  source: "oauth" | "manual";
+}
+
+export interface AiKeyVault {
+  v: 2;
+  keys: Partial<Record<ProviderId, ProviderKeyEntry>>;
+}
+
+export interface ProviderConnectionStatus {
   connected: boolean;
-  source: "oauth" | "manual" | "env" | null;
+  source: "oauth" | "manual" | "env" | "local" | null;
   hint?: string;
   baseUrl?: string;
+}
+
+export interface AiKeyStatus {
+  connected: boolean;
+  source: "oauth" | "manual" | "env" | "local" | null;
+  hint?: string;
+  baseUrl?: string;
+  allowLocalhost?: boolean;
+  providers?: Partial<Record<ProviderId, ProviderConnectionStatus>>;
 }
 
 const textEncoder = new TextEncoder();
@@ -47,43 +77,109 @@ async function deriveAesKey(secret: string): Promise<CryptoKey> {
   return crypto.subtle.importKey("raw", digest, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 }
 
-/** Encrypts a user's BYOK API key payload with AES-256-GCM for storage in an HttpOnly cookie. */
-export async function encryptAiKeyPayload(payload: AiKeyPayload, secret: string): Promise<string> {
+async function encryptJson(value: unknown, secret: string, version: "v1" | "v2"): Promise<string> {
   const key = await deriveAesKey(secret);
   const iv = crypto.getRandomValues(new Uint8Array(new ArrayBuffer(12)));
-  const plaintext = textEncoder.encode(JSON.stringify(payload));
+  const plaintext = textEncoder.encode(JSON.stringify(value));
   const ciphertext = new Uint8Array(
     await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plaintext),
   );
-  return `v1.${toBase64Url(iv)}.${toBase64Url(ciphertext)}`;
+  return `${version}.${toBase64Url(iv)}.${toBase64Url(ciphertext)}`;
 }
 
-/** Decrypts and authenticates an AES-256-GCM HttpOnly cookie value. Returns null if invalid or tampered. */
-export async function decryptAiKeyPayload(
+async function decryptJson(
   token: string | undefined,
   secret: string,
-): Promise<AiKeyPayload | null> {
+): Promise<{ version: "v1" | "v2"; data: unknown } | null> {
   if (!token) return null;
   const parts = token.split(".");
-  if (parts.length !== 3 || parts[0] !== "v1") return null;
+  if (parts.length !== 3 || (parts[0] !== "v1" && parts[0] !== "v2")) return null;
   try {
     const iv = fromBase64Url(parts[1]!);
     const ciphertext = fromBase64Url(parts[2]!);
     if (iv.byteLength !== 12 || ciphertext.byteLength < 16) return null;
     const key = await deriveAesKey(secret);
     const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
-    const parsed = JSON.parse(textDecoder.decode(plain)) as Partial<AiKeyPayload>;
-    if (typeof parsed.apiKey !== "string" || parsed.apiKey.trim().length === 0) return null;
-    return {
-      apiKey: parsed.apiKey.trim(),
-      ...(typeof parsed.baseUrl === "string" && parsed.baseUrl.trim()
-        ? { baseUrl: parsed.baseUrl.trim() }
-        : {}),
-      source: parsed.source === "oauth" ? "oauth" : "manual",
-    };
+    return { version: parts[0], data: JSON.parse(textDecoder.decode(plain)) };
   } catch {
     return null;
   }
+}
+
+/** Encrypts a single-key v1 BYOK AI payload with AES-256-GCM for storage in an HttpOnly cookie. */
+export async function encryptAiKeyPayload(payload: AiKeyPayload, secret: string): Promise<string> {
+  return encryptJson(payload, secret, "v1");
+}
+
+/** Decrypts and authenticates a v1 AES-256-GCM HttpOnly cookie value. Returns null if invalid or tampered. */
+export async function decryptAiKeyPayload(
+  token: string | undefined,
+  secret: string,
+): Promise<AiKeyPayload | null> {
+  const decoded = await decryptJson(token, secret);
+  if (!decoded || decoded.version !== "v1") return null;
+  const parsed = decoded.data as Partial<AiKeyPayload>;
+  if (typeof parsed.apiKey !== "string" || parsed.apiKey.trim().length === 0) return null;
+  return {
+    apiKey: parsed.apiKey.trim(),
+    ...(typeof parsed.baseUrl === "string" && parsed.baseUrl.trim()
+      ? { baseUrl: parsed.baseUrl.trim() }
+      : {}),
+    source: parsed.source === "oauth" ? "oauth" : "manual",
+  };
+}
+
+/** Encrypts a multi-provider v2 key vault with AES-256-GCM for storage in an HttpOnly cookie. */
+export async function encryptAiKeyVault(vault: AiKeyVault, secret: string): Promise<string> {
+  return encryptJson(vault, secret, "v2");
+}
+
+/**
+ * Decrypts an HttpOnly AI cookie into a multi-provider `AiKeyVault`.
+ * Transparently migrates legacy `v1` single-key cookies into `v2` without forcing re-authentication.
+ */
+export async function decryptAiKeyVault(
+  token: string | undefined,
+  secret: string,
+): Promise<AiKeyVault | null> {
+  const decoded = await decryptJson(token, secret);
+  if (!decoded) return null;
+
+  if (decoded.version === "v1") {
+    const parsed = decoded.data as Partial<AiKeyPayload>;
+    if (typeof parsed.apiKey !== "string" || !parsed.apiKey.trim()) return null;
+    const provider = inferProviderFromBaseUrl(parsed.baseUrl);
+    return {
+      v: 2,
+      keys: {
+        [provider]: {
+          apiKey: parsed.apiKey.trim(),
+          ...(typeof parsed.baseUrl === "string" && parsed.baseUrl.trim()
+            ? { baseUrl: parsed.baseUrl.trim() }
+            : {}),
+          source: parsed.source === "oauth" ? "oauth" : "manual",
+        },
+      },
+    };
+  }
+
+  const raw = decoded.data as Partial<AiKeyVault>;
+  if (!raw || typeof raw !== "object" || !raw.keys || typeof raw.keys !== "object") return null;
+  const cleanKeys: Partial<Record<ProviderId, ProviderKeyEntry>> = {};
+  for (const [id, entry] of Object.entries(raw.keys)) {
+    if (!isProviderId(id) || !entry || typeof entry !== "object") continue;
+    const apiKey =
+      typeof entry.apiKey === "string" && entry.apiKey.trim() ? entry.apiKey.trim() : undefined;
+    const baseUrl =
+      typeof entry.baseUrl === "string" && entry.baseUrl.trim() ? entry.baseUrl.trim() : undefined;
+    if (!apiKey && !baseUrl) continue;
+    cleanKeys[id] = {
+      ...(apiKey ? { apiKey } : {}),
+      ...(baseUrl ? { baseUrl } : {}),
+      source: entry.source === "oauth" ? "oauth" : "manual",
+    };
+  }
+  return { v: 2, keys: cleanKeys };
 }
 
 /** Generates a standards-compliant OAuth 2.0 PKCE (S256) verifier and challenge pair. */
@@ -172,12 +268,12 @@ export function buildHttpOnlyCookie(
 const PRIVATE_HOST_RE =
   /^(localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.0\.0\.0|\[?::1\]?|.*\.local$|.*\.internal$)/i;
 
-/** Validates and normalizes an upstream OpenAI-compatible base URL with SSRF protection. */
+/** Validates and normalizes an upstream AI endpoint URL with SSRF protection. */
 export function sanitizeUpstreamBaseUrl(
   raw: string | undefined,
-  opts: { allowLocalhost: boolean },
+  opts: { allowLocalhost: boolean; fallback?: string },
 ): string {
-  const candidate = (raw ?? "").trim() || OPENROUTER;
+  const candidate = (raw ?? "").trim() || opts.fallback || OPENROUTER;
   let parsed: URL;
   try {
     parsed = new URL(candidate);
@@ -212,8 +308,10 @@ export interface AiByokHandlerOptions {
   secureCookie: boolean;
   /** SameSite policy: `"None"` for cross-origin Cloud API, `"Lax"` for same-origin local OSS. */
   sameSite: "None" | "Lax";
-  /** Optional server-side environment fallback key (e.g. local `OPENROUTER_API_KEY`). */
+  /** Optional server-side OpenRouter environment fallback key (legacy shorthand). */
   envFallbackKey?: string;
+  /** Optional server-side environment fallback keys per provider (local OSS `.env.local`). */
+  envFallbackKeys?: Partial<Record<ProviderId, string>>;
   /** Allowed origins for OAuth `returnTo` redirects (prevents open redirects). */
   allowedReturnOrigins?: string[];
   /** Default URL to redirect back to after OpenRouter OAuth completes. */
@@ -240,9 +338,117 @@ function safeReturnUrl(raw: string | null, opts: AiByokHandlerOptions, reqOrigin
   return opts.defaultReturnUrl;
 }
 
+type ResolvedProviderAuth = {
+  providerId: ProviderId;
+  apiKey?: string;
+  baseUrl: string;
+  source: "oauth" | "manual" | "env" | "local";
+};
+
+function envKeyFor(providerId: ProviderId, opts: AiByokHandlerOptions): string | undefined {
+  const fromMap = opts.envFallbackKeys?.[providerId]?.trim();
+  if (fromMap) return fromMap;
+  if (providerId === "openrouter" && opts.envFallbackKey?.trim()) {
+    return opts.envFallbackKey.trim();
+  }
+  return undefined;
+}
+
+function resolveProviderAuth(
+  providerId: ProviderId,
+  vault: AiKeyVault | null,
+  opts: AiByokHandlerOptions,
+): ResolvedProviderAuth | null {
+  const spec = getProvider(providerId);
+  if (spec.localOnly && !opts.allowLocalhost) return null;
+
+  const entry = vault?.keys[providerId];
+  if (entry) {
+    try {
+      const baseUrl = sanitizeUpstreamBaseUrl(entry.baseUrl || spec.defaultBaseUrl, {
+        allowLocalhost: opts.allowLocalhost,
+        fallback: spec.defaultBaseUrl || OPENROUTER,
+      });
+      if (!spec.requiresKey || entry.apiKey) {
+        return {
+          providerId,
+          ...(entry.apiKey ? { apiKey: entry.apiKey } : {}),
+          baseUrl,
+          source: entry.source,
+        };
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  const envKey = envKeyFor(providerId, opts);
+  if (envKey && spec.defaultBaseUrl) {
+    return {
+      providerId,
+      apiKey: envKey,
+      baseUrl: spec.defaultBaseUrl,
+      source: "env",
+    };
+  }
+
+  if (spec.localOnly && opts.allowLocalhost && spec.defaultBaseUrl) {
+    return {
+      providerId,
+      baseUrl: spec.defaultBaseUrl,
+      source: "local",
+    };
+  }
+
+  return null;
+}
+
+function buildStatus(vault: AiKeyVault | null, opts: AiByokHandlerOptions): AiKeyStatus {
+  const providers: Partial<Record<ProviderId, ProviderConnectionStatus>> = {};
+  let primary: ResolvedProviderAuth | null = null;
+
+  for (const id of PROVIDER_IDS) {
+    const resolved = resolveProviderAuth(id, vault, opts);
+    if (resolved) {
+      providers[id] = {
+        connected: true,
+        source: resolved.source,
+        ...(resolved.apiKey ? { hint: formatKeyHint(resolved.apiKey) } : {}),
+        baseUrl: resolved.baseUrl,
+      };
+      if (!primary && (id === "openrouter" || resolved.source !== "local")) {
+        primary = resolved;
+      }
+    } else {
+      providers[id] = { connected: false, source: null };
+    }
+  }
+
+  if (!primary) {
+    // Fallback to a connected local provider if no cloud provider is connected
+    for (const id of PROVIDER_IDS) {
+      const resolved = resolveProviderAuth(id, vault, opts);
+      if (resolved) {
+        primary = resolved;
+        break;
+      }
+    }
+  }
+
+  return {
+    connected: Boolean(primary),
+    source: primary?.source ?? null,
+    ...(primary?.apiKey ? { hint: formatKeyHint(primary.apiKey) } : {}),
+    ...(primary?.baseUrl ? { baseUrl: primary.baseUrl } : {}),
+    allowLocalhost: opts.allowLocalhost,
+    providers,
+  };
+}
+
 /**
- * Framework-agnostic Web Fetch handler for BYOK AI key management (AES-256-GCM HttpOnly cookies),
- * 1-click OpenRouter OAuth PKCE, and streaming OpenAI-compatible `/chat/completions` + `/models` proxy.
+ * Framework-agnostic Web Fetch handler for multi-provider BYOK AI key management
+ * (AES-256-GCM HttpOnly cookies), 1-click OpenRouter OAuth PKCE, and streaming
+ * OpenAI-compatible + native Anthropic Messages API proxying.
  * Shared by both local OSS (`packages/server`) and Ezzo Cloud (`ee/control-plane`).
  */
 export async function handleAiByokRequest(
@@ -256,64 +462,73 @@ export async function handleAiByokRequest(
   const fetchImpl = opts.fetchImpl ?? fetch;
 
   const cookieHeader = request.headers.get("cookie");
-  const readKey = async (): Promise<{
-    apiKey: string;
-    baseUrl: string;
-    source: "oauth" | "manual" | "env";
-  } | null> => {
+  const readVault = async (): Promise<AiKeyVault | null> => {
     const rawCookie = parseCookieHeader(cookieHeader, AI_KEY_COOKIE);
-    const decrypted = await decryptAiKeyPayload(rawCookie, opts.secret);
-    if (decrypted) {
-      const baseUrl = sanitizeUpstreamBaseUrl(decrypted.baseUrl, {
-        allowLocalhost: opts.allowLocalhost,
-      });
-      return { apiKey: decrypted.apiKey, baseUrl, source: decrypted.source };
-    }
-    if (opts.envFallbackKey?.trim()) {
-      return { apiKey: opts.envFallbackKey.trim(), baseUrl: OPENROUTER, source: "env" };
-    }
-    return null;
+    return decryptAiKeyVault(rawCookie, opts.secret);
   };
 
-  // GET <prefix>/key -> non-secret status & masked hint
+  // GET <prefix>/key -> non-secret status & masked hints for all providers
   if (subPath === "/key" && request.method === "GET") {
-    const resolved = await readKey().catch(() => null);
-    const status: AiKeyStatus = resolved
-      ? {
-          connected: true,
-          source: resolved.source,
-          hint: formatKeyHint(resolved.apiKey),
-          baseUrl: resolved.baseUrl,
-        }
-      : { connected: false, source: null };
-    return Response.json(status);
+    const vault = await readVault();
+    return Response.json(buildStatus(vault, opts));
   }
 
-  // PUT <prefix>/key -> encrypt manual key into HttpOnly cookie (never persisted in DB or localStorage)
+  // PUT <prefix>/key -> encrypt provider key/baseUrl into multi-provider HttpOnly cookie
   if (subPath === "/key" && request.method === "PUT") {
-    let body: { apiKey?: unknown; baseUrl?: unknown };
+    let body: { provider?: unknown; apiKey?: unknown; baseUrl?: unknown };
     try {
-      body = (await request.json()) as { apiKey?: unknown; baseUrl?: unknown };
+      body = (await request.json()) as { provider?: unknown; apiKey?: unknown; baseUrl?: unknown };
     } catch {
       return Response.json({ error: "Invalid JSON body" }, { status: 400 });
     }
-    const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
-    if (!apiKey) {
-      return Response.json({ error: "API key is required" }, { status: 400 });
+
+    const rawBaseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : undefined;
+    const providerId: ProviderId = isProviderId(body.provider)
+      ? body.provider
+      : inferProviderFromBaseUrl(rawBaseUrl);
+    const spec = getProvider(providerId);
+
+    if (spec.localOnly && !opts.allowLocalhost) {
+      return Response.json(
+        { error: `${spec.label} is only available in local OSS mode.` },
+        { status: 400 },
+      );
     }
+
+    const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
+    if (spec.requiresKey && !apiKey) {
+      return Response.json({ error: `${spec.label} API key is required` }, { status: 400 });
+    }
+    if (providerId === "custom" && !rawBaseUrl) {
+      return Response.json({ error: "Custom provider endpoint URL is required" }, { status: 400 });
+    }
+
     let baseUrl: string;
     try {
-      baseUrl = sanitizeUpstreamBaseUrl(
-        typeof body.baseUrl === "string" ? body.baseUrl : undefined,
-        { allowLocalhost: opts.allowLocalhost },
-      );
+      baseUrl = sanitizeUpstreamBaseUrl(rawBaseUrl || spec.defaultBaseUrl, {
+        allowLocalhost: opts.allowLocalhost,
+        fallback: spec.defaultBaseUrl || OPENROUTER,
+      });
     } catch (err) {
       return Response.json(
         { error: err instanceof Error ? err.message : "Invalid endpoint URL" },
         { status: 400 },
       );
     }
-    const encrypted = await encryptAiKeyPayload({ apiKey, baseUrl, source: "manual" }, opts.secret);
+
+    const existing = (await readVault()) ?? { v: 2 as const, keys: {} };
+    const nextVault: AiKeyVault = {
+      v: 2,
+      keys: {
+        ...existing.keys,
+        [providerId]: {
+          ...(apiKey ? { apiKey } : {}),
+          baseUrl,
+          source: "manual",
+        },
+      },
+    };
+    const encrypted = await encryptAiKeyVault(nextVault, opts.secret);
     const headers = new Headers({ "content-type": "application/json" });
     headers.append(
       "set-cookie",
@@ -323,20 +538,31 @@ export async function handleAiByokRequest(
         sameSite: opts.sameSite,
       }),
     );
-    return new Response(
-      JSON.stringify({
-        connected: true,
-        source: "manual",
-        hint: formatKeyHint(apiKey),
-        baseUrl,
-      } satisfies AiKeyStatus),
-      { status: 200, headers },
-    );
+    return new Response(JSON.stringify(buildStatus(nextVault, opts)), { status: 200, headers });
   }
 
-  // DELETE <prefix>/key -> clear HttpOnly cookie
+  // DELETE <prefix>/key[?provider=<id>] -> clear one provider or entire HttpOnly cookie
   if (subPath === "/key" && request.method === "DELETE") {
+    const providerParam = url.searchParams.get("provider");
     const headers = new Headers({ "content-type": "application/json" });
+
+    if (providerParam && isProviderId(providerParam)) {
+      const existing = (await readVault()) ?? { v: 2 as const, keys: {} };
+      const { [providerParam]: _removed, ...rest } = existing.keys;
+      const nextVault: AiKeyVault = { v: 2, keys: rest };
+      const hasAny = Object.keys(rest).length > 0;
+      const cookieVal = hasAny ? await encryptAiKeyVault(nextVault, opts.secret) : "";
+      headers.append(
+        "set-cookie",
+        buildHttpOnlyCookie(AI_KEY_COOKIE, cookieVal, {
+          maxAge: hasAny ? KEY_COOKIE_MAX_AGE : 0,
+          secure: opts.secureCookie,
+          sameSite: opts.sameSite,
+        }),
+      );
+      return new Response(JSON.stringify(buildStatus(nextVault, opts)), { status: 200, headers });
+    }
+
     headers.append(
       "set-cookie",
       buildHttpOnlyCookie(AI_KEY_COOKIE, "", {
@@ -345,16 +571,7 @@ export async function handleAiByokRequest(
         sameSite: opts.sameSite,
       }),
     );
-    const fallback = opts.envFallbackKey?.trim();
-    const status: AiKeyStatus = fallback
-      ? {
-          connected: true,
-          source: "env",
-          hint: formatKeyHint(fallback),
-          baseUrl: OPENROUTER,
-        }
-      : { connected: false, source: null };
-    return new Response(JSON.stringify(status), { status: 200, headers });
+    return new Response(JSON.stringify(buildStatus(null, opts)), { status: 200, headers });
   }
 
   // GET <prefix>/oauth/openrouter/start -> start 1-click OpenRouter OAuth PKCE flow
@@ -380,7 +597,7 @@ export async function handleAiByokRequest(
     return new Response(null, { status: 302, headers });
   }
 
-  // GET <prefix>/oauth/openrouter/callback -> exchange code + verifier for OpenRouter key into HttpOnly cookie
+  // GET <prefix>/oauth/openrouter/callback -> exchange code + verifier for OpenRouter key
   if (subPath === "/oauth/openrouter/callback" && request.method === "GET") {
     const code = url.searchParams.get("code")?.trim();
     const pkceRaw = parseCookieHeader(cookieHeader, AI_PKCE_COOKIE);
@@ -395,10 +612,15 @@ export async function handleAiByokRequest(
 
     try {
       const apiKey = await exchangeOpenRouterCode(code, pkce.apiKey, fetchImpl);
-      const encrypted = await encryptAiKeyPayload(
-        { apiKey, baseUrl: OPENROUTER, source: "oauth" },
-        opts.secret,
-      );
+      const existing = (await readVault()) ?? { v: 2 as const, keys: {} };
+      const nextVault: AiKeyVault = {
+        v: 2,
+        keys: {
+          ...existing.keys,
+          openrouter: { apiKey, baseUrl: OPENROUTER, source: "oauth" },
+        },
+      };
+      const encrypted = await encryptAiKeyVault(nextVault, opts.secret);
       const headers = new Headers({ location: returnTo });
       headers.append(
         "set-cookie",
@@ -424,14 +646,35 @@ export async function handleAiByokRequest(
     }
   }
 
-  // GET <prefix>/models -> proxy model catalog
-  if (subPath === "/models" && request.method === "GET") {
-    const resolved = await readKey().catch(() => null);
-    let baseUrl = resolved?.baseUrl ?? OPENROUTER;
+  // Provider-scoped routes: /p/:providerId/(models|chat/completions|messages)
+  const providerMatch = /^\/p\/([^/]+)(\/.*)$/.exec(subPath);
+  const routeProviderId: ProviderId | null = providerMatch
+    ? isProviderId(providerMatch[1])
+      ? providerMatch[1]
+      : null
+    : null;
+  if (providerMatch && !routeProviderId) {
+    return Response.json({ error: `Unknown AI provider: ${providerMatch[1]}` }, { status: 400 });
+  }
+  const innerPath = providerMatch ? providerMatch[2]! : subPath;
+  const targetProvider: ProviderId = routeProviderId ?? "openrouter";
+
+  // GET <prefix>/p/:providerId/models or legacy GET <prefix>/models
+  if (innerPath === "/models" && request.method === "GET") {
+    const vault = await readVault();
+    const spec = getProvider(targetProvider);
+    if (spec.localOnly && !opts.allowLocalhost) {
+      return Response.json({ data: [] });
+    }
+    const resolved = resolveProviderAuth(targetProvider, vault, opts);
+    let baseUrl = resolved?.baseUrl ?? spec.defaultBaseUrl;
     const requestedBase = url.searchParams.get("baseUrl");
     if (requestedBase) {
       try {
-        baseUrl = sanitizeUpstreamBaseUrl(requestedBase, { allowLocalhost: opts.allowLocalhost });
+        baseUrl = sanitizeUpstreamBaseUrl(requestedBase, {
+          allowLocalhost: opts.allowLocalhost,
+          fallback: spec.defaultBaseUrl || OPENROUTER,
+        });
       } catch (err) {
         return Response.json(
           { error: err instanceof Error ? err.message : "Invalid endpoint URL" },
@@ -439,34 +682,93 @@ export async function handleAiByokRequest(
         );
       }
     }
-    const upstream = await fetchImpl(`${baseUrl}/models`, {
-      headers: resolved?.apiKey ? { authorization: `Bearer ${resolved.apiKey}` } : {},
-    });
-    const headers = new Headers({
-      "content-type": upstream.headers.get("content-type") ?? "application/json",
-    });
-    return new Response(upstream.body, { status: upstream.status, headers });
+    if (!baseUrl) return Response.json({ data: [] });
+
+    // Providers that require a key cannot list models without one (except OpenRouter's public catalog).
+    if (spec.requiresKey && targetProvider !== "openrouter" && !resolved?.apiKey) {
+      return Response.json({ data: spec.staticModels });
+    }
+
+    const upstreamHeaders: Record<string, string> = {};
+    if (spec.protocol === "anthropic") {
+      if (resolved?.apiKey) upstreamHeaders["x-api-key"] = resolved.apiKey;
+      upstreamHeaders["anthropic-version"] = ANTHROPIC_VERSION;
+    } else if (resolved?.apiKey) {
+      upstreamHeaders.authorization = `Bearer ${resolved.apiKey}`;
+    }
+
+    try {
+      const upstream = await fetchImpl(`${baseUrl}/models`, { headers: upstreamHeaders });
+      if (!upstream.ok) {
+        return Response.json({ data: spec.staticModels });
+      }
+      const json = await upstream.json();
+      const normalized = normalizeModelsResponse(targetProvider, json);
+      return Response.json({
+        data: normalized.length > 0 ? normalized : spec.staticModels,
+      });
+    } catch {
+      return Response.json({ data: spec.staticModels });
+    }
   }
 
-  // POST <prefix>/chat/completions -> streaming OpenAI-compatible proxy with decrypted HttpOnly key
-  if (subPath === "/chat/completions" && request.method === "POST") {
-    const resolved = await readKey().catch(() => null);
-    if (!resolved) {
+  // POST <prefix>/p/:providerId/messages -> native Anthropic Messages API streaming proxy
+  if (innerPath === "/messages" && request.method === "POST") {
+    const vault = await readVault();
+    const resolved = resolveProviderAuth(targetProvider, vault, opts);
+    if (!resolved?.apiKey) {
       return Response.json(
         {
-          error: "No AI API key connected. Connect OpenRouter or add a key in Assistant settings.",
+          error: `No ${getProvider(targetProvider).label} API key connected. Add a key in Assistant settings.`,
         },
         { status: 401 },
       );
     }
     const bodyText = await request.text();
+    const upstreamHeaders: Record<string, string> = {
+      "content-type": "application/json",
+      "x-api-key": resolved.apiKey,
+      "anthropic-version": request.headers.get("anthropic-version") ?? ANTHROPIC_VERSION,
+    };
+    const beta = request.headers.get("anthropic-beta");
+    if (beta) upstreamHeaders["anthropic-beta"] = beta;
+
+    const upstream = await fetchImpl(`${resolved.baseUrl}/messages`, {
+      method: "POST",
+      headers: upstreamHeaders,
+      body: bodyText,
+    });
+    const headers = new Headers();
+    const ct = upstream.headers.get("content-type");
+    if (ct) headers.set("content-type", ct);
+    headers.set("cache-control", "no-store");
+    return new Response(upstream.body, { status: upstream.status, headers });
+  }
+
+  // POST <prefix>/p/:providerId/chat/completions or legacy POST <prefix>/chat/completions
+  if (innerPath === "/chat/completions" && request.method === "POST") {
+    const vault = await readVault();
+    const spec = getProvider(targetProvider);
+    const resolved = resolveProviderAuth(targetProvider, vault, opts);
+    if (!resolved || (spec.requiresKey && !resolved.apiKey)) {
+      return Response.json(
+        {
+          error: `No ${spec.label} API key connected. Connect OpenRouter or add a ${spec.label} key in Assistant settings.`,
+        },
+        { status: 401 },
+      );
+    }
+    const bodyText = await request.text();
+    const upstreamHeaders: Record<string, string> = {
+      "content-type": "application/json",
+      "x-title": "ezzo-low",
+    };
+    if (resolved.apiKey) {
+      upstreamHeaders.authorization = `Bearer ${resolved.apiKey}`;
+    }
     const upstream = await fetchImpl(`${resolved.baseUrl}/chat/completions`, {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${resolved.apiKey}`,
-        "x-title": "ezzo-low",
-      },
+      headers: upstreamHeaders,
       body: bodyText,
     });
     const headers = new Headers();
