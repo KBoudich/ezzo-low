@@ -298,7 +298,8 @@ const stripeEventSchema = z.object({
     object: z.object({
       id: z.string().optional(),
       customer: z.string().optional(),
-      status: z.enum(["active", "trialing", "past_due", "canceled"]).optional(),
+      subscription: z.string().optional(),
+      status: z.string().optional(),
       metadata: z
         .object({
           orgId: z.string().optional(),
@@ -2067,19 +2068,27 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
     )
 
     .post("/webhooks/stripe", async (c) => {
-      const rawBody = await c.req.text();
-      if (stripeWebhookSecret) {
-        const valid = await verifyStripeSignature(
-          rawBody,
-          c.req.header("stripe-signature") ?? null,
-          stripeWebhookSecret,
-        );
-        if (!valid) return c.json({ error: "Invalid Stripe signature" }, 400);
+      if (!stripeWebhookSecret) {
+        return c.json({ error: "Stripe webhook secret is not configured" }, 503);
       }
+      const rawBody = await c.req.text();
+      const valid = await verifyStripeSignature(
+        rawBody,
+        c.req.header("stripe-signature") ?? null,
+        stripeWebhookSecret,
+      );
+      if (!valid) return c.json({ error: "Invalid Stripe signature" }, 400);
 
-      const parsed = stripeEventSchema.safeParse(JSON.parse(rawBody));
+      let json: unknown;
+      try {
+        json = JSON.parse(rawBody);
+      } catch {
+        return c.json({ error: "Malformed JSON" }, 400);
+      }
+      const parsed = stripeEventSchema.safeParse(json);
       if (!parsed.success) return c.json({ error: "Malformed event" }, 400);
 
+      const eventType = parsed.data.type;
       const obj = parsed.data.data.object;
       const orgId = obj.metadata?.orgId;
       if (orgId) {
@@ -2088,10 +2097,23 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
           obj.metadata?.seatLimit !== undefined
             ? Number(obj.metadata.seatLimit)
             : (existing?.seatLimit ?? 5);
+        const mappedStatus =
+          eventType === "customer.subscription.deleted"
+            ? "canceled"
+            : obj.status === "active" ||
+                obj.status === "trialing" ||
+                obj.status === "past_due" ||
+                obj.status === "canceled"
+              ? obj.status
+              : eventType === "checkout.session.completed"
+                ? "active"
+                : (existing?.status ?? "active");
+        const subscriptionId =
+          eventType === "checkout.session.completed" ? obj.subscription : obj.id;
         await store.upsertEntitlement({
           orgId,
           plan: obj.metadata?.plan ?? existing?.plan ?? "team",
-          status: obj.status ?? existing?.status ?? "active",
+          status: mappedStatus,
           seatLimit: Number.isFinite(seatLimit) && seatLimit > 0 ? seatLimit : 5,
           policyDefaults: existing?.policyDefaults ?? {
             minArchitectApprovals: 1,
@@ -2099,7 +2121,7 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
             dismissStaleApprovals: true,
           },
           ...(obj.customer ? { stripeCustomerId: obj.customer } : {}),
-          ...(obj.id ? { stripeSubscriptionId: obj.id } : {}),
+          ...(subscriptionId ? { stripeSubscriptionId: subscriptionId } : {}),
         });
       }
 
