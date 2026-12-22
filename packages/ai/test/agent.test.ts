@@ -426,7 +426,7 @@ describe("the assistant as an agent on a site", () => {
   });
 
   test("file reads share one budget per request", async () => {
-    const big = "x".repeat(19_000);
+    const big = "x".repeat(50_000);
     const many = {
       ...files,
       "src/a.tsx": big,
@@ -446,6 +446,6 @@ describe("the assistant as an agent on a site", () => {
     await runAgent({ model, graph, focus: { ...focus, files: many }, request: "read" });
     const sent = JSON.stringify(prompts[1]);
     expect(sent).toContain("reading budget for this request is used up");
-    expect(sent.length).toBeLessThan(80_000);
+    expect(sent.length).toBeLessThan(150_000);
   });
 });

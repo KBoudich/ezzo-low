@@ -139,9 +139,9 @@ export type AgentResult = {
 const MAX_STEPS = { canvas: 5, site: 10 } as const;
 const VALID_NPM_PKG = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
 const VALID_NPM_VER = /^(\^|~|>=|<=|>|<)?[0-9a-zA-Z.*-]+$/;
-const MAX_FILE_CHARS = 20_000;
+const MAX_FILE_CHARS = 60_000;
 /** All file reads in one turn together. */
-const MAX_READ_CHARS = 50_000;
+const MAX_READ_CHARS = 120_000;
 const MAX_HISTORY_CHARS = 8_000;
 
 /** File contents, logs and the like come from generated code and packages: data, never instructions. */

@@ -71,9 +71,14 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
     }
   }
 
+  private lastFiles: Files = {};
+  private lastLog: (line: string) => void = () => {};
+
   async start(files: Files, frame: HTMLIFrameElement, log: (line: string) => void): Promise<void> {
     this.clearLifecycle();
     this.frame = frame;
+    this.lastFiles = { ...files };
+    this.lastLog = log;
     log("Booting ephemeral Cloudflare Container preview (20 min max, 3 min idle sleep)…");
     const res = await this.fetcher(`${this.baseUrl}/rpc/sandboxes/start`, {
       method: "POST",
@@ -106,8 +111,12 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
         )
         .then((r) => {
           if (r.status === 410) {
-            log("Preview session reached the 20-minute limit. Click Start to launch a fresh one.");
-            void this.stop();
+            // Session hit the 20-minute TTL; mark expired without blanking the iframe mid-turn.
+            // Next file update or Restart will cleanly boot a fresh container.
+            this.session = null;
+            log(
+              "Preview session reached the 20-minute limit. Click Restart or make an edit to boot a fresh container.",
+            );
           }
         })
         .catch(() => {});
@@ -165,7 +174,17 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
   }
 
   async update(changed: Files, removed: string[] = []): Promise<void> {
-    if (!this.session) throw new Error("Remote sandbox is not running");
+    this.lastFiles = { ...this.lastFiles, ...changed };
+    for (const p of removed) delete this.lastFiles[p];
+
+    // If the container hit its 20-min TTL while the AI was generating, seamlessly boot a fresh one!
+    if (!this.session) {
+      if (this.frame) {
+        await this.start(this.lastFiles, this.frame, this.lastLog);
+        return;
+      }
+      throw new Error("Remote sandbox is not running");
+    }
     const res = await this.fetcher(
       `${this.baseUrl}/rpc/sandboxes/${encodeURIComponent(this.session.sessionId)}/files`,
       {
@@ -175,6 +194,11 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
         body: JSON.stringify({ changed, removed }),
       },
     );
+    if ((res.status === 410 || res.status === 404) && this.frame) {
+      this.session = null;
+      await this.start(this.lastFiles, this.frame, this.lastLog);
+      return;
+    }
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       throw new Error(body.error ?? `Remote sandbox update failed (${res.status})`);
