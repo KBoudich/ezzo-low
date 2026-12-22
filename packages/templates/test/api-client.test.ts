@@ -45,3 +45,36 @@ test("the generated client works against its in-memory stand-in when no API is c
 test("with no routes the client is still a valid module", () => {
   expect(apiClientSource([], "PUBLIC_API_URL")).toContain("export const api = {\n\n};");
 });
+
+test("generated client supports persistent mock filtering and runtime live/mock bridge config", async () => {
+  const source = apiClientSource(
+    ["GET /orders", "POST /orders", "DELETE /orders/{id}"],
+    "PUBLIC_API_URL",
+    {
+      generic: true,
+    },
+  );
+  expect(source).toContain("ezzo-api-config");
+  expect(source).toContain("ezzo-api-trace");
+  expect(source).toContain("ezzo-api-reset");
+
+  const js = new Bun.Transpiler({ loader: "ts" })
+    .transformSync(source)
+    .replace("import.meta.env.PUBLIC_API_URL", "undefined");
+  const mod = await import(`data:text/javascript;base64,${Buffer.from(js).toString("base64")}`);
+  const api = mod.api as Record<string, (...args: unknown[]) => Promise<unknown>>;
+
+  const a = await api.postOrders!({ customer: "Ada", status: "open" });
+  const b = await api.postOrders!({ customer: "Linus", status: "completed" });
+  expect(a).toEqual({ id: "1", customer: "Ada", status: "open" });
+  expect(b).toEqual({ id: "2", customer: "Linus", status: "completed" });
+
+  // Query string filtering in mock mode
+  const openOnly = await api.get!("/orders?status=open");
+  expect(openOnly).toEqual([{ id: "1", customer: "Ada", status: "open" }]);
+
+  // Deleting id 1 and creating a new item allocates id 3 (no id collision)
+  await api.deleteOrdersById!("1");
+  const c = await api.postOrders!({ customer: "Grace", status: "open" });
+  expect(c).toEqual({ id: "3", customer: "Grace", status: "open" });
+});

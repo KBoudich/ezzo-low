@@ -79,6 +79,22 @@ export function apiClientSource(
 // Call the backend only through \`api\`.
 
 const base = ${envRead(env)} as string | undefined;
+const API_CFG_KEY = "ezzo.preview.api";
+const MOCK_STORE_KEY = "ezzo.mock.store";
+
+type ApiMode = "auto" | "mock" | "live";
+type ApiConfig = { mode: ApiMode; baseUrl?: string };
+
+let runtimeCfg: ApiConfig = (() => {
+  try {
+    if (typeof sessionStorage === "undefined") return { mode: "auto" };
+    const saved = JSON.parse(sessionStorage.getItem(API_CFG_KEY) ?? "null") as ApiConfig | null;
+    if (saved && (saved.mode === "mock" || saved.mode === "live" || saved.mode === "auto")) {
+      return saved;
+    }
+  } catch {}
+  return { mode: "auto" };
+})();
 
 // Set by the sign-in module (when the site has one), so every call carries the person's token.
 let tokenFor: (() => Promise<string | undefined>) | undefined;
@@ -86,40 +102,190 @@ export function signRequestsWith(get: () => Promise<string | undefined>) {
   tokenFor = get;
 }
 
+function emitTrace(trace: {
+  method: string;
+  path: string;
+  mode: "mock" | "live";
+  status: number;
+  ms: number;
+  ok: boolean;
+  requestBody?: unknown;
+  responseBody?: unknown;
+  error?: string;
+}) {
+  try {
+    if (typeof window !== "undefined" && window.parent && window.parent !== window) {
+      window.parent.postMessage(
+        {
+          type: "ezzo-api-trace",
+          id: \`\${Date.now()}-\${Math.random().toString(36).slice(2, 7)}\`,
+          ...trace,
+        },
+        "*",
+      );
+    }
+  } catch {}
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  if (!base) return mock(method, path, body) as T;
+  const started = Date.now();
+  const effectiveBase =
+    runtimeCfg.mode === "mock"
+      ? undefined
+      : runtimeCfg.mode === "live"
+        ? (runtimeCfg.baseUrl || base)
+        : (runtimeCfg.baseUrl || base);
+
+  if (!effectiveBase) {
+    try {
+      const data = mock(method, path, body);
+      emitTrace({
+        method,
+        path,
+        mode: "mock",
+        status: method === "POST" ? 201 : method === "DELETE" ? 204 : 200,
+        ms: Date.now() - started,
+        ok: true,
+        ...(body !== undefined ? { requestBody: body } : {}),
+        ...(data !== undefined ? { responseBody: data } : {}),
+      });
+      return data as T;
+    } catch (err) {
+      emitTrace({
+        method,
+        path,
+        mode: "mock",
+        status: 500,
+        ms: Date.now() - started,
+        ok: false,
+        ...(body !== undefined ? { requestBody: body } : {}),
+        error: err instanceof Error ? err.message : String(err),
+      });
+      throw err;
+    }
+  }
+
   const token = await tokenFor?.();
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (token) headers.Authorization = \`Bearer \${token}\`;
-  const res = await fetch(base.replace(/\\/$/, "") + path, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(\`\${method} \${path} failed with \${res.status}\`);
-  return (res.status === 204 ? undefined : await res.json()) as T;
+  try {
+    const res = await fetch(effectiveBase.replace(/\\/$/, "") + path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = res.status === 204 ? "" : await res.text();
+    let parsed: unknown = undefined;
+    if (text) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = text;
+      }
+    }
+    emitTrace({
+      method,
+      path,
+      mode: "live",
+      status: res.status,
+      ms: Date.now() - started,
+      ok: res.ok,
+      ...(body !== undefined ? { requestBody: body } : {}),
+      ...(parsed !== undefined ? { responseBody: parsed } : {}),
+      ...(!res.ok ? { error: \`\${method} \${path} failed with \${res.status}\` } : {}),
+    });
+    if (!res.ok) throw new Error(\`\${method} \${path} failed with \${res.status}\`);
+    return parsed as T;
+  } catch (err) {
+    if (!(err instanceof Error && err.message.includes("failed with"))) {
+      emitTrace({
+        method,
+        path,
+        mode: "live",
+        status: 0,
+        ms: Date.now() - started,
+        ok: false,
+        ...(body !== undefined ? { requestBody: body } : {}),
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    throw err;
+  }
 }
 
-// Stand-in backend for when no API is connected yet: one in-memory list per resource.
-const store: Record<string, Record<string, unknown>[]> = {};
-function mock(method: string, path: string, body: unknown): unknown {
-  const [resource = "", id] = path.split("/").filter(Boolean);
+// Persistent stand-in backend for preview before deploy: one table per resource, backed by localStorage.
+function loadStore(): Record<string, Record<string, unknown>[]> {
+  try {
+    if (typeof localStorage === "undefined") return {};
+    const raw = JSON.parse(localStorage.getItem(MOCK_STORE_KEY) ?? "null");
+    if (raw && typeof raw === "object") return raw as Record<string, Record<string, unknown>[]>;
+  } catch {}
+  return {};
+}
+let store: Record<string, Record<string, unknown>[]> = loadStore();
+function persistStore() {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(MOCK_STORE_KEY, JSON.stringify(store));
+    }
+  } catch {}
+}
+
+function mock(method: string, rawPath: string, body: unknown): unknown {
+  const [pathname = "", query = ""] = rawPath.split("?");
+  const [resource = "", id] = pathname.split("/").filter(Boolean);
   if (!store[resource]) store[resource] = [];
   const rows = store[resource];
-  const index = rows.findIndex((r) => r.id === id);
-  if (method === "GET") return id === undefined ? [...rows] : (rows[index] ?? null);
+  const index = rows.findIndex((r) => String(r.id) === id);
+  if (method === "GET") {
+    if (id !== undefined) return rows[index] ?? null;
+    if (!query) return [...rows];
+    const params = new URLSearchParams(query);
+    return rows.filter((r) => {
+      for (const [k, v] of params.entries()) {
+        if (String(r[k] ?? "").toLowerCase() !== v.toLowerCase()) return false;
+      }
+      return true;
+    });
+  }
   if (method === "POST") {
-    const row = { id: String(rows.length + 1), ...(body as object) };
+    const maxId = rows.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0);
+    const row = { id: String(maxId + 1), ...(body as object) };
     rows.push(row);
+    persistStore();
     return row;
   }
   if (method === "DELETE") {
-    if (index >= 0) rows.splice(index, 1);
+    if (index >= 0) {
+      rows.splice(index, 1);
+      persistStore();
+    }
     return null;
   }
-  if (index >= 0) rows[index] = { ...rows[index], ...(body as object) };
+  if (index >= 0) {
+    rows[index] = { ...rows[index], ...(body as object) };
+    persistStore();
+  }
   return rows[index] ?? null;
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("message", (event) => {
+    const msg = event.data as { type?: string; mode?: ApiMode; baseUrl?: string } | null;
+    if (!msg || typeof msg !== "object") return;
+    if (msg.type === "ezzo-api-config" && (msg.mode === "mock" || msg.mode === "live" || msg.mode === "auto")) {
+      runtimeCfg = { mode: msg.mode, ...(msg.baseUrl ? { baseUrl: msg.baseUrl } : {}) };
+      try {
+        sessionStorage.setItem(API_CFG_KEY, JSON.stringify(runtimeCfg));
+      } catch {}
+    } else if (msg.type === "ezzo-api-reset") {
+      store = {};
+      try {
+        localStorage.removeItem(MOCK_STORE_KEY);
+      } catch {}
+    }
+  });
 }
 
 export const api = {

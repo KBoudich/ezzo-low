@@ -149,6 +149,46 @@ export function Workbench({
   const [tab, setTab] = useState<"preview" | "code" | "diff">("preview");
   const [viewport, setViewport] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [showConsole, setShowConsole] = useState(false);
+  const [consoleTab, setConsoleTab] = useState<"logs" | "api">("logs");
+  // Full-stack Live Preview Bridge: toggle Mock API (persistent localStorage) vs Live API (Dev stage / custom URL) + live API Inspector
+  const apiStorageKey = `ezzo-low.apiBridge.${stackId ?? "local"}.${node.id}`;
+  const [apiMode, setApiMode] = useState<"mock" | "live">(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(apiStorageKey) ?? "null") as {
+        mode?: string;
+      } | null;
+      return saved?.mode === "live" ? "live" : "mock";
+    } catch {
+      return "mock";
+    }
+  });
+  const [liveApiUrl, setLiveApiUrl] = useState<string>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(apiStorageKey) ?? "null") as {
+        baseUrl?: string;
+      } | null;
+      return typeof saved?.baseUrl === "string" ? saved.baseUrl : "";
+    } catch {
+      return "";
+    }
+  });
+  const [devApiUrl, setDevApiUrl] = useState<string | null>(null);
+  const [showApiPop, setShowApiPop] = useState(false);
+  const [apiTraces, setApiTraces] = useState<
+    {
+      id: string;
+      method: string;
+      path: string;
+      mode: "mock" | "live";
+      status: number;
+      ms: number;
+      ok: boolean;
+      requestBody?: unknown;
+      responseBody?: unknown;
+      error?: string;
+    }[]
+  >([]);
+  const apiPopRef = useRef<HTMLDivElement>(null);
   const [vibeMode, setVibeMode] = useState<boolean>(() => {
     try {
       return localStorage.getItem("ezzo-low.vibeMode") !== "false";
@@ -325,6 +365,121 @@ export function Workbench({
       setPreview("failed");
     }
   }, [template, backend, stackId, node.name, addLog, addError]);
+
+  // Auto-detect deployed Dev stage API URL for this stack (when running locally with SST dev stage)
+  useEffect(() => {
+    if (!stackId || backend.mode !== "local") return;
+    let cancelled = false;
+    backend.api
+      .devView(stackId)
+      .then((view) => {
+        if (cancelled || !view.deployed) return;
+        const apiOut = view.urls.find(
+          (o) =>
+            /^https?:\/\//.test(o.url) &&
+            /api|gateway|worker|url/i.test(o.label) &&
+            !o.label.toLowerCase().includes(node.name.toLowerCase()),
+        );
+        if (apiOut) {
+          setDevApiUrl(apiOut.url);
+          setLiveApiUrl((prev) => prev || apiOut.url);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [stackId, backend, node.name]);
+
+  const pushApiConfig = useCallback(() => {
+    try {
+      frame.current?.contentWindow?.postMessage(
+        {
+          type: "ezzo-api-config",
+          mode: apiMode,
+          ...(apiMode === "live" && liveApiUrl.trim() ? { baseUrl: liveApiUrl.trim() } : {}),
+        },
+        "*",
+      );
+    } catch {
+      // ignore cross-origin postMessage errors before iframe boots
+    }
+  }, [apiMode, liveApiUrl]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        apiStorageKey,
+        JSON.stringify({ mode: apiMode, baseUrl: liveApiUrl.trim() }),
+      );
+    } catch {}
+    pushApiConfig();
+  }, [apiStorageKey, apiMode, liveApiUrl, pushApiConfig]);
+
+  // Receive live API call traces emitted by the preview's generated api.ts
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const msg = event.data as {
+        type?: string;
+        id?: string;
+        method?: string;
+        path?: string;
+        mode?: "mock" | "live";
+        status?: number;
+        ms?: number;
+        ok?: boolean;
+        requestBody?: unknown;
+        responseBody?: unknown;
+        error?: string;
+      } | null;
+      if (!msg || msg.type !== "ezzo-api-trace" || !msg.method || !msg.path) return;
+      setApiTraces((prev) => [
+        {
+          id: msg.id ?? `${Date.now()}-${prev.length}`,
+          method: msg.method!,
+          path: msg.path!,
+          mode: msg.mode === "live" ? "live" : "mock",
+          status: typeof msg.status === "number" ? msg.status : 0,
+          ms: typeof msg.ms === "number" ? msg.ms : 0,
+          ok: Boolean(msg.ok),
+          ...(msg.requestBody !== undefined ? { requestBody: msg.requestBody } : {}),
+          ...(msg.responseBody !== undefined ? { responseBody: msg.responseBody } : {}),
+          ...(msg.error ? { error: msg.error } : {}),
+        },
+        ...prev.slice(0, 49),
+      ]);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+
+  useEffect(() => {
+    if (!showApiPop) return;
+    const onDown = (e: MouseEvent) => {
+      if (apiPopRef.current && !apiPopRef.current.contains(e.target as Node)) setShowApiPop(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowApiPop(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [showApiPop]);
+
+  const resetMockDb = useCallback(() => {
+    try {
+      frame.current?.contentWindow?.postMessage({ type: "ezzo-api-reset" }, "*");
+    } catch {}
+    if (frame.current?.src) {
+      const base = frame.current.src.split(/[?&]_r=/)[0]!;
+      const sep = base.includes("?") ? "&" : "?";
+      frame.current.src = `${base}${sep}_r=${Date.now()}`;
+    }
+    setShowApiPop(false);
+  }, []);
 
   // Auto-start client bundler previews AND warm Cloudflare Container SSR previews immediately on open.
   // Local WebContainers remain opt-in to avoid heavy browser boot until requested.
@@ -1126,6 +1281,106 @@ export function Workbench({
                 ))}
               </div>
               <span className="wb-preview-bar-group">
+                <div className="wb-api-wrap" ref={apiPopRef}>
+                  <button
+                    type="button"
+                    className={`wb-api-pill${apiMode === "live" && liveApiUrl.trim() ? " live" : ""}`}
+                    onClick={() => setShowApiPop((v) => !v)}
+                    title={
+                      apiMode === "live" && liveApiUrl.trim()
+                        ? `Live API: ${liveApiUrl.trim()}`
+                        : "In-browser persistent Mock API (click to switch to Live API or reset)"
+                    }
+                  >
+                    <span
+                      className={`wb-api-dot${apiMode === "live" && liveApiUrl.trim() ? " live" : ""}`}
+                      aria-hidden="true"
+                    />
+                    {apiMode === "live" && liveApiUrl.trim() ? "Live API" : "Mock API"}
+                    {apiTraces.length > 0 && (
+                      <span className="wb-api-count">{apiTraces.length}</span>
+                    )}
+                  </button>
+                  {showApiPop && (
+                    <div className="wb-api-pop">
+                      <div className="wb-api-pop-title">Preview API Bridge</div>
+                      <div className="wb-api-modes">
+                        <button
+                          type="button"
+                          className={apiMode === "mock" ? "on" : ""}
+                          onClick={() => setApiMode("mock")}
+                        >
+                          Mock API
+                        </button>
+                        <button
+                          type="button"
+                          className={apiMode === "live" ? "on" : ""}
+                          onClick={() => setApiMode("live")}
+                        >
+                          Live API
+                        </button>
+                      </div>
+                      {apiMode === "mock" ? (
+                        <div className="wb-api-pop-body">
+                          <div className="sub">
+                            Calls to <code>api.*</code> run against a persistent in-browser mock
+                            store (survives reloads).
+                          </div>
+                          <div className="wb-api-pop-actions">
+                            <button type="button" onClick={resetMockDb}>
+                              Reset mock data
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConsoleTab("api");
+                                setShowConsole(true);
+                                setShowApiPop(false);
+                              }}
+                            >
+                              Inspect calls ({apiTraces.length})
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="wb-api-pop-body">
+                          <label className="field stacked">
+                            <span>API base URL (Dev stage or deployed URL)</span>
+                            <input
+                              type="url"
+                              placeholder="https://xyz.execute-api.us-east-1.amazonaws.com"
+                              value={liveApiUrl}
+                              onChange={(e) => setLiveApiUrl(e.target.value)}
+                            />
+                          </label>
+                          <div className="wb-api-pop-actions">
+                            {devApiUrl && liveApiUrl !== devApiUrl && (
+                              <button type="button" onClick={() => setLiveApiUrl(devApiUrl)}>
+                                Use Dev stage URL
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="primary"
+                              disabled={!liveApiUrl.trim()}
+                              onClick={() => {
+                                pushApiConfig();
+                                if (frame.current?.src) {
+                                  const base = frame.current.src.split(/[?&]_r=/)[0]!;
+                                  const sep = base.includes("?") ? "&" : "?";
+                                  frame.current.src = `${base}${sep}_r=${Date.now()}`;
+                                }
+                                setShowApiPop(false);
+                              }}
+                            >
+                              Apply &amp; reload
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
                 {errorCount > 0 && !busy && (
                   <button
                     type="button"
@@ -1174,7 +1429,12 @@ export function Workbench({
               </div>
             )}
             <div className={`wb-stage vp-${viewport}`}>
-              <iframe ref={frame} title="Preview" className={preview === "idle" ? "hidden" : ""} />
+              <iframe
+                ref={frame}
+                title="Preview"
+                className={preview === "idle" ? "hidden" : ""}
+                onLoad={pushApiConfig}
+              />
             </div>
             {(preview === "starting" || preview === "failed") && log.length > 0 && (
               <pre className="wb-log">{log.slice(-10).join("\n")}</pre>
@@ -1270,12 +1530,25 @@ export function Workbench({
         {showConsole && (
           <div className="wb-console">
             <div className="bar">
-              <span>
-                Console ({log.length} line{log.length === 1 ? "" : "s"}
-                {errorCount > 0 ? ` · ${errorCount} error${errorCount === 1 ? "" : "s"}` : ""})
+              <span className="wb-console-tabs">
+                <button
+                  type="button"
+                  className={consoleTab === "logs" ? "on" : ""}
+                  onClick={() => setConsoleTab("logs")}
+                >
+                  Logs ({log.length}
+                  {errorCount > 0 ? ` · ${errorCount} err` : ""})
+                </button>
+                <button
+                  type="button"
+                  className={consoleTab === "api" ? "on" : ""}
+                  onClick={() => setConsoleTab("api")}
+                >
+                  API Calls ({apiTraces.length})
+                </button>
               </span>
               <span className="wb-preview-bar-group">
-                {errorCount > 0 && !busy && (
+                {consoleTab === "logs" && errorCount > 0 && !busy && (
                   <button
                     type="button"
                     className="primary"
@@ -1286,12 +1559,21 @@ export function Workbench({
                     Fix with AI
                   </button>
                 )}
+                {consoleTab === "api" && apiMode === "mock" && (
+                  <button type="button" onClick={resetMockDb}>
+                    Reset mock DB
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
-                    setLog([]);
-                    errors.current = [];
-                    setErrorCount(0);
+                    if (consoleTab === "api") {
+                      setApiTraces([]);
+                    } else {
+                      setLog([]);
+                      errors.current = [];
+                      setErrorCount(0);
+                    }
                   }}
                 >
                   Clear
@@ -1302,7 +1584,44 @@ export function Workbench({
               </span>
             </div>
             <div className="wb-console-body">
-              {log.length === 0 ? (
+              {consoleTab === "api" ? (
+                apiTraces.length === 0 ? (
+                  <span className="muted">
+                    No API calls yet. Interact with the preview to trace requests through{" "}
+                    <code>{template.ai.apiClient}</code>.
+                  </span>
+                ) : (
+                  apiTraces.map((t) => (
+                    <details key={t.id} className={`wb-api-trace${t.ok ? "" : " err"}`}>
+                      <summary>
+                        <span className={`wb-api-method m-${t.method.toLowerCase()}`}>
+                          {t.method}
+                        </span>
+                        <span className="wb-api-path">{t.path}</span>
+                        <span className={`wb-api-status${t.ok ? " ok" : " err"}`}>
+                          {t.status || "ERR"} {t.mode.toUpperCase()}
+                        </span>
+                        <span className="wb-api-ms">{t.ms}ms</span>
+                      </summary>
+                      <div className="wb-api-detail">
+                        {t.requestBody !== undefined && (
+                          <div>
+                            <div className="wb-api-detail-lbl">Request</div>
+                            <pre>{JSON.stringify(t.requestBody, null, 2)}</pre>
+                          </div>
+                        )}
+                        {t.responseBody !== undefined && (
+                          <div>
+                            <div className="wb-api-detail-lbl">Response</div>
+                            <pre>{JSON.stringify(t.responseBody, null, 2)}</pre>
+                          </div>
+                        )}
+                        {t.error && <div className="wb-api-detail-err">{t.error}</div>}
+                      </div>
+                    </details>
+                  ))
+                )
+              ) : log.length === 0 ? (
                 <span className="muted">Waiting for preview output…</span>
               ) : (
                 log.map((line, i) => (

@@ -244,8 +244,40 @@ button:disabled { opacity: 0.5; cursor: default; }
 .wb-notes li + li { margin-top: 4px; }
 .wb-console { height: 180px; border-top: 1px solid var(--line); background: var(--code-bg); color: var(--code-ink); display: flex; flex-direction: column; min-height: 110px; }
 .wb-console .bar { color: #a8a29e; border-bottom-color: #292524; }
+.wb-console-tabs { display: inline-flex; gap: 4px; }
+.wb-console-tabs button { padding: 2px 8px; font-size: 11px; border-radius: 5px; border: 1px solid transparent; background: transparent; color: #a8a29e; cursor: pointer; }
+.wb-console-tabs button.on { background: rgb(255 255 255 / 0.08); border-color: #44403c; color: #fafaf9; font-weight: 600; }
 .wb-console-body { flex: 1; margin: 0; padding: 8px 12px; overflow: auto; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
 .wb-console-line.err { color: #fca5a5; }
+.wb-api-wrap { position: relative; }
+.wb-api-pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font-size: 11px; font-weight: 600; cursor: pointer; }
+.wb-api-pill.live { border-color: color-mix(in srgb, #16a34a 45%, var(--line)); color: #16a34a; }
+.wb-api-dot { width: 6px; height: 6px; border-radius: 50%; background: #d97706; }
+.wb-api-dot.live { background: #16a34a; }
+.wb-api-count { padding: 0 5px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-size: 10px; }
+.wb-api-pop { position: absolute; right: 0; top: calc(100% + 6px); width: 300px; z-index: 45; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); box-shadow: 0 12px 32px rgb(0 0 0 / 0.24); display: flex; flex-direction: column; gap: 8px; }
+.wb-api-pop-title { font-size: 12px; font-weight: 700; }
+.wb-api-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.wb-api-modes button { padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font-size: 11.5px; cursor: pointer; }
+.wb-api-modes button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 600; }
+.wb-api-pop-body { display: flex; flex-direction: column; gap: 8px; }
+.wb-api-pop-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.wb-api-trace { border-bottom: 1px solid #292524; padding: 4px 0; }
+.wb-api-trace summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; }
+.wb-api-method { font-weight: 700; font-size: 10px; padding: 1px 5px; border-radius: 4px; background: #292524; color: #e7e5e4; }
+.wb-api-method.m-get { color: #38bdf8; }
+.wb-api-method.m-post { color: #4ade80; }
+.wb-api-method.m-put, .wb-api-method.m-patch { color: #fbbf24; }
+.wb-api-method.m-delete { color: #f87171; }
+.wb-api-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fafaf9; }
+.wb-api-status { font-size: 10px; font-weight: 600; padding: 1px 5px; border-radius: 4px; }
+.wb-api-status.ok { color: #4ade80; background: rgb(74 222 128 / 0.12); }
+.wb-api-status.err { color: #fca5a5; background: rgb(248 113 113 / 0.14); }
+.wb-api-ms { color: #78716c; font-size: 10px; }
+.wb-api-detail { margin-top: 6px; padding: 6px 8px; border-radius: 6px; background: rgb(0 0 0 / 0.25); display: flex; flex-direction: column; gap: 6px; }
+.wb-api-detail pre { margin: 2px 0 0; max-height: 140px; overflow: auto; font-size: 10.5px; color: #d6d3d1; }
+.wb-api-detail-lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; color: #a8a29e; }
+.wb-api-detail-err { color: #fca5a5; font-size: 11px; }
 .wb-artifact { margin: 6px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 12px; }
 .wb-artifact-head { font-weight: 600; font-size: 11px; color: var(--muted); margin-bottom: 4px; display: flex; justify-content: space-between; }
 .wb-artifact ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
