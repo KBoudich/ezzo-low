@@ -29,6 +29,40 @@ const CLOUD_GLYPHS = {
   queue: "M4 7h11M4 12h14M4 17h11M17 5.5l3.5 1.5L17 8.5M20 12.5l-2.5 1.5M17 15.5l3.5 1.5L17 18.5",
 } as const;
 
+const HERO_PROMPTS = [
+  {
+    prompt: "Build an orders API with JWT auth, DynamoDB, and an Astro dashboard",
+    badge: "System Design · +$4.20/mo · 0 security issues",
+    focusNodes: [0, 1],
+  },
+  {
+    prompt: "Add an SQS fulfilment queue and S3 receipt archive on order creation",
+    badge: "Event-Driven · Async decoupled · Auto-ADR #04",
+    focusNodes: [2, 3],
+  },
+  {
+    prompt: "Vibe-code a Stripe-grade orders dashboard with live Mock ↔ Live API",
+    badge: "Preview · Running · POST /orders 201 MOCK 1ms",
+    focusNodes: [0, 1, 2, 3],
+  },
+] as const;
+
+const PROVIDER_STRIP = [
+  "OpenRouter",
+  "Anthropic",
+  "OpenAI",
+  "Google Gemini",
+  "AWS Bedrock",
+  "Azure OpenAI",
+  "DeepSeek",
+  "Groq",
+  "xAI",
+  "Mistral",
+  "Ollama",
+  "AWS",
+  "Cloudflare",
+] as const;
+
 const WORKFLOW_STEPS = [
   {
     num: "01",
@@ -121,16 +155,27 @@ export function LandingPage({
 }: LandingPageProps) {
   const [activeStep, setActiveStep] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [promptIdx, setPromptIdx] = useState(0);
+  const [copiedCmd, setCopiedCmd] = useState(false);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
-  // Calm auto-advance through the 4 workflow steps; pauses on hover/focus/click
+  // Calm auto-advance through the 4 workflow steps & live hero prompts; pauses on user toggle or hover
   useEffect(() => {
     if (paused) return;
     const timer = window.setInterval(() => {
       setActiveStep((prev) => (prev + 1) % WORKFLOW_STEPS.length);
-    }, 5500);
+      setPromptIdx((prev) => (prev + 1) % HERO_PROMPTS.length);
+    }, 4800);
     return () => window.clearInterval(timer);
   }, [paused]);
+
+  const activePrompt = HERO_PROMPTS[promptIdx]!;
+
+  const copyCli = () => {
+    void navigator.clipboard?.writeText("bun run dev");
+    setCopiedCmd(true);
+    window.setTimeout(() => setCopiedCmd(false), 1800);
+  };
 
   // Native <dialog> showModal() / close() sync with Safari light-dismiss fallback
   useEffect(() => {
@@ -249,30 +294,55 @@ export function LandingPage({
 
       <main>
         <section className="ez-hero">
-          <div>
-            <h1 className="ez-hero-title">Prompt a system. Build the UI. Ship to your cloud.</h1>
-            <p className="ez-hero-lead">
-              An AI-native engineering workspace that drives the full lifecycle — from cloud system
-              design and vibe-coded frontends to live SSR previews, FinOps cost control, security
-              guardrails, and team governance. Bring any of 18 AI providers and own every line of
-              code.
-            </p>
-            <div className="ez-hero-cta">
-              <button type="button" className="ez-btn ez-btn-primary" onClick={onOpenAuth}>
-                Sign in to Ezzo Cloud
-              </button>
-              <code className="ez-cmd-box" title="Run the MIT solo builder locally">
-                bun run dev
-              </code>
+          <div className="ez-hero-copy">
+            <div className="ez-eyebrow ez-reveal" style={{ animationDelay: "40ms" }}>
+              <span className="ez-eyebrow-dot" aria-hidden="true" />
+              <span>AI-Native Cloud &amp; Full-Stack Builder · 18 BYOK Models</span>
             </div>
-            <p className="ez-hero-note">
-              OAuth-only sign-in via GitHub or GitLab · 18 BYOK AI providers · MIT open-source core
-              with clean TypeScript output and zero lock-in.
+            <h1 className="ez-hero-title ez-reveal" style={{ animationDelay: "110ms" }}>
+              Stop stitching AI prototypes.
+              <span className="ez-hero-accent">Ship real cloud systems.</span>
+            </h1>
+            <p className="ez-hero-lead ez-reveal" style={{ animationDelay: "180ms" }}>
+              Most AI builders stop at a fragile frontend demo. <strong>ezzo-low</strong> lets your
+              AI design real <strong>AWS &amp; Cloudflare</strong> architecture, vibe-code
+              production UIs in live SSR previews, price every change with <strong>FinOps</strong>,
+              and enforce security before anything deploys.
             </p>
+            <div className="ez-hero-cta ez-reveal" style={{ animationDelay: "250ms" }}>
+              <button
+                type="button"
+                className="ez-btn ez-btn-primary ez-btn-lg"
+                onClick={onOpenAuth}
+              >
+                Start building free
+                <span aria-hidden="true">→</span>
+              </button>
+              <button
+                type="button"
+                className="ez-cmd-box ez-cmd-btn"
+                onClick={copyCli}
+                title="Copy local open-source quickstart command"
+              >
+                <span className="ez-cmd-prompt" aria-hidden="true">
+                  $
+                </span>
+                <span>bun run dev</span>
+                <span className="ez-cmd-copy">{copiedCmd ? "Copied ✓" : "Copy"}</span>
+              </button>
+            </div>
+            <div className="ez-trust-strip ez-reveal" style={{ animationDelay: "320ms" }}>
+              <span>18 AI Providers (BYOK)</span>
+              <span aria-hidden="true">·</span>
+              <span>Clean TypeScript, Zero Lock-In</span>
+              <span aria-hidden="true">·</span>
+              <span>MIT Open-Source Core</span>
+            </div>
           </div>
 
           <figure
-            className="ez-blueprint"
+            className="ez-blueprint ez-reveal"
+            style={{ animationDelay: "160ms" }}
             aria-label="AI-native AWS and Cloudflare full-stack architecture workspace"
           >
             <div className="ez-blueprint-bar">
@@ -288,10 +358,22 @@ export function LandingPage({
                   <CloudBadgeIcon provider="aws" />
                   AWS
                 </span>
-                <span className="ez-cloud-pill">
-                  <span className="ez-status-dot" />
-                  Synced
-                </span>
+                <button
+                  type="button"
+                  className="ez-pause-btn"
+                  onClick={() => setPaused((p) => !p)}
+                  title={paused ? "Resume animation" : "Pause animation"}
+                >
+                  {paused ? "Play" : "Pause"}
+                </button>
+              </span>
+            </div>
+
+            <div className="ez-ai-prompt-bar" aria-live="polite">
+              <span className="ez-ai-tag">EZZO AI</span>
+              <span key={promptIdx} className="ez-ai-prompt-text">
+                {activePrompt.prompt}
+                <span className="ez-ai-caret" aria-hidden="true" />
               </span>
             </div>
 
@@ -641,11 +723,23 @@ export function LandingPage({
               </svg>
             </div>
             <div className="ez-blueprint-foot">
-              <span>FinOps delta: +$4.20/mo</span>
-              <span>Security: 0 blocking</span>
+              <span key={promptIdx} className="ez-foot-highlight">
+                {activePrompt.badge}
+              </span>
               <span>RFC #12 · 1/1 Architect approved</span>
             </div>
           </figure>
+        </section>
+
+        <section className="ez-marquee-wrap" aria-label="Supported AI providers and clouds">
+          <div className={`ez-marquee-track${paused ? " paused" : ""}`}>
+            {[...PROVIDER_STRIP, ...PROVIDER_STRIP].map((name, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: duplicated marquee strip for seamless loop
+              <span key={`${name}-${i}`} className="ez-marquee-item">
+                {name}
+              </span>
+            ))}
+          </div>
         </section>
 
         <section className="ez-workflow" aria-label="How teams ship with ezzo-low">
