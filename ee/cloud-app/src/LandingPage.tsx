@@ -32,26 +32,26 @@ const CLOUD_GLYPHS = {
 const WORKFLOW_STEPS = [
   {
     num: "01",
-    title: "Two-way SST v4 code",
-    desc: "Drag AWS and Cloudflare resources on the canvas and watch clean TypeScript update live. Hand-written code stays untouched.",
-    file: "infra/orders.ts",
+    title: "AI system design & diagram-to-stack",
+    desc: "Describe a system in plain English or drop an architecture screenshot. Your AI assistant (18 BYOK LLM providers) designs AWS & Cloudflare infrastructure synced live to TypeScript.",
+    file: "ai · system design",
   },
   {
     num: "02",
-    title: "Shared workspaces & team review",
-    desc: "Co-edit architecture with teammates in real time, anchor comments to nodes, raise blocking challenges, and settle trade-offs with design polls.",
-    file: "rfc-12 · review",
+    title: "Vibe-coded frontend & live SSR previews",
+    desc: "Prompt the AI to build Astro, React, or Next.js interfaces in a preview-first workbench with isolated SSR previews, persistent Mock API, 1-click Live API bridge, and API Calls Inspector.",
+    file: "workbench · live preview",
   },
   {
     num: "03",
-    title: "Quorum sign-off & auto-ADRs",
-    desc: "Every Change Proposal shows exact FinOps cost deltas and security findings. Merging requires Architect quorum and writes an ADR to git.",
-    file: "lowcode/decisions/0004-orders.md",
+    title: "FinOps, security & team governance",
+    desc: "Co-edit in real time with live monthly cost deltas, security guardrails, blocking challenges, design polls, Architect quorum sign-off, and auto-ADRs.",
+    file: "rfc-12 · finops & security",
   },
   {
     num: "04",
-    title: "Cloud-pinned safe deploys",
-    desc: "Stage deploy leases prevent concurrent runs, and GitHub OIDC roles pin directly to verified AWS & Cloudflare accounts with zero stored keys.",
+    title: "Zero-lock-in cloud deploys",
+    desc: "Export clean TypeScript infrastructure (powered by SST v4) to GitHub or GitLab and deploy to your own AWS & Cloudflare accounts via short-lived OIDC roles — zero stored keys.",
     file: "deploy · production",
   },
 ] as const;
@@ -250,33 +250,34 @@ export function LandingPage({
       <main>
         <section className="ez-hero">
           <div>
-            <h1 className="ez-hero-title">Design SST v4 cloud stacks together.</h1>
+            <h1 className="ez-hero-title">Prompt a system. Build the UI. Ship to your cloud.</h1>
             <p className="ez-hero-lead">
-              A collaborative architecture canvas for AWS and Cloudflare. Wire services visually
-              with two-way TypeScript sync, live co-editing, FinOps cost deltas, security checks,
-              and Quorum Change Proposals.
+              An AI-native engineering workspace that drives the full lifecycle — from cloud system
+              design and vibe-coded frontends to live SSR previews, FinOps cost control, security
+              guardrails, and team governance. Bring any of 18 AI providers and own every line of
+              code.
             </p>
             <div className="ez-hero-cta">
               <button type="button" className="ez-btn ez-btn-primary" onClick={onOpenAuth}>
                 Sign in to Ezzo Cloud
               </button>
-              <code className="ez-cmd-box" title="Run the MIT solo designer locally">
+              <code className="ez-cmd-box" title="Run the MIT solo builder locally">
                 bun run dev
               </code>
             </div>
             <p className="ez-hero-note">
-              OAuth-only sign-in via GitHub or GitLab. The solo designer and every generated SST v4
-              project stay 100% MIT open source.
+              OAuth-only sign-in via GitHub or GitLab · 18 BYOK AI providers · MIT open-source core
+              with clean TypeScript output and zero lock-in.
             </p>
           </div>
 
           <figure
             className="ez-blueprint"
-            aria-label="Collaborative AWS and Cloudflare SST v4 architecture diagram"
+            aria-label="AI-native AWS and Cloudflare full-stack architecture workspace"
           >
             <div className="ez-blueprint-bar">
               <span>
-                <b>orders-api</b> · SST 4.17
+                <b>orders-platform</b> · AI-Synced
               </span>
               <span className="ez-cloud-pills">
                 <span className="ez-cloud-pill">
@@ -705,21 +706,21 @@ export const createOrder = new sst.aws.Function("CreateOrder", {
                   <>
                     <div className="ez-stage-row">
                       <span>
-                        <strong>Challenge · Cost</strong> — Switch NAT Gateway to VPC endpoints
+                        <strong>Vibe Studio</strong> — Generated 6 Astro + Tailwind v4 components
                       </span>
-                      <span className="ez-stage-tag warn">blocking</span>
+                      <span className="ez-stage-tag ok">Preview · Running</span>
                     </div>
                     <div className="ez-stage-row">
                       <span>
-                        <strong>Design Poll</strong> — Option B: Serverless 1024 MB
+                        <strong>API Bridge</strong> — POST /orders · 201 MOCK · 1ms
                       </span>
-                      <span className="ez-stage-tag ok">2–1 leading</span>
+                      <span className="ez-stage-tag">Mock ↔ Live</span>
                     </div>
                     <div className="ez-stage-row">
                       <span>
-                        <strong>Live co-editing</strong> — Sarah &amp; Karim on branch rfc-12
+                        <strong>BYOK AI</strong> — 18 providers · HttpOnly encrypted vault
                       </span>
-                      <span className="ez-stage-tag">Yjs synced</span>
+                      <span className="ez-stage-tag ok">verified</span>
                     </div>
                   </>
                 )}
@@ -793,7 +794,8 @@ Decision: Adopted Option B (-$32/mo idle)`}
         </div>
         <p className="ez-modal-sub">
           Sign in with GitHub or GitLab. We request repository and CI/CD permissions so you can push
-          stacks, open PRs/MRs, and trigger SST deploys directly from Ezzo Cloud.
+          full-stack projects, open PRs/MRs, and deploy to your own cloud accounts directly from
+          Ezzo Cloud.
         </p>
         {error && (
           <div className="ez-modal-error" role="alert">

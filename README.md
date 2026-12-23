@@ -4,9 +4,9 @@
 
 <br />
 
-**Prompt an architecture. Ship real SST v4.**
+**Prompt a system. Build the UI. Ship to your cloud.**
 
-An open-source, **AI-native** cloud & full-stack builder for **AWS** and **Cloudflare** — where an AI assistant drives system design, vibe-coded frontend development, live full-stack previews, security, and FinOps on top of real two-way TypeScript.
+An open-source, **AI-native** full-stack & cloud engineering workspace for **AWS** and **Cloudflare** — where an AI assistant drives system design, vibe-coded frontend development, live full-stack previews, FinOps, and security on top of clean, zero-lock-in TypeScript.
 
 [![License: MIT](https://img.shields.io/badge/Core-MIT-green.svg)](./LICENSE)
 [![SST v4](https://img.shields.io/badge/SST-v4-orange.svg)](https://sst.dev)
