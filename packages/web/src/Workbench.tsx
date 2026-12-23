@@ -45,7 +45,7 @@ export type FileProposal = {
   /** The proposed paths as they were when the request was sent. */
   base: Files;
 };
-type PreviewState = "idle" | "starting" | "running" | "failed";
+type PreviewState = "idle" | "starting" | "running" | "expired" | "failed";
 
 /**
  * Layer a toolbar change (switching the look, adding or updating the kit) onto whatever is on screen.
@@ -326,6 +326,7 @@ export function Workbench({
     (line: string) => {
       setLog((l) => [...l.slice(-80), line]);
       if (line.startsWith("error in preview")) addError(line);
+      if (line.startsWith("preview expired:")) setPreview("expired");
     },
     [addError],
   );
@@ -491,9 +492,9 @@ export function Workbench({
     };
   }, [template, backend.capabilities.remotePreviews, start]);
 
-  // Push edits (typed or proposed) into the running preview shortly after they stop.
+  // Push edits (typed or proposed) into the running (or expired) preview shortly after they stop.
   useEffect(() => {
-    if (preview !== "running" || updating) return;
+    if ((preview !== "running" && preview !== "expired") || updating) return;
     const timer = window.setTimeout(() => {
       const changed: Files = {};
       for (const [path, contents] of Object.entries(shown)) {
@@ -514,6 +515,9 @@ export function Workbench({
       setUpdating(true);
       active
         .update(changed, removed)
+        .then(() => {
+          if (runId.current === id) setPreview("running");
+        })
         .catch((err) => {
           if (runId.current !== id) return;
           addLog(String(err).split("\n")[0]!);
@@ -835,11 +839,13 @@ export function Workbench({
   const status =
     preview === "running"
       ? "Running"
-      : preview === "starting"
-        ? "Starting…"
-        : preview === "failed"
-          ? "Failed to start"
-          : "Not started";
+      : preview === "expired"
+        ? "Expired (20m limit)"
+        : preview === "starting"
+          ? "Starting…"
+          : preview === "failed"
+            ? "Failed to start"
+            : "Not started";
 
   const proposalCount = proposal ? Object.keys(proposal.files).length : 0;
   const draftPaths = draftFiles ? Object.keys(draftFiles) : [];

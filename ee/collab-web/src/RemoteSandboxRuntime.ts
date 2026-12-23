@@ -36,6 +36,10 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
   private logTimer: ReturnType<typeof setInterval> | null = null;
   private logSeq = 0;
   private pageHideHandler: (() => void) | null = null;
+  private activityHandler: (() => void) | null = null;
+  private lastActivityAt = Date.now();
+  /** Pause heartbeat & log polling after 2 min of no user input so visible idle tabs auto-sleep at 3 min ($0). */
+  private readonly idlePauseMs = 2 * 60 * 1000;
 
   constructor(private readonly options: RemoteSandboxOptions) {}
 
@@ -69,6 +73,25 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
       window.removeEventListener("pagehide", this.pageHideHandler);
       this.pageHideHandler = null;
     }
+    if (this.activityHandler && typeof window !== "undefined") {
+      window.removeEventListener("pointerdown", this.activityHandler);
+      window.removeEventListener("keydown", this.activityHandler);
+      window.removeEventListener("wheel", this.activityHandler);
+      this.activityHandler = null;
+    }
+  }
+
+  private markExpired(log: (line: string) => void): void {
+    if (!this.session) return;
+    this.session = null;
+    this.clearLifecycle();
+    log(
+      "preview expired: Preview session reached the 20-minute limit. Click Restart or make an edit to boot a fresh container.",
+    );
+  }
+
+  private isIdle(): boolean {
+    return Date.now() - this.lastActivityAt > this.idlePauseMs;
   }
 
   private lastFiles: Files = {};
@@ -79,6 +102,7 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
     this.frame = frame;
     this.lastFiles = { ...files };
     this.lastLog = log;
+    this.lastActivityAt = Date.now();
     log("Booting ephemeral Cloudflare Container preview (20 min max, 3 min idle sleep)…");
     const res = await this.fetcher(`${this.baseUrl}/rpc/sandboxes/start`, {
       method: "POST",
@@ -95,10 +119,21 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
     frame.src = data.previewUrl;
     log(`Preview live (auth-gated) at ${data.previewUrl}`);
 
-    // Send heartbeat only while tab is visible so background tabs auto-sleep in 3m ($0 idle)
+    // Track user activity so an unattended visible tab pauses polling after 2 min and auto-sleeps at 3 min ($0)
+    if (typeof window !== "undefined") {
+      const touch = () => {
+        this.lastActivityAt = Date.now();
+      };
+      this.activityHandler = touch;
+      window.addEventListener("pointerdown", touch, { passive: true });
+      window.addEventListener("keydown", touch, { passive: true });
+      window.addEventListener("wheel", touch, { passive: true });
+    }
+
+    // Send heartbeat only while tab is visible AND recently active so idle containers auto-sleep in 3m ($0 idle)
     const interval = this.options.heartbeatIntervalMs ?? 60_000;
     this.heartbeatTimer = setInterval(() => {
-      if (!this.session) return;
+      if (!this.session || this.isIdle()) return;
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
       const sid = this.session.sessionId;
       void this.headers()
@@ -111,21 +146,16 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
         )
         .then((r) => {
           if (r.status === 410) {
-            // Session hit the 20-minute TTL; mark expired without blanking the iframe mid-turn.
-            // Next file update or Restart will cleanly boot a fresh container.
-            this.session = null;
-            log(
-              "Preview session reached the 20-minute limit. Click Restart or make an edit to boot a fresh container.",
-            );
+            this.markExpired(log);
           }
         })
         .catch(() => {});
     }, interval);
 
-    // Poll container stdout/stderr logs every 3s while visible so Workbench Console & auto-heal see real SSR errors
+    // Poll container stdout/stderr logs every 3s while visible & active so Workbench Console & auto-heal see real SSR errors
     this.logSeq = 0;
     this.logTimer = setInterval(() => {
-      if (!this.session) return;
+      if (!this.session || this.isIdle()) return;
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
       const sid = this.session.sessionId;
       void this.headers()
@@ -140,6 +170,10 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
           ),
         )
         .then(async (r) => {
+          if (r.status === 410) {
+            this.markExpired(log);
+            return;
+          }
           if (!r.ok) return;
           const data = (await r.json()) as {
             seq?: number;
@@ -174,6 +208,7 @@ export class RemoteSandboxRuntime implements PreviewRuntime {
   }
 
   async update(changed: Files, removed: string[] = []): Promise<void> {
+    this.lastActivityAt = Date.now();
     this.lastFiles = { ...this.lastFiles, ...changed };
     for (const p of removed) delete this.lastFiles[p];
 
