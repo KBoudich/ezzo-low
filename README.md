@@ -4,14 +4,14 @@
 
 <br />
 
-**Prompt a system. Build the UI. Ship to your cloud.**
+**Stop stitching AI prototypes. Ship real cloud systems.**
 
-An open-source, **AI-native** full-stack & cloud engineering workspace for **AWS** and **Cloudflare** — where an AI assistant drives system design, vibe-coded frontend development, live full-stack previews, FinOps, and security on top of clean, zero-lock-in TypeScript.
+Most AI builders stop at a fragile frontend demo. **`ezzo-low`** is an open-source, **AI-native** engineering workspace for **AWS** and **Cloudflare** — where your AI assistant drives cloud system design, vibe-coded frontends, live SSR previews, FinOps, and security on top of clean, zero-lock-in TypeScript.
 
+[![Try Ezzo Cloud](https://img.shields.io/badge/Try%20Ezzo%20Cloud-low.ezzo.app-ea580c.svg)](https://low.ezzo.app)
 [![License: MIT](https://img.shields.io/badge/Core-MIT-green.svg)](./LICENSE)
-[![SST v4](https://img.shields.io/badge/SST-v4-orange.svg)](https://sst.dev)
-[![Bun](https://img.shields.io/badge/Runtime-Bun%201.4+-f472b6.svg)](https://bun.sh)
 [![18 AI Providers](https://img.shields.io/badge/AI%20Providers-18%20BYOK-6366f1.svg)](#bring-your-own-key--18-ai-providers)
+[![Bun](https://img.shields.io/badge/Runtime-Bun%201.4+-f472b6.svg)](https://bun.sh)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-blue.svg)](./CONTRIBUTING.md)
 
 <br />
