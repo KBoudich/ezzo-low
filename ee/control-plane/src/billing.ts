@@ -180,7 +180,8 @@ export function createStripeBillingClient(config: StripeBillingConfig) {
       const coupon = await request<StripeCouponObj>("POST", "/v1/coupons", couponParams);
       try {
         const promoParams: Record<string, string> = {
-          coupon: coupon.id,
+          "promotion[type]": "coupon",
+          "promotion[coupon]": coupon.id,
           code: input.code,
           max_redemptions: String(input.maxRedemptions),
         };
@@ -212,7 +213,7 @@ export function createStripeBillingClient(config: StripeBillingConfig) {
     }): Promise<StripePromotionCodeObj[]> {
       const params: Record<string, string | string[]> = {
         limit: String(input?.limit ?? 50),
-        "expand[]": ["data.coupon"],
+        "expand[]": ["data.promotion.coupon"],
       };
       if (input?.customerId) params.customer = input.customerId;
       if (input?.code) params.code = input.code;
@@ -229,7 +230,7 @@ export function createStripeBillingClient(config: StripeBillingConfig) {
       return request<StripePromotionCodeObj>(
         "GET",
         `/v1/promotion_codes/${encodeURIComponent(promotionCodeId)}`,
-        { "expand[]": ["coupon"] },
+        { "expand[]": ["promotion.coupon"] },
       );
     },
 

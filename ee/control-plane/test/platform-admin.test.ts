@@ -130,7 +130,7 @@ describe("Platform Management Console & Stripe Voucher APIs", () => {
         }
         if (method === "POST" && url.pathname === "/v1/promotion_codes") {
           const id = `promo_${seq++}`;
-          const couponId = body.get("coupon") ?? "";
+          const couponId = body.get("promotion[coupon]") ?? "";
           const promo = {
             id,
             code: body.get("code") ?? "EZZO-TEST",
@@ -142,7 +142,7 @@ describe("Platform Management Console & Stripe Voucher APIs", () => {
             times_redeemed: 0,
             expires_at: body.get("expires_at") ? Number(body.get("expires_at")) : null,
             created: Math.floor(Date.now() / 1000),
-            coupon: coupons.get(couponId) ?? null,
+            promotion: { type: "coupon", coupon: coupons.get(couponId) ?? null },
           };
           promos.set(id, promo);
           return Response.json(promo);
