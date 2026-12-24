@@ -1,5 +1,5 @@
 import type { Graph } from "@ezzo-low/graph";
-import { and, asc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import type { ProposalImpactCard } from "../impact";
 import type {
@@ -11,13 +11,18 @@ import type {
   DeployLockRecord,
   EntitlementRecord,
   MembershipRecord,
+  PlatformAdminRecord,
+  PlatformAuditLogEntry,
+  PlatformOrgDetail,
+  PlatformOrgMember,
+  PlatformOrgSummary,
   PollRecord,
   ProposalRecord,
   StackRecord,
   VoteRecord,
   WorkspaceEnvironmentRecord,
 } from "../store";
-import { baMember, baOrganization } from "./authSchema";
+import { baMember, baOrganization, baUser } from "./authSchema";
 import {
   type Anchor,
   auditLogs,
@@ -31,6 +36,8 @@ import {
   organizations,
   orgEntitlements,
   type PollOptionJson,
+  platformAdmins,
+  platformAuditLogs,
   polls,
   proposals,
   stacks,
@@ -1099,5 +1106,238 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
       ...(r.metadata ? { metadata: r.metadata } : {}),
       createdAt: r.createdAt.toISOString(),
     };
+  }
+
+  async findPlatformAdmin(userId: string): Promise<PlatformAdminRecord | null> {
+    const rows = await this.db
+      .select()
+      .from(platformAdmins)
+      .where(eq(platformAdmins.userId, userId))
+      .limit(1);
+    const r = rows[0];
+    if (!r) return null;
+    return {
+      userId: r.userId,
+      email: r.email,
+      role: r.role,
+      note: r.note,
+      createdAt: r.createdAt.toISOString(),
+    };
+  }
+
+  async bootstrapSeedPlatformAdmin(
+    userId: string,
+    email: string,
+    seedEmail: string,
+  ): Promise<PlatformAdminRecord | null> {
+    const normalizedSeed = seedEmail.trim().toLowerCase();
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedSeed || normalizedEmail !== normalizedSeed) return null;
+
+    const existingCount = await this.db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(platformAdmins);
+    if (Number(existingCount[0]?.total ?? 0) > 0) {
+      return this.findPlatformAdmin(userId);
+    }
+
+    await this.db
+      .insert(platformAdmins)
+      .values({
+        userId,
+        email: normalizedEmail,
+        role: "superadmin",
+        note: "auto-granted from seed email",
+      })
+      .onConflictDoNothing();
+    return this.findPlatformAdmin(userId);
+  }
+
+  async listPlatformOrgs(filter?: {
+    search?: string;
+    status?: "all" | "active" | "suspended";
+    limit?: number;
+    offset?: number;
+  }): Promise<PlatformOrgSummary[]> {
+    const search = filter?.search?.trim() ? `%${filter.search.trim()}%` : undefined;
+    const status = filter?.status ?? "all";
+    const where = and(
+      search ? or(ilike(organizations.name, search), ilike(organizations.slug, search)) : undefined,
+      status === "suspended" ? isNotNull(organizations.suspendedAt) : undefined,
+      status === "active" ? isNull(organizations.suspendedAt) : undefined,
+    );
+
+    const rows = await this.db
+      .select({
+        id: organizations.id,
+        slug: organizations.slug,
+        name: organizations.name,
+        suspendedAt: organizations.suspendedAt,
+        suspensionReason: organizations.suspensionReason,
+        createdAt: organizations.createdAt,
+        plan: orgEntitlements.plan,
+        status: orgEntitlements.status,
+        seatLimit: orgEntitlements.seatLimit,
+        stripeCustomerId: orgEntitlements.stripeCustomerId,
+        stripeSubscriptionId: orgEntitlements.stripeSubscriptionId,
+        memberCount: sql<number>`(select count(*)::int from ${memberships} where ${memberships.orgId} = ${organizations.id})`,
+        stackCount: sql<number>`(select count(*)::int from ${stacks} inner join ${workspaces} on ${workspaces.id} = ${stacks.workspaceId} where ${workspaces.orgId} = ${organizations.id})`,
+      })
+      .from(organizations)
+      .leftJoin(orgEntitlements, eq(orgEntitlements.orgId, organizations.id))
+      .where(where)
+      .orderBy(desc(organizations.createdAt))
+      .limit(filter?.limit ?? 50)
+      .offset(filter?.offset ?? 0);
+
+    return rows.map((r) => ({
+      id: r.id,
+      slug: r.slug,
+      name: r.name,
+      plan: r.plan ?? "free",
+      status: r.status ?? "active",
+      seatLimit: r.seatLimit ?? 1,
+      stripeCustomerId: r.stripeCustomerId ?? null,
+      stripeSubscriptionId: r.stripeSubscriptionId ?? null,
+      memberCount: Number(r.memberCount ?? 0),
+      stackCount: Number(r.stackCount ?? 0),
+      suspendedAt: r.suspendedAt ? r.suspendedAt.toISOString() : null,
+      suspensionReason: r.suspensionReason ?? null,
+      createdAt: r.createdAt.toISOString(),
+    }));
+  }
+
+  async getPlatformOrgDetail(orgId: string): Promise<PlatformOrgDetail | null> {
+    if (!UUID_RE.test(orgId)) return null;
+    const orgRows = await this.db
+      .select()
+      .from(organizations)
+      .where(eq(organizations.id, orgId))
+      .limit(1);
+    const org = orgRows[0];
+    if (!org) return null;
+
+    const entitlement: EntitlementRecord = (await this.getEntitlement(orgId)) ?? {
+      orgId,
+      plan: "free",
+      status: "active",
+      seatLimit: 1,
+      policyDefaults: {
+        minArchitectApprovals: 1,
+        requireSecondPersonForSecurityWaiver: true,
+        dismissStaleApprovals: true,
+      },
+    };
+
+    const memberRows = await this.db
+      .select({
+        userId: memberships.userId,
+        role: memberships.role,
+        createdAt: memberships.createdAt,
+        name: baUser.name,
+        email: baUser.email,
+      })
+      .from(memberships)
+      .leftJoin(baUser, eq(baUser.id, memberships.userId))
+      .where(eq(memberships.orgId, orgId));
+
+    const members: PlatformOrgMember[] = memberRows.map((m) => ({
+      userId: m.userId,
+      role: m.role,
+      name: m.name ?? null,
+      email: m.email ?? null,
+      createdAt: m.createdAt.toISOString(),
+    }));
+
+    const orgStacks = await this.listStacksForOrg(orgId);
+    const audit = await this.listPlatformAuditLogs({ orgId, limit: 20 });
+
+    return {
+      org: {
+        id: org.id,
+        slug: org.slug,
+        name: org.name,
+        plan: entitlement.plan,
+        status: entitlement.status,
+        seatLimit: entitlement.seatLimit,
+        stripeCustomerId: entitlement.stripeCustomerId ?? null,
+        stripeSubscriptionId: entitlement.stripeSubscriptionId ?? null,
+        memberCount: members.length,
+        stackCount: orgStacks.length,
+        suspendedAt: org.suspendedAt ? org.suspendedAt.toISOString() : null,
+        suspensionReason: org.suspensionReason ?? null,
+        createdAt: org.createdAt.toISOString(),
+      },
+      entitlement,
+      members,
+      stacks: orgStacks.map((s) => ({ id: s.id, name: s.name, slug: s.slug })),
+      audit,
+    };
+  }
+
+  async suspendOrg(orgId: string, reason: string): Promise<boolean> {
+    if (!UUID_RE.test(orgId)) return false;
+    const rows = await this.db
+      .update(organizations)
+      .set({ suspendedAt: new Date(), suspensionReason: reason })
+      .where(and(eq(organizations.id, orgId), isNull(organizations.suspendedAt)))
+      .returning({ id: organizations.id });
+    return rows.length > 0;
+  }
+
+  async reactivateOrg(orgId: string): Promise<boolean> {
+    if (!UUID_RE.test(orgId)) return false;
+    const rows = await this.db
+      .update(organizations)
+      .set({ suspendedAt: null, suspensionReason: null })
+      .where(and(eq(organizations.id, orgId), isNotNull(organizations.suspendedAt)))
+      .returning({ id: organizations.id });
+    return rows.length > 0;
+  }
+
+  async appendPlatformAuditLog(
+    entry: Omit<PlatformAuditLogEntry, "id" | "createdAt">,
+  ): Promise<PlatformAuditLogEntry> {
+    const rows = await this.db
+      .insert(platformAuditLogs)
+      .values({
+        actorUserId: entry.actorUserId,
+        actorEmail: entry.actorEmail,
+        action: entry.action,
+        orgId: entry.orgId ?? null,
+        details: entry.details ?? null,
+      })
+      .returning();
+    const r = rows[0]!;
+    return {
+      id: r.id,
+      actorUserId: r.actorUserId,
+      actorEmail: r.actorEmail,
+      action: r.action,
+      orgId: r.orgId ?? null,
+      details: r.details ?? null,
+      createdAt: r.createdAt.toISOString(),
+    };
+  }
+
+  async listPlatformAuditLogs(input?: {
+    orgId?: string;
+    limit?: number;
+  }): Promise<PlatformAuditLogEntry[]> {
+    const rows = await this.db
+      .select()
+      .from(platformAuditLogs)
+      .where(input?.orgId ? eq(platformAuditLogs.orgId, input.orgId) : undefined)
+      .orderBy(desc(platformAuditLogs.createdAt))
+      .limit(input?.limit ?? 50);
+    return rows.map((r) => ({
+      id: r.id,
+      actorUserId: r.actorUserId,
+      actorEmail: r.actorEmail,
+      action: r.action,
+      orgId: r.orgId ?? null,
+      details: r.details ?? null,
+      createdAt: r.createdAt.toISOString(),
+    }));
   }
 }

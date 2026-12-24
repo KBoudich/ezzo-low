@@ -20,6 +20,59 @@ export interface OrgRecord {
   slug: string;
   name: string;
   githubInstallationId?: number;
+  suspendedAt?: string | null;
+  suspensionReason?: string | null;
+  createdAt?: string;
+}
+
+export interface PlatformAdminRecord {
+  userId: string;
+  email: string;
+  role: string;
+  note?: string | null;
+  createdAt: string;
+}
+
+export interface PlatformAuditLogEntry {
+  id: string;
+  actorUserId: string;
+  actorEmail: string;
+  action: string;
+  orgId?: string | null;
+  details?: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+export interface PlatformOrgSummary {
+  id: string;
+  slug: string;
+  name: string;
+  plan: PlanTier;
+  status: EntitlementStatus;
+  seatLimit: number;
+  stripeCustomerId?: string | null;
+  stripeSubscriptionId?: string | null;
+  memberCount: number;
+  stackCount: number;
+  suspendedAt: string | null;
+  suspensionReason: string | null;
+  createdAt: string;
+}
+
+export interface PlatformOrgMember {
+  userId: string;
+  role: WorkspaceRole;
+  name?: string | null;
+  email?: string | null;
+  createdAt?: string;
+}
+
+export interface PlatformOrgDetail {
+  org: PlatformOrgSummary;
+  entitlement: EntitlementRecord;
+  members: PlatformOrgMember[];
+  stacks: Array<{ id: string; name: string; slug: string }>;
+  audit: PlatformAuditLogEntry[];
 }
 
 export interface EntitlementRecord {
@@ -281,6 +334,30 @@ export interface ControlPlaneStore {
   }): Promise<PollRecord | null>;
   closePoll(pollId: string, winningOptionId?: string): Promise<PollRecord | null>;
   appendAuditLog(entry: Omit<AuditLogEntry, "id" | "createdAt">): Promise<AuditLogEntry>;
+
+  // Platform Management Console (cross-org operator APIs)
+  findPlatformAdmin(userId: string): Promise<PlatformAdminRecord | null>;
+  bootstrapSeedPlatformAdmin(
+    userId: string,
+    email: string,
+    seedEmail: string,
+  ): Promise<PlatformAdminRecord | null>;
+  listPlatformOrgs(filter?: {
+    search?: string;
+    status?: "all" | "active" | "suspended";
+    limit?: number;
+    offset?: number;
+  }): Promise<PlatformOrgSummary[]>;
+  getPlatformOrgDetail(orgId: string): Promise<PlatformOrgDetail | null>;
+  suspendOrg(orgId: string, reason: string): Promise<boolean>;
+  reactivateOrg(orgId: string): Promise<boolean>;
+  appendPlatformAuditLog(
+    entry: Omit<PlatformAuditLogEntry, "id" | "createdAt">,
+  ): Promise<PlatformAuditLogEntry>;
+  listPlatformAuditLogs(input?: {
+    orgId?: string;
+    limit?: number;
+  }): Promise<PlatformAuditLogEntry[]>;
 }
 
 /**
@@ -301,6 +378,8 @@ export class MemoryControlPlaneStore implements ControlPlaneStore {
   readonly polls = new Map<string, PollRecord>();
   readonly adrCounters = new Map<string, number>();
   readonly auditLogs: AuditLogEntry[] = [];
+  readonly platformAdmins = new Map<string, PlatformAdminRecord>();
+  readonly platformAuditLogs: PlatformAuditLogEntry[] = [];
 
   seedOrg(org: OrgRecord, entitlement?: Partial<EntitlementRecord>): void {
     this.orgs.set(org.id, org);
@@ -755,5 +834,156 @@ export class MemoryControlPlaneStore implements ControlPlaneStore {
     };
     this.auditLogs.push(full);
     return full;
+  }
+
+  async findPlatformAdmin(userId: string): Promise<PlatformAdminRecord | null> {
+    return this.platformAdmins.get(userId) ?? null;
+  }
+
+  async bootstrapSeedPlatformAdmin(
+    userId: string,
+    email: string,
+    seedEmail: string,
+  ): Promise<PlatformAdminRecord | null> {
+    const normalizedSeed = seedEmail.trim().toLowerCase();
+    if (!normalizedSeed || email.trim().toLowerCase() !== normalizedSeed) return null;
+    if (this.platformAdmins.size > 0) return this.platformAdmins.get(userId) ?? null;
+    const record: PlatformAdminRecord = {
+      userId,
+      email: email.trim().toLowerCase(),
+      role: "superadmin",
+      note: "auto-granted from seed email",
+      createdAt: new Date().toISOString(),
+    };
+    this.platformAdmins.set(userId, record);
+    return record;
+  }
+
+  async listPlatformOrgs(filter?: {
+    search?: string;
+    status?: "all" | "active" | "suspended";
+    limit?: number;
+    offset?: number;
+  }): Promise<PlatformOrgSummary[]> {
+    const q = filter?.search?.trim().toLowerCase() ?? "";
+    const status = filter?.status ?? "all";
+    const items: PlatformOrgSummary[] = [];
+    for (const org of this.orgs.values()) {
+      const suspended = Boolean(org.suspendedAt);
+      if (status === "suspended" && !suspended) continue;
+      if (status === "active" && suspended) continue;
+      if (q && !org.name.toLowerCase().includes(q) && !org.slug.toLowerCase().includes(q)) {
+        continue;
+      }
+      const ent = this.entitlements.get(org.id);
+      const memberCount = Array.from(this.memberships.values()).filter(
+        (m) => m.orgId === org.id,
+      ).length;
+      const stackCount = Array.from(this.stacks.values()).filter((s) => s.orgId === org.id).length;
+      items.push({
+        id: org.id,
+        slug: org.slug,
+        name: org.name,
+        plan: ent?.plan ?? "free",
+        status: ent?.status ?? "active",
+        seatLimit: ent?.seatLimit ?? 1,
+        stripeCustomerId: ent?.stripeCustomerId ?? null,
+        stripeSubscriptionId: ent?.stripeSubscriptionId ?? null,
+        memberCount,
+        stackCount,
+        suspendedAt: org.suspendedAt ?? null,
+        suspensionReason: org.suspensionReason ?? null,
+        createdAt: org.createdAt ?? new Date().toISOString(),
+      });
+    }
+    const offset = filter?.offset ?? 0;
+    const limit = filter?.limit ?? 50;
+    return items.slice(offset, offset + limit);
+  }
+
+  async getPlatformOrgDetail(orgId: string): Promise<PlatformOrgDetail | null> {
+    const org = this.orgs.get(orgId);
+    if (!org) return null;
+    const ent: EntitlementRecord = this.entitlements.get(orgId) ?? {
+      orgId,
+      plan: "free",
+      status: "active",
+      seatLimit: 1,
+      policyDefaults: {
+        minArchitectApprovals: 1,
+        requireSecondPersonForSecurityWaiver: true,
+        dismissStaleApprovals: true,
+      },
+    };
+    const members: PlatformOrgMember[] = Array.from(this.memberships.values())
+      .filter((m) => m.orgId === orgId)
+      .map((m) => ({ userId: m.userId, role: m.role }));
+    const stacks = Array.from(this.stacks.values())
+      .filter((s) => s.orgId === orgId)
+      .map((s) => ({ id: s.id, name: s.name, slug: s.slug }));
+    const audit = this.platformAuditLogs
+      .filter((e) => e.orgId === orgId)
+      .slice(-20)
+      .reverse();
+    return {
+      org: {
+        id: org.id,
+        slug: org.slug,
+        name: org.name,
+        plan: ent.plan,
+        status: ent.status,
+        seatLimit: ent.seatLimit,
+        stripeCustomerId: ent.stripeCustomerId ?? null,
+        stripeSubscriptionId: ent.stripeSubscriptionId ?? null,
+        memberCount: members.length,
+        stackCount: stacks.length,
+        suspendedAt: org.suspendedAt ?? null,
+        suspensionReason: org.suspensionReason ?? null,
+        createdAt: org.createdAt ?? new Date().toISOString(),
+      },
+      entitlement: ent,
+      members,
+      stacks,
+      audit,
+    };
+  }
+
+  async suspendOrg(orgId: string, reason: string): Promise<boolean> {
+    const org = this.orgs.get(orgId);
+    if (!org || org.suspendedAt) return false;
+    org.suspendedAt = new Date().toISOString();
+    org.suspensionReason = reason;
+    return true;
+  }
+
+  async reactivateOrg(orgId: string): Promise<boolean> {
+    const org = this.orgs.get(orgId);
+    if (!org?.suspendedAt) return false;
+    org.suspendedAt = null;
+    org.suspensionReason = null;
+    return true;
+  }
+
+  async appendPlatformAuditLog(
+    entry: Omit<PlatformAuditLogEntry, "id" | "createdAt">,
+  ): Promise<PlatformAuditLogEntry> {
+    const full: PlatformAuditLogEntry = {
+      id: crypto.randomUUID(),
+      ...entry,
+      createdAt: new Date().toISOString(),
+    };
+    this.platformAuditLogs.push(full);
+    return full;
+  }
+
+  async listPlatformAuditLogs(input?: {
+    orgId?: string;
+    limit?: number;
+  }): Promise<PlatformAuditLogEntry[]> {
+    const filtered = input?.orgId
+      ? this.platformAuditLogs.filter((e) => e.orgId === input.orgId)
+      : this.platformAuditLogs;
+    const limit = input?.limit ?? 50;
+    return filtered.slice(-limit).reverse();
   }
 }

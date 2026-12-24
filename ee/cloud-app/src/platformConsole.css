@@ -1,0 +1,367 @@
+/* Ezzo Cloud Platform Management Console (Operator-only) */
+.ez-home-top-actions {
+  position: fixed;
+  top: 14px;
+  right: 18px;
+  z-index: 90;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ez-home-top-actions .ez-home-account {
+  position: static;
+}
+
+.ez-platform-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 11px;
+  border-radius: 99px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line));
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  color: var(--ink);
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.ez-platform-trigger:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 22%, var(--panel));
+}
+
+.ez-pc-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: var(--bg);
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-family: inherit;
+}
+
+.ez-pc-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 24px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.ez-pc-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ez-pc-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 3px 8px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--accent) 20%, var(--bg));
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+.ez-pc-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.ez-pc-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 10px 24px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.ez-pc-tab {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.ez-pc-tab:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--line) 45%, transparent);
+}
+
+.ez-pc-tab.active {
+  color: var(--ink);
+  background: var(--bg);
+  border-color: var(--line);
+  font-weight: 600;
+}
+
+.ez-pc-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 24px 40px;
+  max-width: 1180px;
+  width: 100%;
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+
+.ez-pc-alert {
+  padding: 10px 14px;
+  border-radius: 8px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ez-pc-alert.ok {
+  background: color-mix(in srgb, #22c55e 14%, var(--panel));
+  border: 1px solid color-mix(in srgb, #22c55e 45%, var(--line));
+  color: var(--ink);
+}
+
+.ez-pc-alert.err {
+  background: color-mix(in srgb, #ef4444 14%, var(--panel));
+  border: 1px solid color-mix(in srgb, #ef4444 45%, var(--line));
+  color: var(--ink);
+}
+
+.ez-pc-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+  align-items: center;
+}
+
+.ez-pc-input,
+.ez-pc-select {
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.ez-pc-input:focus,
+.ez-pc-select:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.ez-pc-btn {
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  padding: 7px 13px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.ez-pc-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.ez-pc-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ez-pc-btn.primary {
+  background: var(--accent);
+  color: #151412;
+  border-color: var(--accent);
+  font-weight: 650;
+}
+
+.ez-pc-btn.danger {
+  border-color: color-mix(in srgb, #ef4444 55%, var(--line));
+  color: #f87171;
+}
+
+.ez-pc-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+
+.ez-pc-card h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.ez-pc-muted {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.ez-pc-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.ez-pc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.ez-pc-table th,
+.ez-pc-table td {
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ez-pc-table th {
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.ez-pc-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.ez-pc-table tbody tr.clickable {
+  cursor: pointer;
+}
+
+.ez-pc-table tbody tr.clickable:hover {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.ez-pc-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.ez-pc-pill.team,
+.ez-pc-pill.enterprise,
+.ez-pc-pill.active {
+  border-color: color-mix(in srgb, #22c55e 45%, var(--line));
+  color: #4ade80;
+}
+
+.ez-pc-pill.suspended,
+.ez-pc-pill.canceled,
+.ez-pc-pill.past_due,
+.ez-pc-pill.revoked {
+  border-color: color-mix(in srgb, #ef4444 45%, var(--line));
+  color: #f87171;
+}
+
+.ez-pc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.ez-pc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ez-pc-field label,
+.ez-pc-field span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ez-pc-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.ez-pc-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ez-pc-voucher-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  margin-top: 8px;
+}
+
+.ez-pc-detail-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 220;
+  background: rgb(0 0 0 / 0.55);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.ez-pc-detail-drawer {
+  width: min(680px, 100vw);
+  height: 100%;
+  background: var(--bg);
+  border-left: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ez-pc-detail-head {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ez-pc-detail-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 18px 20px 36px;
+}

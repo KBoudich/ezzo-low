@@ -63,6 +63,15 @@ export function OrgModal({
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"architect" | "builder" | "reviewer">("builder");
   const [seats, setSeats] = useState(5);
+  const [checkoutPlan, setCheckoutPlan] = useState<"team" | "enterprise">("team");
+  const [voucherCode, setVoucherCode] = useState("");
+  const [billingSummary, setBillingSummary] = useState<{
+    plan: string;
+    status: string;
+    seatLimit: number;
+    hasStripeCustomer: boolean;
+    hasSubscription: boolean;
+  } | null>(null);
   const [pinStackId, setPinStackId] = useState(() => {
     const match = /#\/stack\/([^/?]+)/.exec(window.location.hash);
     return match?.[1] ?? "";
@@ -149,9 +158,36 @@ export function OrgModal({
     void loadOrgsAndInvites();
   }, []);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reload members when active org changes
+  const loadBilling = async (orgId: string) => {
+    if (isDevMode || !orgId) {
+      setBillingSummary(null);
+      return;
+    }
+    try {
+      const res = await fetch(`${controlPlaneUrl}/rpc/orgs/${encodeURIComponent(orgId)}/billing`, {
+        credentials: "include",
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          plan: string;
+          status: string;
+          seatLimit: number;
+          hasStripeCustomer: boolean;
+          hasSubscription: boolean;
+        };
+        setBillingSummary(data);
+      } else {
+        setBillingSummary(null);
+      }
+    } catch {
+      setBillingSummary(null);
+    }
+  };
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reload members and billing when active org changes
   useEffect(() => {
     void loadMembers(activeOrgId);
+    void loadBilling(activeOrgId);
   }, [activeOrgId]);
 
   const switchOrg = async (nextOrgId: string, knownName?: string) => {
@@ -273,7 +309,7 @@ export function OrgModal({
           credentials: "include",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            plan: "team",
+            plan: checkoutPlan,
             seats,
             successUrl: `${window.location.origin}/?billing=success`,
             cancelUrl: `${window.location.origin}/?billing=cancel`,
@@ -303,6 +339,35 @@ export function OrgModal({
         throw new Error(data.error ?? `Billing portal failed (${res.status})`);
       }
       window.location.href = data.url;
+    });
+  };
+
+  const redeemVoucher = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeOrgId || !voucherCode.trim()) return;
+    await run(async () => {
+      const res = await fetch(
+        `${controlPlaneUrl}/rpc/orgs/${encodeURIComponent(activeOrgId)}/billing/redeem-voucher`,
+        {
+          method: "POST",
+          credentials: "include",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ code: voucherCode.trim() }),
+        },
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        code?: string;
+        label?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error ?? `Failed to redeem voucher (${res.status})`);
+      }
+      setStatus(
+        `Voucher ${data.code ?? voucherCode.trim()} applied: ${data.label ?? "Discount active"}.`,
+      );
+      setVoucherCode("");
+      await loadBilling(activeOrgId);
     });
   };
 
@@ -634,45 +699,99 @@ export function OrgModal({
         )}
 
         {tab === "billing" && (
-          <div className="ez-org-section">
-            <h2 className="ez-org-section-title">Team Subscription (Stripe)</h2>
-            <p className="ez-org-hint">
-              Manage seats, invoices, and payment methods via Stripe Customer Portal.
-            </p>
-            <div className="ez-org-billing-row">
-              <div className="ez-org-field">
-                <label htmlFor="ee-seats" className="ez-org-label">
-                  Seats
-                </label>
-                <input
-                  id="ee-seats"
-                  type="number"
-                  className="ez-org-input"
-                  min={1}
-                  max={500}
-                  value={seats}
-                  onChange={(e) => setSeats(Math.max(1, Number(e.target.value) || 1))}
-                  disabled={busy}
-                />
+          <>
+            <div className="ez-org-section">
+              <h2 className="ez-org-section-title">Subscription &amp; Seats (Stripe)</h2>
+              {billingSummary && (
+                <p className="ez-org-hint" style={{ marginBottom: 8 }}>
+                  Current plan:{" "}
+                  <strong style={{ textTransform: "capitalize" }}>{billingSummary.plan}</strong> ·
+                  Status: <strong>{billingSummary.status}</strong> · Seat limit:{" "}
+                  <strong>{billingSummary.seatLimit}</strong>
+                </p>
+              )}
+              <p className="ez-org-hint">
+                Upgrade or manage seats, invoices, and payment methods via Stripe. Promo &amp;
+                voucher codes are also accepted directly on Stripe Checkout.
+              </p>
+              <div className="ez-org-grid-main" style={{ marginBottom: 10 }}>
+                <div className="ez-org-field">
+                  <label htmlFor="ee-plan" className="ez-org-label">
+                    Plan
+                  </label>
+                  <select
+                    id="ee-plan"
+                    className="ez-org-select"
+                    value={checkoutPlan}
+                    onChange={(e) => setCheckoutPlan(e.target.value as "team" | "enterprise")}
+                    disabled={busy}
+                  >
+                    <option value="team">Team (€19 / seat / mo)</option>
+                    <option value="enterprise">Enterprise (€69 / seat / mo)</option>
+                  </select>
+                </div>
+                <div className="ez-org-field">
+                  <label htmlFor="ee-seats" className="ez-org-label">
+                    Seats
+                  </label>
+                  <input
+                    id="ee-seats"
+                    type="number"
+                    className="ez-org-input"
+                    min={1}
+                    max={500}
+                    value={seats}
+                    onChange={(e) => setSeats(Math.max(1, Number(e.target.value) || 1))}
+                    disabled={busy}
+                  />
+                </div>
               </div>
-              <button
-                type="button"
-                className="ez-org-btn ez-org-btn-primary"
-                onClick={() => void openCheckout()}
-                disabled={busy || !activeOrgId}
-              >
-                Upgrade to Team
-              </button>
-              <button
-                type="button"
-                className="ez-org-btn"
-                onClick={() => void openPortal()}
-                disabled={busy || !activeOrgId}
-              >
-                Billing Portal
-              </button>
+              <div className="ez-org-billing-row">
+                <button
+                  type="button"
+                  className="ez-org-btn ez-org-btn-primary"
+                  onClick={() => void openCheckout()}
+                  disabled={busy || !activeOrgId}
+                >
+                  Upgrade to {checkoutPlan === "enterprise" ? "Enterprise" : "Team"}
+                </button>
+                <button
+                  type="button"
+                  className="ez-org-btn"
+                  onClick={() => void openPortal()}
+                  disabled={busy || !activeOrgId}
+                >
+                  Billing Portal
+                </button>
+              </div>
             </div>
-          </div>
+
+            <form onSubmit={(e) => void redeemVoucher(e)} className="ez-org-section">
+              <h2 className="ez-org-section-title">Redeem Voucher / Promo Code</h2>
+              <p className="ez-org-hint">
+                Already subscribed? Apply a Stripe voucher code directly to your active
+                subscription. New subscribers can also enter it at Stripe Checkout.
+              </p>
+              <div className="ez-org-billing-row">
+                <input
+                  type="text"
+                  className="ez-org-input mono"
+                  style={{ flex: 1 }}
+                  placeholder="EZZO-XXXXXXXX"
+                  value={voucherCode}
+                  onChange={(e) => setVoucherCode(e.target.value)}
+                  disabled={busy || isDevMode || !activeOrgId}
+                />
+                <button
+                  type="submit"
+                  className="ez-org-btn ez-org-btn-primary"
+                  disabled={busy || isDevMode || !activeOrgId || !voucherCode.trim()}
+                >
+                  Redeem
+                </button>
+              </div>
+            </form>
+          </>
         )}
       </div>
 

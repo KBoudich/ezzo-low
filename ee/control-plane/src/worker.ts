@@ -62,6 +62,8 @@ export interface ControlPlaneWorkerEnv extends CollabEnv {
   /** Optional Cloudflare Turnstile widget sitekey (public) & secret (private) for bot protection. */
   TURNSTILE_SITE_KEY?: string;
   TURNSTILE_SECRET?: string;
+  /** Optional first-operator email to auto-bootstrap `platform_admins` when the table is empty. */
+  PLATFORM_ADMIN_SEED_EMAIL?: string;
 }
 
 function applyCors(request: Request, response: Response, allowedOriginsRaw?: string): Response {
@@ -442,12 +444,16 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
           : {}),
         ...(githubMirror ? { githubMirror } : {}),
         ...(env.STRIPE_WEBHOOK_SECRET ? { stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET } : {}),
+        ...(env.PLATFORM_ADMIN_SEED_EMAIL
+          ? { platformAdminSeedEmail: env.PLATFORM_ADMIN_SEED_EMAIL }
+          : {}),
         resolveActor: async (req) => {
           const session = await auth.api.getSession({ headers: req.headers });
           if (!session?.user) return null;
           return {
             userId: session.user.id,
             name: session.user.name || session.user.email || "User",
+            ...(session.user.email ? { email: session.user.email } : {}),
           };
         },
       });

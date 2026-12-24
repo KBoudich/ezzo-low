@@ -112,6 +112,8 @@ export const organizations = pgTable("organizations", {
   slug: text("slug").notNull().unique(),
   name: text("name").notNull(),
   githubInstallationId: bigint("github_installation_id", { mode: "number" }),
+  suspendedAt: timestamp("suspended_at", { withTimezone: true }),
+  suspensionReason: text("suspension_reason"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -343,4 +345,27 @@ export const polls = pgTable("polls", {
   createdBy: text("created_by").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   closedAt: timestamp("closed_at", { withTimezone: true }),
+});
+
+/**
+ * Platform operator allowlist. Checked live on every platform-console request so revoking
+ * a row takes effect immediately. Bootstrapped once from `PLATFORM_ADMIN_SEED_EMAIL` when empty.
+ */
+export const platformAdmins = pgTable("platform_admins", {
+  userId: text("user_id").primaryKey(),
+  email: text("email").notNull(),
+  role: text("role").notNull().default("superadmin"),
+  note: text("note"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+/** Immutable audit trail of every Platform Management Console mutation. */
+export const platformAuditLogs = pgTable("platform_audit_logs", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  actorUserId: text("actor_user_id").notNull(),
+  actorEmail: text("actor_email").notNull(),
+  action: text("action").notNull(),
+  orgId: uuid("org_id").references(() => organizations.id, { onDelete: "set null" }),
+  details: jsonb("details").$type<Record<string, unknown>>(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });

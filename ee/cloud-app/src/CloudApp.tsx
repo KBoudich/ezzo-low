@@ -4,6 +4,7 @@ import { WorkspaceBackendProvider } from "@ezzo-low/web/workspaceBackend";
 import { useEffect, useMemo, useState } from "react";
 import { type AuthProvidersState, LandingPage } from "./LandingPage";
 import { OrgModal } from "./OrgModal";
+import { PlatformConsole } from "./PlatformConsole";
 import "./orgModal.css";
 
 interface SessionUser {
@@ -49,6 +50,14 @@ export function CloudApp() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [orgModalOpen, setOrgModalOpen] = useState(false);
+  const [platformConsoleOpen, setPlatformConsoleOpen] = useState(
+    () => window.location.hash === "#/platform",
+  );
+  const [platformAccess, setPlatformAccess] = useState<{
+    isPlatformAdmin: boolean;
+    email?: string;
+    billingConfigured: boolean;
+  }>({ isPlatformAdmin: false, billingConfigured: false });
   const [activeOrgId, setActiveOrgId] = useState<string>(() => {
     try {
       return localStorage.getItem("ezzo-cloud.activeOrgId") ?? "";
@@ -67,7 +76,10 @@ export function CloudApp() {
   const [inStackView, setInStackView] = useState(() => window.location.hash.startsWith("#/stack/"));
 
   useEffect(() => {
-    const syncHash = () => setInStackView(window.location.hash.startsWith("#/stack/"));
+    const syncHash = () => {
+      setInStackView(window.location.hash.startsWith("#/stack/"));
+      if (window.location.hash === "#/platform") setPlatformConsoleOpen(true);
+    };
     window.addEventListener("hashchange", syncHash);
     return () => window.removeEventListener("hashchange", syncHash);
   }, []);
@@ -107,6 +119,25 @@ export function CloudApp() {
         if (cancelled || !Array.isArray(data)) return;
         setPendingInvitesCount(data.filter((inv) => inv.status === "pending").length);
       })
+      .catch(() => {});
+    void fetch(`${CONTROL_PLANE_URL}/rpc/platform/me`, { credentials: "include" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            isPlatformAdmin?: boolean;
+            email?: string;
+            billingConfigured?: boolean;
+          } | null,
+        ) => {
+          if (cancelled || !data) return;
+          setPlatformAccess({
+            isPlatformAdmin: Boolean(data.isPlatformAdmin),
+            ...(data.email ? { email: data.email } : {}),
+            billingConfigured: Boolean(data.billingConfigured),
+          });
+        },
+      )
       .catch(() => {});
     return () => {
       cancelled = true;
@@ -231,24 +262,47 @@ export function CloudApp() {
     <WorkspaceBackendProvider key={activeOrgId || "default"} backend={backend}>
       <App />
       {!inStackView && (
-        <button
-          type="button"
-          className="ez-home-account"
-          onClick={() => setOrgModalOpen(true)}
-          title="Workspace, teammates, cloud accounts, and billing"
-        >
-          <span className="ez-home-avatar" aria-hidden="true">
-            {initials}
-          </span>
-          <span>
-            {activeOrgId ? activeOrgName || "Organization" : "Personal"} · {user.name}
-          </span>
-          {pendingInvitesCount > 0 && (
-            <span className="ez-invite-badge">
-              {pendingInvitesCount} {pendingInvitesCount === 1 ? "invite" : "invites"}
-            </span>
+        <div className="ez-home-top-actions">
+          {platformAccess.isPlatformAdmin && (
+            <button
+              type="button"
+              className="ez-platform-trigger"
+              onClick={() => setPlatformConsoleOpen(true)}
+              title="Open Platform Management Console"
+            >
+              Platform Console
+            </button>
           )}
-        </button>
+          <button
+            type="button"
+            className="ez-home-account"
+            onClick={() => setOrgModalOpen(true)}
+            title="Workspace, teammates, cloud accounts, and billing"
+          >
+            <span className="ez-home-avatar" aria-hidden="true">
+              {initials}
+            </span>
+            <span>
+              {activeOrgId ? activeOrgName || "Organization" : "Personal"} · {user.name}
+            </span>
+            {pendingInvitesCount > 0 && (
+              <span className="ez-invite-badge">
+                {pendingInvitesCount} {pendingInvitesCount === 1 ? "invite" : "invites"}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
+      {platformConsoleOpen && platformAccess.isPlatformAdmin && (
+        <PlatformConsole
+          controlPlaneUrl={CONTROL_PLANE_URL}
+          {...(platformAccess.email ? { adminEmail: platformAccess.email } : {})}
+          billingConfigured={platformAccess.billingConfigured}
+          onClose={() => {
+            setPlatformConsoleOpen(false);
+            if (window.location.hash === "#/platform") window.location.hash = "";
+          }}
+        />
       )}
       {orgModalOpen && (
         <OrgModal
