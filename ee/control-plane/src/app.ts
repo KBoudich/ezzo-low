@@ -431,6 +431,17 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
   } = options;
   const ttl = options.roomTokenTtlSeconds ?? 300;
 
+  const resolveBillingOrgId = async (rawOrgId: string, actor: AuthenticatedActor) => {
+    if (rawOrgId === "personal") {
+      const bootstrapped = await store.bootstrapPersonalOrg({
+        userId: actor.userId,
+        name: actor.name,
+      });
+      return bootstrapped.orgId;
+    }
+    return store.resolveOrgId(rawOrgId, actor.userId);
+  };
+
   const resolvePlatformAdmin = async (actor: AuthenticatedActor) => {
     if (platformAdminSeedEmail && actor.email) {
       await store.bootstrapSeedPlatformAdmin(actor.userId, actor.email, platformAdminSeedEmail);
@@ -1767,7 +1778,7 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         const actor = await resolveActor(c.req.raw);
         if (!actor) return c.json({ error: "Unauthorized" }, 401);
 
-        const orgId = await store.resolveOrgId(c.req.param("orgId"), actor.userId);
+        const orgId = await resolveBillingOrgId(c.req.param("orgId"), actor);
         if (!orgId) return c.json({ error: "Forbidden" }, 403);
         const membership = await store.getMembership(orgId, actor.userId);
         if (!membership) return c.json({ error: "Forbidden" }, 403);
@@ -1792,7 +1803,7 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
           if (!actor) return c.json({ error: "Unauthorized" }, 401);
           if (!billing) return c.json({ error: "Stripe billing is not configured" }, 503);
 
-          const orgId = await store.resolveOrgId(c.req.param("orgId"), actor.userId);
+          const orgId = await resolveBillingOrgId(c.req.param("orgId"), actor);
           if (!orgId) return c.json({ error: "Forbidden" }, 403);
           const membership = await store.getMembership(orgId, actor.userId);
           if (!membership || !canAdminOrg(membership.role)) {
@@ -1882,7 +1893,7 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
           if (!actor) return c.json({ error: "Unauthorized" }, 401);
           if (!billing) return c.json({ error: "Stripe billing is not configured" }, 503);
 
-          const orgId = await store.resolveOrgId(c.req.param("orgId"), actor.userId);
+          const orgId = await resolveBillingOrgId(c.req.param("orgId"), actor);
           if (!orgId) return c.json({ error: "Forbidden" }, 403);
           const membership = await store.getMembership(orgId, actor.userId);
           if (!membership || !canAdminOrg(membership.role)) {
@@ -1911,7 +1922,7 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
           if (!actor) return c.json({ error: "Unauthorized" }, 401);
           if (!billing) return c.json({ error: "Stripe billing is not configured" }, 503);
 
-          const orgId = await store.resolveOrgId(c.req.param("orgId"), actor.userId);
+          const orgId = await resolveBillingOrgId(c.req.param("orgId"), actor);
           if (!orgId) return c.json({ error: "Forbidden" }, 403);
           const membership = await store.getMembership(orgId, actor.userId);
           if (!membership || !canAdminOrg(membership.role)) {

@@ -379,4 +379,15 @@ describe("Platform Management Console & Stripe Voucher APIs", () => {
       0,
     );
   });
+
+  test("resolves 'personal' org alias for billing status so Personal Workspace can manage billing", async () => {
+    const { app } = await setup();
+    const res = await app.request("/rpc/orgs/personal/billing", {
+      headers: { "x-user": "u_solo", "x-email": "solo@ezzo.app" },
+    });
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { orgId: string; plan: string; billingConfigured: boolean };
+    expect(data.orgId).toBeTruthy();
+    expect(data.billingConfigured).toBe(true);
+  });
 });

@@ -158,15 +158,21 @@ export function OrgModal({
     void loadOrgsAndInvites();
   }, []);
 
+  const billingOrgKey = activeOrgId || "personal";
+
   const loadBilling = async (orgId: string) => {
-    if (isDevMode || !orgId) {
+    if (isDevMode) {
       setBillingSummary(null);
       return;
     }
+    const targetOrg = orgId || "personal";
     try {
-      const res = await fetch(`${controlPlaneUrl}/rpc/orgs/${encodeURIComponent(orgId)}/billing`, {
-        credentials: "include",
-      });
+      const res = await fetch(
+        `${controlPlaneUrl}/rpc/orgs/${encodeURIComponent(targetOrg)}/billing`,
+        {
+          credentials: "include",
+        },
+      );
       if (res.ok) {
         const data = (await res.json()) as {
           plan: string;
@@ -300,10 +306,9 @@ export function OrgModal({
   };
 
   const openCheckout = async () => {
-    if (!activeOrgId) return;
     await run(async () => {
       const res = await fetch(
-        `${controlPlaneUrl}/rpc/orgs/${encodeURIComponent(activeOrgId)}/billing/checkout`,
+        `${controlPlaneUrl}/rpc/orgs/${encodeURIComponent(billingOrgKey)}/billing/checkout`,
         {
           method: "POST",
           credentials: "include",
@@ -323,10 +328,9 @@ export function OrgModal({
   };
 
   const openPortal = async () => {
-    if (!activeOrgId) return;
     await run(async () => {
       const res = await fetch(
-        `${controlPlaneUrl}/rpc/orgs/${encodeURIComponent(activeOrgId)}/billing/portal`,
+        `${controlPlaneUrl}/rpc/orgs/${encodeURIComponent(billingOrgKey)}/billing/portal`,
         {
           method: "POST",
           credentials: "include",
@@ -344,10 +348,10 @@ export function OrgModal({
 
   const redeemVoucher = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeOrgId || !voucherCode.trim()) return;
+    if (!voucherCode.trim()) return;
     await run(async () => {
       const res = await fetch(
-        `${controlPlaneUrl}/rpc/orgs/${encodeURIComponent(activeOrgId)}/billing/redeem-voucher`,
+        `${controlPlaneUrl}/rpc/orgs/${encodeURIComponent(billingOrgKey)}/billing/redeem-voucher`,
         {
           method: "POST",
           credentials: "include",
@@ -751,7 +755,7 @@ export function OrgModal({
                   type="button"
                   className="ez-org-btn ez-org-btn-primary"
                   onClick={() => void openCheckout()}
-                  disabled={busy || !activeOrgId}
+                  disabled={busy || isDevMode}
                 >
                   Upgrade to {checkoutPlan === "enterprise" ? "Enterprise" : "Team"}
                 </button>
@@ -759,7 +763,7 @@ export function OrgModal({
                   type="button"
                   className="ez-org-btn"
                   onClick={() => void openPortal()}
-                  disabled={busy || !activeOrgId}
+                  disabled={busy || isDevMode}
                 >
                   Billing Portal
                 </button>
@@ -780,12 +784,12 @@ export function OrgModal({
                   placeholder="EZZO-XXXXXXXX"
                   value={voucherCode}
                   onChange={(e) => setVoucherCode(e.target.value)}
-                  disabled={busy || isDevMode || !activeOrgId}
+                  disabled={busy || isDevMode}
                 />
                 <button
                   type="submit"
                   className="ez-org-btn ez-org-btn-primary"
-                  disabled={busy || isDevMode || !activeOrgId || !voucherCode.trim()}
+                  disabled={busy || isDevMode || !voucherCode.trim()}
                 >
                   Redeem
                 </button>
