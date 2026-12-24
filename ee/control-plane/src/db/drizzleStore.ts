@@ -1162,7 +1162,18 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
     const search = filter?.search?.trim() ? `%${filter.search.trim()}%` : undefined;
     const status = filter?.status ?? "all";
     const where = and(
-      search ? or(ilike(organizations.name, search), ilike(organizations.slug, search)) : undefined,
+      search
+        ? or(
+            ilike(organizations.name, search),
+            ilike(organizations.slug, search),
+            sql`exists (
+              select 1 from ${memberships}
+              inner join ${baUser} on ${baUser.id} = ${memberships.userId}
+              where ${memberships.orgId} = ${organizations.id}
+                and (${baUser.email} ilike ${search} or ${baUser.name} ilike ${search})
+            )`,
+          )
+        : undefined,
       status === "suspended" ? isNotNull(organizations.suspendedAt) : undefined,
       status === "active" ? isNull(organizations.suspendedAt) : undefined,
     );
@@ -1180,6 +1191,20 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
         seatLimit: orgEntitlements.seatLimit,
         stripeCustomerId: orgEntitlements.stripeCustomerId,
         stripeSubscriptionId: orgEntitlements.stripeSubscriptionId,
+        ownerName: sql<string | null>`(
+          select ${baUser.name} from ${memberships}
+          inner join ${baUser} on ${baUser.id} = ${memberships.userId}
+          where ${memberships.orgId} = ${organizations.id}
+          order by case when ${memberships.role} = 'owner' then 0 else 1 end, ${memberships.createdAt} asc
+          limit 1
+        )`,
+        ownerEmail: sql<string | null>`(
+          select ${baUser.email} from ${memberships}
+          inner join ${baUser} on ${baUser.id} = ${memberships.userId}
+          where ${memberships.orgId} = ${organizations.id}
+          order by case when ${memberships.role} = 'owner' then 0 else 1 end, ${memberships.createdAt} asc
+          limit 1
+        )`,
         memberCount: sql<number>`(select count(*)::int from ${memberships} where ${memberships.orgId} = ${organizations.id})`,
         stackCount: sql<number>`(select count(*)::int from ${stacks} inner join ${workspaces} on ${workspaces.id} = ${stacks.workspaceId} where ${workspaces.orgId} = ${organizations.id})`,
       })
@@ -1194,6 +1219,9 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
       id: r.id,
       slug: r.slug,
       name: r.name,
+      kind: r.slug.startsWith(BA_ORG_SLUG_PREFIX) ? "team" : "personal",
+      ownerName: r.ownerName ?? null,
+      ownerEmail: r.ownerEmail ?? null,
       plan: r.plan ?? "free",
       status: r.status ?? "active",
       seatLimit: r.seatLimit ?? 1,
@@ -1251,12 +1279,16 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
 
     const orgStacks = await this.listStacksForOrg(orgId);
     const audit = await this.listPlatformAuditLogs({ orgId, limit: 20 });
+    const owner = members.find((m) => m.role === "owner") ?? members[0] ?? null;
 
     return {
       org: {
         id: org.id,
         slug: org.slug,
         name: org.name,
+        kind: org.slug.startsWith(BA_ORG_SLUG_PREFIX) ? "team" : "personal",
+        ownerName: owner?.name ?? null,
+        ownerEmail: owner?.email ?? null,
         plan: entitlement.plan,
         status: entitlement.status,
         seatLimit: entitlement.seatLimit,

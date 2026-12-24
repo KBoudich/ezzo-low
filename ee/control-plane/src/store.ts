@@ -47,6 +47,9 @@ export interface PlatformOrgSummary {
   id: string;
   slug: string;
   name: string;
+  kind: "personal" | "team";
+  ownerName: string | null;
+  ownerEmail: string | null;
   plan: PlanTier;
   status: EntitlementStatus;
   seatLimit: number;
@@ -884,6 +887,9 @@ export class MemoryControlPlaneStore implements ControlPlaneStore {
         id: org.id,
         slug: org.slug,
         name: org.name,
+        kind: org.slug.startsWith("ba:") ? "team" : "personal",
+        ownerName: null,
+        ownerEmail: null,
         plan: ent?.plan ?? "free",
         status: ent?.status ?? "active",
         seatLimit: ent?.seatLimit ?? 1,
@@ -930,6 +936,9 @@ export class MemoryControlPlaneStore implements ControlPlaneStore {
         id: org.id,
         slug: org.slug,
         name: org.name,
+        kind: org.slug.startsWith("ba:") ? "team" : "personal",
+        ownerName: members.find((m) => m.role === "owner")?.name ?? null,
+        ownerEmail: members.find((m) => m.role === "owner")?.email ?? null,
         plan: ent.plan,
         status: ent.status,
         seatLimit: ent.seatLimit,

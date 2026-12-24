@@ -5,6 +5,9 @@ interface PlatformOrgSummary {
   id: string;
   slug: string;
   name: string;
+  kind?: "personal" | "team";
+  ownerName?: string | null;
+  ownerEmail?: string | null;
   plan: "free" | "team" | "enterprise";
   status: "active" | "trialing" | "past_due" | "canceled";
   seatLimit: number;
@@ -312,8 +315,11 @@ export function PlatformConsole({
       const res = await fetch(`${controlPlaneUrl}/rpc/platform/vouchers`, {
         credentials: "include",
       });
-      if (!res.ok) throw new Error(`Failed to load vouchers (${res.status})`);
-      const data = (await res.json()) as { vouchers: VoucherItem[] };
+      const data = (await res.json().catch(() => ({}))) as {
+        vouchers?: VoucherItem[];
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error ?? `Failed to load vouchers (${res.status})`);
       setGlobalVouchers(data.vouchers ?? []);
     } catch (e) {
       setNotice({ kind: "err", text: e instanceof Error ? e.message : String(e) });
@@ -514,8 +520,8 @@ export function PlatformConsole({
             <div className="ez-pc-toolbar">
               <input
                 className="ez-pc-input"
-                style={{ minWidth: 240 }}
-                placeholder="Search org name or slug…"
+                style={{ minWidth: 260 }}
+                placeholder="Search org, slug, or owner email…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -538,6 +544,7 @@ export function PlatformConsole({
                 <thead>
                   <tr>
                     <th>Organization</th>
+                    <th>Owner</th>
                     <th>Plan</th>
                     <th>Status</th>
                     <th>Seats</th>
@@ -549,7 +556,7 @@ export function PlatformConsole({
                 <tbody>
                   {orgs.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="ez-pc-muted">
+                      <td colSpan={8} className="ez-pc-muted">
                         {loading ? "Loading organizations…" : "No organizations found."}
                       </td>
                     </tr>
@@ -561,10 +568,23 @@ export function PlatformConsole({
                         onClick={() => setSelectedOrgId(org.id)}
                       >
                         <td>
-                          <strong>{org.name}</strong>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                            <strong>{org.name}</strong>
+                            <span className="ez-pc-pill">
+                              {org.kind === "team" ? "Team" : "Personal"}
+                            </span>
+                          </div>
                           <div className="ez-pc-muted ez-pc-mono" style={{ fontSize: 11 }}>
                             {org.slug}
                           </div>
+                        </td>
+                        <td>
+                          <div>{org.ownerName || "—"}</div>
+                          {org.ownerEmail && (
+                            <div className="ez-pc-muted" style={{ fontSize: 11.5 }}>
+                              {org.ownerEmail}
+                            </div>
+                          )}
                         </td>
                         <td>
                           <span className={`ez-pc-pill ${org.plan}`}>{org.plan}</span>
@@ -717,14 +737,37 @@ export function PlatformConsole({
           <div className="ez-pc-detail-drawer">
             <div className="ez-pc-detail-head">
               <div>
-                <h2 style={{ margin: 0, fontSize: 16 }}>{orgDetail.org.name}</h2>
-                <div className="ez-pc-muted ez-pc-mono" style={{ fontSize: 11.5 }}>
-                  {orgDetail.org.id} · {orgDetail.org.slug}
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <h2 style={{ margin: 0, fontSize: 16 }}>{orgDetail.org.name}</h2>
+                  <span className="ez-pc-pill">
+                    {orgDetail.org.kind === "team" ? "Team Org" : "Personal Workspace"}
+                  </span>
+                </div>
+                <div className="ez-pc-muted" style={{ fontSize: 12, marginTop: 3 }}>
+                  Owner:{" "}
+                  <strong style={{ color: "var(--ink)" }}>
+                    {orgDetail.org.ownerName || "Unknown"}
+                  </strong>
+                  {orgDetail.org.ownerEmail ? ` (${orgDetail.org.ownerEmail})` : ""} · Created{" "}
+                  {fmtDate(orgDetail.org.createdAt)}
+                </div>
+                <div className="ez-pc-muted ez-pc-mono" style={{ fontSize: 11, marginTop: 2 }}>
+                  ID: {orgDetail.org.id} · Slug: {orgDetail.org.slug}
                 </div>
               </div>
-              <button type="button" className="ez-pc-btn" onClick={() => setSelectedOrgId(null)}>
-                Close
-              </button>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button
+                  type="button"
+                  className="ez-pc-btn"
+                  onClick={() => void navigator.clipboard?.writeText(orgDetail.org.id)}
+                  title="Copy organization UUID"
+                >
+                  Copy ID
+                </button>
+                <button type="button" className="ez-pc-btn" onClick={() => setSelectedOrgId(null)}>
+                  Close
+                </button>
+              </div>
             </div>
 
             <div className="ez-pc-detail-body">
@@ -869,6 +912,27 @@ export function PlatformConsole({
                     <span className="ez-pc-pill">{m.role}</span>
                   </div>
                 ))}
+                {orgDetail.stacks.length > 0 && (
+                  <div
+                    style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--line)" }}
+                  >
+                    <div className="ez-pc-muted" style={{ marginBottom: 4, fontWeight: 600 }}>
+                      Stacks
+                    </div>
+                    {orgDetail.stacks.map((s) => (
+                      <div
+                        key={s.id}
+                        className="ez-pc-row"
+                        style={{ padding: "3px 0", fontSize: 12.5 }}
+                      >
+                        <span>{s.name}</span>
+                        <span className="ez-pc-muted ez-pc-mono" style={{ fontSize: 11 }}>
+                          {s.id}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="ez-pc-card">

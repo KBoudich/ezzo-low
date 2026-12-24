@@ -2462,13 +2462,18 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
           }
         }
 
-        const promos = await billing.listPromotionCodes({
-          ...(customerId ? { customerId } : {}),
-          limit: 50,
-        });
-        return c.json({
-          vouchers: promos.map((p) => billing.summarizePromotionCode(p, appliedPromoIds)),
-        });
+        try {
+          const promos = await billing.listPromotionCodes({
+            ...(customerId ? { customerId } : {}),
+            limit: 50,
+          });
+          return c.json({
+            vouchers: promos.map((p) => billing.summarizePromotionCode(p, appliedPromoIds)),
+          });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "Failed to load Stripe vouchers";
+          return c.json({ error: message }, 502);
+        }
       })
 
       .post(
