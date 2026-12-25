@@ -719,11 +719,20 @@ export function OrgModal({
                     {billingSummary.trialExpired ? "trial expired" : billingSummary.status}
                   </strong>{" "}
                   · Seat limit: <strong>{billingSummary.seatLimit}</strong>
-                  {billingSummary.status === "trialing" && billingSummary.trialEndsAt && (
+                  {billingSummary.status === "trialing" && (
                     <>
                       {" "}
-                      · {billingSummary.trialExpired ? "Trial ended " : "Trial ends "}
-                      <strong>{new Date(billingSummary.trialEndsAt).toLocaleDateString()}</strong>
+                      ·{" "}
+                      {billingSummary.trialEndsAt ? (
+                        <>
+                          {billingSummary.trialExpired ? "Trial ended " : "Trial ends "}
+                          <strong>
+                            {new Date(billingSummary.trialEndsAt).toLocaleDateString()}
+                          </strong>
+                        </>
+                      ) : (
+                        <span>Trial (no end date set)</span>
+                      )}
                     </>
                   )}
                 </p>
@@ -790,11 +799,10 @@ export function OrgModal({
                 Already subscribed? Apply a Stripe voucher code directly to your active
                 subscription. New subscribers can also enter it at Stripe Checkout.
               </p>
-              <div className="ez-org-billing-row">
+              <div className="ez-org-grid-action">
                 <input
                   type="text"
                   className="ez-org-input mono"
-                  style={{ flex: 1 }}
                   placeholder="EZZO-XXXXXXXX"
                   value={voucherCode}
                   onChange={(e) => setVoucherCode(e.target.value)}

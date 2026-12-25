@@ -277,9 +277,9 @@ dialog.ez-org-dialog .ez-org-grid-action {
 
 dialog.ez-org-dialog .ez-org-billing-row {
   display: grid;
-  grid-template-columns: 88px minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 10px;
-  align-items: end;
+  align-items: center;
 }
 
 /* Override global styles.css element rules (input[type="text"], select, etc.) with higher specificity */
