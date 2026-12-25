@@ -12,6 +12,7 @@ import {
   baUser,
   baVerification,
 } from "./db/authSchema";
+import { GIT_IDENTITY_SCOPES } from "./gitProvider";
 
 /**
  * Self-hosted MIT `better-auth` access control statements matching Ezzo Cloud RBAC:
@@ -77,7 +78,9 @@ export const roles = {
 
 export interface AuthFactoryOptions {
   /** Drizzle PostgreSQL database instance (e.g. StackGres PG16 via Hyperdrive or direct URL). */
-  db: Parameters<typeof drizzleAdapter>[0];
+  db?: Parameters<typeof drizzleAdapter>[0];
+  /** Optional custom Better Auth database adapter (used in tests with memoryAdapter). */
+  database?: Parameters<typeof betterAuth>[0]["database"];
   secret: string;
   baseURL: string;
   /** Allowed frontend origins (e.g. `["https://low.ezzo.app"]`) for cross-origin CSRF & cookies. */
@@ -97,18 +100,20 @@ export function createControlPlaneAuth(options: AuthFactoryOptions) {
     ...(options.trustedOrigins && options.trustedOrigins.length > 0
       ? { trustedOrigins: options.trustedOrigins }
       : {}),
-    database: drizzleAdapter(options.db, {
-      provider: "pg",
-      schema: {
-        user: baUser,
-        session: baSession,
-        account: baAccount,
-        verification: baVerification,
-        organization: baOrganization,
-        member: baMember,
-        invitation: baInvitation,
-      },
-    }),
+    database:
+      options.database ??
+      drizzleAdapter(options.db!, {
+        provider: "pg",
+        schema: {
+          user: baUser,
+          session: baSession,
+          account: baAccount,
+          verification: baVerification,
+          organization: baOrganization,
+          member: baMember,
+          invitation: baInvitation,
+        },
+      }),
     // OAuth-only (GitHub & GitLab) — password registration is disabled to eliminate bot signups
     emailAndPassword: { enabled: false },
     account: {
@@ -124,7 +129,7 @@ export function createControlPlaneAuth(options: AuthFactoryOptions) {
               ...options.github,
               // Least-privilege identity-only scopes on initial sign-in; repo/workflow access
               // is requested incrementally only when connecting a repository or GitHub App.
-              scope: ["read:user", "user:email"],
+              scope: [...GIT_IDENTITY_SCOPES.github],
             },
           }
         : {}),
@@ -134,7 +139,7 @@ export function createControlPlaneAuth(options: AuthFactoryOptions) {
               ...options.gitlab,
               // Least-privilege identity-only scope on initial sign-in; `api` scope is
               // requested incrementally only when connecting a GitLab repository.
-              scope: ["read_user"],
+              scope: [...GIT_IDENTITY_SCOPES.gitlab],
             },
           }
         : {}),

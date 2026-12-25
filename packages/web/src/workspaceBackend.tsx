@@ -63,6 +63,11 @@ export interface WorkspaceBackend {
   readonly api: WorkspaceApi;
   /** Base URL of the server-side AI BYOK proxy (HttpOnly cookie + OpenRouter OAuth PKCE). */
   readonly aiProxyBaseUrl?: string;
+  /**
+   * Optional incremental OAuth escalation hook (Cloud mode) to request repository/workflow
+   * permissions on demand when a user signed in with identity-only scopes.
+   */
+  readonly authorizeGitRepo?: (provider?: "github" | "gitlab") => Promise<void>;
   readonly slots?: CollabExtensionSlots;
   readonly liveSync?: LiveGraphSyncBridge;
   /**

@@ -8,7 +8,12 @@ import { createStripeBillingClient } from "./billing";
 import { baAccount } from "./db/authSchema";
 import { DrizzleControlPlaneStore, type DrizzlePgDb } from "./db/drizzleStore";
 import { createGitHubAppMirror } from "./githubMirror";
-import { createUserGitClient, type GitProviderKind, type GitTokenResolver } from "./gitProvider";
+import {
+  createUserGitClient,
+  type GitProviderKind,
+  type GitTokenResolver,
+  parseOAuthScopes,
+} from "./gitProvider";
 import { PreviewSandbox, type PreviewSandboxMeta } from "./previewContainer";
 import { createContainerSandboxOrchestrator } from "./sandbox";
 
@@ -350,6 +355,14 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
             // Fall back to stored access token if Better Auth refresh is unavailable
           }
           return row.accessToken ?? null;
+        },
+        async getAccountScopes(userId, provider) {
+          const rows = await db
+            .select({ scope: baAccount.scope })
+            .from(baAccount)
+            .where(and(eq(baAccount.userId, userId), eq(baAccount.providerId, provider)))
+            .limit(1);
+          return parseOAuthScopes(rows[0]?.scope);
         },
       };
 

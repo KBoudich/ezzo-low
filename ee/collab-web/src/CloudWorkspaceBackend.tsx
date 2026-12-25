@@ -393,24 +393,109 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
       },
     });
     if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-      throw new Error(body.error ?? body.message ?? `Control plane request failed (${res.status})`);
+      if (path.startsWith("/rpc/git/") && (res.status === 401 || res.status === 403)) {
+        cachedGitAccounts = null;
+      }
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        message?: string;
+        code?: string;
+        provider?: "github" | "gitlab";
+        requiredScopes?: string[];
+      };
+      const err = new Error(
+        body.error ?? body.message ?? `Control plane request failed (${res.status})`,
+      ) as Error & {
+        status?: number;
+        code?: string;
+        provider?: "github" | "gitlab";
+        requiredScopes?: string[];
+      };
+      err.status = res.status;
+      if (body.code) err.code = body.code;
+      if (body.provider) err.provider = body.provider;
+      if (body.requiredScopes) err.requiredScopes = body.requiredScopes;
+      throw err;
     }
     return res.json() as Promise<T>;
   };
 
+  type GitAccountInfo = {
+    provider: "github" | "gitlab";
+    scopes: string[] | null;
+    hasRepoAccess: boolean;
+    missingScopes: string[];
+    requiredScopes: string[];
+  };
+  type GitAccountsResponse = {
+    providers: Array<"github" | "gitlab">;
+    accounts?: GitAccountInfo[];
+  };
+
   let cachedGitAccounts: {
     at: number;
-    promise: Promise<{ providers: Array<"github" | "gitlab"> }>;
+    promise: Promise<GitAccountsResponse>;
   } | null = null;
   const fetchGitAccounts = () => {
     const now = Date.now();
     if (cachedGitAccounts && now - cachedGitAccounts.at < 5_000) {
       return cachedGitAccounts.promise;
     }
-    const promise = cpRequest<{ providers: Array<"github" | "gitlab"> }>("/rpc/git/accounts");
+    const promise = cpRequest<GitAccountsResponse>("/rpc/git/accounts");
     cachedGitAccounts = { at: now, promise };
     return promise;
+  };
+  const pickPrimaryAccount = (data: GitAccountsResponse): GitAccountInfo | null => {
+    const accounts: GitAccountInfo[] =
+      data.accounts && data.accounts.length > 0
+        ? data.accounts
+        : data.providers.map((provider) => ({
+            provider,
+            scopes: null,
+            hasRepoAccess: true,
+            missingScopes: [],
+            requiredScopes: provider === "github" ? ["repo", "workflow"] : ["api"],
+          }));
+    return accounts.find((a) => a.provider === "github") ?? accounts[0] ?? null;
+  };
+  const authorizeGitRepo = async (requestedProvider?: "github" | "gitlab") => {
+    const data = await fetchGitAccounts().catch(() => ({
+      providers: [] as Array<"github" | "gitlab">,
+    }));
+    const provider =
+      requestedProvider ??
+      (data.providers.includes("github") ? "github" : (data.providers[0] ?? "github"));
+    const scopes =
+      provider === "gitlab"
+        ? ["read_user", "api"]
+        : ["read:user", "user:email", "repo", "workflow"];
+    const currentUrl = new URL(window.location.href);
+    currentUrl.searchParams.delete("error");
+    currentUrl.searchParams.delete("error_description");
+    currentUrl.searchParams.delete("git_oauth_error");
+    const callbackURL = currentUrl.toString();
+    const errorUrl = new URL(callbackURL);
+    errorUrl.searchParams.set("git_oauth_error", "access_denied");
+    const res = await fetch(`${cpBase}/api/auth/link-social`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        provider,
+        scopes,
+        callbackURL,
+        errorCallbackURL: errorUrl.toString(),
+      }),
+    });
+    const body = (await res.json().catch(() => ({}))) as { url?: string; message?: string };
+    if (!res.ok || !body.url) {
+      throw new Error(
+        body.message ??
+          `Failed to start ${provider === "github" ? "GitHub" : "GitLab"} repository authorization (${res.status})`,
+      );
+    }
+    cachedGitAccounts = null;
+    window.location.href = body.url;
   };
 
   type StoredChat = Awaited<ReturnType<WorkspaceBackend["api"]["readChat"]>>;
@@ -650,26 +735,36 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
         awsRole: async () => ({ state: "none" as const }),
         github: async () => {
           const data = await fetchGitAccounts();
-          const primary = data.providers.includes("github")
-            ? "github"
-            : (data.providers[0] ?? null);
+          const primary = pickPrimaryAccount(data);
+          if (!primary) {
+            return {
+              connected: false,
+              source: null,
+              login: null,
+              needsRepoAuth: true,
+            };
+          }
           return {
-            connected: Boolean(primary),
-            source: primary ? ("saved" as const) : null,
-            login: primary ? `${options.localUser.name} (${primary})` : null,
+            connected: primary.hasRepoAccess,
+            source: "saved" as const,
+            login: `${options.localUser.name} (${primary.provider})`,
+            provider: primary.provider,
+            needsRepoAuth: !primary.hasRepoAccess,
+            missingScopes: primary.missingScopes,
+            requiredScopes: primary.requiredScopes,
           };
         },
         connectGithub: async () => {
-          throw new Error(
-            "In Ezzo Cloud, sign in with GitHub or GitLab OAuth to connect your repositories automatically.",
-          );
+          await authorizeGitRepo();
+          return { connected: false, source: null, login: null, needsRepoAuth: true };
         },
         disconnectGithub: async () => ({ connected: false }),
         preview: async (id) => {
           const accounts = await fetchGitAccounts().catch(() => ({
             providers: [] as Array<"github" | "gitlab">,
           }));
-          const connected = accounts.providers.length > 0;
+          const primary = pickPrimaryAccount(accounts);
+          const connected = Boolean(primary?.hasRepoAccess);
           let stored: {
             provider: "github" | "gitlab";
             owner: string;
@@ -876,6 +971,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
     },
     api: cloudApi,
     aiProxyBaseUrl: `${cpBase}/rpc/ai`,
+    authorizeGitRepo,
     liveSync: pool.liveSyncBridge(),
     createNodePreviewRuntime: ({ stackId, siteName }) =>
       new RemoteSandboxRuntime({

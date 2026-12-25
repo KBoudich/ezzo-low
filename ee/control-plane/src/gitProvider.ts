@@ -3,6 +3,59 @@ import { generateGitLabCiYaml } from "./gitlabMirror";
 
 export type GitProviderKind = "github" | "gitlab";
 
+export type GitRepoAction = "list" | "write" | "workflow";
+
+/** Least-privilege identity-only scopes requested on initial OAuth sign-in. */
+export const GIT_IDENTITY_SCOPES: Record<GitProviderKind, readonly string[]> = {
+  github: ["read:user", "user:email"],
+  gitlab: ["read_user"],
+};
+
+/** Minimum scopes requested during explicit incremental OAuth authorization for repo/CI actions. */
+export const GIT_REPO_SCOPES: Record<GitProviderKind, readonly string[]> = {
+  github: ["read:user", "user:email", "repo", "workflow"],
+  gitlab: ["read_user", "api"],
+};
+
+/** Parses Better Auth / OAuth provider scope strings (comma- or space-separated). */
+export function parseOAuthScopes(raw: string | null | undefined): string[] | null {
+  if (!raw?.trim()) return null;
+  const parts = raw
+    .split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return parts.length > 0 ? [...new Set(parts)] : null;
+}
+
+/** Minimum required non-identity scopes for a given provider and repository action. */
+export function requiredGitScopesFor(
+  provider: GitProviderKind,
+  action: GitRepoAction = "workflow",
+): string[] {
+  if (provider === "github") {
+    return action === "workflow" ? ["repo", "workflow"] : ["repo"];
+  }
+  return action === "list" ? ["api"] : ["api"];
+}
+
+/**
+ * Returns missing scopes when `grantedScopes` is known (non-null).
+ * Returns `[]` when `grantedScopes` is `null` (legacy session without stored scopes) so
+ * existing sessions are validated against the upstream provider rather than falsely blocked.
+ */
+export function missingGitScopes(
+  provider: GitProviderKind,
+  grantedScopes: readonly string[] | null | undefined,
+  action: GitRepoAction = "workflow",
+): string[] {
+  if (!grantedScopes) return [];
+  const granted = new Set(grantedScopes);
+  if (provider === "gitlab" && action === "list") {
+    return granted.has("api") || granted.has("read_api") ? [] : ["api"];
+  }
+  return requiredGitScopesFor(provider, action).filter((s) => !granted.has(s));
+}
+
 export interface GitRepoSummary {
   provider: GitProviderKind;
   fullName: string;
@@ -20,6 +73,11 @@ export interface GitProviderOptions {
 export interface GitTokenResolver {
   getLinkedProviders(userId: string): Promise<GitProviderKind[]>;
   getAccessToken(userId: string, provider: GitProviderKind): Promise<string | null>;
+  /**
+   * Returns parsed OAuth scopes stored on the user's linked provider account, or `null`
+   * when scope metadata was not recorded (e.g. legacy sessions created prior to scope tracking).
+   */
+  getAccountScopes?(userId: string, provider: GitProviderKind): Promise<string[] | null>;
 }
 
 function toBase64Utf8(content: string): string {

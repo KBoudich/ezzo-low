@@ -80,6 +80,12 @@ export type GithubStatus = {
   source: "env" | "saved" | "test" | null;
   login: string | null;
   problem?: string;
+  /** Cloud OAuth provider (`github` | `gitlab`) when connected via hosted workspace. */
+  provider?: "github" | "gitlab";
+  /** True when the user signed in with identity-only scopes and has not yet granted repo/workflow access. */
+  needsRepoAuth?: boolean;
+  missingScopes?: string[];
+  requiredScopes?: string[];
 };
 export type AwsRoleStatus =
   | { state: "none" }

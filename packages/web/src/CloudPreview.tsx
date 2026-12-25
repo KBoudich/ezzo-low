@@ -184,15 +184,37 @@ export function CloudPreview({
   ensureSaved: () => Promise<void>;
   onClose: () => void;
 }) {
-  const { api } = useWorkspaceBackend();
+  const { api, authorizeGitRepo } = useWorkspaceBackend();
   const [state, setState] = useState<PreviewState>();
   const [github, setGithub] = useState<GithubStatus>();
   const [role, setRole] = useState<AwsRoleStatus>();
   const [error, setError] = useState<string>();
+  const [needsReauthProvider, setNeedsReauthProvider] = useState<"github" | "gitlab">();
   const [owner, setOwner] = useState("");
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [understood, setUnderstood] = useState(false);
+
+  // Surface cancelled/denied incremental OAuth escalation without disrupting the active session.
+  useEffect(() => {
+    try {
+      const url = new URL(window.location.href);
+      const oauthErr = url.searchParams.get("git_oauth_error") ?? url.searchParams.get("error");
+      if (oauthErr) {
+        setError(
+          oauthErr === "access_denied"
+            ? "Repository authorization was cancelled or denied. Your workspace session is still active — authorize anytime when you are ready to connect, push, or deploy."
+            : `Repository authorization did not complete (${oauthErr}). Your workspace session is still active.`,
+        );
+        url.searchParams.delete("git_oauth_error");
+        url.searchParams.delete("error");
+        url.searchParams.delete("error_description");
+        window.history.replaceState({}, "", url.toString());
+      }
+    } catch {
+      // ignore in non-browser test environments
+    }
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -219,10 +241,15 @@ export function CloudPreview({
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true);
     setError(undefined);
+    setNeedsReauthProvider(undefined);
     try {
       await work();
       await load();
     } catch (err) {
+      const e = err as Error & { code?: string; provider?: "github" | "gitlab" };
+      if (e?.code === "GIT_SCOPE_REQUIRED" || e?.code === "GIT_TOKEN_REVOKED") {
+        setNeedsReauthProvider(e.provider ?? github?.provider ?? "github");
+      }
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
@@ -264,12 +291,25 @@ export function CloudPreview({
       <aside className="ds-side">
         {error && (
           <div className="error" role="alert">
-            {error}
+            <div>{error}</div>
+            {needsReauthProvider && authorizeGitRepo && (
+              <div className="actions" style={{ marginTop: 8 }}>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => void act(() => authorizeGitRepo(needsReauthProvider))}
+                >
+                  Authorize {needsReauthProvider === "gitlab" ? "GitLab" : "GitHub"} repository
+                  access
+                </button>
+              </div>
+            )}
           </div>
         )}
 
         <section>
-          <h3>GitHub</h3>
+          <h3>{github?.provider === "gitlab" ? "GitLab" : "GitHub"}</h3>
           {github?.connected && !github.problem ? (
             <div className="identity">
               <b>
@@ -280,7 +320,7 @@ export function CloudPreview({
                     : ` as @${github.login}`
                   : ""}
               </b>
-              {github.source === "saved" ? (
+              {github.source === "saved" && !authorizeGitRepo ? (
                 <button
                   type="button"
                   disabled={busy}
@@ -288,9 +328,44 @@ export function CloudPreview({
                 >
                   Disconnect
                 </button>
+              ) : authorizeGitRepo ? (
+                <span className="sub">
+                  Repository &amp; workflow permissions granted via OAuth.
+                </span>
               ) : (
                 <span className="sub">The token comes from the EZZO_LOW_GITHUB_TOKEN setting.</span>
               )}
+            </div>
+          ) : authorizeGitRepo ? (
+            <div className="identity">
+              <b>
+                {github?.login
+                  ? `Signed in · ${github.login} (identity only)`
+                  : "Repository access not authorized"}
+              </b>
+              <span className="sub">
+                Your initial sign-in only requested identity permissions. To connect, create, or
+                push a repository and run deployment workflows, explicitly authorize{" "}
+                <code>
+                  {(
+                    github?.requiredScopes ??
+                    (github?.provider === "gitlab" ? ["api"] : ["repo", "workflow"])
+                  ).join(", ")}
+                </code>{" "}
+                access.
+              </span>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => void act(() => authorizeGitRepo(github?.provider))}
+                >
+                  {busy
+                    ? "Redirecting…"
+                    : `Authorize ${github?.provider === "gitlab" ? "GitLab" : "GitHub"} repository access`}
+                </button>
+              </div>
             </div>
           ) : (
             <>

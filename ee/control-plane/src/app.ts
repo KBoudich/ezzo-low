@@ -20,7 +20,10 @@ import {
 import {
   createUserGitClient,
   type GitProviderKind,
+  type GitRepoAction,
   type GitTokenResolver,
+  missingGitScopes,
+  requiredGitScopesFor,
   type UserGitClient,
 } from "./gitProvider";
 import { compareCounterProposal, evaluateProposalQuorum, generateAdrMarkdown } from "./governance";
@@ -713,9 +716,36 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
       .get("/rpc/git/accounts", async (c) => {
         const actor = await resolveActor(c.req.raw);
         if (!actor) return c.json({ error: "Unauthorized" }, 401);
-        if (!gitTokens) return c.json({ providers: [] as GitProviderKind[] });
+        if (!gitTokens) {
+          return c.json({
+            providers: [] as GitProviderKind[],
+            accounts: [] as Array<{
+              provider: GitProviderKind;
+              scopes: string[] | null;
+              hasRepoAccess: boolean;
+              missingScopes: string[];
+              requiredScopes: string[];
+            }>,
+          });
+        }
         const providers = await gitTokens.getLinkedProviders(actor.userId);
-        return c.json({ providers });
+        const accounts = await Promise.all(
+          providers.map(async (provider) => {
+            const scopes = gitTokens.getAccountScopes
+              ? await gitTokens.getAccountScopes(actor.userId, provider)
+              : null;
+            const requiredScopes = requiredGitScopesFor(provider, "workflow");
+            const missingScopes = missingGitScopes(provider, scopes, "workflow");
+            return {
+              provider,
+              scopes,
+              hasRepoAccess: missingScopes.length === 0,
+              missingScopes,
+              requiredScopes,
+            };
+          }),
+        );
+        return c.json({ providers, accounts });
       })
 
       .get("/rpc/git/:provider/repos", async (c) => {
@@ -726,9 +756,33 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
           return c.json({ error: "Unsupported git provider" }, 400);
         }
         if (!gitTokens) return c.json({ error: "Git OAuth integration not configured" }, 503);
+        const scopes = gitTokens.getAccountScopes
+          ? await gitTokens.getAccountScopes(actor.userId, provider)
+          : null;
+        const missing = missingGitScopes(provider, scopes, "list");
+        if (missing.length > 0) {
+          return c.json(
+            {
+              error: `${provider === "github" ? "GitHub" : "GitLab"} repository access is required to list repositories.`,
+              code: "GIT_SCOPE_REQUIRED",
+              provider,
+              requiredScopes: requiredGitScopesFor(provider, "workflow"),
+              missingScopes: missing,
+            },
+            403,
+          );
+        }
         const token = await gitTokens.getAccessToken(actor.userId, provider);
         if (!token) {
-          return c.json({ error: `No linked ${provider} OAuth account found` }, 403);
+          return c.json(
+            {
+              error: `No linked ${provider} OAuth account found`,
+              code: "GIT_ACCOUNT_NOT_LINKED",
+              provider,
+              requiredScopes: requiredGitScopesFor(provider, "workflow"),
+            },
+            403,
+          );
         }
         try {
           const repos = await userGitClient.listRepos(provider, token);
@@ -736,7 +790,19 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           const status = msg.includes("(401)") ? 401 : msg.includes("(403)") ? 403 : 502;
-          return c.json({ error: msg }, status);
+          return c.json(
+            {
+              error: msg,
+              ...(status === 401 || status === 403
+                ? {
+                    code: status === 401 ? "GIT_TOKEN_REVOKED" : "GIT_SCOPE_REQUIRED",
+                    provider,
+                    requiredScopes: requiredGitScopesFor(provider, "workflow"),
+                  }
+                : {}),
+            },
+            status,
+          );
         }
       })
 
@@ -748,9 +814,33 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
           return c.json({ error: "Unsupported git provider" }, 400);
         }
         if (!gitTokens) return c.json({ error: "Git OAuth integration not configured" }, 503);
+        const scopes = gitTokens.getAccountScopes
+          ? await gitTokens.getAccountScopes(actor.userId, provider)
+          : null;
+        const missing = missingGitScopes(provider, scopes, "write");
+        if (missing.length > 0) {
+          return c.json(
+            {
+              error: `${provider === "github" ? "GitHub" : "GitLab"} repository permissions are required to create a repository.`,
+              code: "GIT_SCOPE_REQUIRED",
+              provider,
+              requiredScopes: requiredGitScopesFor(provider, "workflow"),
+              missingScopes: missing,
+            },
+            403,
+          );
+        }
         const token = await gitTokens.getAccessToken(actor.userId, provider);
         if (!token) {
-          return c.json({ error: `No linked ${provider} OAuth account found` }, 403);
+          return c.json(
+            {
+              error: `No linked ${provider} OAuth account found`,
+              code: "GIT_ACCOUNT_NOT_LINKED",
+              provider,
+              requiredScopes: requiredGitScopesFor(provider, "workflow"),
+            },
+            403,
+          );
         }
         const body = c.req.valid("json");
         try {
@@ -767,9 +857,21 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
                 : 502;
           const hint =
             status === 403 || status === 401
-              ? ` Grant ${provider === "github" ? "GitHub repository" : "GitLab API"} permissions when connecting a repo to push & run workflows.`
+              ? ` Authorize ${provider === "github" ? "GitHub repository & workflow" : "GitLab API"} permissions to create, push, and deploy.`
               : "";
-          return c.json({ error: `${msg}${hint}` }, status);
+          return c.json(
+            {
+              error: `${msg}${hint}`,
+              ...(status === 401 || status === 403
+                ? {
+                    code: status === 401 ? "GIT_TOKEN_REVOKED" : "GIT_SCOPE_REQUIRED",
+                    provider,
+                    requiredScopes: requiredGitScopesFor(provider, "workflow"),
+                  }
+                : {}),
+            },
+            status,
+          );
         }
       })
 
@@ -791,9 +893,33 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
           if (!membership || !canEditRole(membership.role)) {
             return c.json({ error: "Editor role required to push stack" }, 403);
           }
+          const scopes = gitTokens.getAccountScopes
+            ? await gitTokens.getAccountScopes(actor.userId, provider)
+            : null;
+          const missing = missingGitScopes(provider, scopes, "workflow");
+          if (missing.length > 0) {
+            return c.json(
+              {
+                error: `${provider === "github" ? "GitHub repository and workflow" : "GitLab API"} permissions are required to push stack files and CI workflows.`,
+                code: "GIT_SCOPE_REQUIRED",
+                provider,
+                requiredScopes: requiredGitScopesFor(provider, "workflow"),
+                missingScopes: missing,
+              },
+              403,
+            );
+          }
           const token = await gitTokens.getAccessToken(actor.userId, provider);
           if (!token) {
-            return c.json({ error: `No linked ${provider} OAuth account found` }, 403);
+            return c.json(
+              {
+                error: `No linked ${provider} OAuth account found`,
+                code: "GIT_ACCOUNT_NOT_LINKED",
+                provider,
+                requiredScopes: requiredGitScopesFor(provider, "workflow"),
+              },
+              403,
+            );
           }
           const body = c.req.valid("json");
           try {
@@ -815,7 +941,19 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
                   : msg.includes("(422)")
                     ? 422
                     : 502;
-            return c.json({ error: msg }, status);
+            return c.json(
+              {
+                error: msg,
+                ...(status === 401 || status === 403
+                  ? {
+                      code: status === 401 ? "GIT_TOKEN_REVOKED" : "GIT_SCOPE_REQUIRED",
+                      provider,
+                      requiredScopes: requiredGitScopesFor(provider, "workflow"),
+                    }
+                  : {}),
+              },
+              status,
+            );
           }
         },
       )
@@ -845,9 +983,34 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
               403,
             );
           }
+          const scopes = gitTokens.getAccountScopes
+            ? await gitTokens.getAccountScopes(actor.userId, provider)
+            : null;
+          const action: GitRepoAction = "workflow";
+          const missing = missingGitScopes(provider, scopes, action);
+          if (missing.length > 0) {
+            return c.json(
+              {
+                error: `${provider === "github" ? "GitHub repository and workflow" : "GitLab API"} permissions are required to trigger deployment workflows.`,
+                code: "GIT_SCOPE_REQUIRED",
+                provider,
+                requiredScopes: requiredGitScopesFor(provider, "workflow"),
+                missingScopes: missing,
+              },
+              403,
+            );
+          }
           const token = await gitTokens.getAccessToken(actor.userId, provider);
           if (!token) {
-            return c.json({ error: `No linked ${provider} OAuth account found` }, 403);
+            return c.json(
+              {
+                error: `No linked ${provider} OAuth account found`,
+                code: "GIT_ACCOUNT_NOT_LINKED",
+                provider,
+                requiredScopes: requiredGitScopesFor(provider, "workflow"),
+              },
+              403,
+            );
           }
           try {
             const triggered = await userGitClient.triggerPipeline(provider, token, {
@@ -866,7 +1029,19 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
                 : msg.includes("(404)")
                   ? 404
                   : 502;
-            return c.json({ error: msg }, status);
+            return c.json(
+              {
+                error: msg,
+                ...(status === 401 || status === 403
+                  ? {
+                      code: status === 401 ? "GIT_TOKEN_REVOKED" : "GIT_SCOPE_REQUIRED",
+                      provider,
+                      requiredScopes: requiredGitScopesFor(provider, "workflow"),
+                    }
+                  : {}),
+              },
+              status,
+            );
           }
         },
       )
