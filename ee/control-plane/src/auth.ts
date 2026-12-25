@@ -129,6 +129,7 @@ export function createControlPlaneAuth(options: AuthFactoryOptions) {
               ...options.github,
               // Least-privilege identity-only scopes on initial sign-in; repo/workflow access
               // is requested incrementally only when connecting a repository or GitHub App.
+              disableDefaultScope: true,
               scope: [...GIT_IDENTITY_SCOPES.github],
             },
           }
@@ -139,6 +140,7 @@ export function createControlPlaneAuth(options: AuthFactoryOptions) {
               ...options.gitlab,
               // Least-privilege identity-only scope on initial sign-in; `api` scope is
               // requested incrementally only when connecting a GitLab repository.
+              disableDefaultScope: true,
               scope: [...GIT_IDENTITY_SCOPES.gitlab],
             },
           }

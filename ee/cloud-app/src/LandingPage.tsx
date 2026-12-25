@@ -887,9 +887,9 @@ Decision: Adopted Option B (-$32/mo idle)`}
           </button>
         </div>
         <p className="ez-modal-sub">
-          Sign in with GitHub or GitLab. We request repository and CI/CD permissions so you can push
-          full-stack projects, open PRs/MRs, and deploy to your own cloud accounts directly from
-          Ezzo Cloud.
+          Sign in with GitHub or GitLab using identity-only permissions (profile &amp; email).
+          Repository and workflow access is only requested later when you explicitly connect a
+          repository to push or deploy.
         </p>
         {error && (
           <div className="ez-modal-error" role="alert">
