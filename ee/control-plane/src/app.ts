@@ -767,7 +767,7 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
                 : 502;
           const hint =
             status === 403 || status === 401
-              ? ` Sign out and sign back in with ${provider === "github" ? "GitHub" : "GitLab"} to grant repo & workflow permissions.`
+              ? ` Grant ${provider === "github" ? "GitHub repository" : "GitLab API"} permissions when connecting a repo to push & run workflows.`
               : "";
           return c.json({ error: `${msg}${hint}` }, status);
         }

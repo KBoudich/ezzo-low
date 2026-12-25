@@ -1,0 +1,30 @@
+name: Feature request
+description: Propose a new capability, SST component, AI provider, or workflow improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to build or solve with ezzo-low?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should this work from a developer's perspective?
+    validations:
+      required: true
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Scope
+      options:
+        - MIT Core (local solo designer, sync, AI, FinOps, security, templates)
+        - Reference architecture example (examples/architectures)
+        - Ezzo Cloud / Team collaboration (ee/*)
+        - Not sure
+    validations:
+      required: true

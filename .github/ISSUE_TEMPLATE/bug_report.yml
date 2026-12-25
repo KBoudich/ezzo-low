@@ -1,0 +1,54 @@
+name: Bug report
+description: Report a bug in ezzo-low (MIT core or ee/*)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! For security vulnerabilities, please do **not** open a public issue — use [GitHub Security Advisories](../../security/advisories/new) instead (see `SECURITY.md`).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Local OSS Designer (packages/web, packages/server)
+        - Two-Way SST Sync (packages/sync)
+        - AI Assistant / BYOK Providers (packages/ai)
+        - FinOps Estimator (packages/finops)
+        - Security Checks / Catalog (packages/catalog)
+        - Frontend Workbench / Templates (packages/preview, packages/templates)
+        - Ezzo Cloud / Enterprise (ee/*)
+        - Documentation / Onboarding
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `bun run dev`
+        2. Open the Orders API sample
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Bun version (`bun --version`), browser, and commit/release tag.
+      placeholder: "macOS 15, Bun 1.4.4, Chrome 132, main"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or error output
+      render: shell

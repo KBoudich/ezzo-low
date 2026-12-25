@@ -122,8 +122,9 @@ export function createControlPlaneAuth(options: AuthFactoryOptions) {
         ? {
             github: {
               ...options.github,
-              // Request repo & GitHub Actions workflow rights for one-click push, PRs & CI/CD
-              scope: ["read:user", "user:email", "repo", "workflow"],
+              // Least-privilege identity-only scopes on initial sign-in; repo/workflow access
+              // is requested incrementally only when connecting a repository or GitHub App.
+              scope: ["read:user", "user:email"],
             },
           }
         : {}),
@@ -131,8 +132,9 @@ export function createControlPlaneAuth(options: AuthFactoryOptions) {
         ? {
             gitlab: {
               ...options.gitlab,
-              // Request `api` scope for GitLab repo management, Merge Requests & CI/CD pipelines
-              scope: ["read_user", "api"],
+              // Least-privilege identity-only scope on initial sign-in; `api` scope is
+              // requested incrementally only when connecting a GitLab repository.
+              scope: ["read_user"],
             },
           }
         : {}),

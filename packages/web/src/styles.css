@@ -307,6 +307,10 @@ button.danger { border-color: var(--err); color: var(--err); }
 .error { margin: 8px 0; padding: 7px 10px; border: 1px solid var(--err); border-radius: 6px; color: var(--err); overflow-wrap: anywhere; }
 .ok { margin-top: 6px; color: var(--ok); }
 .new-stack { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; margin: 14px 0; }
+.quickstart-samples { display: grid; gap: 10px; margin-top: 14px; }
+.sample-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+.sample-card { display: grid; gap: 4px; text-align: left; padding: 10px 12px; align-content: start; }
+.sample-card .sub { font-size: 12px; line-height: 1.4; }
 .stacks { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 8px; }
 .stacks li { display: flex; gap: 8px; align-items: center; }
 .stacks .open { flex: 1; display: grid; gap: 2px; text-align: left; padding: 10px 12px; }

@@ -1,7 +1,7 @@
 {
   "name": "ezzo-low",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
   "workspaces": [
     "packages/*",
@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "dev": "bun scripts/dev.ts",
+    "dev:fake-ai": "bun packages/ai/scripts/fake-endpoint.ts",
     "dev:cloud": "bun scripts/dev-cloud.ts",
     "test": "bun test packages",
     "test:ee": "bun test ee",

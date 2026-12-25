@@ -29,6 +29,33 @@ function ago(iso: string): string {
   return `${Math.floor(seconds / 86400)} d ago`;
 }
 
+const QUICKSTART_SAMPLES: ReadonlyArray<{
+  starter: Starter;
+  name: string;
+  label: string;
+  detail: string;
+}> = [
+  {
+    starter: "orders",
+    name: "Orders API",
+    label: "Orders API (AWS)",
+    detail:
+      "ApiGatewayV2, Lambda, DynamoDB, S3, SQS & Cron — includes a live security finding to fix",
+  },
+  {
+    starter: "links",
+    name: "Links App",
+    label: "Links App (Cloudflare)",
+    detail: "Worker, KV & StaticSite — zero AWS account needed",
+  },
+  {
+    starter: "hybrid",
+    name: "Hybrid Edge + AWS",
+    label: "Hybrid (Cloudflare + AWS)",
+    detail: "Cloudflare edge Worker + KV in front of the AWS Orders backend",
+  },
+];
+
 /** The home screen: every stack on this machine, and a way to start a new one. */
 export function StackList({
   onOpen,
@@ -59,18 +86,20 @@ export function StackList({
     void load();
   }, [load]);
 
-  const create = async () => {
-    if (!name.trim() || busy) return;
+  const createWith = async (stackName: string, stackStarter: Starter) => {
+    if (!stackName.trim() || busy) return;
     setBusy(true);
     setError(undefined);
     try {
-      onOpen((await api.createStack(name.trim(), starter)).id);
+      onOpen((await api.createStack(stackName.trim(), stackStarter)).id);
     } catch (err) {
       fail(err);
     } finally {
       setBusy(false);
     }
   };
+
+  const create = () => createWith(name, starter);
 
   return (
     <div className="center top">
@@ -117,7 +146,25 @@ export function StackList({
         {!stacks ? (
           <div className="sub">Loading…</div>
         ) : stacks.length === 0 ? (
-          <div className="sub">No stacks yet. Create one above.</div>
+          <div className="quickstart-samples">
+            <div className="sub">
+              Try a sample stack in 1 click (offline — no sign-in, AWS keys, or AI key required):
+            </div>
+            <div className="sample-grid">
+              {QUICKSTART_SAMPLES.map((s) => (
+                <button
+                  key={s.starter}
+                  type="button"
+                  className="sample-card"
+                  disabled={busy}
+                  onClick={() => void createWith(s.name, s.starter)}
+                >
+                  <b>{s.label}</b>
+                  <span className="sub">{s.detail}</span>
+                </button>
+              ))}
+            </div>
+          </div>
         ) : (
           <ul className="stacks">
             {stacks.map((stack) => (
