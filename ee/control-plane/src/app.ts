@@ -923,11 +923,13 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
           }
           const body = c.req.valid("json");
           try {
+            const userFiles = userFilesStore ? await userFilesStore.get(stackId) : {};
             const pushed = await userGitClient.pushStackAndCi(provider, token, {
               repoFullName: body.repoFullName,
               ...(body.branch ? { branch: body.branch } : {}),
               stackName: stack.name,
               graph: stack.headGraph ?? emptyGraph(stack.name),
+              userFiles,
             });
             return c.json(pushed);
           } catch (err) {

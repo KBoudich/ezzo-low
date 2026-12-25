@@ -1,4 +1,5 @@
-import type { Graph } from "@ezzo-low/graph";
+import type { Files, Graph } from "@ezzo-low/graph";
+import { projectFiles } from "@ezzo-low/sync/project";
 import { generateGitLabCiYaml } from "./gitlabMirror";
 
 export type GitProviderKind = "github" | "gitlab";
@@ -117,7 +118,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
-      - run: bun install --frozen-lockfile
+      - run: bun install
       - name: Run SST
         env:
           STAGE: \${{ inputs.stage || '${defaultStage}' }}
@@ -267,9 +268,10 @@ export function createUserGitClient(options: GitProviderOptions = {}) {
         branch?: string;
         stackName: string;
         graph: Graph;
+        userFiles?: Files;
       },
-    ): Promise<{ branch: string; commitSha: string; ciFilePath: string }> {
-      const graphJson = `${JSON.stringify(input.graph, null, 2)}\n`;
+    ): Promise<{ branch: string; commitSha: string; ciFilePath: string; filesWritten: number }> {
+      const generated = projectFiles(input.graph, input.userFiles ?? {});
       if (provider === "github") {
         const [owner, repo] = input.repoFullName.split("/");
         if (!owner || !repo) throw new Error(`Invalid GitHub repo: ${input.repoFullName}`);
@@ -280,7 +282,7 @@ export function createUserGitClient(options: GitProviderOptions = {}) {
         const branch = input.branch ?? repoInfo.default_branch;
         const ciFilePath = ".github/workflows/ezzo-deploy.yml";
         const filesToWrite = [
-          { path: "lowcode/app.graph.json", content: graphJson },
+          ...Object.entries(generated).map(([path, content]) => ({ path, content })),
           { path: ciFilePath, content: generateGitHubActionsYaml(input.stackName) },
         ];
         let lastSha = "";
@@ -310,7 +312,7 @@ export function createUserGitClient(options: GitProviderOptions = {}) {
           );
           lastSha = res.commit.sha;
         }
-        return { branch, commitSha: lastSha, ciFilePath };
+        return { branch, commitSha: lastSha, ciFilePath, filesWritten: filesToWrite.length };
       }
 
       const encodedProject = encodeURIComponent(input.repoFullName);
@@ -321,7 +323,7 @@ export function createUserGitClient(options: GitProviderOptions = {}) {
       const branch = input.branch ?? project.default_branch ?? "main";
       const ciFilePath = ".gitlab-ci.yml";
       const filesToWrite = [
-        { path: "lowcode/app.graph.json", content: graphJson },
+        ...Object.entries(generated).map(([path, content]) => ({ path, content })),
         { path: ciFilePath, content: generateGitLabCiYaml({ stackName: input.stackName }) },
       ];
       const actions = await Promise.all(
@@ -354,7 +356,7 @@ export function createUserGitClient(options: GitProviderOptions = {}) {
           }),
         },
       );
-      return { branch, commitSha: commit.id, ciFilePath };
+      return { branch, commitSha: commit.id, ciFilePath, filesWritten: filesToWrite.length };
     },
 
     async triggerPipeline(

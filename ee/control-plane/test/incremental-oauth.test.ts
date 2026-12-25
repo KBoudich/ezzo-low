@@ -274,15 +274,22 @@ describe("Incremental OAuth authorization (least-privilege sign-in -> explicit r
         })
       ).status,
     ).toBe(201);
-    expect(
-      (
-        await app.request("/rpc/git/github/stacks/stk_1/push", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ repoFullName: "acme/orders-api" }),
-        })
-      ).status,
-    ).toBe(200);
+    const pushOkRes = await app.request("/rpc/git/github/stacks/stk_1/push", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ repoFullName: "acme/orders-api" }),
+    });
+    expect(pushOkRes.status).toBe(200);
+    const pushOkBody = (await pushOkRes.json()) as { filesWritten: number };
+    expect(pushOkBody.filesWritten).toBeGreaterThanOrEqual(5);
+    const pushedPaths = upstreamCalls
+      .filter((c) => c.method === "PUT" && c.url.includes("/contents/"))
+      .map((c) => c.url.split("/contents/")[1]);
+    expect(pushedPaths).toContain("infra/app.ts");
+    expect(pushedPaths).toContain("sst.config.ts");
+    expect(pushedPaths).toContain("package.json");
+    expect(pushedPaths).toContain("lowcode/app.graph.json");
+    expect(pushedPaths).toContain(".github/workflows/ezzo-deploy.yml");
     expect(
       (
         await app.request("/rpc/git/github/stacks/stk_1/deploy", {
