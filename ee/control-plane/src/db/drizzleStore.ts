@@ -2,25 +2,26 @@ import type { Graph } from "@ezzo-low/graph";
 import { and, asc, desc, eq, ilike, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import type { ProposalImpactCard } from "../impact";
-import type {
-  AuditLogEntry,
-  ChallengeRecord,
-  CommentRecord,
-  CommentThreadRecord,
-  ControlPlaneStore,
-  DeployLockRecord,
-  EntitlementRecord,
-  MembershipRecord,
-  PlatformAdminRecord,
-  PlatformAuditLogEntry,
-  PlatformOrgDetail,
-  PlatformOrgMember,
-  PlatformOrgSummary,
-  PollRecord,
-  ProposalRecord,
-  StackRecord,
-  VoteRecord,
-  WorkspaceEnvironmentRecord,
+import {
+  type AuditLogEntry,
+  type ChallengeRecord,
+  type CommentRecord,
+  type CommentThreadRecord,
+  type ControlPlaneStore,
+  DEFAULT_TRIAL_MS,
+  type DeployLockRecord,
+  type EntitlementRecord,
+  type MembershipRecord,
+  type PlatformAdminRecord,
+  type PlatformAuditLogEntry,
+  type PlatformOrgDetail,
+  type PlatformOrgMember,
+  type PlatformOrgSummary,
+  type PollRecord,
+  type ProposalRecord,
+  type StackRecord,
+  type VoteRecord,
+  type WorkspaceEnvironmentRecord,
 } from "../store";
 import { baMember, baOrganization, baUser } from "./authSchema";
 import {
@@ -227,6 +228,7 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
       plan: "team",
       status: "trialing",
       seatLimit: 5,
+      graceUntil: new Date(Date.now() + DEFAULT_TRIAL_MS),
       policyDefaults: {
         minArchitectApprovals: 1,
         requireSecondPersonForSecurityWaiver: true,
@@ -321,6 +323,7 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
         plan: "team",
         status: "trialing",
         seatLimit: 5,
+        graceUntil: new Date(Date.now() + DEFAULT_TRIAL_MS),
         policyDefaults: {
           minArchitectApprovals: 1,
           requireSecondPersonForSecurityWaiver: true,
@@ -408,12 +411,14 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
       status: row.status,
       seatLimit: row.seatLimit,
       policyDefaults: row.policyDefaults,
+      graceUntil: row.graceUntil ? row.graceUntil.toISOString() : null,
       ...(row.stripeCustomerId ? { stripeCustomerId: row.stripeCustomerId } : {}),
       ...(row.stripeSubscriptionId ? { stripeSubscriptionId: row.stripeSubscriptionId } : {}),
     };
   }
 
   async upsertEntitlement(record: EntitlementRecord): Promise<EntitlementRecord> {
+    const graceDate = record.graceUntil ? new Date(record.graceUntil) : null;
     await this.db
       .insert(orgEntitlements)
       .values({
@@ -424,6 +429,7 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
         policyDefaults: record.policyDefaults,
         stripeCustomerId: record.stripeCustomerId ?? null,
         stripeSubscriptionId: record.stripeSubscriptionId ?? null,
+        graceUntil: graceDate,
         updatedAt: new Date(),
       })
       .onConflictDoUpdate({
@@ -435,6 +441,7 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
           policyDefaults: record.policyDefaults,
           stripeCustomerId: record.stripeCustomerId ?? null,
           stripeSubscriptionId: record.stripeSubscriptionId ?? null,
+          graceUntil: graceDate,
           updatedAt: new Date(),
         },
       });
@@ -1189,6 +1196,7 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
         plan: orgEntitlements.plan,
         status: orgEntitlements.status,
         seatLimit: orgEntitlements.seatLimit,
+        graceUntil: orgEntitlements.graceUntil,
         stripeCustomerId: orgEntitlements.stripeCustomerId,
         stripeSubscriptionId: orgEntitlements.stripeSubscriptionId,
         ownerName: sql<string | null>`(
@@ -1225,6 +1233,7 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
       plan: r.plan ?? "free",
       status: r.status ?? "active",
       seatLimit: r.seatLimit ?? 1,
+      graceUntil: r.graceUntil ? r.graceUntil.toISOString() : null,
       stripeCustomerId: r.stripeCustomerId ?? null,
       stripeSubscriptionId: r.stripeSubscriptionId ?? null,
       memberCount: Number(r.memberCount ?? 0),
@@ -1292,6 +1301,7 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
         plan: entitlement.plan,
         status: entitlement.status,
         seatLimit: entitlement.seatLimit,
+        graceUntil: entitlement.graceUntil ?? null,
         stripeCustomerId: entitlement.stripeCustomerId ?? null,
         stripeSubscriptionId: entitlement.stripeSubscriptionId ?? null,
         memberCount: members.length,

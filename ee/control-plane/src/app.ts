@@ -233,6 +233,7 @@ const platformEntitlementPatchRequest = z.object({
   plan: PlanTier,
   status: EntitlementStatus,
   seatLimit: z.number().int().min(1).max(10000),
+  graceUntil: z.string().datetime().nullable().optional(),
 });
 
 const platformSuspendRequest = z.object({
@@ -365,8 +366,27 @@ function canApproveOrMerge(role: WorkspaceRole): boolean {
   return role === "owner" || role === "admin" || role === "architect";
 }
 
-function isEntitledForCollab(plan: string, status: string): boolean {
-  return plan !== "free" && (status === "active" || status === "trialing");
+function isTrialExpired(status: string, graceUntil?: string | null): boolean {
+  if (status !== "trialing" || !graceUntil) return false;
+  const endMs = Date.parse(graceUntil);
+  return Number.isFinite(endMs) && endMs <= Date.now();
+}
+
+function isEntitledForCollab(plan: string, status: string, graceUntil?: string | null): boolean {
+  if (plan === "free") return false;
+  if (status === "active") return true;
+  if (status === "trialing") return !isTrialExpired(status, graceUntil);
+  return false;
+}
+
+function collabEntitlementError(
+  entitlement: { plan: string; status: string; graceUntil?: string | null } | null,
+  fallback = "Active Team or Enterprise subscription required",
+): string {
+  if (entitlement && isTrialExpired(entitlement.status, entitlement.graceUntil)) {
+    return "Your 14-day trial has ended — upgrade to Team or Enterprise to continue.";
+  }
+  return fallback;
 }
 
 function roomIdFor(stackId: string, branch: string): string {
@@ -863,8 +883,11 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         if (!membership) return c.json({ error: "Forbidden" }, 403);
 
         const entitlement = await store.getEntitlement(stack.orgId);
-        if (!entitlement || !isEntitledForCollab(entitlement.plan, entitlement.status)) {
-          return c.json({ error: "Active Team or Enterprise subscription required" }, 402);
+        if (
+          !entitlement ||
+          !isEntitledForCollab(entitlement.plan, entitlement.status, entitlement.graceUntil)
+        ) {
+          return c.json({ error: collabEntitlementError(entitlement) }, 402);
         }
 
         // Protected `main` is read-only for direct mutations; edits happen on `proposal:<id>` branches
@@ -918,8 +941,11 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         if (!membership) return c.json({ error: "Forbidden" }, 403);
 
         const entitlement = await store.getEntitlement(stack.orgId);
-        if (!entitlement || !isEntitledForCollab(entitlement.plan, entitlement.status)) {
-          return c.json({ error: "Active Team or Enterprise subscription required" }, 402);
+        if (
+          !entitlement ||
+          !isEntitledForCollab(entitlement.plan, entitlement.status, entitlement.graceUntil)
+        ) {
+          return c.json({ error: collabEntitlementError(entitlement) }, 402);
         }
 
         const body = c.req.valid("json");
@@ -1050,8 +1076,11 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
           }
 
           const entitlement = await store.getEntitlement(stack.orgId);
-          if (!entitlement || !isEntitledForCollab(entitlement.plan, entitlement.status)) {
-            return c.json({ error: "Active Team or Enterprise subscription required" }, 402);
+          if (
+            !entitlement ||
+            !isEntitledForCollab(entitlement.plan, entitlement.status, entitlement.graceUntil)
+          ) {
+            return c.json({ error: collabEntitlementError(entitlement) }, 402);
           }
 
           const body = c.req.valid("json");
@@ -1639,8 +1668,11 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
           if (!membership) return c.json({ error: "Forbidden" }, 403);
 
           const entitlement = await store.getEntitlement(stack.orgId);
-          if (!entitlement || !isEntitledForCollab(entitlement.plan, entitlement.status)) {
-            return c.json({ error: "Active Team or Enterprise subscription required" }, 402);
+          if (
+            !entitlement ||
+            !isEntitledForCollab(entitlement.plan, entitlement.status, entitlement.graceUntil)
+          ) {
+            return c.json({ error: collabEntitlementError(entitlement) }, 402);
           }
 
           const body = c.req.valid("json");
@@ -1784,11 +1816,15 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         if (!membership) return c.json({ error: "Forbidden" }, 403);
 
         const entitlement = await store.getEntitlement(orgId);
+        const status = entitlement?.status ?? "active";
+        const trialEndsAt = entitlement?.graceUntil ?? null;
         return c.json({
           orgId,
           plan: entitlement?.plan ?? "free",
-          status: entitlement?.status ?? "active",
+          status,
           seatLimit: entitlement?.seatLimit ?? 1,
+          trialEndsAt,
+          trialExpired: isTrialExpired(status, trialEndsAt),
           hasStripeCustomer: Boolean(entitlement?.stripeCustomerId),
           hasSubscription: Boolean(entitlement?.stripeSubscriptionId),
           billingConfigured: Boolean(billing),
@@ -1957,9 +1993,17 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         if (!membership) return c.json({ error: "Forbidden" }, 403);
 
         const entitlement = await store.getEntitlement(stack.orgId);
-        if (!entitlement || !isEntitledForCollab(entitlement.plan, entitlement.status)) {
+        if (
+          !entitlement ||
+          !isEntitledForCollab(entitlement.plan, entitlement.status, entitlement.graceUntil)
+        ) {
           return c.json(
-            { error: "Active Team or Enterprise subscription required for SSR previews" },
+            {
+              error: collabEntitlementError(
+                entitlement,
+                "Active Team or Enterprise subscription required for SSR previews",
+              ),
+            },
             402,
           );
         }
@@ -2300,6 +2344,7 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
             plan: obj.metadata?.plan ?? existing?.plan ?? "team",
             status: mappedStatus,
             seatLimit: Number.isFinite(seatLimit) && seatLimit > 0 ? seatLimit : 5,
+            graceUntil: mappedStatus === "active" ? null : (existing?.graceUntil ?? null),
             policyDefaults: existing?.policyDefaults ?? {
               minArchitectApprovals: 1,
               requireSecondPersonForSecurityWaiver: true,
@@ -2373,6 +2418,7 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
             plan: body.plan,
             status: body.status,
             seatLimit: body.seatLimit,
+            ...(body.graceUntil !== undefined ? { graceUntil: body.graceUntil } : {}),
           });
 
           await store.appendPlatformAuditLog({
@@ -2380,7 +2426,12 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
             actorEmail: admin.email,
             action: "entitlement.update",
             orgId,
-            details: { plan: body.plan, status: body.status, seatLimit: body.seatLimit },
+            details: {
+              plan: body.plan,
+              status: body.status,
+              seatLimit: body.seatLimit,
+              ...(body.graceUntil !== undefined ? { graceUntil: body.graceUntil } : {}),
+            },
           });
           return c.json({ entitlement: updated });
         },

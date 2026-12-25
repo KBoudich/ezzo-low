@@ -380,14 +380,59 @@ describe("Platform Management Console & Stripe Voucher APIs", () => {
     );
   });
 
-  test("resolves 'personal' org alias for billing status so Personal Workspace can manage billing", async () => {
-    const { app } = await setup();
+  test("resolves 'personal' org alias for billing status and enforces 14-day trial expiration", async () => {
+    const { app, store } = await setup();
     const res = await app.request("/rpc/orgs/personal/billing", {
       headers: { "x-user": "u_solo", "x-email": "solo@ezzo.app" },
     });
     expect(res.status).toBe(200);
-    const data = (await res.json()) as { orgId: string; plan: string; billingConfigured: boolean };
+    const data = (await res.json()) as {
+      orgId: string;
+      plan: string;
+      status: string;
+      trialEndsAt: string | null;
+      trialExpired: boolean;
+      billingConfigured: boolean;
+    };
     expect(data.orgId).toBeTruthy();
+    expect(data.status).toBe("trialing");
+    expect(data.trialEndsAt).toBeTruthy();
+    expect(data.trialExpired).toBe(false);
     expect(data.billingConfigured).toBe(true);
+
+    // Expire the trial via Platform Console entitlement override
+    const pastIso = new Date(Date.now() - 60_000).toISOString();
+    const expireRes = await app.request(`/rpc/platform/orgs/${data.orgId}/entitlement`, {
+      method: "PATCH",
+      headers: {
+        "x-user": "u_op",
+        "x-email": "operator@ezzo.app",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ plan: "team", status: "trialing", seatLimit: 5, graceUntil: pastIso }),
+    });
+    expect(expireRes.status).toBe(200);
+
+    // Billing reports trialExpired: true, and collab room token is blocked with 402
+    const afterRes = await app.request("/rpc/orgs/personal/billing", {
+      headers: { "x-user": "u_solo", "x-email": "solo@ezzo.app" },
+    });
+    expect(await afterRes.json()).toMatchObject({ trialExpired: true });
+
+    const stack = await store.createStack({
+      orgId: data.orgId,
+      slug: "demo",
+      name: "Demo",
+      headGraph: { version: 1, components: [], connections: [] } as never,
+    });
+    const tokenRes = await app.request("/rpc/rooms/token", {
+      method: "POST",
+      headers: { "x-user": "u_solo", "content-type": "application/json" },
+      body: JSON.stringify({ stackId: stack.id, branch: "main" }),
+    });
+    expect(tokenRes.status).toBe(402);
+    expect(await tokenRes.json()).toMatchObject({
+      error: "Your 14-day trial has ended — upgrade to Team or Enterprise to continue.",
+    });
   });
 });

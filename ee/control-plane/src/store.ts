@@ -53,6 +53,7 @@ export interface PlatformOrgSummary {
   plan: PlanTier;
   status: EntitlementStatus;
   seatLimit: number;
+  graceUntil?: string | null;
   stripeCustomerId?: string | null;
   stripeSubscriptionId?: string | null;
   memberCount: number;
@@ -78,6 +79,9 @@ export interface PlatformOrgDetail {
   audit: PlatformAuditLogEntry[];
 }
 
+export const DEFAULT_TRIAL_DAYS = 14;
+export const DEFAULT_TRIAL_MS = DEFAULT_TRIAL_DAYS * 24 * 60 * 60 * 1000;
+
 export interface EntitlementRecord {
   orgId: string;
   plan: PlanTier;
@@ -86,6 +90,8 @@ export interface EntitlementRecord {
   stripeSubscriptionId?: string;
   seatLimit: number;
   policyDefaults: PolicyDefaults;
+  /** ISO-8601 timestamp when a trial or payment grace period expires (`null` = no expiry). */
+  graceUntil?: string | null;
 }
 
 export interface MembershipRecord {
@@ -400,6 +406,7 @@ export class MemoryControlPlaneStore implements ControlPlaneStore {
       ...(entitlement?.stripeSubscriptionId
         ? { stripeSubscriptionId: entitlement.stripeSubscriptionId }
         : {}),
+      ...(entitlement?.graceUntil !== undefined ? { graceUntil: entitlement.graceUntil } : {}),
     });
   }
 
@@ -480,7 +487,11 @@ export class MemoryControlPlaneStore implements ControlPlaneStore {
     }-${orgId.slice(-4)}`;
     this.seedOrg(
       { id: orgId, slug, name: `${input.name}'s Workspace` },
-      { plan: "team", status: "trialing" },
+      {
+        plan: "team",
+        status: "trialing",
+        graceUntil: new Date(Date.now() + DEFAULT_TRIAL_MS).toISOString(),
+      },
     );
     this.seedMembership({ orgId, userId: input.userId, role: "owner" });
     return { orgId, workspaceId: `ws_${orgId}`, role: "owner" };
@@ -893,6 +904,7 @@ export class MemoryControlPlaneStore implements ControlPlaneStore {
         plan: ent?.plan ?? "free",
         status: ent?.status ?? "active",
         seatLimit: ent?.seatLimit ?? 1,
+        graceUntil: ent?.graceUntil ?? null,
         stripeCustomerId: ent?.stripeCustomerId ?? null,
         stripeSubscriptionId: ent?.stripeSubscriptionId ?? null,
         memberCount,
@@ -942,6 +954,7 @@ export class MemoryControlPlaneStore implements ControlPlaneStore {
         plan: ent.plan,
         status: ent.status,
         seatLimit: ent.seatLimit,
+        graceUntil: ent.graceUntil ?? null,
         stripeCustomerId: ent.stripeCustomerId ?? null,
         stripeSubscriptionId: ent.stripeSubscriptionId ?? null,
         memberCount: members.length,

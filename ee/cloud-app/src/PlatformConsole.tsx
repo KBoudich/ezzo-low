@@ -11,6 +11,7 @@ interface PlatformOrgSummary {
   plan: "free" | "team" | "enterprise";
   status: "active" | "trialing" | "past_due" | "canceled";
   seatLimit: number;
+  graceUntil?: string | null;
   stripeCustomerId: string | null;
   stripeSubscriptionId: string | null;
   memberCount: number;
@@ -27,6 +28,7 @@ interface PlatformOrgDetail {
     plan: "free" | "team" | "enterprise";
     status: "active" | "trialing" | "past_due" | "canceled";
     seatLimit: number;
+    graceUntil?: string | null;
     stripeCustomerId?: string;
     stripeSubscriptionId?: string;
   };
@@ -72,6 +74,11 @@ export interface PlatformConsoleProps {
 
 const fmtDate = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }) : "—";
+
+const toDateInput = (iso?: string | null) => (iso ? iso.slice(0, 10) : "");
+
+const isTrialExpired = (status: string, graceUntil?: string | null) =>
+  status === "trialing" && Boolean(graceUntil) && Date.parse(graceUntil!) <= Date.now();
 
 function VoucherCreator({
   controlPlaneUrl,
@@ -287,6 +294,7 @@ export function PlatformConsole({
     "active",
   );
   const [editSeats, setEditSeats] = useState("1");
+  const [editTrialEnds, setEditTrialEnds] = useState("");
   const [suspendReason, setSuspendReason] = useState("");
 
   const loadOrgs = useCallback(async () => {
@@ -363,6 +371,7 @@ export function PlatformConsole({
         setEditPlan(detail.entitlement.plan);
         setEditStatus(detail.entitlement.status);
         setEditSeats(String(detail.entitlement.seatLimit));
+        setEditTrialEnds(toDateInput(detail.entitlement.graceUntil));
         if (vouchersRes?.ok) {
           const vData = (await vouchersRes.json()) as { vouchers: VoucherItem[] };
           setOrgVouchers(vData.vouchers ?? []);
@@ -396,7 +405,12 @@ export function PlatformConsole({
         method: "PATCH",
         credentials: "include",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ plan: editPlan, status: editStatus, seatLimit }),
+        body: JSON.stringify({
+          plan: editPlan,
+          status: editStatus,
+          seatLimit,
+          graceUntil: editTrialEnds ? new Date(`${editTrialEnds}T23:59:59Z`).toISOString() : null,
+        }),
       },
     );
     const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -592,8 +606,15 @@ export function PlatformConsole({
                         <td>
                           {org.suspendedAt ? (
                             <span className="ez-pc-pill suspended">suspended</span>
+                          ) : isTrialExpired(org.status, org.graceUntil) ? (
+                            <span className="ez-pc-pill canceled">trial expired</span>
                           ) : (
-                            <span className={`ez-pc-pill ${org.status}`}>{org.status}</span>
+                            <span className={`ez-pc-pill ${org.status}`}>
+                              {org.status}
+                              {org.status === "trialing" && org.graceUntil
+                                ? ` · ends ${toDateInput(org.graceUntil)}`
+                                : ""}
+                            </span>
                           )}
                         </td>
                         <td>{org.seatLimit}</td>
@@ -812,6 +833,15 @@ export function PlatformConsole({
                       inputMode="numeric"
                       value={editSeats}
                       onChange={(e) => setEditSeats(e.target.value)}
+                    />
+                  </label>
+                  <label className="ez-pc-field">
+                    <span>Trial Ends (blank = no expiry)</span>
+                    <input
+                      type="date"
+                      className="ez-pc-input"
+                      value={editTrialEnds}
+                      onChange={(e) => setEditTrialEnds(e.target.value)}
                     />
                   </label>
                 </div>

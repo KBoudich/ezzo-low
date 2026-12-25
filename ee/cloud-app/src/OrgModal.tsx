@@ -69,6 +69,8 @@ export function OrgModal({
     plan: string;
     status: string;
     seatLimit: number;
+    trialEndsAt?: string | null;
+    trialExpired?: boolean;
     hasStripeCustomer: boolean;
     hasSubscription: boolean;
   } | null>(null);
@@ -178,6 +180,8 @@ export function OrgModal({
           plan: string;
           status: string;
           seatLimit: number;
+          trialEndsAt?: string | null;
+          trialExpired?: boolean;
           hasStripeCustomer: boolean;
           hasSubscription: boolean;
         };
@@ -710,8 +714,18 @@ export function OrgModal({
                 <p className="ez-org-hint" style={{ marginBottom: 8 }}>
                   Current plan:{" "}
                   <strong style={{ textTransform: "capitalize" }}>{billingSummary.plan}</strong> ·
-                  Status: <strong>{billingSummary.status}</strong> · Seat limit:{" "}
-                  <strong>{billingSummary.seatLimit}</strong>
+                  Status:{" "}
+                  <strong>
+                    {billingSummary.trialExpired ? "trial expired" : billingSummary.status}
+                  </strong>{" "}
+                  · Seat limit: <strong>{billingSummary.seatLimit}</strong>
+                  {billingSummary.status === "trialing" && billingSummary.trialEndsAt && (
+                    <>
+                      {" "}
+                      · {billingSummary.trialExpired ? "Trial ended " : "Trial ends "}
+                      <strong>{new Date(billingSummary.trialEndsAt).toLocaleDateString()}</strong>
+                    </>
+                  )}
                 </p>
               )}
               <p className="ez-org-hint">
