@@ -455,7 +455,12 @@ export function CloudPreview({
         {usesAws && preview?.createdByUs && (
           <section>
             <h3>2 · Give GitHub access to AWS</h3>
-            <AwsAccess stackId={stackId} branch={preview.repo.defaultBranch} onStatus={setRole} />
+            <AwsAccess
+              stackId={stackId}
+              branch={preview.repo.defaultBranch}
+              repo={preview.repo}
+              onStatus={setRole}
+            />
           </section>
         )}
 

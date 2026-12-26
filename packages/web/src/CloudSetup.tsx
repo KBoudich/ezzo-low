@@ -119,14 +119,26 @@ export function PushLatest({
 export function AwsAccess({
   stackId,
   branch,
+  repo,
   onStatus,
 }: {
   stackId: string;
   /** The repository's default branch: the only one whose workflows can use the role. */
   branch: string;
+  /** Optional GitHub repo coordinates for direct settings links in Cloud mode. */
+  repo?: { owner: string; name: string };
   onStatus: (status: AwsRoleStatus | undefined) => void;
 }) {
-  const { api } = useWorkspaceBackend();
+  const { api, mode } = useWorkspaceBackend();
+  const oidcStorageKey = `ezzo-cloud.awsOidcReady.${stackId}`;
+  const [cloudOidcReady, setCloudOidcReady] = useState(() => {
+    if (mode !== "cloud") return false;
+    try {
+      return localStorage.getItem(oidcStorageKey) === "1";
+    } catch {
+      return false;
+    }
+  });
   const [profiles, setProfiles] = useState<{ cliAvailable: boolean; profiles: string[] }>();
   const [profile, setProfile] = useState(remembered);
   const [identity, setIdentity] = useState<Identity>();
@@ -135,7 +147,23 @@ export function AwsAccess({
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    if (mode !== "cloud") return;
+    if (cloudOidcReady) {
+      onStatus({
+        state: "done",
+        roleArn: "vars.AWS_ROLE_ARN",
+        account: "OIDC",
+        stackName: stackId,
+        at: new Date().toISOString(),
+      });
+    } else {
+      onStatus({ state: "none" });
+    }
+  }, [mode, cloudOidcReady, stackId, onStatus]);
+
   const load = useCallback(async () => {
+    if (mode === "cloud") return;
     try {
       const next = await api.awsRole(stackId);
       setStatus(next);
@@ -143,22 +171,85 @@ export function AwsAccess({
     } catch (err) {
       setError(message(err));
     }
-  }, [api, stackId, onStatus]);
+  }, [api, mode, stackId, onStatus]);
 
   useEffect(() => {
+    if (mode === "cloud") return;
     void load();
     void api
       .profiles()
       .then(setProfiles)
       .catch((err) => setError(message(err)));
-  }, [api, load]);
+  }, [api, mode, load]);
 
   const running = status?.state === "running";
   useEffect(() => {
-    if (!running) return;
+    if (mode === "cloud" || !running) return;
     const timer = setInterval(() => void load(), 2000);
     return () => clearInterval(timer);
-  }, [running, load]);
+  }, [mode, running, load]);
+
+  if (mode === "cloud") {
+    const varsUrl = repo
+      ? `https://github.com/${repo.owner}/${repo.name}/settings/variables/actions`
+      : undefined;
+    return (
+      <div className="setup-form">
+        <div className="sub">
+          Ezzo Cloud never stores your AWS keys. Your repository&apos;s GitHub Actions workflow
+          authenticates directly to your AWS account using short-lived OIDC tokens via the{" "}
+          <code>AWS_ROLE_ARN</code> repository variable (restricted to the <b>{branch}</b> branch).
+        </div>
+        <ol className="steps">
+          <li>
+            Create an IAM OIDC role in your AWS account trusting GitHub Actions for{" "}
+            <code>
+              {repo ? `${repo.owner}/${repo.name}` : "your repository"} (ref:refs/heads/{branch})
+            </code>
+            .
+          </li>
+          <li>
+            {varsUrl ? (
+              <>
+                Open{" "}
+                <a href={varsUrl} target="_blank" rel="noreferrer noopener">
+                  GitHub Actions Variables
+                </a>{" "}
+                and add a repository variable named <code>AWS_ROLE_ARN</code> set to your role ARN.
+              </>
+            ) : (
+              <>
+                In your repository&apos;s{" "}
+                <b>Settings → Secrets and variables → Actions → Variables</b>, add{" "}
+                <code>AWS_ROLE_ARN</code> set to your role ARN.
+              </>
+            )}
+          </li>
+        </ol>
+        <label className="understand">
+          <input
+            type="checkbox"
+            checked={cloudOidcReady}
+            onChange={(e) => {
+              const checked = e.target.checked;
+              setCloudOidcReady(checked);
+              try {
+                if (checked) localStorage.setItem(oidcStorageKey, "1");
+                else localStorage.removeItem(oidcStorageKey);
+              } catch {}
+            }}
+          />{" "}
+          I have configured <code>AWS_ROLE_ARN</code> in GitHub Actions variables
+        </label>
+        {cloudOidcReady && (
+          <div className="sub" role="status">
+            AWS OIDC role confirmed — you can now trigger <b>Deploy preview</b> below. If{" "}
+            <code>AWS_ROLE_ARN</code> is missing, the workflow will fail fast before touching AWS.
+          </div>
+        )}
+      </div>
+    );
+  }
 
   if (status?.state === "done") {
     return (

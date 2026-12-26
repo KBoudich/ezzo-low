@@ -10,6 +10,7 @@ import {
   GIT_REPO_SCOPES,
   type GitProviderKind,
   type GitTokenResolver,
+  generateGitHubActionsYaml,
   missingGitScopes,
   parseOAuthScopes,
 } from "../src/gitProvider";
@@ -137,6 +138,18 @@ describe("Incremental OAuth authorization (least-privilege sign-in -> explicit r
 
     expect(GIT_REPO_SCOPES.github).toEqual(["read:user", "user:email", "repo", "workflow"]);
     expect(GIT_REPO_SCOPES.gitlab).toEqual(["read_user", "api"]);
+
+    const awsWorkflow = generateGitHubActionsYaml("Orders API", {
+      awsRegion: "eu-west-1",
+      usesAws: true,
+    });
+    expect(awsWorkflow).toContain("aws-actions/configure-aws-credentials@v4");
+    expect(awsWorkflow).toContain(`role-to-assume: \${{ vars.AWS_ROLE_ARN }}`);
+    expect(awsWorkflow).toContain("aws-region: eu-west-1");
+    expect(awsWorkflow).toContain("vars.AWS_ROLE_ARN == ''");
+
+    const cfWorkflow = generateGitHubActionsYaml("Links App", { usesAws: false });
+    expect(cfWorkflow).not.toContain("configure-aws-credentials");
   });
 
   test("parseOAuthScopes handles comma and space delimiters and legacy null", () => {
