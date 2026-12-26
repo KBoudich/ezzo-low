@@ -236,7 +236,7 @@ describe("the header cloud pill and starter form", () => {
     expect(renderToStaticMarkup(<CloudPill graph={empty} />)).toContain(">AWS<");
   });
 
-  test("the creation form offers the four starters and no Cloud dropdown", () => {
+  test("the creation form offers the four starters, 16 reference architecture templates, and no Cloud dropdown", () => {
     const html = renderToStaticMarkup(<StackList onOpen={() => {}} onServerDown={() => {}} />);
     expect(html).not.toContain('aria-label="Cloud"');
     expect(html).not.toContain("State in AWS");
@@ -245,5 +245,9 @@ describe("the header cloud pill and starter form", () => {
     expect(html).toContain("Links (Cloudflare)");
     expect(html).toContain("Hybrid (AWS + Cloudflare)");
     expect(html).toContain(">Empty<");
+    expect(html).toContain("YouTube / Netflix (AWS)");
+    expect(html).toContain("WhatsApp / Telegram (Hybrid)");
+    expect(html).toContain("Shopify SaaS (Hybrid)");
+    expect(html).toContain("URL Shortener (Hybrid)");
   });
 });

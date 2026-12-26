@@ -270,22 +270,24 @@ ${include}
 });`;
 }
 
+/** Whether a Cloudflare Worker is emitted inline inside a `cloudflare.Cron` or `cloudflare.Queue.subscribe(...)`. */
+function isInlinedWorker(g: Graph, n: Node): boolean {
+  return g.edges.some((e) => {
+    const owner = g.nodes.find((x) => x.id === e.from);
+    return (
+      e.to === n.id &&
+      ((e.kind === "schedule" && owner?.kind === "cloudflare.Cron") ||
+        (e.kind === "subscribe" && owner?.kind === "cloudflare.Queue"))
+    );
+  });
+}
+
 /** One entry per managed statement, in the order they must appear. Custom nodes are never emitted. */
 export function emitStatements(g: Graph): Emitted[] {
   const out: Emitted[] = [];
   for (const n of sortNodes(g)) {
     if (!n.managed) continue;
-    if (
-      g.edges.some((e) => {
-        const owner = g.nodes.find((x) => x.id === e.from);
-        return (
-          e.to === n.id &&
-          ((e.kind === "schedule" && owner?.kind === "cloudflare.Cron") ||
-            (e.kind === "subscribe" && owner?.kind === "cloudflare.Queue"))
-        );
-      })
-    )
-      continue;
+    if (isInlinedWorker(g, n)) continue;
     out.push({ id: n.id, type: "node", varName: varOf(n), text: emitNode(n, g) });
     if (isLinked(g, n) && !lockedLinkVar(g, n))
       out.push({
@@ -393,7 +395,7 @@ const URL_KINDS = new Set([
  * Hand-written nodes are skipped: we do not know what they export.
  */
 function runBody(g: Graph): string {
-  const urls = g.nodes.filter((n) => n.managed && URL_KINDS.has(n.kind));
+  const urls = g.nodes.filter((n) => n.managed && URL_KINDS.has(n.kind) && !isInlinedWorker(g, n));
   if (urls.length === 0) return '    await import("./infra/app");';
   const entries = urls.map((n) => `      ${n.name}: app.${varOf(n)}.url,`).join("\n");
   return `    const app = await import("./infra/app");\n    return {\n${entries}\n    };`;

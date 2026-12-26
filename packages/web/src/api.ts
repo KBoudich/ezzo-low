@@ -1,9 +1,10 @@
 import type { Preview24hEstimate, RateBundle } from "@ezzo-low/finops";
 import type { Files, Graph } from "@ezzo-low/graph";
+import type { StarterId } from "@ezzo-low/graph/templates";
 
 /** Mirrors the local server's answers. Kept here, not imported, so the browser bundle never touches server code. */
 export type StackMeta = { id: string; name: string; createdAt: string; updatedAt: string };
-export type Starter = "orders" | "links" | "hybrid" | "empty";
+export type Starter = StarterId;
 export type StackContents = { meta: StackMeta; graph: Graph; code: string; userFiles: Files };
 export type Saved = { graph: Graph; code: string; userFiles: Files };
 

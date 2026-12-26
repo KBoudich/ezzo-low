@@ -2,7 +2,7 @@
 import { type RoomRole, signRoomToken } from "@ezzo-low/collab/auth";
 import type { GovernanceEvent } from "@ezzo-low/collab/protocol";
 import { emptyGraph, Graph } from "@ezzo-low/graph";
-import { sample as sampleOrdersGraph } from "@ezzo-low/graph/sample";
+import { createStarterGraph, STARTER_IDS } from "@ezzo-low/graph/templates";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -327,7 +327,7 @@ const triggerGitDeployRequest = z.object({
 
 const createStackRequest = z.object({
   name: z.string().min(1).max(120),
-  starter: z.enum(["orders", "links", "hybrid", "empty"]).default("orders"),
+  starter: z.enum(STARTER_IDS).default("orders"),
   headGraph: Graph.optional(),
   protectedMain: z.boolean().default(false),
 });
@@ -591,13 +591,12 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, "-")
             .replace(/^-|-$/g, "") || `stack-${crypto.randomUUID().slice(0, 6)}`;
-        const initialGraph =
-          body.headGraph ??
-          (body.starter === "empty" ? emptyGraph(body.name) : structuredClone(sampleOrdersGraph));
+        const stackSlug = `${slug}-${crypto.randomUUID().slice(0, 4)}`;
+        const initialGraph = body.headGraph ?? createStarterGraph(body.starter, stackSlug);
 
         const stack = await store.createStack({
           orgId,
-          slug: `${slug}-${crypto.randomUUID().slice(0, 4)}`,
+          slug: stackSlug,
           name: body.name,
           headGraph: initialGraph,
           protectedMain: body.protectedMain,

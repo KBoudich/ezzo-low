@@ -109,5 +109,39 @@ describe("Production Bootstrap & Cloud Stack CRUD", () => {
     });
     expect(delRes.status).toBe(200);
     expect(await store.getStack(stack.id)).toBeNull();
+
+    // 7. Supports Cloudflare starters and all 16 reference architecture templates
+    for (const starter of ["links", "hybrid", "twitter-hybrid", "youtube-aws"] as const) {
+      const tplRes = await app.request(`/rpc/orgs/${boot1.orgId}/stacks`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-test-user": "u_alice" },
+        body: JSON.stringify({ name: `Template ${starter}`, starter }),
+      });
+      expect(tplRes.status).toBe(201);
+      const { stack: tplStack } = (await tplRes.json()) as {
+        stack: {
+          id: string;
+          headGraph: { app: { name: string; home: string }; nodes: Array<{ kind: string }> };
+        };
+      };
+      expect(tplStack.headGraph.app.name).toContain(`template-${starter}`);
+      if (starter === "links") {
+        expect(tplStack.headGraph.nodes).toHaveLength(3);
+        expect(tplStack.headGraph.app.home).toBe("cloudflare");
+      } else {
+        expect(tplStack.headGraph.nodes.length).toBeGreaterThanOrEqual(8);
+      }
+      if (starter.endsWith("-hybrid")) {
+        expect(tplStack.headGraph.nodes.some((n) => n.kind.startsWith("cloudflare."))).toBe(true);
+        expect(tplStack.headGraph.nodes.some((n) => n.kind.startsWith("aws."))).toBe(true);
+      }
+    }
+
+    const badStarter = await app.request(`/rpc/orgs/${boot1.orgId}/stacks`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-test-user": "u_alice" },
+      body: JSON.stringify({ name: "Invalid Starter", starter: "non-existent-template" }),
+    });
+    expect(badStarter.status).toBe(400);
   });
 });

@@ -1,4 +1,5 @@
 import type { Graph } from "@ezzo-low/graph";
+import type { StarterId } from "@ezzo-low/graph/templates";
 
 export interface TeamAnchor {
   kind: "node" | "node_prop" | "edge" | "canvas" | "code_range" | "finding";
@@ -448,7 +449,7 @@ export class ControlPlaneClient {
 
   createStack(
     orgId: string,
-    input: { name: string; starter?: "orders" | "links" | "hybrid" | "empty"; headGraph?: Graph },
+    input: { name: string; starter?: StarterId; headGraph?: Graph },
   ): Promise<{ stack: TeamStackRecord }> {
     return this.request(`/rpc/orgs/${encodeURIComponent(orgId)}/stacks`, {
       method: "POST",

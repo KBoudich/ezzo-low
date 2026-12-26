@@ -2,8 +2,8 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import type { SecurityFinding } from "@ezzo-low/catalog";
-import { emptyGraph, type Files, Graph } from "@ezzo-low/graph";
-import { sample, sampleCloudflare, sampleHybrid } from "@ezzo-low/graph/sample";
+import { type Files, Graph } from "@ezzo-low/graph";
+import { createStarterGraph, STARTER_IDS, type StarterId } from "@ezzo-low/graph/templates";
 import { GRAPH_FILE, INFRA_FILE, projectFiles } from "@ezzo-low/sync";
 
 /** Thrown for problems the caller can fix; `status` is the HTTP status to answer with. */
@@ -27,8 +27,8 @@ export class StackError extends Error {
   }
 }
 
-export const STARTERS = ["orders", "links", "hybrid", "empty"] as const;
-export type Starter = (typeof STARTERS)[number];
+export const STARTERS = STARTER_IDS;
+export type Starter = StarterId;
 
 export type StackMeta = { id: string; name: string; createdAt: string; updatedAt: string };
 
@@ -194,22 +194,8 @@ export function createStackStore(homeDir: string) {
       if (trimmed.length < 1 || trimmed.length > 60)
         throw new StackError("Name must be 1 to 60 characters");
       const id = `${slugify(trimmed)}-${randomBytes(2).toString("hex")}`;
-      const chosen: Starter = starter === "sample" ? "orders" : starter;
       // The SST app name is the stack id: it is unique, and SST keys state and resources by app name.
-      const graph: Graph = structuredClone(
-        chosen === "orders"
-          ? sample
-          : chosen === "links"
-            ? sampleCloudflare
-            : chosen === "hybrid"
-              ? sampleHybrid
-              : emptyGraph(id),
-      );
-      graph.app.name = id;
-      // Each starter carries its enabled clouds and where SST keeps state (Cloudflare-only needs no AWS account).
-      graph.app.home = chosen === "links" ? "cloudflare" : "aws";
-      graph.app.clouds =
-        chosen === "orders" ? ["aws"] : chosen === "links" ? ["cloudflare"] : ["aws", "cloudflare"];
+      const graph: Graph = createStarterGraph(starter, id);
       const now = new Date().toISOString();
       const meta: StackMeta = { id, name: trimmed, createdAt: now, updatedAt: now };
       await mkdir(dirOf(id), { recursive: true });

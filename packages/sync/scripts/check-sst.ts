@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type Graph, makeEdge } from "@ezzo-low/graph";
 import { sample } from "@ezzo-low/graph/sample";
+import { createStarterGraph, REFERENCE_TEMPLATES } from "@ezzo-low/graph/templates";
 import { projectFiles } from "../src";
 
 const sstProject = join(import.meta.dir, "../../catalog/sst-project");
@@ -142,10 +143,52 @@ for (const [name, graph] of generated) {
 const failures = [...outputs].flatMap(([name, output]) =>
   output.split("\n").filter((line) => line.includes(`${name}/`)),
 );
+
+// Typecheck sst.config.ts + infra/app.ts for all 16 reference architecture templates (plus hybrid starter) in one pass.
+const templatesDirName = "generated-check-templates";
+const templatesDir = join(sstProject, templatesDirName);
+rmSync(templatesDir, { recursive: true, force: true });
+mkdirSync(join(templatesDir, ".sst/platform"), { recursive: true });
+writeFileSync(join(templatesDir, ".sst/platform/config.d.ts"), providerTypes);
+const checkedTemplateIds = ["hybrid" as const, ...REFERENCE_TEMPLATES.map((t) => t.id)];
+for (const id of checkedTemplateIds) {
+  const subPlatform = join(templatesDir, id, ".sst/platform");
+  mkdirSync(subPlatform, { recursive: true });
+  writeFileSync(join(subPlatform, "config.d.ts"), 'import "../../../.sst/platform/config.d.ts";\n');
+  const files = projectFiles(createStarterGraph(id, `tpl-${id}`));
+  for (const rel of ["sst.config.ts", "infra/app.ts"] as const) {
+    const target = join(templatesDir, id, rel);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, files[rel]!);
+  }
+}
+writeFileSync(
+  join(templatesDir, "tsconfig.json"),
+  JSON.stringify({
+    compilerOptions,
+    include: [".sst/platform/config.d.ts", "*/sst.config.ts", "*/infra/*.ts"],
+  }),
+);
+try {
+  execFileSync("bunx", ["tsc", "-p", templatesDir], {
+    cwd: sstProject,
+    encoding: "utf8",
+    stdio: "pipe",
+  });
+} catch (err) {
+  const e = err as { stdout?: string; stderr?: string };
+  const tplOutput = `${e.stdout ?? ""}${e.stderr ?? ""}`;
+  failures.push(...tplOutput.split("\n").filter((line) => line.includes(`${templatesDirName}/`)));
+}
+
+const cleanAll = () => {
+  for (const name of [...generated.keys(), templatesDirName])
+    rmSync(join(sstProject, name), { recursive: true, force: true });
+};
+
 if (failures.length) {
   console.error(failures.join("\n"));
-  for (const name of generated.keys())
-    rmSync(join(sstProject, name), { recursive: true, force: true });
+  cleanAll();
   process.exit(1);
 }
 
@@ -173,11 +216,12 @@ if (
   !negativeOutput.includes("definitelyNotAProp")
 ) {
   console.error("Negative SST typecheck did not reject definitelyNotAProp:\n", negativeOutput);
-  for (const name of generated.keys())
-    rmSync(join(sstProject, name), { recursive: true, force: true });
+  cleanAll();
   process.exit(1);
 }
-console.log("generated Cloudflare-only and mixed AWS + Cloudflare SST code typechecks");
+console.log(
+  `generated Cloudflare-only, mixed AWS + Cloudflare, and all ${REFERENCE_TEMPLATES.length} reference architecture templates typecheck against SST`,
+);
 console.log(
   "negative check: `bunx tsc -p packages/catalog/sst-project/generated-check-cloudflare` rejected definitelyNotAProp",
 );
@@ -187,5 +231,4 @@ console.log(
     .filter((line) => line.includes("definitelyNotAProp"))
     .join("\n"),
 );
-for (const name of generated.keys())
-  rmSync(join(sstProject, name), { recursive: true, force: true });
+cleanAll();

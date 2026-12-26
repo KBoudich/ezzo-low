@@ -293,7 +293,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .center { min-height: 100%; display: grid; place-items: center; padding: 24px 16px; }
 .center.top { align-items: start; padding-top: 8vh; }
 .card { width: min(480px, 100%); padding: 22px 24px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
-.card.wide { width: min(720px, 100%); }
+.card.wide { width: min(920px, 100%); }
 .card h2 { margin: 0 0 6px; font-size: 18px; }
 .card .sub { color: var(--muted); }
 .card .fine { font-size: 12px; margin-top: 16px; }
@@ -306,11 +306,36 @@ button.danger { border-color: var(--err); color: var(--err); }
 .cmd { padding: 10px 12px; border-radius: 6px; background: var(--code-bg); color: var(--code-ink); font: 12px ui-monospace, Menlo, monospace; }
 .error { margin: 8px 0; padding: 7px 10px; border: 1px solid var(--err); border-radius: 6px; color: var(--err); overflow-wrap: anywhere; }
 .ok { margin-top: 6px; color: var(--ok); }
-.new-stack { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; margin: 14px 0; }
+.new-stack { display: grid; grid-template-columns: 1fr minmax(180px, 240px) auto; gap: 8px; margin: 14px 0; }
+@media (max-width: 680px) { .new-stack { grid-template-columns: 1fr; } }
 .quickstart-samples { display: grid; gap: 10px; margin-top: 14px; }
-.sample-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+.sample-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
 .sample-card { display: grid; gap: 4px; text-align: left; padding: 10px 12px; align-content: start; }
 .sample-card .sub { font-size: 12px; line-height: 1.4; }
+.tpl-toggle-row { margin-top: 14px; }
+.tpl-gallery { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); display: grid; gap: 12px; }
+.tpl-gallery-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; }
+.tpl-gallery-head h3 { margin: 0 0 4px; font-size: 15px; }
+.tpl-gallery-head .sub { margin: 0; font-size: 12px; max-width: 540px; line-height: 1.45; }
+.tpl-search { font: inherit; font-size: 12px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); width: min(260px, 100%); }
+.tpl-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.tpl-filters button { font-size: 12px; padding: 4px 10px; border-radius: 99px; }
+.tpl-filters button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+@media (prefers-color-scheme: dark) { .tpl-filters button.active { color: #1c1b18; } }
+.tpl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 10px; }
+@media (max-width: 520px) { .tpl-grid { grid-template-columns: 1fr; } }
+.tpl-card { display: grid; gap: 8px; text-align: left; padding: 12px 14px; align-content: space-between; background: var(--bg); }
+.tpl-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.tpl-card-top b { font-size: 13.5px; line-height: 1.3; }
+.tpl-badges { display: inline-flex; gap: 5px; flex-shrink: 0; align-items: center; }
+.tpl-pill { font-size: 11px; padding: 2px 7px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tpl-pill.cloud-hybrid { border-color: var(--accent); color: var(--accent); font-weight: 500; }
+.tpl-pill.cost { background: var(--panel); color: var(--ink); font-weight: 500; }
+.tpl-summary { font-size: 12px; line-height: 1.45; }
+.tpl-card-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 2px; }
+.tpl-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.tpl-tag { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); }
+.tpl-count { font-size: 11px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .stacks { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 8px; }
 .stacks li { display: flex; gap: 8px; align-items: center; }
 .stacks .open { flex: 1; display: grid; gap: 2px; text-align: left; padding: 10px 12px; }

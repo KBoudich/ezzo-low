@@ -3,7 +3,9 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createStackStore, isSafeProjectPath } from "../src/stacks";
+import { estimateStack } from "@ezzo-low/finops";
+import { REFERENCE_TEMPLATES } from "@ezzo-low/graph/templates";
+import { createStackStore, isSafeProjectPath, STARTERS } from "../src/stacks";
 
 let home: string;
 beforeEach(async () => {
@@ -62,6 +64,24 @@ describe("creating and reading stacks", () => {
     const store = createStackStore(home);
     await expect(store.create("   ")).rejects.toThrow("Name must be");
     await expect(store.create("x".repeat(61))).rejects.toThrow("Name must be");
+  });
+
+  test("creates stacks from all 16 reference architecture templates with full FinOps node pricing", async () => {
+    expect(STARTERS).toContain("whatsapp-hybrid");
+    expect(STARTERS).toContain("shopify-aws");
+
+    const store = createStackStore(home);
+    for (const tpl of REFERENCE_TEMPLATES) {
+      const meta = await store.create(tpl.name, tpl.id);
+      const read = await store.read(meta.id);
+      expect(read.graph.app.name).toBe(meta.id);
+      expect(read.graph.nodes.length).toBeGreaterThanOrEqual(7);
+      expect(read.code).toContain("export const ");
+
+      const estimate = estimateStack(read.graph);
+      expect(estimate.coverage.unestimated).toBe(0);
+      expect(estimate.totalMonthlyUsd.expected).toBeGreaterThan(0);
+    }
   });
 });
 

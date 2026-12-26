@@ -2,13 +2,20 @@
 
 A curated library of **16 production-scale system design architectures** — **8 AWS-only** and **8 Hybrid Cloudflare Global Edge + AWS Core** — supplied as both rendered `.png` diagrams and editable `.drawio` source files.
 
-Every diagram in this directory can be imported straight into **`ezzo-low`** to generate a live, two-way **SST v4** TypeScript stack with FinOps cost estimation and security checks.
+Every architecture in this directory is **built directly into `ezzo-low` as a 1-click starter template** on the **Stacks** screen — pre-wired with compilable **SST v4** TypeScript (`sst.config.ts` + `infra/app.ts`), Zero-Trust route auth, and live **FinOps** cost estimates — and can also be imported from its `.drawio` or `.png` diagram.
 
 ## Try any example in `ezzo-low`
 
-1. Run `bun run dev` (or open Ezzo Cloud) and create a new stack.
-2. Click **Import…** in the canvas toolbar (or attach a `.png` in the **AI Assistant** tab) and pick any `.drawio` or `.png` file from [`aws/`](./aws/) or [`hybrid-cloudflare-aws/`](./hybrid-cloudflare-aws/).
-3. Review the proposed SST v4 graph, inspect monthly FinOps cost & security findings, and edit either the canvas or `infra/app.ts`.
+### Option A — Launch in 1 click from the built-in Template Gallery (no AI key needed)
+
+1. Run `bun run dev` (or open [Ezzo Cloud](https://low.ezzo.app)).
+2. On the **Stacks** screen, filter or search the **16 Reference Architecture Templates** gallery (`AWS Only (8)` vs. `Hybrid CF + AWS (8)`) and click any template card — or pick one from the **Starter** dropdown for a custom stack name.
+3. Inspect the grouped architecture canvas, two-way `infra/app.ts` TypeScript, FinOps monthly cost breakdown across AWS vs. Hybrid, and pre-deploy security posture.
+
+### Option B — Import or customize from `.drawio` / `.png`
+
+1. Inside any stack, click **Import…** in the canvas toolbar (or attach a `.png` in the **AI Assistant** tab) and pick any `.drawio` or `.png` file from [`aws/`](./aws/) or [`hybrid-cloudflare-aws/`](./hybrid-cloudflare-aws/).
+2. Review the proposed SST v4 graph, inspect monthly FinOps cost & security findings, and edit either the canvas or `infra/app.ts`.
 
 ---
 

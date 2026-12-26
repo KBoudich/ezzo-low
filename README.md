@@ -79,9 +79,14 @@ See the full step-by-step guide in [`docs/quickstart-walkthrough.md`](./docs/qui
 
 ---
 
-## Reference Architecture Examples
+## Reference Architecture Templates (16 Built-In Starters)
 
-Browse **16 system design diagrams** (**8 AWS-only** + **8 Hybrid Cloudflare Edge + AWS Core**, each with `.png` + editable `.drawio` source) covering YouTube/Netflix, Twitter/X, WhatsApp, Tinder, Ticketmaster, Shopify, URL Shortener, and Amazon/Flipkart — importable via **Import…** or the **AI Assistant**.
+Launch **16 production-inspired system design templates** (**8 AWS-only** + **8 Hybrid Cloudflare Edge + AWS Core**) in 1 click directly from the **Stacks** screen — complete with compilable `infra/app.ts` SST v4 TypeScript, Zero-Trust route auth, live FinOps cost comparisons, and matching `.png` + editable `.drawio` diagrams:
+
+- **Media & Streaming:** YouTube / Netflix HLS Pipeline (AWS vs. $0-egress Cloudflare R2)
+- **Social & Real-Time:** Twitter / X Fan-Out Feed, WhatsApp / Telegram WebSockets (API Gateway WSS vs. Durable Objects), Tinder Geo-Match & Chat
+- **Commerce & SaaS:** Amazon / Flipkart Flash-Sale Marketplace, Shopify Multi-Tenant SaaS, Ticketmaster / Fandango Waiting Room & 5-Min Seat Locks
+- **High-Throughput Core:** URL Shortener — Base62 Counter Ranges & `<10ms` Global KV Redirects
 
 See [`examples/architectures/README.md`](./examples/architectures/README.md).
 
