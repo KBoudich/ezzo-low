@@ -257,7 +257,9 @@ export function StackList({
                     </span>
                   ) : confirmDelete === stack.id ? (
                     <span className="confirm">
-                      Delete the folder on disk?{" "}
+                      {mode === "cloud"
+                        ? "Delete this stack from Ezzo Cloud?"
+                        : "Delete the folder on disk?"}{" "}
                       <button
                         type="button"
                         className="danger"

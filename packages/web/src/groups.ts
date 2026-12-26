@@ -63,19 +63,28 @@ export function deriveAreas(
     });
   }
   if (opts.cloud) {
+    const isAwsNode = (n: { id: string; kind: string }) =>
+      n.kind.startsWith("aws.") || (n.kind.startsWith("pulumi:aws.") && byId.has(n.id));
     const aws = graph.nodes
-      .filter(
-        (n) => n.kind.startsWith("aws.") || (n.kind.startsWith("pulumi:aws.") && byId.has(n.id)),
-      )
+      .filter(isAwsNode)
       .map((n) => boxes.get(n.id))
       .filter((b): b is Box => !!b);
+    const d = diagramOf(graph);
+    const awsGroupRects: Rect[] = [];
+    for (const sh of d.shapes) {
+      if (sh.type !== "group") continue;
+      const groupMembers = graph.nodes.filter((n) => d.members[n.id] === sh.id);
+      if (groupMembers.length > 0 && groupMembers.every(isAwsNode)) {
+        awsGroupRects.push(shapeRect(sh));
+      }
+    }
     if (aws.length)
       areas.push({
         id: "area:cloud",
         kind: "cloud",
         label: `AWS Cloud · ${graph.app.region}`,
         tone: "cloud",
-        rect: pad(union([...aws, ...areas.map((a) => a.rect)]), {
+        rect: pad(union([...aws, ...areas.map((a) => a.rect), ...awsGroupRects]), {
           side: AREA_PAD.side,
           top: AREA_PAD.top,
           bottom: AREA_PAD.bottom,

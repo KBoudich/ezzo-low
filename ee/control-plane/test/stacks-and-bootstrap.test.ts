@@ -61,8 +61,13 @@ describe("Production Bootstrap & Cloud Stack CRUD", () => {
       await app.request(`/rpc/orgs/${boot1.orgId}/stacks`, {
         headers: { "x-test-user": "u_alice" },
       })
-    ).json()) as { stacks: Array<{ id: string; name: string }> };
-    expect(listBody.stacks.some((s) => s.id === stack.id)).toBe(true);
+    ).json()) as {
+      stacks: Array<{ id: string; name: string; createdAt?: string; updatedAt?: string }>;
+    };
+    const listed = listBody.stacks.find((s) => s.id === stack.id);
+    expect(listed).toBeDefined();
+    expect(listed?.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(listed?.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
 
     const tokenRes = await app.request("/rpc/rooms/token", {
       method: "POST",

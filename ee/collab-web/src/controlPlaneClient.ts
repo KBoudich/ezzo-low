@@ -166,6 +166,8 @@ export interface TeamStackSummary {
   name: string;
   protectedMain: boolean;
   nodeCount: number;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface TeamStackRecord {
@@ -176,6 +178,8 @@ export interface TeamStackRecord {
   name: string;
   protectedMain: boolean;
   headGraph: Graph;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export class MergeConflictError extends Error {

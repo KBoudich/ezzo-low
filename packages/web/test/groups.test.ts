@@ -202,3 +202,33 @@ describe("what Tidy keeps together", () => {
     expect(clustersOf(vpcGraph()).map((c) => c.id)).toEqual(["vpc:net"]);
   });
 });
+
+describe("AWS Cloud area encloses AWS member groups", () => {
+  test("cloud box wraps custom groups containing AWS nodes without slicing their borders", () => {
+    let g = vpcGraph();
+    g = addShape(g, "group", { x: 20, y: 10 }).graph;
+    const d = diagramOf(g);
+    g = {
+      ...g,
+      diagram: {
+        ...d,
+        shapes: d.shapes.map((s) =>
+          s.id === "s1" ? { ...s, size: { width: 420, height: 260 } } : s,
+        ),
+        members: { out: "s1", fn: "s1" },
+      },
+    };
+    const boxes = new Map([
+      ["net", box(80, 120)],
+      ["db", box(240, 120)],
+      ["fn", box(80, 60)],
+      ["out", box(240, 60)],
+    ]);
+    const cloud = deriveAreas(g, boxes, { cloud: true }).find((a) => a.kind === "cloud");
+    expect(cloud).toBeDefined();
+    expect(cloud!.rect.x).toBeLessThanOrEqual(20 - AREA_PAD.side);
+    expect(cloud!.rect.y).toBeLessThanOrEqual(10 - AREA_PAD.top);
+    expect(cloud!.rect.x + cloud!.rect.w).toBeGreaterThanOrEqual(20 + 420 + AREA_PAD.side);
+    expect(cloud!.rect.y + cloud!.rect.h).toBeGreaterThanOrEqual(10 + 260 + AREA_PAD.bottom);
+  });
+});

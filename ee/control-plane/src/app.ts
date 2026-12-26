@@ -570,6 +570,8 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
             name: s.name,
             protectedMain: s.protectedMain,
             nodeCount: s.headGraph?.nodes.length ?? 0,
+            ...(s.createdAt ? { createdAt: s.createdAt } : {}),
+            ...(s.updatedAt ? { updatedAt: s.updatedAt } : {}),
           })),
         });
       })

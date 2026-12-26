@@ -570,8 +570,8 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
           return stacks.map((s) => ({
             id: s.id,
             name: s.name,
-            createdAt: nowIso(),
-            updatedAt: nowIso(),
+            createdAt: s.createdAt ?? nowIso(),
+            updatedAt: s.updatedAt ?? s.createdAt ?? nowIso(),
           }));
         },
         createStack: async (name, starter = "orders") => {
@@ -580,8 +580,8 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
           return {
             id: stack.id,
             name: stack.name,
-            createdAt: nowIso(),
-            updatedAt: nowIso(),
+            createdAt: stack.createdAt ?? nowIso(),
+            updatedAt: stack.updatedAt ?? stack.createdAt ?? nowIso(),
           };
         },
         readStack: async (id) => {
@@ -590,8 +590,8 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
             meta: {
               id: stack.id,
               name: stack.name,
-              createdAt: nowIso(),
-              updatedAt: nowIso(),
+              createdAt: stack.createdAt ?? nowIso(),
+              updatedAt: stack.updatedAt ?? stack.createdAt ?? nowIso(),
             },
             graph: stack.headGraph,
             code: "",
@@ -607,8 +607,8 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
             meta: {
               id: stack.id,
               name: stack.name,
-              createdAt: nowIso(),
-              updatedAt: nowIso(),
+              createdAt: stack.createdAt ?? nowIso(),
+              updatedAt: stack.updatedAt ?? stack.createdAt ?? nowIso(),
             },
           };
         },

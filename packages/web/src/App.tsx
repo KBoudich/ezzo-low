@@ -56,6 +56,7 @@ import {
   routeAllowed,
 } from "@ezzo-low/graph";
 import {
+  emitFile,
   INFRA_FILE,
   isLinked,
   isManagedSite,
@@ -219,7 +220,9 @@ function LowNode({ data, selected }: NodeProps) {
         </div>
       )}
       <div className="node-kind">{kindText}</div>
-      <div className="node-name">{n.name}</div>
+      <div className="node-name" title={n.name}>
+        {tile ? n.name.replace(/([a-z0-9])([A-Z])/g, "$1\u200B$2") : n.name}
+      </div>
       {!n.managed && <div className="node-lock">locked · edit in code</div>}
       {warn && <div className="node-warn">linked · check permissions</div>}
       <Handle type="source" position={Position.Right} style={tile ? { top: 28 } : undefined} />
@@ -347,7 +350,9 @@ function throughFunction(g: Graph, fromId: string, toId: string): Graph | undefi
 function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: () => void }) {
   const backend = useWorkspaceBackend();
   const [graph, setGraph] = useState<Graph>(initial.graph);
-  const [code, setCode] = useState(initial.code);
+  const [code, setCode] = useState(
+    () => initial.code || (initial.graph.nodes.length > 0 ? emitFile(initial.graph) : ""),
+  );
   // Files the user or the assistant has written: frontend sources, handlers.
   const [userFiles, setUserFiles] = useState<Files>(initial.userFiles);
   const [workbench, setWorkbench] = useState<string>();
@@ -591,6 +596,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         live.current = { graph: g, code: text };
         setGraph(g);
         setOrigin("code");
+        backend.liveSync?.pushLocalGraph(initial.meta.id, g);
       } catch (err) {
         say(String(err));
       }
@@ -1084,27 +1090,40 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     const g = live.current.graph;
     const next = plan(g);
     const d = diagramOf(g);
+    const nextNodes = g.nodes.map((n) => ({
+      ...n,
+      position: next.positions.get(n.id) ?? n.position,
+    }));
+    const updatedGroups = d.shapes.map((sh) => {
+      const b = next.clusters.get(sh.id);
+      return sh.type === "group" && b
+        ? { ...sh, position: { x: b.x, y: b.y }, size: { width: b.w, height: b.h } }
+        : sh;
+    });
+    // Keep free-floating sticky notes clear of the laid-out graph so Tidy never buries a component behind a note.
+    const nodeBoundsBottom = nextNodes.map((n) => n.position.y + 96);
+    const groupBoundsBottom = updatedGroups
+      .filter((sh) => sh.type === "group")
+      .map((sh) => sh.position.y + sh.size.height);
+    const graphBottom = Math.max(0, ...nodeBoundsBottom, ...groupBoundsBottom);
+    const graphLeft = nextNodes.length > 0 ? Math.min(...nextNodes.map((n) => n.position.x)) : 0;
+    let nextNoteX = graphLeft;
+    const finalShapes = updatedGroups.map((sh) => {
+      if (sh.type !== "note") return sh;
+      if (sh.position.y >= graphBottom + 24) return sh;
+      const moved = { ...sh, position: { x: nextNoteX, y: graphBottom + 32 } };
+      nextNoteX += sh.size.width + 24;
+      return moved;
+    });
     applyCanvas(
       {
         ...g,
-        nodes: g.nodes.map((n) => ({ ...n, position: next.positions.get(n.id) ?? n.position })),
-        ...(d.shapes.length
-          ? {
-              diagram: {
-                ...d,
-                shapes: d.shapes.map((sh) => {
-                  const b = next.clusters.get(sh.id);
-                  return sh.type === "group" && b
-                    ? { ...sh, position: { x: b.x, y: b.y }, size: { width: b.w, height: b.h } }
-                    : sh;
-                }),
-              },
-            }
-          : {}),
+        nodes: nextNodes,
+        ...(d.shapes.length ? { diagram: { ...d, shapes: finalShapes } } : {}),
       },
       { layoutOnly: true },
     );
-    say("Tidied. Undo is in the assistant panel.");
+    say("Tidied canvas layout.");
     window.setTimeout(() => void flow.fitView({ duration: 300 }), 350);
   };
 
@@ -1641,6 +1660,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         live.current = { graph: snap.graph, code: snap.code };
         setGraph(snap.graph);
         setCode(snap.code);
+        backend.liveSync?.pushLocalGraph(stackId, snap.graph);
         // A page has its own history (in its workbench): going back on the stack leaves existing pages as they are.
         setUserFiles(
           filesAfterStackRestore(
@@ -1656,7 +1676,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         say(`Could not go back: ${String(err).replace(/^\w*Error: /, "")}`);
       }
     },
-    [stackId, checkpoint, say, backend.api.readSnapshot],
+    [stackId, checkpoint, say, backend.api.readSnapshot, backend.liveSync],
   );
 
   const goBack = (messageId: string) => {

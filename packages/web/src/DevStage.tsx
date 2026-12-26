@@ -372,7 +372,7 @@ export function DevStage({
         )}
 
         <section>
-          <h3>3 · What is on dev</h3>
+          <h3>{mode === "cloud" ? "What is on dev" : "3 · What is on dev"}</h3>
           {!view ? (
             <div className="sub">Loading…</div>
           ) : !view.deployed ? (
@@ -441,7 +441,9 @@ export function DevStage({
         </div>
         <pre role="log" aria-label="Run log">
           {lines.length === 0
-            ? "Choose an account, confirm it, then Diff to preview or Deploy to create the dev stage."
+            ? mode === "cloud"
+              ? "Use Test in cloud to run OIDC-authenticated previews via GitHub Actions / GitLab CI, or run `npx ezzo connect` locally."
+              : "Choose an account, confirm it, then Diff to preview or Deploy to create the dev stage."
             : lines.join("\n")}
           <div ref={end} />
         </pre>

@@ -110,6 +110,8 @@ export interface StackRecord {
   headGraph?: Graph;
   githubRepoFullName?: string;
   githubPrMirrorEnabled: boolean;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface ProposalRecord {
@@ -431,6 +433,7 @@ export class MemoryControlPlaneStore implements ControlPlaneStore {
     protectedMain?: boolean;
   }): Promise<StackRecord> {
     const id = `stk_${crypto.randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
     const record: StackRecord = {
       id,
       orgId: input.orgId,
@@ -440,6 +443,8 @@ export class MemoryControlPlaneStore implements ControlPlaneStore {
       protectedMain: input.protectedMain ?? false,
       headGraph: structuredClone(input.headGraph),
       githubPrMirrorEnabled: false,
+      createdAt: now,
+      updatedAt: now,
     };
     this.stacks.set(id, record);
     return record;
@@ -454,6 +459,7 @@ export class MemoryControlPlaneStore implements ControlPlaneStore {
     if (!stack) return null;
     if (name) stack.name = name;
     stack.headGraph = structuredClone(graph);
+    stack.updatedAt = new Date().toISOString();
     return stack;
   }
 
@@ -462,7 +468,9 @@ export class MemoryControlPlaneStore implements ControlPlaneStore {
   }
 
   async listStacksForOrg(orgId: string): Promise<StackRecord[]> {
-    return Array.from(this.stacks.values()).filter((s) => s.orgId === orgId);
+    return Array.from(this.stacks.values())
+      .filter((s) => s.orgId === orgId)
+      .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
   }
 
   async resolveOrgId(orgIdOrExternalId: string, _userId: string): Promise<string | null> {

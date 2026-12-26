@@ -85,6 +85,8 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
         headGraph: stacks.headGraph,
         githubRepoFullName: stacks.githubRepoFullName,
         githubPrMirrorEnabled: stacks.githubPrMirrorEnabled,
+        createdAt: stacks.createdAt,
+        updatedAt: stacks.updatedAt,
       })
       .from(stacks)
       .innerJoin(workspaces, eq(stacks.workspaceId, workspaces.id))
@@ -103,6 +105,8 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
       ...(row.headGraph ? { headGraph: row.headGraph } : {}),
       ...(row.githubRepoFullName ? { githubRepoFullName: row.githubRepoFullName } : {}),
       githubPrMirrorEnabled: row.githubPrMirrorEnabled,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
     };
   }
 
@@ -151,6 +155,8 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
       ...(row!.headGraph ? { headGraph: row!.headGraph } : {}),
       ...(row!.githubRepoFullName ? { githubRepoFullName: row!.githubRepoFullName } : {}),
       githubPrMirrorEnabled: row!.githubPrMirrorEnabled,
+      createdAt: row!.createdAt.toISOString(),
+      updatedAt: row!.updatedAt.toISOString(),
     };
   }
 
@@ -254,10 +260,13 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
         headGraph: stacks.headGraph,
         githubRepoFullName: stacks.githubRepoFullName,
         githubPrMirrorEnabled: stacks.githubPrMirrorEnabled,
+        createdAt: stacks.createdAt,
+        updatedAt: stacks.updatedAt,
       })
       .from(stacks)
       .innerJoin(workspaces, eq(stacks.workspaceId, workspaces.id))
-      .where(eq(workspaces.orgId, orgId));
+      .where(eq(workspaces.orgId, orgId))
+      .orderBy(desc(stacks.updatedAt));
 
     return rows.map((row) => ({
       id: row.id,
@@ -269,6 +278,8 @@ export class DrizzleControlPlaneStore implements ControlPlaneStore {
       ...(row.headGraph ? { headGraph: row.headGraph } : {}),
       ...(row.githubRepoFullName ? { githubRepoFullName: row.githubRepoFullName } : {}),
       githubPrMirrorEnabled: row.githubPrMirrorEnabled,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
     }));
   }
 

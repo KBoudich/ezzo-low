@@ -192,7 +192,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .chat-input textarea { resize: none; }
 .chat-actions { display: flex; justify-content: space-between; gap: 8px; }
 .node.proposed { outline: 2px dashed var(--accent); outline-offset: 2px; }
-.banner { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 10; display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; border: 1px solid var(--accent); border-radius: 8px; background: var(--panel); box-shadow: 0 2px 8px rgb(0 0 0 / 0.12); white-space: nowrap; }
+.banner { position: absolute; top: 52px; left: 50%; transform: translateX(-50%); z-index: 10; display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; border: 1px solid var(--accent); border-radius: 8px; background: var(--panel); box-shadow: 0 2px 8px rgb(0 0 0 / 0.12); white-space: nowrap; }
 
 .open-wb { margin-bottom: 10px; }
 .workbench { position: absolute; inset: 44px 0 0 0; z-index: 20; display: grid; grid-template: 44px 1fr / minmax(340px, 400px) 1fr; background: var(--bg); }
@@ -489,10 +489,10 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .drop-picker [role="option"][aria-selected="true"] small { color: inherit; }
 
 /* Icon tiles: the category colours the icon and tints its tile; the name and kind are always written. */
-.node.tile { min-width: 112px; max-width: 150px; padding: 8px 10px 8px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 1px; }
+.node.tile { min-width: 112px; max-width: 176px; padding: 8px 10px 8px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 1px; }
 .node.tile .node-kind::before { display: none; }
 .node.tile .node-kind { font-size: 9px; }
-.node.tile .node-name { line-height: 1.25; overflow-wrap: anywhere; }
+.node.tile .node-name { line-height: 1.25; overflow-wrap: break-word; }
 .tile-icon { display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 4px; border-radius: 10px; border: 1px solid var(--cat, var(--line)); color: var(--cat, var(--muted)); background: color-mix(in srgb, var(--cat, var(--muted)) 14%, var(--panel)); }
 .cat-compute { --cat: var(--cat-compute); } .cat-storage { --cat: var(--cat-storage); } .cat-database { --cat: var(--cat-database); }
 .cat-network { --cat: var(--cat-network); } .cat-api { --cat: var(--cat-api); } .cat-messaging { --cat: var(--cat-messaging); }
@@ -524,7 +524,10 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
   --note-bg: #fff6c9; --note-ink: #3b3200;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --tone-neutral: #9b998f; --tone-public: #a3c53a; --tone-private: #3cc7c9; --tone-vpc: #c4b5fd; --tone-cloud: #c3ccd9; --note-bg: #3a3413; --note-ink: #f5edc0; }
+  :root:not([data-theme="light"]) { --tone-neutral: #9b998f; --tone-public: #a3c53a; --tone-private: #3cc7c9; --tone-vpc: #c4b5fd; --tone-cloud: #c3ccd9; --note-bg: #3a3413; --note-ink: #f5edc0; }
+}
+:root[data-theme="dark"] {
+  --tone-neutral: #9b998f; --tone-public: #a3c53a; --tone-private: #3cc7c9; --tone-vpc: #c4b5fd; --tone-cloud: #c3ccd9; --note-bg: #3a3413; --note-ink: #f5edc0;
 }
 .shape { margin: 0; min-width: 0; width: 100%; height: 100%; box-sizing: border-box; font-size: 12px; color: var(--ink); }
 .shape-group { border: 1.5px dashed var(--tone, var(--tone-neutral)); border-radius: 10px; background: color-mix(in srgb, var(--tone, var(--tone-neutral)) 7%, transparent); padding: 6px 10px; }
