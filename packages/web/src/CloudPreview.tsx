@@ -98,7 +98,36 @@ const list = (names: string[]) =>
  * steps from the registry, then the shared ones. Nothing for a stack with only AWS (it has its own step) or providers
  * that need no credentials.
  */
-export function ProviderAccess({ providers }: { providers: RegistryProvider[] }) {
+export function ProviderAccess({
+  providers,
+  stackId,
+  repo,
+}: {
+  providers: RegistryProvider[];
+  stackId?: string;
+  repo?: { owner: string; name: string };
+}) {
+  const { api, mode } = useWorkspaceBackend();
+  const [cfAccountId, setCfAccountId] = useState("");
+  const [savedCfId, setSavedCfId] = useState<string | null>(null);
+  const [repoCfId, setRepoCfId] = useState<string | null>(null);
+  const [cfSaving, setCfSaving] = useState(false);
+  const [cfError, setCfError] = useState<string>();
+  const repoFullName = repo ? `${repo.owner}/${repo.name}` : "";
+  const usesCloudflare = providers.includes("cloudflare");
+
+  useEffect(() => {
+    if (mode !== "cloud" || !usesCloudflare || !stackId || !api.cloudAccess) return;
+    void api
+      .cloudAccess(stackId, { ...(repoFullName ? { repoFullName } : {}) })
+      .then((info) => {
+        setSavedCfId(info.cloudflareAccountId);
+        setRepoCfId(info.repoCloudflareAccountId);
+        if (info.cloudflareAccountId) setCfAccountId(info.cloudflareAccountId);
+      })
+      .catch(() => {});
+  }, [api, mode, usesCloudflare, stackId, repoFullName]);
+
   const secretProviders = providers
     .map((p) => PROVIDER_REGISTRY[p])
     .filter((p) => p.auth === "secrets");
@@ -108,6 +137,33 @@ export function ProviderAccess({ providers }: { providers: RegistryProvider[] })
   // With AWS the deploy job is not in a GitHub environment: the AWS role the designer makes trusts the default
   // branch, not environments. So the secrets are repository secrets, and a production deploy is not held for approval.
   const environments = !providers.includes("aws");
+  const secretsUrl = repo
+    ? `https://github.com/${repo.owner}/${repo.name}/settings/secrets/actions/new`
+    : undefined;
+
+  const saveCfAccount = async () => {
+    if (!api.saveCloudAccess || !stackId || !repoFullName) return;
+    const trimmed = cfAccountId.trim();
+    if (!/^[a-f0-9]{32}$/i.test(trimmed)) {
+      setCfError("Cloudflare Account ID must be a 32-character hex string.");
+      return;
+    }
+    setCfSaving(true);
+    setCfError(undefined);
+    try {
+      const updated = await api.saveCloudAccess(stackId, {
+        repoFullName,
+        cloudflareAccountId: trimmed,
+      });
+      setSavedCfId(updated.cloudflareAccountId);
+      setRepoCfId(updated.repoCloudflareAccountId);
+    } catch (err) {
+      setCfError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCfSaving(false);
+    }
+  };
+
   return (
     <section>
       <h3>
@@ -122,18 +178,88 @@ export function ProviderAccess({ providers }: { providers: RegistryProvider[] })
             , in the environments <b>preview</b> and <b>production</b>
           </>
         )}
-        , and only the steps that run SST can read them. This app never sees them.
+        , and only the steps that run SST can read them. This app never sees your API token.
       </div>
+      {mode === "cloud" && usesCloudflare && repoFullName && (
+        <div className="setup-form" style={{ marginTop: 8, marginBottom: 8 }}>
+          {repoCfId ? (
+            <div className="identity" role="status">
+              <b>Cloudflare Account ID configured in GitHub</b>
+              <span className="sub break">
+                <code>CLOUDFLARE_DEFAULT_ACCOUNT_ID = {repoCfId}</code> (reused across future
+                stacks)
+              </span>
+            </div>
+          ) : (
+            <form
+              className="setup-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void saveCfAccount();
+              }}
+            >
+              <label className="field stacked">
+                <span>Cloudflare Account ID (32-char hex — saved to GitHub automatically)</span>
+                <input
+                  type="text"
+                  value={cfAccountId}
+                  placeholder={savedCfId ?? "32-character hex account ID from Cloudflare dashboard"}
+                  onChange={(e) => setCfAccountId(e.target.value)}
+                />
+              </label>
+              <button type="submit" className="primary" disabled={cfSaving || !cfAccountId.trim()}>
+                {cfSaving
+                  ? "Saving to GitHub…"
+                  : "Save & set CLOUDFLARE_DEFAULT_ACCOUNT_ID in GitHub"}
+              </button>
+              {cfError && (
+                <div className="error" role="alert">
+                  {cfError}
+                </div>
+              )}
+            </form>
+          )}
+        </div>
+      )}
       <ol className="steps">
         {secretProviders.flatMap((p) =>
           p.setup.map((text) => (
             <li key={`${p.name}:${text}`}>
               {secretProviders.length > 1 && <b>{p.label}: </b>}
               {text}
+              {p.name === "cloudflare" && text.includes("API token") && (
+                <>
+                  {" "}
+                  <a
+                    href="https://dash.cloudflare.com/profile/api-tokens"
+                    target="_blank"
+                    rel="noreferrer noopener"
+                  >
+                    Open Cloudflare API Tokens →
+                  </a>
+                </>
+              )}
             </li>
           )),
         )}
-        {environments ? (
+        {mode === "cloud" && secretsUrl ? (
+          <li>
+            Open{" "}
+            <a href={secretsUrl} target="_blank" rel="noreferrer noopener">
+              GitHub Repository Secrets →
+            </a>{" "}
+            and add <code>CLOUDFLARE_API_TOKEN</code>
+            {!repoCfId ? (
+              <>
+                {" "}
+                (and <code>CLOUDFLARE_DEFAULT_ACCOUNT_ID</code> if you didn&apos;t set it above)
+              </>
+            ) : (
+              ""
+            )}
+            .
+          </li>
+        ) : environments ? (
           <li>
             In the repository's Settings, Environments, create <b>preview</b> and <b>production</b>.
             Add the required reviewers to <b>production</b> so a production deploy waits for an
@@ -147,17 +273,19 @@ export function ProviderAccess({ providers }: { providers: RegistryProvider[] })
             Making it do that means changing the role's trust, which is your decision.
           </li>
         )}
-        <li>
-          {environments ? "In each environment add " : "Add "}
-          {secrets.length > 1 ? "the secrets " : "the secret "}
-          {secrets.map((name, i) => (
-            <span key={name}>
-              {i > 0 && (i === secrets.length - 1 ? " and " : ", ")}
-              <code>{name}</code>
-            </span>
-          ))}
-          .
-        </li>
+        {!(mode === "cloud" && secretsUrl) && (
+          <li>
+            {environments ? "In each environment add " : "Add "}
+            {secrets.length > 1 ? "the secrets " : "the secret "}
+            {secrets.map((name, i) => (
+              <span key={name}>
+                {i > 0 && (i === secrets.length - 1 ? " and " : ", ")}
+                <code>{name}</code>
+              </span>
+            ))}
+            .
+          </li>
+        )}
       </ol>
       <div className="sub" role="note">
         This app cannot read secrets, so it cannot tell you whether they are set. A deploy without
@@ -458,13 +586,14 @@ export function CloudPreview({
             <AwsAccess
               stackId={stackId}
               branch={preview.repo.defaultBranch}
+              region={region}
               repo={preview.repo}
               onStatus={setRole}
             />
           </section>
         )}
 
-        {preview && <ProviderAccess providers={providers} />}
+        {preview && <ProviderAccess providers={providers} stackId={stackId} repo={preview.repo} />}
 
         {preview && (
           <section>

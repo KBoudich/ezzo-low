@@ -3,6 +3,7 @@ import { type RoomRole, signRoomToken } from "@ezzo-low/collab/auth";
 import type { GovernanceEvent } from "@ezzo-low/collab/protocol";
 import { emptyGraph, Graph } from "@ezzo-low/graph";
 import { createStarterGraph, STARTER_IDS } from "@ezzo-low/graph/templates";
+import { oidcRoleTemplate, sstDeployPolicy, toJson } from "@ezzo-low/trust";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -543,6 +544,53 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
       .get("/health", async (c) => c.json(await healthPayload()))
       .get("/rpc/health", async (c) => c.json(await healthPayload()))
 
+      .get("/public/cfn/github-oidc-role.json", (c) => {
+        const owner = (c.req.query("owner") ?? "").trim();
+        const branch = (c.req.query("branch") ?? "main").trim() || "main";
+        const region = (c.req.query("region") ?? "eu-west-1").trim() || "eu-west-1";
+        const createProvider = c.req.query("createProvider") !== "false";
+        if (!/^[A-Za-z0-9_.-]{1,64}$/.test(owner)) {
+          return c.json({ error: "Invalid GitHub owner" }, 400);
+        }
+        if (!branch || branch.includes(":") || branch.includes("*")) {
+          return c.json({ error: "Invalid branch name" }, 400);
+        }
+        if (!/^[a-z]{2}(?:-[a-z]+)+-\d$/.test(region)) {
+          return c.json({ error: "Invalid AWS region" }, 400);
+        }
+        const roleName = `ezzo-low-deploy-${owner}`.slice(0, 64);
+        const basePolicy = sstDeployPolicy({ account: "000000000000", region });
+        const portablePolicy = {
+          ...basePolicy,
+          Statement: basePolicy.Statement.map((stmt) => ({
+            ...stmt,
+            Resource: stmt.Resource.map((res) =>
+              res.includes("000000000000")
+                ? { "Fn::Sub": res.replace("000000000000", "$" + "{AWS::AccountId}") }
+                : res,
+            ),
+          })),
+        };
+        const template = oidcRoleTemplate({
+          owner,
+          anyRepo: true,
+          subjectFormat: "legacy",
+          allow: [{ branch }],
+          roleName,
+          managedPolicyArns: [],
+          inlinePolicies: [{ name: "sst-deploy", document: portablePolicy }],
+          maxSessionSeconds: 3600,
+          createOidcProvider: createProvider,
+        });
+        return new Response(toJson(template), {
+          status: 200,
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "public, max-age=300",
+          },
+        });
+      })
+
       .post("/rpc/orgs/bootstrap", async (c) => {
         const actor = await resolveActor(c.req.raw);
         if (!actor) return c.json({ error: "Unauthorized" }, 401);
@@ -932,7 +980,31 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
               graph: stack.headGraph ?? emptyGraph(stack.name),
               userFiles,
             });
-            return c.json(pushed);
+            // Best-effort: auto-sync saved workspace preview credentials (AWS_ROLE_ARN, CLOUDFLARE_DEFAULT_ACCOUNT_ID)
+            // into the repository so second and subsequent stacks need zero manual setup.
+            const syncedVariables: string[] = [];
+            try {
+              const previewEnv = await store.getWorkspaceEnvironment(stack.workspaceId, "preview");
+              if (previewEnv?.oidcRoleArn) {
+                await userGitClient.upsertRepoVariable(provider, token, {
+                  repoFullName: body.repoFullName,
+                  name: "AWS_ROLE_ARN",
+                  value: previewEnv.oidcRoleArn,
+                });
+                syncedVariables.push("AWS_ROLE_ARN");
+              }
+              if (previewEnv?.cloudflareAccountId) {
+                await userGitClient.upsertRepoVariable(provider, token, {
+                  repoFullName: body.repoFullName,
+                  name: "CLOUDFLARE_DEFAULT_ACCOUNT_ID",
+                  value: previewEnv.cloudflareAccountId,
+                });
+                syncedVariables.push("CLOUDFLARE_DEFAULT_ACCOUNT_ID");
+              }
+            } catch {
+              // Non-fatal: user can still configure or retry in Step 2.
+            }
+            return c.json({ ...pushed, syncedVariables });
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
             const status = msg.includes("(401)")
@@ -958,6 +1030,172 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
               status,
             );
           }
+        },
+      )
+
+      .get("/rpc/git/:provider/stacks/:stackId/cloud-access", async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+        const provider = c.req.param("provider");
+        if (provider !== "github" && provider !== "gitlab") {
+          return c.json({ error: "Unsupported git provider" }, 400);
+        }
+        const stackId = c.req.param("stackId");
+        const stack = await store.getStack(stackId);
+        if (!stack) return c.json({ error: "Stack not found" }, 404);
+        const membership = await store.getMembership(stack.orgId, actor.userId);
+        if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+        const repoFullName = (c.req.query("repoFullName") ?? "").trim();
+        const [owner = ""] = repoFullName.split("/");
+        const branch = (c.req.query("branch") ?? "main").trim() || "main";
+        const region =
+          (c.req.query("region") ?? stack.headGraph?.app.region ?? "eu-west-1").trim() ||
+          "eu-west-1";
+        const previewEnv = await store.getWorkspaceEnvironment(stack.workspaceId, "preview");
+
+        let repoAwsRoleArn: string | null = null;
+        let repoCloudflareAccountId: string | null = null;
+        if (repoFullName && gitTokens) {
+          const token = await gitTokens.getAccessToken(actor.userId, provider);
+          if (token) {
+            try {
+              repoAwsRoleArn = await userGitClient.getRepoVariable(provider, token, {
+                repoFullName,
+                name: "AWS_ROLE_ARN",
+              });
+            } catch {
+              repoAwsRoleArn = null;
+            }
+            try {
+              repoCloudflareAccountId = await userGitClient.getRepoVariable(provider, token, {
+                repoFullName,
+                name: "CLOUDFLARE_DEFAULT_ACCOUNT_ID",
+              });
+            } catch {
+              repoCloudflareAccountId = null;
+            }
+          }
+        }
+
+        const origin = new URL(c.req.url).origin;
+        const roleName = owner ? `ezzo-low-deploy-${owner}`.slice(0, 64) : "ezzo-low-deploy";
+        const cfnTemplateUrl = owner
+          ? `${origin}/public/cfn/github-oidc-role.json?owner=${encodeURIComponent(owner)}&branch=${encodeURIComponent(branch)}&region=${encodeURIComponent(region)}`
+          : undefined;
+        const awsQuickCreateUrl = cfnTemplateUrl
+          ? `https://console.aws.amazon.com/cloudformation/home?region=${encodeURIComponent(region)}#/stacks/quickcreate?templateURL=${encodeURIComponent(cfnTemplateUrl)}&stackName=${encodeURIComponent(roleName)}`
+          : undefined;
+
+        return c.json({
+          awsRoleArn: repoAwsRoleArn ?? previewEnv?.oidcRoleArn ?? null,
+          awsAccountId: previewEnv?.awsAccountId ?? null,
+          cloudflareAccountId: repoCloudflareAccountId ?? previewEnv?.cloudflareAccountId ?? null,
+          repoAwsRoleArn,
+          repoCloudflareAccountId,
+          roleName,
+          ...(cfnTemplateUrl ? { cfnTemplateUrl } : {}),
+          ...(awsQuickCreateUrl ? { awsQuickCreateUrl } : {}),
+        });
+      })
+
+      .put(
+        "/rpc/git/:provider/stacks/:stackId/cloud-access",
+        zValidator(
+          "json",
+          z.object({
+            repoFullName: z.string().min(3).max(200),
+            awsRoleArn: z
+              .string()
+              .regex(/^arn:aws:iam::\d{12}:role\/[\w+=,.@/-]+$/)
+              .optional(),
+            awsAccountId: z
+              .string()
+              .regex(/^\d{12}$/)
+              .optional(),
+            cloudflareAccountId: z
+              .string()
+              .regex(/^[a-f0-9]{32}$/i)
+              .optional(),
+          }),
+        ),
+        async (c) => {
+          const actor = await resolveActor(c.req.raw);
+          if (!actor) return c.json({ error: "Unauthorized" }, 401);
+          const provider = c.req.param("provider");
+          if (provider !== "github" && provider !== "gitlab") {
+            return c.json({ error: "Unsupported git provider" }, 400);
+          }
+          if (!gitTokens) return c.json({ error: "Git OAuth integration not configured" }, 503);
+          const stackId = c.req.param("stackId");
+          const stack = await store.getStack(stackId);
+          if (!stack) return c.json({ error: "Stack not found" }, 404);
+          const membership = await store.getMembership(stack.orgId, actor.userId);
+          if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+          const body = c.req.valid("json");
+          const [owner = ""] = body.repoFullName.split("/");
+          const roleName = `ezzo-low-deploy-${owner}`.slice(0, 64);
+          const resolvedRoleArn =
+            body.awsRoleArn ??
+            (body.awsAccountId && owner
+              ? `arn:aws:iam::${body.awsAccountId}:role/${roleName}`
+              : undefined);
+          const resolvedAccountId =
+            body.awsAccountId ?? resolvedRoleArn?.match(/^arn:aws:iam::(\d{12}):role\//)?.[1];
+
+          const token = await gitTokens.getAccessToken(actor.userId, provider);
+          if (!token) {
+            return c.json(
+              {
+                error: `No linked ${provider} OAuth account found`,
+                code: "GIT_ACCOUNT_NOT_LINKED",
+                provider,
+                requiredScopes: requiredGitScopesFor(provider, "write"),
+              },
+              403,
+            );
+          }
+
+          if (resolvedRoleArn) {
+            await userGitClient.upsertRepoVariable(provider, token, {
+              repoFullName: body.repoFullName,
+              name: "AWS_ROLE_ARN",
+              value: resolvedRoleArn,
+            });
+          }
+          if (body.cloudflareAccountId) {
+            await userGitClient.upsertRepoVariable(provider, token, {
+              repoFullName: body.repoFullName,
+              name: "CLOUDFLARE_DEFAULT_ACCOUNT_ID",
+              value: body.cloudflareAccountId,
+            });
+          }
+
+          const existingEnv = await store.getWorkspaceEnvironment(stack.workspaceId, "preview");
+          const nextAwsAccountId = resolvedAccountId ?? existingEnv?.awsAccountId;
+          const nextOidcRoleArn = resolvedRoleArn ?? existingEnv?.oidcRoleArn;
+          const nextCfAccountId = body.cloudflareAccountId ?? existingEnv?.cloudflareAccountId;
+          if (nextAwsAccountId || nextOidcRoleArn || nextCfAccountId) {
+            await store.upsertWorkspaceEnvironment({
+              workspaceId: stack.workspaceId,
+              stage: "preview",
+              ...(nextAwsAccountId ? { awsAccountId: nextAwsAccountId } : {}),
+              ...(nextOidcRoleArn ? { oidcRoleArn: nextOidcRoleArn } : {}),
+              ...(nextCfAccountId ? { cloudflareAccountId: nextCfAccountId } : {}),
+              minDeployRole: existingEnv?.minDeployRole ?? "builder",
+              updatedBy: actor.userId,
+            });
+          }
+
+          return c.json({
+            awsRoleArn: nextOidcRoleArn ?? null,
+            awsAccountId: nextAwsAccountId ?? null,
+            cloudflareAccountId: nextCfAccountId ?? null,
+            repoAwsRoleArn: resolvedRoleArn ?? null,
+            repoCloudflareAccountId: body.cloudflareAccountId ?? null,
+            roleName,
+          });
         },
       )
 

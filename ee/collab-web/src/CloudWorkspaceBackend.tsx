@@ -956,6 +956,38 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
             },
           };
         },
+        cloudAccess: async (id, opts) => {
+          const raw = localStorage.getItem(`ezzo-cloud.preview.${id}`);
+          const stored = raw
+            ? (JSON.parse(raw) as {
+                provider?: "github" | "gitlab";
+                owner?: string;
+                name?: string;
+                defaultBranch?: string;
+              })
+            : null;
+          const provider = stored?.provider ?? "github";
+          const repoFullName =
+            opts?.repoFullName ??
+            (stored?.owner && stored?.name ? `${stored.owner}/${stored.name}` : "");
+          const branch = opts?.branch ?? stored?.defaultBranch ?? "main";
+          const qs = new URLSearchParams();
+          if (repoFullName) qs.set("repoFullName", repoFullName);
+          if (branch) qs.set("branch", branch);
+          if (opts?.region) qs.set("region", opts.region);
+          return cpRequest(
+            `/rpc/git/${provider}/stacks/${encodeURIComponent(id)}/cloud-access?${qs.toString()}`,
+          );
+        },
+        saveCloudAccess: async (id, body) => {
+          const raw = localStorage.getItem(`ezzo-cloud.preview.${id}`);
+          const stored = raw ? (JSON.parse(raw) as { provider?: "github" | "gitlab" }) : null;
+          const provider = stored?.provider ?? "github";
+          return cpRequest(`/rpc/git/${provider}/stacks/${encodeURIComponent(id)}/cloud-access`, {
+            method: "PUT",
+            body: JSON.stringify(body),
+          });
+        },
       }
     : LocalLoopbackBackend.api;
 

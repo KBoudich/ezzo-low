@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { AwsRoleStatus, Identity } from "./api";
+import type { AwsRoleStatus, CloudAccessInfo, Identity } from "./api";
 import { useWorkspaceBackend } from "./workspaceBackend";
 
 const PROFILE_KEY = "ezzo-low.awsProfile";
@@ -119,26 +119,24 @@ export function PushLatest({
 export function AwsAccess({
   stackId,
   branch,
+  region,
   repo,
   onStatus,
 }: {
   stackId: string;
   /** The repository's default branch: the only one whose workflows can use the role. */
   branch: string;
-  /** Optional GitHub repo coordinates for direct settings links in Cloud mode. */
+  /** Stack AWS region for the CloudFormation Quick-Create console link in Cloud mode. */
+  region?: string;
+  /** Optional GitHub repo coordinates for direct settings links & automated variable sync in Cloud mode. */
   repo?: { owner: string; name: string };
   onStatus: (status: AwsRoleStatus | undefined) => void;
 }) {
   const { api, mode } = useWorkspaceBackend();
-  const oidcStorageKey = `ezzo-cloud.awsOidcReady.${stackId}`;
-  const [cloudOidcReady, setCloudOidcReady] = useState(() => {
-    if (mode !== "cloud") return false;
-    try {
-      return localStorage.getItem(oidcStorageKey) === "1";
-    } catch {
-      return false;
-    }
-  });
+  const [cloudAccess, setCloudAccess] = useState<CloudAccessInfo>();
+  const [cloudInput, setCloudInput] = useState("");
+  const [cloudEditing, setCloudEditing] = useState(false);
+  const [cloudSaving, setCloudSaving] = useState(false);
   const [profiles, setProfiles] = useState<{ cliAvailable: boolean; profiles: string[] }>();
   const [profile, setProfile] = useState(remembered);
   const [identity, setIdentity] = useState<Identity>();
@@ -147,20 +145,38 @@ export function AwsAccess({
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    if (mode !== "cloud") return;
-    if (cloudOidcReady) {
-      onStatus({
-        state: "done",
-        roleArn: "vars.AWS_ROLE_ARN",
-        account: "OIDC",
-        stackName: stackId,
-        at: new Date().toISOString(),
+  const repoFullName = repo ? `${repo.owner}/${repo.name}` : "";
+
+  const loadCloudAccess = useCallback(async () => {
+    if (mode !== "cloud" || !api.cloudAccess) return;
+    try {
+      const info = await api.cloudAccess(stackId, {
+        ...(repoFullName ? { repoFullName } : {}),
+        branch,
+        ...(region ? { region } : {}),
       });
-    } else {
+      setCloudAccess(info);
+      if (info.repoAwsRoleArn) {
+        onStatus({
+          state: "done",
+          roleArn: info.repoAwsRoleArn,
+          account: info.awsAccountId ?? "OIDC",
+          stackName: info.roleName,
+          at: new Date().toISOString(),
+        });
+      } else {
+        onStatus({ state: "none" });
+      }
+    } catch (err) {
+      setError(message(err));
       onStatus({ state: "none" });
     }
-  }, [mode, cloudOidcReady, stackId, onStatus]);
+  }, [api, mode, stackId, repoFullName, branch, region, onStatus]);
+
+  useEffect(() => {
+    if (mode !== "cloud") return;
+    void loadCloudAccess();
+  }, [mode, loadCloudAccess]);
 
   const load = useCallback(async () => {
     if (mode === "cloud") return;
@@ -190,61 +206,161 @@ export function AwsAccess({
   }, [mode, running, load]);
 
   if (mode === "cloud") {
-    const varsUrl = repo
-      ? `https://github.com/${repo.owner}/${repo.name}/settings/variables/actions`
+    const saveAwsRole = async (rawValue: string) => {
+      if (!api.saveCloudAccess || !repoFullName) return;
+      const trimmed = rawValue.trim();
+      const isArn = /^arn:aws:iam::\d{12}:role\/[\w+=,.@/-]+$/.test(trimmed);
+      const isAccount = /^\d{12}$/.test(trimmed);
+      if (!isArn && !isAccount) {
+        setError(
+          "Enter a valid IAM Role ARN (arn:aws:iam::123456789012:role/...) or a 12-digit AWS Account ID.",
+        );
+        return;
+      }
+      setCloudSaving(true);
+      setError(undefined);
+      try {
+        await api.saveCloudAccess(stackId, {
+          repoFullName,
+          ...(isArn ? { awsRoleArn: trimmed } : { awsAccountId: trimmed }),
+        });
+        setCloudInput("");
+        setCloudEditing(false);
+        await loadCloudAccess();
+      } catch (err) {
+        setError(message(err));
+      } finally {
+        setCloudSaving(false);
+      }
+    };
+
+    if (cloudAccess?.repoAwsRoleArn && !cloudEditing) {
+      return (
+        <div className="identity" role="status">
+          <b>AWS OIDC access is ready</b>
+          <span className="sub break">
+            <code>AWS_ROLE_ARN</code> is set in GitHub to <code>{cloudAccess.repoAwsRoleArn}</code>.
+            Saved on your workspace so future stacks reuse it automatically.
+          </span>
+          <div className="actions">
+            <button type="button" onClick={() => setCloudEditing(true)}>
+              Change role
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    const savedWorkspaceRole = cloudAccess?.awsRoleArn;
+    const stackName =
+      cloudAccess?.roleName ?? (repo ? `ezzo-low-deploy-${repo.owner}` : "ezzo-low-deploy");
+    const cliCommand = cloudAccess?.cfnTemplateUrl
+      ? `curl -fsSL "${cloudAccess.cfnTemplateUrl}" -o /tmp/ezzo-oidc.json && aws cloudformation deploy --stack-name ${stackName} --template-file /tmp/ezzo-oidc.json --capabilities CAPABILITY_NAMED_IAM --region ${region || "eu-west-1"}`
       : undefined;
+
     return (
       <div className="setup-form">
         <div className="sub">
-          Ezzo Cloud never stores your AWS keys. Your repository&apos;s GitHub Actions workflow
-          authenticates directly to your AWS account using short-lived OIDC tokens via the{" "}
-          <code>AWS_ROLE_ARN</code> repository variable (restricted to the <b>{branch}</b> branch).
+          Ezzo Cloud never stores AWS keys. Create one reusable OIDC deploy role in your AWS account
+          (shared across all your repositories on <b>{branch}</b>), and Ezzo sets{" "}
+          <code>AWS_ROLE_ARN</code> on GitHub automatically.
         </div>
+
+        {savedWorkspaceRole && (
+          <div className="identity">
+            <b>Saved workspace role found</b>
+            <span className="sub break">
+              <code>{savedWorkspaceRole}</code>
+            </span>
+            <button
+              type="button"
+              className="primary"
+              disabled={cloudSaving || !repoFullName}
+              onClick={() => void saveAwsRole(savedWorkspaceRole)}
+            >
+              {cloudSaving ? "Setting variable…" : "Use saved role for this repository"}
+            </button>
+          </div>
+        )}
+
         <ol className="steps">
           <li>
-            Create an IAM OIDC role in your AWS account trusting GitHub Actions for{" "}
-            <code>
-              {repo ? `${repo.owner}/${repo.name}` : "your repository"} (ref:refs/heads/{branch})
-            </code>
-            .
-          </li>
-          <li>
-            {varsUrl ? (
-              <>
-                Open{" "}
-                <a href={varsUrl} target="_blank" rel="noreferrer noopener">
-                  GitHub Actions Variables
-                </a>{" "}
-                and add a repository variable named <code>AWS_ROLE_ARN</code> set to your role ARN.
-              </>
-            ) : (
-              <>
-                In your repository&apos;s{" "}
-                <b>Settings → Secrets and variables → Actions → Variables</b>, add{" "}
-                <code>AWS_ROLE_ARN</code> set to your role ARN.
-              </>
+            <div>
+              Create the role once in AWS (~20s, check <i>I acknowledge IAM resources</i> →{" "}
+              <b>Create stack</b>):
+            </div>
+            {cloudAccess?.awsQuickCreateUrl && (
+              <div className="actions" style={{ marginTop: 6 }}>
+                <a
+                  className="primary"
+                  href={cloudAccess.awsQuickCreateUrl}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    padding: "5px 12px",
+                    borderRadius: 6,
+                    textDecoration: "none",
+                    background: "var(--accent)",
+                    color: "var(--bg)",
+                    fontWeight: 600,
+                  }}
+                >
+                  Launch in AWS Console →
+                </a>
+              </div>
+            )}
+            {cliCommand && (
+              <details className="setup-alt" style={{ marginTop: 6 }}>
+                <summary>Or create via AWS CLI (1 command)</summary>
+                <pre className="cmd" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
+                  {cliCommand}
+                </pre>
+              </details>
             )}
           </li>
+          <li>
+            Paste the stack&apos;s <b>RoleArn</b> output (or your 12-digit AWS Account ID) below —
+            Ezzo sets <code>AWS_ROLE_ARN</code> in GitHub automatically and saves it for future
+            stacks:
+          </li>
         </ol>
-        <label className="understand">
-          <input
-            type="checkbox"
-            checked={cloudOidcReady}
-            onChange={(e) => {
-              const checked = e.target.checked;
-              setCloudOidcReady(checked);
-              try {
-                if (checked) localStorage.setItem(oidcStorageKey, "1");
-                else localStorage.removeItem(oidcStorageKey);
-              } catch {}
-            }}
-          />{" "}
-          I have configured <code>AWS_ROLE_ARN</code> in GitHub Actions variables
-        </label>
-        {cloudOidcReady && (
-          <div className="sub" role="status">
-            AWS OIDC role confirmed — you can now trigger <b>Deploy preview</b> below. If{" "}
-            <code>AWS_ROLE_ARN</code> is missing, the workflow will fail fast before touching AWS.
+
+        <form
+          className="setup-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void saveAwsRole(cloudInput);
+          }}
+        >
+          <label className="field stacked">
+            <span>AWS Role ARN or 12-digit Account ID</span>
+            <input
+              type="text"
+              value={cloudInput}
+              placeholder={`arn:aws:iam::123456789012:role/${stackName}`}
+              onChange={(e) => setCloudInput(e.target.value)}
+            />
+          </label>
+          <div className="actions">
+            <button
+              type="submit"
+              className="primary"
+              disabled={cloudSaving || !cloudInput.trim() || !repoFullName}
+            >
+              {cloudSaving ? "Saving to GitHub…" : "Save & set AWS_ROLE_ARN in GitHub"}
+            </button>
+            {cloudEditing && (
+              <button type="button" onClick={() => setCloudEditing(false)}>
+                Cancel
+              </button>
+            )}
+          </div>
+        </form>
+        {error && (
+          <div className="error" role="alert">
+            {error}
           </div>
         )}
       </div>

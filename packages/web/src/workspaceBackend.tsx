@@ -2,7 +2,7 @@ import type { Graph } from "@ezzo-low/graph";
 import type { PreviewRuntime } from "@ezzo-low/preview";
 import { createContext, type ReactNode, useContext } from "react";
 import type * as Y from "yjs";
-import { api, watchRun } from "./api";
+import { api, type CloudAccessInfo, watchRun } from "./api";
 
 export type WorkspaceMode = "local" | "cloud";
 
@@ -17,6 +17,19 @@ export interface WorkspaceCapabilities {
 
 export type WorkspaceApi = typeof api & {
   watchRun: typeof watchRun;
+  cloudAccess?: (
+    stackId: string,
+    opts?: { repoFullName?: string; branch?: string; region?: string },
+  ) => Promise<CloudAccessInfo>;
+  saveCloudAccess?: (
+    stackId: string,
+    body: {
+      repoFullName: string;
+      awsRoleArn?: string;
+      awsAccountId?: string;
+      cloudflareAccountId?: string;
+    },
+  ) => Promise<CloudAccessInfo>;
 };
 
 export interface WorkspaceSlotContext {

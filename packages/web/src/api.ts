@@ -261,6 +261,17 @@ export const api = {
   devView: (id: string) => request<DevView>(`/api/stacks/${id}/dev`),
 };
 
+export type CloudAccessInfo = {
+  awsRoleArn: string | null;
+  awsAccountId: string | null;
+  cloudflareAccountId: string | null;
+  repoAwsRoleArn: string | null;
+  repoCloudflareAccountId: string | null;
+  roleName: string;
+  cfnTemplateUrl?: string;
+  awsQuickCreateUrl?: string;
+};
+
 /** Events from a run's log stream. */
 export type RunEvent =
   | { type: "backlog"; summary: RunSummary; lines: string[] }
