@@ -276,15 +276,20 @@ export function AwsAccess({
       );
     }
 
+    const targetRegion = region || "eu-west-1";
+    const isGitLab = cloudAccess?.provider === "gitlab";
     const savedWorkspaceRole = cloudAccess?.awsRoleArn;
     const stackName =
       cloudAccess?.roleName ??
       (repo
-        ? `${cloudAccess?.provider === "gitlab" ? "ezzo-low-gitlab" : "ezzo-low-deploy"}-${repo.owner}`
+        ? `${isGitLab ? "ezzo-low-gitlab" : "ezzo-low-deploy"}-${repo.owner}`
         : "ezzo-low-deploy");
-    const cliCommand = cloudAccess?.cfnTemplateUrl
-      ? `curl -fsSL "${cloudAccess.cfnTemplateUrl}" -o /tmp/ezzo-oidc.json && aws cloudformation deploy --stack-name ${stackName} --template-file /tmp/ezzo-oidc.json --capabilities CAPABILITY_NAMED_IAM --region ${region || "eu-west-1"}`
-      : undefined;
+    const existingStacksUrl = `https://console.aws.amazon.com/cloudformation/home?region=${encodeURIComponent(targetRegion)}#/stacks?filteringStatus=active&filteringText=${encodeURIComponent(stackName)}`;
+    const ownerParam = isGitLab ? "GitLabNamespace" : "GitHubOwner";
+    const cliCommand =
+      cloudAccess?.cfnTemplateUrl && repo
+        ? `curl -fsSL "${cloudAccess.cfnTemplateUrl}" -o /tmp/ezzo-oidc.json && aws cloudformation deploy --stack-name ${stackName} --template-file /tmp/ezzo-oidc.json --parameter-overrides ${ownerParam}=${repo.owner} Branch=${branch} RoleName=${stackName} --capabilities CAPABILITY_NAMED_IAM --region ${targetRegion}`
+        : undefined;
 
     return (
       <div className="setup-form">
@@ -339,6 +344,16 @@ export function AwsAccess({
                 </a>
               </div>
             )}
+            <div className="sub" style={{ marginTop: 6 }}>
+              <b>See &ldquo;Stack already exists&rdquo;?</b> You already have this role — skip
+              creating it and paste your <b>12-digit AWS Account ID</b> (top-right of AWS Console)
+              below, or{" "}
+              <a href={existingStacksUrl} target="_blank" rel="noreferrer noopener">
+                open <code>{stackName}</code> in AWS
+              </a>{" "}
+              → <b>Outputs</b> → copy <code>RoleArn</code>. If AWS says the OIDC provider already
+              exists, switch <code>CreateOidcProvider</code> to <code>false</code> in the form.
+            </div>
             {cliCommand && (
               <details className="setup-alt" style={{ marginTop: 6 }}>
                 <summary>Or create via AWS CLI (1 command)</summary>
@@ -349,9 +364,9 @@ export function AwsAccess({
             )}
           </li>
           <li>
-            Paste the stack&apos;s <b>RoleArn</b> output (or your 12-digit AWS Account ID) below —
-            Ezzo sets <code>AWS_ROLE_ARN</code> in {gitLabel} automatically and saves it for future
-            stacks:
+            Paste the stack&apos;s <b>RoleArn</b> output — or simply your{" "}
+            <b>12-digit AWS Account ID</b> — below. Ezzo sets <code>AWS_ROLE_ARN</code> in{" "}
+            {gitLabel} automatically and saves it for future stacks:
           </li>
         </ol>
 
