@@ -232,20 +232,29 @@ export function AwsAccess({
     const saveAwsRole = async (rawValue: string) => {
       if (!api.saveCloudAccess || !repoFullName) return;
       const trimmed = rawValue.trim();
-      const isArn = /^arn:aws:iam::\d{12}:role\/[\w+=,.@/-]+$/.test(trimmed);
-      const isAccount = /^\d{12}$/.test(trimmed);
-      if (!isArn && !isAccount) {
+      const digitsOnly = trimmed.replace(/[-\s]/g, "");
+      const isRoleArn = /^arn:aws:iam::\d{12}:role\/[\w+=,.@/-]+$/.test(trimmed);
+      const cfnStackMatch = trimmed.match(
+        /^arn:aws:cloudformation:[a-z0-9-]+:(\d{12}):stack\/([A-Za-z0-9_.-]+)(?:\/|$)/,
+      );
+      const isAccount = /^\d{12}$/.test(digitsOnly);
+      if (!isRoleArn && !cfnStackMatch && !isAccount) {
         setError(
-          "Enter a valid IAM Role ARN (arn:aws:iam::123456789012:role/...) or a 12-digit AWS Account ID.",
+          "Paste the IAM Role ARN, the CloudFormation Stack ARN, or your 12-digit AWS Account ID.",
         );
         return;
       }
+      const resolvedArn = isRoleArn
+        ? trimmed
+        : cfnStackMatch
+          ? `arn:aws:iam::${cfnStackMatch[1]}:role/${cfnStackMatch[2]}`
+          : undefined;
       setCloudSaving(true);
       setError(undefined);
       try {
         await api.saveCloudAccess(stackId, {
           repoFullName,
-          ...(isArn ? { awsRoleArn: trimmed } : { awsAccountId: trimmed }),
+          ...(resolvedArn ? { awsRoleArn: resolvedArn } : { awsAccountId: digitsOnly }),
         });
         setCloudInput("");
         setCloudEditing(false);
