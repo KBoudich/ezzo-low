@@ -43,7 +43,7 @@ function sanitizeTokenName(stackName: string): string {
  */
 export function cloudflareTokenPlan(
   graph: Graph,
-  options: { stackName?: string } = {},
+  options: { stackName?: string; accountId?: string } = {},
 ): CloudflareTokenPlan {
   const byKey = new Map<string, CloudflarePermissionSpec>();
   const add = (
@@ -187,9 +187,13 @@ export function cloudflareTokenPlan(
   );
   const tokenName = sanitizeTokenName(options.stackName ?? graph.app.name);
   const encodedName = encodeURIComponent(tokenName);
+  const rawAccountId = options.accountId?.trim() ?? "";
+  const validAccountId = /^[a-f0-9]{32}$/i.test(rawAccountId) ? rawAccountId : undefined;
 
-  const accountTokenUrl = `https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=${encodedPermissions}&name=${encodedName}`;
-  const userTokenUrl = `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=${encodedPermissions}&accountId=*&zoneId=all&name=${encodedName}`;
+  const accountTokenUrl = validAccountId
+    ? `https://dash.cloudflare.com/${validAccountId}/api-tokens?permissionGroupKeys=${encodedPermissions}&name=${encodedName}`
+    : `https://dash.cloudflare.com/?to=${encodeURIComponent(`/:account/api-tokens?permissionGroupKeys=${encodedPermissions}&name=${encodedName}`)}`;
+  const userTokenUrl = `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=${encodedPermissions}&accountId=${validAccountId ?? "*"}&zoneId=all&name=${encodedName}`;
 
   return {
     tokenName,

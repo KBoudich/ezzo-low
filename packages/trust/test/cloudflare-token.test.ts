@@ -16,18 +16,23 @@ describe("cloudflareTokenPlan (graph-derived least-privilege permissions)", () =
     expect(keys).not.toContain("queues:edit");
     expect(keys).not.toContain("dns:edit");
 
-    expect(plan.accountTokenUrl).toStartWith(
-      "https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=",
-    );
     expect(plan.userTokenUrl).toStartWith(
       "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=",
     );
+    expect(plan.accountTokenUrl).toStartWith("https://dash.cloudflare.com/?to=");
     const parsed = JSON.parse(
-      decodeURIComponent(
-        new URL(plan.accountTokenUrl).searchParams.get("permissionGroupKeys") ?? "[]",
-      ),
+      new URL(plan.userTokenUrl).searchParams.get("permissionGroupKeys") ?? "[]",
     ) as Array<{ key: string; type: string }>;
     expect(parsed.map((p) => `${p.key}:${p.type}`)).toEqual(keys);
+
+    const scoped = cloudflareTokenPlan(sampleCloudflare, {
+      stackName: "Links App",
+      accountId: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
+    });
+    expect(scoped.userTokenUrl).toContain("accountId=a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4");
+    expect(scoped.accountTokenUrl).toStartWith(
+      "https://dash.cloudflare.com/a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4/api-tokens?permissionGroupKeys=",
+    );
   });
 
   test("derives exact permissions for Hybrid WhatsApp template without requesting unused D1/KV/DNS", () => {

@@ -128,9 +128,16 @@ export function ProviderAccess({
   const [cfError, setCfError] = useState<string>();
   const repoFullName = repo ? `${repo.owner}/${repo.name}` : "";
   const usesCloudflare = providers.includes("cloudflare");
+  const effectiveCfAccountId = (repoCfId || savedCfId || cfAccountId).trim();
   const cfPlan = useMemo(
-    () => (usesCloudflare && graph ? cloudflareTokenPlan(graph, { stackName }) : undefined),
-    [usesCloudflare, graph, stackName],
+    () =>
+      usesCloudflare && graph
+        ? cloudflareTokenPlan(graph, {
+            stackName,
+            ...(effectiveCfAccountId ? { accountId: effectiveCfAccountId } : {}),
+          })
+        : undefined,
+    [usesCloudflare, graph, stackName, effectiveCfAccountId],
   );
 
   useEffect(() => {
@@ -253,7 +260,7 @@ export function ProviderAccess({
             </ul>
             <div className="actions">
               <a
-                href={cfPlan.accountTokenUrl}
+                href={cfPlan.userTokenUrl}
                 target="_blank"
                 rel="noreferrer noopener"
                 style={{
@@ -267,16 +274,15 @@ export function ProviderAccess({
                   fontWeight: 600,
                 }}
               >
-                Create Scoped Account Token in Cloudflare →
+                Create Scoped Token in Cloudflare →
               </a>
             </div>
             <span className="sub" style={{ marginTop: 4 }}>
-              Pre-fills an account-owned service token (<code>cfat_…</code>) with only the
-              permissions listed above.{" "}
-              <a href={cfPlan.userTokenUrl} target="_blank" rel="noreferrer noopener">
-                Not an Account Superadmin? Use a User Token template
+              Opens Cloudflare with these exact permissions pre-selected (click{" "}
+              <b>Continue to summary</b> → <b>Create Token</b>).{" "}
+              <a href={cfPlan.accountTokenUrl} target="_blank" rel="noreferrer noopener">
+                Prefer an Account-Owned Service Token (Superadmin)?
               </a>
-              .
             </span>
           </div>
         </div>
