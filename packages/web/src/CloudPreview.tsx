@@ -1,7 +1,10 @@
 import { credentialsFor, PROVIDER_REGISTRY, type RegistryProvider } from "@ezzo-low/catalog";
-import { useCallback, useEffect, useState } from "react";
+import type { Graph } from "@ezzo-low/graph";
+import { cloudflareTokenPlan } from "@ezzo-low/trust";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AwsRoleStatus, GithubStatus, PreviewPhase, PreviewState } from "./api";
 import { AwsAccess, CreateRepository, PushLatest } from "./CloudSetup";
+import { sealGitHubSecret } from "./sealSecret";
 import { useWorkspaceBackend } from "./workspaceBackend";
 
 const PHASE_LABEL: Record<PreviewPhase, string> = {
@@ -101,21 +104,34 @@ const list = (names: string[]) =>
 export function ProviderAccess({
   providers,
   stackId,
+  stackName,
+  graph,
   repo,
 }: {
   providers: RegistryProvider[];
   stackId?: string;
+  stackName?: string;
+  graph?: Graph;
   repo?: { owner: string; name: string };
 }) {
   const { api, mode } = useWorkspaceBackend();
   const [cfAccountId, setCfAccountId] = useState("");
   const [savedCfId, setSavedCfId] = useState<string | null>(null);
   const [repoCfId, setRepoCfId] = useState<string | null>(null);
+  const [repoHasCfToken, setRepoHasCfToken] = useState(false);
+  const [cfTokenInput, setCfTokenInput] = useState("");
+  const [cfTokenEditing, setCfTokenEditing] = useState(false);
+  const [cfTokenSaving, setCfTokenSaving] = useState(false);
+  const [cfTokenError, setCfTokenError] = useState<string>();
   const [gitProvider, setGitProvider] = useState<"github" | "gitlab">("github");
   const [cfSaving, setCfSaving] = useState(false);
   const [cfError, setCfError] = useState<string>();
   const repoFullName = repo ? `${repo.owner}/${repo.name}` : "";
   const usesCloudflare = providers.includes("cloudflare");
+  const cfPlan = useMemo(
+    () => (usesCloudflare && graph ? cloudflareTokenPlan(graph, { stackName }) : undefined),
+    [usesCloudflare, graph, stackName],
+  );
 
   useEffect(() => {
     if (mode !== "cloud" || !usesCloudflare || !stackId || !api.cloudAccess) return;
@@ -125,6 +141,7 @@ export function ProviderAccess({
         if (info.provider) setGitProvider(info.provider);
         setSavedCfId(info.cloudflareAccountId);
         setRepoCfId(info.repoCloudflareAccountId);
+        setRepoHasCfToken(!!info.repoHasCloudflareToken);
         if (info.cloudflareAccountId) setCfAccountId(info.cloudflareAccountId);
       })
       .catch(() => {});
@@ -169,6 +186,41 @@ export function ProviderAccess({
     }
   };
 
+  const saveSealedCfToken = async () => {
+    if (
+      !api.getGitHubSecretPublicKey ||
+      !api.putGitHubEncryptedSecret ||
+      !stackId ||
+      !repoFullName
+    ) {
+      return;
+    }
+    const raw = cfTokenInput.trim();
+    if (raw.length < 16) {
+      setCfTokenError("Paste the Cloudflare API token you generated above.");
+      return;
+    }
+    setCfTokenSaving(true);
+    setCfTokenError(undefined);
+    try {
+      const pub = await api.getGitHubSecretPublicKey(stackId, repoFullName);
+      const encryptedValue = sealGitHubSecret(raw, pub.key);
+      await api.putGitHubEncryptedSecret(stackId, {
+        repoFullName,
+        name: "CLOUDFLARE_API_TOKEN",
+        encryptedValue,
+        keyId: pub.keyId,
+      });
+      setCfTokenInput("");
+      setCfTokenEditing(false);
+      setRepoHasCfToken(true);
+    } catch (err) {
+      setCfTokenError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCfTokenSaving(false);
+    }
+  };
+
   return (
     <section>
       <h3>
@@ -185,6 +237,50 @@ export function ProviderAccess({
         )}
         , and only the steps that run SST can read them. This app never sees your API token.
       </div>
+      {cfPlan && (
+        <div className="setup-form" style={{ marginTop: 8, marginBottom: 10 }}>
+          <div className="identity">
+            <b>Exact least-privilege permissions for this stack</b>
+            <ul className="resources" style={{ margin: "4px 0 6px" }}>
+              {cfPlan.permissions.map((perm) => (
+                <li key={perm.key}>
+                  <b>{perm.label}</b>{" "}
+                  <span className="sub">
+                    — {perm.reason} ({perm.components.join(", ")})
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <div className="actions">
+              <a
+                href={cfPlan.accountTokenUrl}
+                target="_blank"
+                rel="noreferrer noopener"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  padding: "5px 12px",
+                  borderRadius: 6,
+                  textDecoration: "none",
+                  background: "var(--accent)",
+                  color: "var(--bg)",
+                  fontWeight: 600,
+                }}
+              >
+                Create Scoped Account Token in Cloudflare →
+              </a>
+            </div>
+            <span className="sub" style={{ marginTop: 4 }}>
+              Pre-fills an account-owned service token (<code>cfat_…</code>) with only the
+              permissions listed above.{" "}
+              <a href={cfPlan.userTokenUrl} target="_blank" rel="noreferrer noopener">
+                Not an Account Superadmin? Use a User Token template
+              </a>
+              .
+            </span>
+          </div>
+        </div>
+      )}
       {mode === "cloud" && usesCloudflare && repoFullName && (
         <div className="setup-form" style={{ marginTop: 8, marginBottom: 8 }}>
           {repoCfId ? (
@@ -224,6 +320,69 @@ export function ProviderAccess({
               )}
             </form>
           )}
+          {gitProvider === "github" &&
+            api.getGitHubSecretPublicKey &&
+            api.putGitHubEncryptedSecret &&
+            (repoHasCfToken && !cfTokenEditing ? (
+              <div className="identity" role="status">
+                <b>CLOUDFLARE_API_TOKEN is configured in GitHub</b>
+                <span className="sub">
+                  Stored as an encrypted GitHub Actions repository secret.
+                </span>
+                <div className="actions">
+                  <button type="button" onClick={() => setCfTokenEditing(true)}>
+                    Rotate token
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form
+                className="setup-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void saveSealedCfToken();
+                }}
+              >
+                <label className="field stacked">
+                  <span>
+                    CLOUDFLARE_API_TOKEN (encrypted in your browser with GitHub&apos;s public key)
+                  </span>
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={cfTokenInput}
+                    placeholder="Paste scoped Cloudflare API token (cfat_… or cfut_…)"
+                    onChange={(e) => setCfTokenInput(e.target.value)}
+                  />
+                </label>
+                <div className="actions">
+                  <button
+                    type="submit"
+                    className="primary"
+                    disabled={cfTokenSaving || !cfTokenInput.trim()}
+                  >
+                    {cfTokenSaving
+                      ? "Encrypting & saving…"
+                      : "Encrypt & save CLOUDFLARE_API_TOKEN to GitHub"}
+                  </button>
+                  {cfTokenEditing && (
+                    <button type="button" onClick={() => setCfTokenEditing(false)}>
+                      Cancel
+                    </button>
+                  )}
+                </div>
+                <span className="sub">
+                  Zero-knowledge: sealed in your browser using NaCl Curve25519 against your
+                  repository&apos;s public key. Ezzo servers only forward ciphertext that only
+                  GitHub Actions can decrypt.
+                </span>
+                {cfTokenError && (
+                  <div className="error" role="alert">
+                    {cfTokenError}
+                  </div>
+                )}
+              </form>
+            ))}
         </div>
       )}
       <ol className="steps">
@@ -309,6 +468,7 @@ export function CloudPreview({
   stackName,
   region,
   providers,
+  graph,
   ensureSaved,
   onClose,
 }: {
@@ -317,6 +477,7 @@ export function CloudPreview({
   region: string;
   /** The providers the stack deploys with, which decides what has to be set up first. */
   providers: RegistryProvider[];
+  graph?: Graph;
   ensureSaved: () => Promise<void>;
   onClose: () => void;
 }) {
@@ -601,7 +762,15 @@ export function CloudPreview({
           </section>
         )}
 
-        {preview && <ProviderAccess providers={providers} stackId={stackId} repo={preview.repo} />}
+        {preview && (
+          <ProviderAccess
+            providers={providers}
+            stackId={stackId}
+            stackName={stackName}
+            graph={graph}
+            repo={preview.repo}
+          />
+        )}
 
         {preview && (
           <section>

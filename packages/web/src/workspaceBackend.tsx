@@ -30,6 +30,19 @@ export type WorkspaceApi = typeof api & {
       cloudflareAccountId?: string;
     },
   ) => Promise<CloudAccessInfo>;
+  getGitHubSecretPublicKey?: (
+    stackId: string,
+    repoFullName: string,
+  ) => Promise<{ keyId: string; key: string }>;
+  putGitHubEncryptedSecret?: (
+    stackId: string,
+    body: {
+      repoFullName: string;
+      name: "CLOUDFLARE_API_TOKEN" | "VERCEL_API_TOKEN";
+      encryptedValue: string;
+      keyId: string;
+    },
+  ) => Promise<{ ok: true; name: string }>;
 };
 
 export interface WorkspaceSlotContext {

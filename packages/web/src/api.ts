@@ -268,6 +268,7 @@ export type CloudAccessInfo = {
   cloudflareAccountId: string | null;
   repoAwsRoleArn: string | null;
   repoCloudflareAccountId: string | null;
+  repoHasCloudflareToken?: boolean;
   roleName: string;
   cfnTemplateUrl?: string;
   awsQuickCreateUrl?: string;

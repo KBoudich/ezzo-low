@@ -1177,6 +1177,7 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
 
         let repoAwsRoleArn: string | null = null;
         let repoCloudflareAccountId: string | null = null;
+        let repoHasCloudflareToken = false;
         if (repoFullName && gitTokens) {
           const token = await gitTokens.getAccessToken(actor.userId, provider);
           if (token) {
@@ -1195,6 +1196,14 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
               });
             } catch {
               repoCloudflareAccountId = null;
+            }
+            try {
+              repoHasCloudflareToken = await userGitClient.hasRepoSecret(provider, token, {
+                repoFullName,
+                name: "CLOUDFLARE_API_TOKEN",
+              });
+            } catch {
+              repoHasCloudflareToken = false;
             }
           }
         }
@@ -1222,6 +1231,7 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
           cloudflareAccountId: repoCloudflareAccountId ?? previewEnv?.cloudflareAccountId ?? null,
           repoAwsRoleArn,
           repoCloudflareAccountId,
+          repoHasCloudflareToken,
           roleName,
           ...(cfnTemplateUrl ? { cfnTemplateUrl } : {}),
           ...(awsQuickCreateUrl ? { awsQuickCreateUrl } : {}),
@@ -1330,6 +1340,71 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
             repoCloudflareAccountId: body.cloudflareAccountId ?? null,
             roleName,
           });
+        },
+      )
+
+      .get("/rpc/git/github/stacks/:stackId/secret-key", async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+        if (!gitTokens) return c.json({ error: "Git OAuth integration not configured" }, 503);
+        const stackId = c.req.param("stackId");
+        const stack = await store.getStack(stackId);
+        if (!stack) return c.json({ error: "Stack not found" }, 404);
+        const membership = await store.getMembership(stack.orgId, actor.userId);
+        if (!membership) return c.json({ error: "Forbidden" }, 403);
+        const repoFullName = (c.req.query("repoFullName") ?? "").trim();
+        if (!repoFullName.includes("/")) return c.json({ error: "Invalid repoFullName" }, 400);
+        const token = await gitTokens.getAccessToken(actor.userId, "github");
+        if (!token) {
+          return c.json(
+            {
+              error: "No linked github OAuth account found",
+              code: "GIT_ACCOUNT_NOT_LINKED",
+              provider: "github",
+              requiredScopes: requiredGitScopesFor("github", "write"),
+            },
+            403,
+          );
+        }
+        const pub = await userGitClient.getGitHubSecretPublicKey(token, repoFullName);
+        return c.json(pub);
+      })
+
+      .put(
+        "/rpc/git/github/stacks/:stackId/secret",
+        zValidator(
+          "json",
+          z.object({
+            repoFullName: z.string().min(3).max(200),
+            name: z.enum(["CLOUDFLARE_API_TOKEN", "VERCEL_API_TOKEN"]),
+            encryptedValue: z.string().min(16).max(8192),
+            keyId: z.string().min(1).max(128),
+          }),
+        ),
+        async (c) => {
+          const actor = await resolveActor(c.req.raw);
+          if (!actor) return c.json({ error: "Unauthorized" }, 401);
+          if (!gitTokens) return c.json({ error: "Git OAuth integration not configured" }, 503);
+          const stackId = c.req.param("stackId");
+          const stack = await store.getStack(stackId);
+          if (!stack) return c.json({ error: "Stack not found" }, 404);
+          const membership = await store.getMembership(stack.orgId, actor.userId);
+          if (!membership) return c.json({ error: "Forbidden" }, 403);
+          const token = await gitTokens.getAccessToken(actor.userId, "github");
+          if (!token) {
+            return c.json(
+              {
+                error: "No linked github OAuth account found",
+                code: "GIT_ACCOUNT_NOT_LINKED",
+                provider: "github",
+                requiredScopes: requiredGitScopesFor("github", "write"),
+              },
+              403,
+            );
+          }
+          const body = c.req.valid("json");
+          await userGitClient.putGitHubEncryptedSecret(token, body);
+          return c.json({ ok: true, name: body.name });
         },
       )
 

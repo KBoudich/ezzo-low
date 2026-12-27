@@ -56,12 +56,41 @@ describe("1-Click CloudFormation OIDC template, GitHub variable sync & workspace
     const store = new MemoryControlPlaneStore();
     const rooms: RoomBroadcaster = { async broadcast() {}, async evict() {} };
     const repoVars = new Map<string, string>();
+    const repoSecrets = new Map<string, { encryptedValue: string; keyId: string }>();
     const repoFiles = new Map<string, string>();
 
     const userGitClient = createUserGitClient({
       fetchImpl: async (input, init) => {
         const url = String(input);
         const method = init?.method ?? "GET";
+        if (url.endsWith("/actions/secrets/public-key") && method === "GET") {
+          return new Response(
+            JSON.stringify({
+              key_id: "key_123",
+              key: "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+            }),
+            { status: 200 },
+          );
+        }
+        const secretMatch = url.match(/\/repos\/([^/]+\/[^/]+)\/actions\/secrets\/([^/?]+)$/);
+        if (secretMatch) {
+          const key = `${secretMatch[1]}:${decodeURIComponent(secretMatch[2]!)}`;
+          if (method === "GET") {
+            if (!repoSecrets.has(key)) return new Response("Not Found", { status: 404 });
+            return new Response(JSON.stringify({ name: secretMatch[2] }), { status: 200 });
+          }
+          if (method === "PUT") {
+            const body = JSON.parse(String(init?.body ?? "{}")) as {
+              encrypted_value: string;
+              key_id: string;
+            };
+            repoSecrets.set(key, {
+              encryptedValue: body.encrypted_value,
+              keyId: body.key_id,
+            });
+            return new Response(null, { status: 201 });
+          }
+        }
         const varMatch = url.match(/\/repos\/([^/]+\/[^/]+)\/actions\/variables(?:\/([^/?]+))?$/);
         if (varMatch) {
           const repoFull = varMatch[1]!;
@@ -238,5 +267,35 @@ describe("1-Click CloudFormation OIDC template, GitHub variable sync & workspace
     });
     expect(glCiCfOnly).not.toContain("AWS_OIDC_TOKEN");
     expect(glCiCfOnly).toContain("CLOUDFLARE_API_TOKEN");
+
+    // 6. Zero-knowledge GitHub public-key + sealed secret forwarding
+    const keyRes = await app.request(
+      `/rpc/git/github/stacks/${s1.stack.id}/secret-key?repoFullName=acme/hybrid-one`,
+      { headers: { "x-test-user": "u_alice" } },
+    );
+    expect(keyRes.status).toBe(200);
+    const pubKey = (await keyRes.json()) as { keyId: string; key: string };
+    expect(pubKey.keyId).toBe("key_123");
+
+    const putSecretRes = await app.request(`/rpc/git/github/stacks/${s1.stack.id}/secret`, {
+      method: "PUT",
+      headers: { "content-type": "application/json", "x-test-user": "u_alice" },
+      body: JSON.stringify({
+        repoFullName: "acme/hybrid-one",
+        name: "CLOUDFLARE_API_TOKEN",
+        encryptedValue: "c2VhbGVkX2NpcGhlcnRleHRfb25seV8xMjM0NTY3ODkw",
+        keyId: pubKey.keyId,
+      }),
+    });
+    expect(putSecretRes.status).toBe(200);
+    expect(repoSecrets.get("acme/hybrid-one:CLOUDFLARE_API_TOKEN")?.keyId).toBe("key_123");
+
+    const accessAfter = (await (
+      await app.request(
+        `/rpc/git/github/stacks/${s1.stack.id}/cloud-access?repoFullName=acme/hybrid-one`,
+        { headers: { "x-test-user": "u_alice" } },
+      )
+    ).json()) as { repoHasCloudflareToken: boolean };
+    expect(accessAfter.repoHasCloudflareToken).toBe(true);
   });
 });

@@ -30,10 +30,12 @@
     "@ezzo-low/preview": "workspace:*",
     "@ezzo-low/sync": "workspace:*",
     "@ezzo-low/templates": "workspace:*",
+    "@ezzo-low/trust": "workspace:*",
     "@xyflow/react": "^13.1.0",
     "esbuild-wasm": "^0.28.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "tweetsodium": "^0.0.4",
     "y-codemirror.next": "^0.3.6",
     "yjs": "^13.6.33"
   },

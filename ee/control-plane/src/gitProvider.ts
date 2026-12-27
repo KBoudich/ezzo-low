@@ -586,6 +586,67 @@ export function createUserGitClient(options: GitProviderOptions = {}) {
         });
       }
     },
+
+    /** Returns the repository's Libsodium public key for client-side sealed-box secret encryption (GitHub only). */
+    async getGitHubSecretPublicKey(
+      token: string,
+      repoFullName: string,
+    ): Promise<{ keyId: string; key: string }> {
+      const [owner, repo] = repoFullName.split("/");
+      if (!owner || !repo) throw new Error(`Invalid GitHub repo: ${repoFullName}`);
+      const res = await ghFetch<{ key_id: string; key: string }>(
+        token,
+        `/repos/${owner}/${repo}/actions/secrets/public-key`,
+      );
+      return { keyId: res.key_id, key: res.key };
+    },
+
+    /** Checks whether a repository secret exists (metadata only — GitHub never returns secret values). */
+    async hasRepoSecret(
+      provider: GitProviderKind,
+      token: string,
+      input: { repoFullName: string; name: string },
+    ): Promise<boolean> {
+      if (provider === "github") {
+        const [owner, repo] = input.repoFullName.split("/");
+        if (!owner || !repo) return false;
+        try {
+          await ghFetch(
+            token,
+            `/repos/${owner}/${repo}/actions/secrets/${encodeURIComponent(input.name)}`,
+          );
+          return true;
+        } catch (err) {
+          if (err instanceof Error && err.message.includes("(404)")) return false;
+          throw err;
+        }
+      }
+      const existing = await this.getRepoVariable("gitlab", token, input);
+      return existing !== null;
+    },
+
+    /**
+     * Forwards a browser-encrypted NaCl sealed-box secret to GitHub Actions Secrets.
+     * Ezzo servers only ever receive ciphertext encrypted to GitHub's repository public key.
+     */
+    async putGitHubEncryptedSecret(
+      token: string,
+      input: { repoFullName: string; name: string; encryptedValue: string; keyId: string },
+    ): Promise<void> {
+      const [owner, repo] = input.repoFullName.split("/");
+      if (!owner || !repo) throw new Error(`Invalid GitHub repo: ${input.repoFullName}`);
+      await ghFetch(
+        token,
+        `/repos/${owner}/${repo}/actions/secrets/${encodeURIComponent(input.name)}`,
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            encrypted_value: input.encryptedValue,
+            key_id: input.keyId,
+          }),
+        },
+      );
+    },
   };
 }
 

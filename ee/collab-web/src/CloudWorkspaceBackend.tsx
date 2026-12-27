@@ -988,6 +988,15 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
             body: JSON.stringify(body),
           });
         },
+        getGitHubSecretPublicKey: async (id, repoFullName) =>
+          cpRequest(
+            `/rpc/git/github/stacks/${encodeURIComponent(id)}/secret-key?repoFullName=${encodeURIComponent(repoFullName)}`,
+          ),
+        putGitHubEncryptedSecret: async (id, body) =>
+          cpRequest(`/rpc/git/github/stacks/${encodeURIComponent(id)}/secret`, {
+            method: "PUT",
+            body: JSON.stringify(body),
+          }),
       }
     : LocalLoopbackBackend.api;
 
