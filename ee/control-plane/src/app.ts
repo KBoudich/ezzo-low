@@ -112,6 +112,8 @@ export interface ControlPlaneOptions {
   stripeWebhookSecret?: string;
   /** Optional first-operator email to auto-bootstrap `platform_admins` when the table is empty. */
   platformAdminSeedEmail?: string;
+  /** Public read-only Amazon S3 base URL hosting static parameterized CFN OIDC templates. */
+  cfnTemplateS3BaseUrl?: string;
   /** Room JWT TTL in seconds (default: 300s / 5 minutes). */
   roomTokenTtlSeconds?: number;
   /**
@@ -1208,7 +1210,10 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
           }
         }
 
-        const origin = new URL(c.req.url).origin;
+        const cfnS3Base = (
+          options.cfnTemplateS3BaseUrl ??
+          "https://ezzo-low-cfn-templates.s3.eu-west-1.amazonaws.com/v1"
+        ).replace(/\/+$/, "");
         const isGitLab = provider === "gitlab";
         const roleName = owner
           ? `${isGitLab ? "ezzo-low-gitlab" : "ezzo-low-deploy"}-${owner}`.slice(0, 64)
@@ -1217,11 +1222,12 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
             : "ezzo-low-deploy";
         const cfnTemplateUrl = owner
           ? isGitLab
-            ? `${origin}/public/cfn/gitlab-oidc-role.json?namespace=${encodeURIComponent(owner)}&branch=${encodeURIComponent(branch)}&region=${encodeURIComponent(region)}`
-            : `${origin}/public/cfn/github-oidc-role.json?owner=${encodeURIComponent(owner)}&branch=${encodeURIComponent(branch)}&region=${encodeURIComponent(region)}`
+            ? `${cfnS3Base}/gitlab-oidc-role.json`
+            : `${cfnS3Base}/github-oidc-role.json`
           : undefined;
+        const ownerParamKey = isGitLab ? "param_GitLabNamespace" : "param_GitHubOwner";
         const awsQuickCreateUrl = cfnTemplateUrl
-          ? `https://console.aws.amazon.com/cloudformation/home?region=${encodeURIComponent(region)}#/stacks/quickcreate?templateURL=${encodeURIComponent(cfnTemplateUrl)}&stackName=${encodeURIComponent(roleName)}`
+          ? `https://console.aws.amazon.com/cloudformation/home?region=${encodeURIComponent(region)}#/stacks/quickcreate?templateURL=${encodeURIComponent(cfnTemplateUrl)}&stackName=${encodeURIComponent(roleName)}&${ownerParamKey}=${encodeURIComponent(owner)}&param_Branch=${encodeURIComponent(branch)}&param_RoleName=${encodeURIComponent(roleName)}`
           : undefined;
 
         return c.json({

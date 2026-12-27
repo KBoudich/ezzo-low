@@ -69,6 +69,8 @@ export interface ControlPlaneWorkerEnv extends CollabEnv {
   TURNSTILE_SECRET?: string;
   /** Optional first-operator email to auto-bootstrap `platform_admins` when the table is empty. */
   PLATFORM_ADMIN_SEED_EMAIL?: string;
+  /** Optional public Amazon S3 base URL hosting static parameterized CFN OIDC templates. */
+  CFN_TEMPLATE_S3_BASE_URL?: string;
 }
 
 function applyCors(request: Request, response: Response, allowedOriginsRaw?: string): Response {
@@ -459,6 +461,9 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
         ...(env.STRIPE_WEBHOOK_SECRET ? { stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET } : {}),
         ...(env.PLATFORM_ADMIN_SEED_EMAIL
           ? { platformAdminSeedEmail: env.PLATFORM_ADMIN_SEED_EMAIL }
+          : {}),
+        ...(env.CFN_TEMPLATE_S3_BASE_URL
+          ? { cfnTemplateS3BaseUrl: env.CFN_TEMPLATE_S3_BASE_URL }
           : {}),
         resolveActor: async (req) => {
           const session = await auth.api.getSession({ headers: req.headers });

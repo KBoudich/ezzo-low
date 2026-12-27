@@ -1,3 +1,5 @@
+import { sstDeployPolicy } from "./sst-policy";
+
 /**
  * Allow one branch, environment, or pull-request subject for the repository. With
  * `{ pullRequests: true }`, anyone who can push a branch to the repository can open
@@ -192,4 +194,138 @@ export function oidcRoleTemplate(options: OidcRoleTemplateOptions): Template {
 /** Serializes a CloudFormation template to JSON for download or inspection. */
 export function toJson(template: Template): string {
   return JSON.stringify(template, null, 2);
+}
+
+/**
+ * Produces a static, parameterized CloudFormation template suitable for hosting in a public
+ * read-only Amazon S3 bucket and launching via AWS CloudFormation Quick-Create URLs
+ * (`#/stacks/quickcreate?templateURL=https://...s3.../v1/...&param_GitHubOwner=...`).
+ *
+ * Uses `${AWS::AccountId}`, `${AWS::Region}`, and `${AWS::Partition}` so the same audited
+ * template works across any user's AWS account and region without dynamic template generation.
+ */
+export function parameterizedOidcRoleTemplate(provider: "github" | "gitlab"): Template {
+  const isGitLab = provider === "gitlab";
+  const host = isGitLab ? "gitlab.com" : "token.actions.githubusercontent.com";
+  const audience = isGitLab ? "https://sts.amazonaws.com" : "sts.amazonaws.com";
+  const ownerParam = isGitLab ? "GitLabNamespace" : "GitHubOwner";
+  const defaultRoleName = isGitLab ? "ezzo-low-gitlab" : "ezzo-low-deploy";
+
+  const basePolicy = sstDeployPolicy({ account: "000000000000", region: "eu-west-1" });
+  const portablePolicy = {
+    ...basePolicy,
+    Statement: basePolicy.Statement.map((stmt) => ({
+      ...stmt,
+      Resource: stmt.Resource.map((res) => {
+        if (res.includes("000000000000") || res.includes("eu-west-1")) {
+          return {
+            "Fn::Sub": res
+              .replaceAll("000000000000", "$" + "{AWS::AccountId}")
+              .replaceAll("eu-west-1", "$" + "{AWS::Region}"),
+          };
+        }
+        return res;
+      }),
+    })),
+  };
+
+  return {
+    AWSTemplateFormatVersion: "2010-09-09",
+    Description: isGitLab
+      ? "Ezzo Low - GitLab CI OIDC deploy role for SST v4"
+      : "Ezzo Low - GitHub Actions OIDC deploy role for SST v4",
+    Parameters: {
+      [ownerParam]: {
+        Type: "String",
+        AllowedPattern: "^[A-Za-z0-9_.-]{1,64}$",
+        ConstraintDescription: isGitLab
+          ? "Must be a valid GitLab username or top-level group name."
+          : "Must be a valid GitHub username or organization name.",
+        Description: isGitLab
+          ? "GitLab username or group allowed to assume this deploy role."
+          : "GitHub username or organization allowed to assume this deploy role.",
+      },
+      Branch: {
+        Type: "String",
+        Default: "main",
+        AllowedPattern: "^[^:*]+$",
+        ConstraintDescription: "Branch name cannot contain ':' or '*'.",
+        Description: "Git branch allowed to assume this deploy role.",
+      },
+      RoleName: {
+        Type: "String",
+        Default: defaultRoleName,
+        AllowedPattern: "^[A-Za-z0-9_.-]{1,64}$",
+        ConstraintDescription: "Must be a valid IAM role name (1-64 characters).",
+        Description: "Name of the IAM deploy role to create in your AWS account.",
+      },
+      CreateOidcProvider: {
+        Type: "String",
+        AllowedValues: ["true", "false"],
+        Default: "true",
+        Description: `Set to false if your AWS account already has the ${host} OIDC identity provider.`,
+      },
+    },
+    Conditions: {
+      CreateProviderCondition: { "Fn::Equals": [{ Ref: "CreateOidcProvider" }, "true"] },
+    },
+    Resources: {
+      OidcProvider: {
+        Type: "AWS::IAM::OIDCProvider",
+        Condition: "CreateProviderCondition",
+        DeletionPolicy: "Retain",
+        UpdateReplacePolicy: "Retain",
+        Properties: {
+          Url: `https://${host}`,
+          ClientIdList: [audience],
+        },
+      },
+      DeployRole: {
+        Type: "AWS::IAM::Role",
+        Properties: {
+          RoleName: { Ref: "RoleName" },
+          MaxSessionDuration: 3600,
+          Policies: [{ PolicyName: "sst-deploy", PolicyDocument: portablePolicy }],
+          AssumeRolePolicyDocument: {
+            Version: "2012-10-17",
+            Statement: [
+              {
+                Effect: "Allow",
+                Principal: {
+                  Federated: {
+                    "Fn::If": [
+                      "CreateProviderCondition",
+                      { "Fn::GetAtt": ["OidcProvider", "Arn"] },
+                      {
+                        "Fn::Sub": `arn:\${AWS::Partition}:iam::\${AWS::AccountId}:oidc-provider/${host}`,
+                      },
+                    ],
+                  },
+                },
+                Action: "sts:AssumeRoleWithWebIdentity",
+                Condition: {
+                  StringEquals: {
+                    [`${host}:aud`]: audience,
+                  },
+                  StringLike: {
+                    [`${host}:sub`]: {
+                      "Fn::Sub": isGitLab
+                        ? `project_path:\${GitLabNamespace}/*:ref_type:branch:ref:\${Branch}`
+                        : `repo:\${GitHubOwner}/*:ref:refs/heads/\${Branch}`,
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+    },
+    Outputs: {
+      RoleArn: {
+        Description: "Copy this Role ARN into Ezzo Low (Step 2) to enable cloud previews.",
+        Value: { "Fn::GetAtt": ["DeployRole", "Arn"] },
+      },
+    },
+  };
 }

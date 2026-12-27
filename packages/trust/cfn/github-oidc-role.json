@@ -1,0 +1,202 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Ezzo Low - GitHub Actions OIDC deploy role for SST v4",
+  "Parameters": {
+    "GitHubOwner": {
+      "Type": "String",
+      "AllowedPattern": "^[A-Za-z0-9_.-]{1,64}$",
+      "ConstraintDescription": "Must be a valid GitHub username or organization name.",
+      "Description": "GitHub username or organization allowed to assume this deploy role."
+    },
+    "Branch": {
+      "Type": "String",
+      "Default": "main",
+      "AllowedPattern": "^[^:*]+$",
+      "ConstraintDescription": "Branch name cannot contain ':' or '*'.",
+      "Description": "Git branch allowed to assume this deploy role."
+    },
+    "RoleName": {
+      "Type": "String",
+      "Default": "ezzo-low-deploy",
+      "AllowedPattern": "^[A-Za-z0-9_.-]{1,64}$",
+      "ConstraintDescription": "Must be a valid IAM role name (1-64 characters).",
+      "Description": "Name of the IAM deploy role to create in your AWS account."
+    },
+    "CreateOidcProvider": {
+      "Type": "String",
+      "AllowedValues": ["true", "false"],
+      "Default": "true",
+      "Description": "Set to false if your AWS account already has the token.actions.githubusercontent.com OIDC identity provider."
+    }
+  },
+  "Conditions": {
+    "CreateProviderCondition": {
+      "Fn::Equals": [
+        {
+          "Ref": "CreateOidcProvider"
+        },
+        "true"
+      ]
+    }
+  },
+  "Resources": {
+    "OidcProvider": {
+      "Type": "AWS::IAM::OIDCProvider",
+      "Condition": "CreateProviderCondition",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "Url": "https://token.actions.githubusercontent.com",
+        "ClientIdList": ["sts.amazonaws.com"]
+      }
+    },
+    "DeployRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": {
+          "Ref": "RoleName"
+        },
+        "MaxSessionDuration": 3600,
+        "Policies": [
+          {
+            "PolicyName": "sst-deploy",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "ManageBootstrapStateBucket",
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:CreateBucket",
+                    "s3:PutBucketVersioning",
+                    "s3:PutBucketNotification",
+                    "s3:PutBucketPolicy",
+                    "s3:DeleteObject",
+                    "s3:GetObject",
+                    "s3:ListBucket",
+                    "s3:PutObject",
+                    "s3:DeleteObjectVersion",
+                    "s3:ListBucketVersions"
+                  ],
+                  "Resource": ["arn:aws:s3:::sst-state-*"]
+                },
+                {
+                  "Sid": "ManageBootstrapAssetBucket",
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:CreateBucket",
+                    "s3:PutBucketVersioning",
+                    "s3:PutBucketNotification",
+                    "s3:PutBucketPolicy",
+                    "s3:DeleteObject",
+                    "s3:GetObject",
+                    "s3:ListBucket",
+                    "s3:PutObject"
+                  ],
+                  "Resource": ["arn:aws:s3:::sst-asset-*"]
+                },
+                {
+                  "Sid": "ManageBootstrapECRRepo",
+                  "Effect": "Allow",
+                  "Action": ["ecr:CreateRepository", "ecr:DescribeRepositories"],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:aws:ecr:${AWS::Region}:${AWS::AccountId}:repository/sst-asset"
+                    }
+                  ]
+                },
+                {
+                  "Sid": "ManageBootstrapSSMParameter",
+                  "Effect": "Allow",
+                  "Action": ["ssm:GetParameters", "ssm:PutParameter"],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/sst/passphrase/*"
+                    },
+                    {
+                      "Fn::Sub": "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/sst/bootstrap"
+                    }
+                  ]
+                },
+                {
+                  "Sid": "Deployments",
+                  "Effect": "Allow",
+                  "Action": ["*"],
+                  "Resource": ["*"]
+                },
+                {
+                  "Sid": "ManageSecrets",
+                  "Effect": "Allow",
+                  "Action": [
+                    "ssm:DeleteParameter",
+                    "ssm:GetParameter",
+                    "ssm:GetParameters",
+                    "ssm:GetParametersByPath",
+                    "ssm:PutParameter",
+                    "ssm:AddTagsToResource",
+                    "ssm:ListTagsForResource"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/sst/*"
+                    }
+                  ]
+                },
+                {
+                  "Sid": "LiveLambdaSocketConnection",
+                  "Effect": "Allow",
+                  "Action": [
+                    "appsync:EventSubscribe",
+                    "appsync:EventPublish",
+                    "appsync:EventConnect"
+                  ],
+                  "Resource": ["*"]
+                }
+              ]
+            }
+          }
+        ],
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Federated": {
+                  "Fn::If": [
+                    "CreateProviderCondition",
+                    {
+                      "Fn::GetAtt": ["OidcProvider", "Arn"]
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"
+                    }
+                  ]
+                }
+              },
+              "Action": "sts:AssumeRoleWithWebIdentity",
+              "Condition": {
+                "StringEquals": {
+                  "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
+                },
+                "StringLike": {
+                  "token.actions.githubusercontent.com:sub": {
+                    "Fn::Sub": "repo:${GitHubOwner}/*:ref:refs/heads/${Branch}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "RoleArn": {
+      "Description": "Copy this Role ARN into Ezzo Low (Step 2) to enable cloud previews.",
+      "Value": {
+        "Fn::GetAtt": ["DeployRole", "Arn"]
+      }
+    }
+  }
+}
