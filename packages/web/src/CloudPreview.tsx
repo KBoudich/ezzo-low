@@ -111,6 +111,7 @@ export function ProviderAccess({
   const [cfAccountId, setCfAccountId] = useState("");
   const [savedCfId, setSavedCfId] = useState<string | null>(null);
   const [repoCfId, setRepoCfId] = useState<string | null>(null);
+  const [gitProvider, setGitProvider] = useState<"github" | "gitlab">("github");
   const [cfSaving, setCfSaving] = useState(false);
   const [cfError, setCfError] = useState<string>();
   const repoFullName = repo ? `${repo.owner}/${repo.name}` : "";
@@ -121,6 +122,7 @@ export function ProviderAccess({
     void api
       .cloudAccess(stackId, { ...(repoFullName ? { repoFullName } : {}) })
       .then((info) => {
+        if (info.provider) setGitProvider(info.provider);
         setSavedCfId(info.cloudflareAccountId);
         setRepoCfId(info.repoCloudflareAccountId);
         if (info.cloudflareAccountId) setCfAccountId(info.cloudflareAccountId);
@@ -137,8 +139,11 @@ export function ProviderAccess({
   // With AWS the deploy job is not in a GitHub environment: the AWS role the designer makes trusts the default
   // branch, not environments. So the secrets are repository secrets, and a production deploy is not held for approval.
   const environments = !providers.includes("aws");
+  const gitLabel = gitProvider === "gitlab" ? "GitLab" : "GitHub";
   const secretsUrl = repo
-    ? `https://github.com/${repo.owner}/${repo.name}/settings/secrets/actions/new`
+    ? gitProvider === "gitlab"
+      ? `https://gitlab.com/${repo.owner}/${repo.name}/-/settings/ci_cd`
+      : `https://github.com/${repo.owner}/${repo.name}/settings/secrets/actions/new`
     : undefined;
 
   const saveCfAccount = async () => {
@@ -167,12 +172,12 @@ export function ProviderAccess({
   return (
     <section>
       <h3>
-        {providers.includes("aws") ? "2b" : "2"} · Give GitHub access to {list(labels)}
+        {providers.includes("aws") ? "2b" : "2"} · Give {gitLabel} access to {list(labels)}
       </h3>
       <div className="sub">
-        {secretProviders.length > 1 ? "These cannot" : `${labels[0]} cannot`} sign GitHub in without
-        a secret, so a deploy uses credentials that you create once. They are kept as secrets of the
-        repository
+        {secretProviders.length > 1 ? "These cannot" : `${labels[0]} cannot`} sign {gitLabel} in
+        without a secret, so a deploy uses credentials that you create once. They are kept as
+        secrets of the repository
         {environments && (
           <>
             , in the environments <b>preview</b> and <b>production</b>
@@ -184,7 +189,7 @@ export function ProviderAccess({
         <div className="setup-form" style={{ marginTop: 8, marginBottom: 8 }}>
           {repoCfId ? (
             <div className="identity" role="status">
-              <b>Cloudflare Account ID configured in GitHub</b>
+              <b>Cloudflare Account ID configured in {gitLabel}</b>
               <span className="sub break">
                 <code>CLOUDFLARE_DEFAULT_ACCOUNT_ID = {repoCfId}</code> (reused across future
                 stacks)
@@ -199,7 +204,7 @@ export function ProviderAccess({
               }}
             >
               <label className="field stacked">
-                <span>Cloudflare Account ID (32-char hex — saved to GitHub automatically)</span>
+                <span>Cloudflare Account ID (32-char hex — saved to {gitLabel} automatically)</span>
                 <input
                   type="text"
                   value={cfAccountId}
@@ -209,8 +214,8 @@ export function ProviderAccess({
               </label>
               <button type="submit" className="primary" disabled={cfSaving || !cfAccountId.trim()}>
                 {cfSaving
-                  ? "Saving to GitHub…"
-                  : "Save & set CLOUDFLARE_DEFAULT_ACCOUNT_ID in GitHub"}
+                  ? `Saving to ${gitLabel}…`
+                  : `Save & set CLOUDFLARE_DEFAULT_ACCOUNT_ID in ${gitLabel}`}
               </button>
               {cfError && (
                 <div className="error" role="alert">
@@ -246,9 +251,12 @@ export function ProviderAccess({
           <li>
             Open{" "}
             <a href={secretsUrl} target="_blank" rel="noreferrer noopener">
-              GitHub Repository Secrets →
+              {gitProvider === "gitlab"
+                ? "GitLab CI/CD Variables →"
+                : "GitHub Repository Secrets →"}
             </a>{" "}
             and add <code>CLOUDFLARE_API_TOKEN</code>
+            {gitProvider === "gitlab" ? " (masked)" : ""}
             {!repoCfId ? (
               <>
                 {" "}

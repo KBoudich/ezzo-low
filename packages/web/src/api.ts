@@ -262,6 +262,7 @@ export const api = {
 };
 
 export type CloudAccessInfo = {
+  provider?: "github" | "gitlab";
   awsRoleArn: string | null;
   awsAccountId: string | null;
   cloudflareAccountId: string | null;

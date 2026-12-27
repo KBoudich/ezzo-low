@@ -234,13 +234,15 @@ export function AwsAccess({
       }
     };
 
+    const gitLabel = cloudAccess?.provider === "gitlab" ? "GitLab" : "GitHub";
     if (cloudAccess?.repoAwsRoleArn && !cloudEditing) {
       return (
         <div className="identity" role="status">
           <b>AWS OIDC access is ready</b>
           <span className="sub break">
-            <code>AWS_ROLE_ARN</code> is set in GitHub to <code>{cloudAccess.repoAwsRoleArn}</code>.
-            Saved on your workspace so future stacks reuse it automatically.
+            <code>AWS_ROLE_ARN</code> is set in {gitLabel} to{" "}
+            <code>{cloudAccess.repoAwsRoleArn}</code>. Saved on your workspace so future stacks
+            reuse it automatically.
           </span>
           <div className="actions">
             <button type="button" onClick={() => setCloudEditing(true)}>
@@ -253,7 +255,10 @@ export function AwsAccess({
 
     const savedWorkspaceRole = cloudAccess?.awsRoleArn;
     const stackName =
-      cloudAccess?.roleName ?? (repo ? `ezzo-low-deploy-${repo.owner}` : "ezzo-low-deploy");
+      cloudAccess?.roleName ??
+      (repo
+        ? `${cloudAccess?.provider === "gitlab" ? "ezzo-low-gitlab" : "ezzo-low-deploy"}-${repo.owner}`
+        : "ezzo-low-deploy");
     const cliCommand = cloudAccess?.cfnTemplateUrl
       ? `curl -fsSL "${cloudAccess.cfnTemplateUrl}" -o /tmp/ezzo-oidc.json && aws cloudformation deploy --stack-name ${stackName} --template-file /tmp/ezzo-oidc.json --capabilities CAPABILITY_NAMED_IAM --region ${region || "eu-west-1"}`
       : undefined;
@@ -262,8 +267,8 @@ export function AwsAccess({
       <div className="setup-form">
         <div className="sub">
           Ezzo Cloud never stores AWS keys. Create one reusable OIDC deploy role in your AWS account
-          (shared across all your repositories on <b>{branch}</b>), and Ezzo sets{" "}
-          <code>AWS_ROLE_ARN</code> on GitHub automatically.
+          (shared across all your {gitLabel} repositories on <b>{branch}</b>), and Ezzo sets{" "}
+          <code>AWS_ROLE_ARN</code> on {gitLabel} automatically.
         </div>
 
         {savedWorkspaceRole && (
@@ -322,7 +327,7 @@ export function AwsAccess({
           </li>
           <li>
             Paste the stack&apos;s <b>RoleArn</b> output (or your 12-digit AWS Account ID) below —
-            Ezzo sets <code>AWS_ROLE_ARN</code> in GitHub automatically and saves it for future
+            Ezzo sets <code>AWS_ROLE_ARN</code> in {gitLabel} automatically and saves it for future
             stacks:
           </li>
         </ol>
@@ -349,7 +354,7 @@ export function AwsAccess({
               className="primary"
               disabled={cloudSaving || !cloudInput.trim() || !repoFullName}
             >
-              {cloudSaving ? "Saving to GitHub…" : "Save & set AWS_ROLE_ARN in GitHub"}
+              {cloudSaving ? `Saving to ${gitLabel}…` : `Save & set AWS_ROLE_ARN in ${gitLabel}`}
             </button>
             {cloudEditing && (
               <button type="button" onClick={() => setCloudEditing(false)}>

@@ -591,6 +591,127 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         });
       })
 
+      .get("/public/cfn/gitlab-oidc-role.json", (c) => {
+        const namespace = (c.req.query("namespace") ?? c.req.query("owner") ?? "").trim();
+        const branch = (c.req.query("branch") ?? "main").trim() || "main";
+        const region = (c.req.query("region") ?? "eu-west-1").trim() || "eu-west-1";
+        const createProvider = c.req.query("createProvider") !== "false";
+        if (!/^[A-Za-z0-9_.-]{1,64}$/.test(namespace)) {
+          return c.json({ error: "Invalid GitLab namespace" }, 400);
+        }
+        if (!branch || branch.includes(":") || branch.includes("*")) {
+          return c.json({ error: "Invalid branch name" }, 400);
+        }
+        if (!/^[a-z]{2}(?:-[a-z]+)+-\d$/.test(region)) {
+          return c.json({ error: "Invalid AWS region" }, 400);
+        }
+        const roleName = `ezzo-low-gitlab-${namespace}`.slice(0, 64);
+        const basePolicy = sstDeployPolicy({ account: "000000000000", region });
+        const portablePolicy = {
+          ...basePolicy,
+          Statement: basePolicy.Statement.map((stmt) => ({
+            ...stmt,
+            Resource: stmt.Resource.map((res) =>
+              res.includes("000000000000")
+                ? { "Fn::Sub": res.replace("000000000000", "$" + "{AWS::AccountId}") }
+                : res,
+            ),
+          })),
+        };
+        const template = {
+          AWSTemplateFormatVersion: "2010-09-09",
+          Description: "GitLab CI OIDC deploy role for ezzo-low SST v4 stacks",
+          Parameters: {
+            CreateOidcProvider: {
+              Type: "String",
+              AllowedValues: ["true", "false"],
+              Default: createProvider ? "true" : "false",
+              Description:
+                "Set true only if this AWS account does not already have the GitLab OIDC provider.",
+            },
+            ExistingProviderArn: {
+              Type: "String",
+              Default: "",
+              Description: "ARN of the existing GitLab OIDC provider when creation is disabled.",
+            },
+          },
+          Rules: {
+            ExistingProviderRequiredWhenReusing: {
+              RuleCondition: { "Fn::Equals": [{ Ref: "CreateOidcProvider" }, "false"] },
+              Assertions: [
+                {
+                  Assert: { "Fn::Not": [{ "Fn::Equals": [{ Ref: "ExistingProviderArn" }, ""] }] },
+                  AssertDescription:
+                    "ExistingProviderArn must be provided when CreateOidcProvider is false.",
+                },
+              ],
+            },
+          },
+          Conditions: {
+            CreateProviderCondition: { "Fn::Equals": [{ Ref: "CreateOidcProvider" }, "true"] },
+          },
+          Resources: {
+            GitLabOidcProvider: {
+              Type: "AWS::IAM::OIDCProvider",
+              Condition: "CreateProviderCondition",
+              DeletionPolicy: "Retain",
+              UpdateReplacePolicy: "Retain",
+              Properties: {
+                Url: "https://gitlab.com",
+                ClientIdList: ["https://sts.amazonaws.com"],
+              },
+            },
+            DeployRole: {
+              Type: "AWS::IAM::Role",
+              Properties: {
+                RoleName: roleName,
+                MaxSessionDuration: 3600,
+                Policies: [{ PolicyName: "sst-deploy", PolicyDocument: portablePolicy }],
+                AssumeRolePolicyDocument: {
+                  Version: "2012-10-17",
+                  Statement: [
+                    {
+                      Effect: "Allow",
+                      Principal: {
+                        Federated: {
+                          "Fn::If": [
+                            "CreateProviderCondition",
+                            { "Fn::GetAtt": ["GitLabOidcProvider", "Arn"] },
+                            { Ref: "ExistingProviderArn" },
+                          ],
+                        },
+                      },
+                      Action: "sts:AssumeRoleWithWebIdentity",
+                      Condition: {
+                        StringEquals: {
+                          "gitlab.com:aud": "https://sts.amazonaws.com",
+                        },
+                        StringLike: {
+                          "gitlab.com:sub": `project_path:${namespace}/*:ref_type:branch:ref:${branch}`,
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+          Outputs: {
+            RoleArn: {
+              Description: "Role ARN for the GitLab CI deployment pipeline",
+              Value: { "Fn::GetAtt": ["DeployRole", "Arn"] },
+            },
+          },
+        };
+        return new Response(toJson(template), {
+          status: 200,
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "public, max-age=300",
+          },
+        });
+      })
+
       .post("/rpc/orgs/bootstrap", async (c) => {
         const actor = await resolveActor(c.req.raw);
         if (!actor) return c.json({ error: "Unauthorized" }, 401);
@@ -1079,15 +1200,23 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         }
 
         const origin = new URL(c.req.url).origin;
-        const roleName = owner ? `ezzo-low-deploy-${owner}`.slice(0, 64) : "ezzo-low-deploy";
+        const isGitLab = provider === "gitlab";
+        const roleName = owner
+          ? `${isGitLab ? "ezzo-low-gitlab" : "ezzo-low-deploy"}-${owner}`.slice(0, 64)
+          : isGitLab
+            ? "ezzo-low-gitlab"
+            : "ezzo-low-deploy";
         const cfnTemplateUrl = owner
-          ? `${origin}/public/cfn/github-oidc-role.json?owner=${encodeURIComponent(owner)}&branch=${encodeURIComponent(branch)}&region=${encodeURIComponent(region)}`
+          ? isGitLab
+            ? `${origin}/public/cfn/gitlab-oidc-role.json?namespace=${encodeURIComponent(owner)}&branch=${encodeURIComponent(branch)}&region=${encodeURIComponent(region)}`
+            : `${origin}/public/cfn/github-oidc-role.json?owner=${encodeURIComponent(owner)}&branch=${encodeURIComponent(branch)}&region=${encodeURIComponent(region)}`
           : undefined;
         const awsQuickCreateUrl = cfnTemplateUrl
           ? `https://console.aws.amazon.com/cloudformation/home?region=${encodeURIComponent(region)}#/stacks/quickcreate?templateURL=${encodeURIComponent(cfnTemplateUrl)}&stackName=${encodeURIComponent(roleName)}`
           : undefined;
 
         return c.json({
+          provider,
           awsRoleArn: repoAwsRoleArn ?? previewEnv?.oidcRoleArn ?? null,
           awsAccountId: previewEnv?.awsAccountId ?? null,
           cloudflareAccountId: repoCloudflareAccountId ?? previewEnv?.cloudflareAccountId ?? null,
@@ -1135,7 +1264,11 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
 
           const body = c.req.valid("json");
           const [owner = ""] = body.repoFullName.split("/");
-          const roleName = `ezzo-low-deploy-${owner}`.slice(0, 64);
+          const isGitLab = provider === "gitlab";
+          const roleName = `${isGitLab ? "ezzo-low-gitlab" : "ezzo-low-deploy"}-${owner}`.slice(
+            0,
+            64,
+          );
           const resolvedRoleArn =
             body.awsRoleArn ??
             (body.awsAccountId && owner
@@ -1189,6 +1322,7 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
           }
 
           return c.json({
+            provider,
             awsRoleArn: nextOidcRoleArn ?? null,
             awsAccountId: nextAwsAccountId ?? null,
             cloudflareAccountId: nextCfAccountId ?? null,

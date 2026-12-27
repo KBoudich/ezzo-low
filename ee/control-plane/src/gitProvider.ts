@@ -403,9 +403,17 @@ export function createUserGitClient(options: GitProviderOptions = {}) {
       );
       const branch = input.branch ?? project.default_branch ?? "main";
       const ciFilePath = ".gitlab-ci.yml";
+      const providers = providersForGraph(input.graph);
       const filesToWrite = [
         ...Object.entries(generated).map(([path, content]) => ({ path, content })),
-        { path: ciFilePath, content: generateGitLabCiYaml({ stackName: input.stackName }) },
+        {
+          path: ciFilePath,
+          content: generateGitLabCiYaml({
+            stackName: input.stackName,
+            awsRegion: input.graph.app.region || "eu-west-1",
+            providers,
+          }),
+        },
       ];
       const actions = await Promise.all(
         filesToWrite.map(async (f) => {

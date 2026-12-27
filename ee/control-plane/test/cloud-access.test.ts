@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { generateRoomSigningKeyPair } from "@ezzo-low/collab/auth";
 import { createControlPlaneApp, type RoomBroadcaster } from "../src/app";
+import { generateGitLabCiYaml } from "../src/gitlabMirror";
 import {
   createUserGitClient,
   type GitTokenResolver,
@@ -190,5 +191,52 @@ describe("1-Click CloudFormation OIDC template, GitHub variable sync & workspace
     expect(workflow).toContain("vars.AWS_ROLE_ARN");
     expect(workflow).toContain("CLOUDFLARE_API_TOKEN");
     expect(workflow).toContain("CLOUDFLARE_DEFAULT_ACCOUNT_ID");
+
+    // 5. GitLab public CloudFormation OIDC template + Hybrid .gitlab-ci.yml
+    const glCfnRes = await app.request(
+      "/public/cfn/gitlab-oidc-role.json?namespace=acme&branch=main&region=eu-west-1",
+    );
+    expect(glCfnRes.status).toBe(200);
+    const glCfn = (await glCfnRes.json()) as {
+      Resources: {
+        GitLabOidcProvider: { Properties: { Url: string; ClientIdList: string[] } };
+        DeployRole: {
+          Properties: {
+            RoleName: string;
+            AssumeRolePolicyDocument: {
+              Statement: Array<{ Condition: { StringLike: Record<string, string> } }>;
+            };
+          };
+        };
+      };
+    };
+    expect(glCfn.Resources.GitLabOidcProvider.Properties.Url).toBe("https://gitlab.com");
+    expect(glCfn.Resources.GitLabOidcProvider.Properties.ClientIdList).toEqual([
+      "https://sts.amazonaws.com",
+    ]);
+    expect(glCfn.Resources.DeployRole.Properties.RoleName).toBe("ezzo-low-gitlab-acme");
+    expect(
+      glCfn.Resources.DeployRole.Properties.AssumeRolePolicyDocument.Statement[0]?.Condition
+        .StringLike["gitlab.com:sub"],
+    ).toBe("project_path:acme/*:ref_type:branch:ref:main");
+
+    const glCiHybrid = generateGitLabCiYaml({
+      stackName: "Hybrid GL",
+      awsRegion: "eu-west-1",
+      providers: ["aws", "cloudflare"],
+    });
+    expect(glCiHybrid).toContain("AWS_OIDC_TOKEN:");
+    expect(glCiHybrid).toContain("AWS_WEB_IDENTITY_TOKEN_FILE=/tmp/aws-oidc-token");
+    expect(glCiHybrid).toContain('export AWS_REGION="eu-west-1"');
+    expect(glCiHybrid).toContain("CLOUDFLARE_API_TOKEN");
+    expect(glCiHybrid).toContain("CLOUDFLARE_DEFAULT_ACCOUNT_ID");
+    expect(glCiHybrid).not.toContain("--frozen-lockfile");
+
+    const glCiCfOnly = generateGitLabCiYaml({
+      stackName: "Links GL",
+      providers: ["cloudflare"],
+    });
+    expect(glCiCfOnly).not.toContain("AWS_OIDC_TOKEN");
+    expect(glCiCfOnly).toContain("CLOUDFLARE_API_TOKEN");
   });
 });
