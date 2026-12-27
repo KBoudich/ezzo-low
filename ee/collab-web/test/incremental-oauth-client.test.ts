@@ -81,9 +81,12 @@ describe("CloudWorkspaceBackend incremental OAuth escalation", () => {
     expect(linkCall).toBeDefined();
     expect(linkCall?.body).toMatchObject({
       provider: "github",
-      scopes: ["read:user", "user:email", "repo", "workflow"],
-      callbackURL: "https://low.ezzo.app/#/stack/stk_1",
+      scopes: ["repo", "workflow"],
+      callbackURL: "https://low.ezzo.app/?cloud=1&git_reconnected=github#/stack/stk_1",
     });
+    expect(String((linkCall?.body as { errorCallbackURL?: string })?.errorCallbackURL)).toContain(
+      "cloud=1",
+    );
     expect(String((linkCall?.body as { errorCallbackURL?: string })?.errorCallbackURL)).toContain(
       "git_oauth_error=access_denied",
     );

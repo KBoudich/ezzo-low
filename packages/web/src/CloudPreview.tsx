@@ -486,23 +486,34 @@ export function CloudPreview({
   const [github, setGithub] = useState<GithubStatus>();
   const [role, setRole] = useState<AwsRoleStatus>();
   const [error, setError] = useState<string>();
+  const [notice, setNotice] = useState<string>();
   const [needsReauthProvider, setNeedsReauthProvider] = useState<"github" | "gitlab">();
   const [owner, setOwner] = useState("");
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [understood, setUnderstood] = useState(false);
 
-  // Surface cancelled/denied incremental OAuth escalation without disrupting the active session.
+  // Surface OAuth return state (success or cancelled/denied) without disrupting the active session.
   useEffect(() => {
     try {
       const url = new URL(window.location.href);
       const oauthErr = url.searchParams.get("git_oauth_error") ?? url.searchParams.get("error");
+      const reconnected = url.searchParams.get("git_reconnected");
+      const hasCloud = url.searchParams.has("cloud");
       if (oauthErr) {
         setError(
           oauthErr === "access_denied"
             ? "Repository authorization was cancelled or denied. Your workspace session is still active — authorize anytime when you are ready to connect, push, or deploy."
             : `Repository authorization did not complete (${oauthErr}). Your workspace session is still active.`,
         );
+      } else if (reconnected) {
+        setNotice(
+          `${reconnected === "gitlab" ? "GitLab" : "GitHub"} reconnected with repository & workflow permissions.`,
+        );
+      }
+      if (oauthErr || reconnected || hasCloud) {
+        url.searchParams.delete("cloud");
+        url.searchParams.delete("git_reconnected");
         url.searchParams.delete("git_oauth_error");
         url.searchParams.delete("error");
         url.searchParams.delete("error_description");
@@ -586,6 +597,32 @@ export function CloudPreview({
       </div>
 
       <aside className="ds-side">
+        {notice && (
+          <div
+            role="status"
+            style={{
+              padding: "8px 10px",
+              borderRadius: 6,
+              border: "1px solid var(--ok)",
+              background: "color-mix(in srgb, var(--ok) 12%, transparent)",
+              fontSize: 12,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+            }}
+          >
+            <span>{notice}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(undefined)}
+              aria-label="Dismiss notification"
+              style={{ padding: "2px 6px", fontSize: 11 }}
+            >
+              ×
+            </button>
+          </div>
+        )}
         {error && (
           <div className="error" role="alert">
             <div>{error}</div>

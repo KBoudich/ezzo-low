@@ -465,16 +465,18 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
     const provider =
       requestedProvider ??
       (data.providers.includes("github") ? "github" : (data.providers[0] ?? "github"));
-    const scopes =
-      provider === "gitlab"
-        ? ["read_user", "api"]
-        : ["read:user", "user:email", "repo", "workflow"];
+    // Better Auth automatically prepends the provider's base identity scopes
+    // (`read:user`, `user:email` / `read_user`), so pass only the incremental repo scopes here.
+    const scopes = provider === "gitlab" ? ["api"] : ["repo", "workflow"];
     const currentUrl = new URL(window.location.href);
     currentUrl.searchParams.delete("error");
     currentUrl.searchParams.delete("error_description");
     currentUrl.searchParams.delete("git_oauth_error");
-    const callbackURL = currentUrl.toString();
-    const errorUrl = new URL(callbackURL);
+    currentUrl.searchParams.delete("git_reconnected");
+    currentUrl.searchParams.set("cloud", "1");
+    const successUrl = new URL(currentUrl.toString());
+    successUrl.searchParams.set("git_reconnected", provider);
+    const errorUrl = new URL(currentUrl.toString());
     errorUrl.searchParams.set("git_oauth_error", "access_denied");
     const res = await fetch(`${cpBase}/api/auth/link-social`, {
       method: "POST",
@@ -483,7 +485,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
       body: JSON.stringify({
         provider,
         scopes,
-        callbackURL,
+        callbackURL: successUrl.toString(),
         errorCallbackURL: errorUrl.toString(),
       }),
     });

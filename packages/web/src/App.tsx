@@ -1720,7 +1720,14 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   };
 
   const [devOpen, setDevOpen] = useState(false);
-  const [cloudOpen, setCloudOpen] = useState(false);
+  const [cloudOpen, setCloudOpen] = useState(() => {
+    try {
+      const sp = new URL(window.location.href).searchParams;
+      return sp.get("cloud") === "1" || sp.has("git_reconnected") || sp.has("git_oauth_error");
+    } catch {
+      return false;
+    }
+  });
 
   /**
    * Writes the latest edits to disk. Saves never overlap, and a save that starts late still sends
