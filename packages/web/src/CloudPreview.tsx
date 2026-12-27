@@ -626,9 +626,20 @@ export function CloudPreview({
                   Disconnect
                 </button>
               ) : authorizeGitRepo ? (
-                <span className="sub">
-                  Repository &amp; workflow permissions granted via OAuth.
-                </span>
+                <>
+                  <span className="sub">
+                    Repository &amp; workflow permissions granted via OAuth.
+                  </span>
+                  <div className="actions" style={{ marginTop: 6 }}>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void act(() => authorizeGitRepo(github?.provider))}
+                    >
+                      Reconnect {github?.provider === "gitlab" ? "GitLab" : "GitHub"}
+                    </button>
+                  </div>
+                </>
               ) : (
                 <span className="sub">The token comes from the EZZO_LOW_GITHUB_TOKEN setting.</span>
               )}
@@ -707,6 +718,7 @@ export function CloudPreview({
               <CreateRepository
                 stackId={stackId}
                 defaultName={stackName}
+                provider={github?.provider}
                 onDone={() => void load()}
               />
               <details className="setup-alt">

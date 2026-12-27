@@ -17,12 +17,14 @@ export function CreateRepository({
   stackId,
   defaultName,
   onDone,
+  provider,
 }: {
   stackId: string;
   defaultName?: string;
   onDone: () => void;
+  provider?: "github" | "gitlab";
 }) {
-  const { api } = useWorkspaceBackend();
+  const { api, authorizeGitRepo } = useWorkspaceBackend();
   const initialName =
     (defaultName ?? stackId)
       .trim()
@@ -31,7 +33,13 @@ export function CreateRepository({
       .replace(/^-+|-+$/g, "") || stackId;
   const [name, setName] = useState(initialName);
   const [busy, setBusy] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
   const [error, setError] = useState<string>();
+  const needsReconnect =
+    !!error &&
+    !!authorizeGitRepo &&
+    /\(401\)|Bad credentials|GIT_TOKEN_REVOKED|GIT_SCOPE_REQUIRED|permissions/i.test(error);
+  const gitLabel = provider === "gitlab" ? "GitLab" : "GitHub";
   return (
     <form
       className="setup-form"
@@ -57,12 +65,27 @@ export function CreateRepository({
         {busy ? "Creating…" : "Create the repository"}
       </button>
       <span className="sub">
-        It is created on your GitHub account, private, with this stack and the deploy workflows in
-        it.
+        It is created on your {gitLabel} account, private, with this stack and the deploy workflows
+        in it.
       </span>
       {error && (
         <div className="error" role="alert">
-          {error}
+          <div>{error}</div>
+          {needsReconnect && (
+            <div className="actions" style={{ marginTop: 8 }}>
+              <button
+                type="button"
+                className="primary"
+                disabled={reconnecting}
+                onClick={() => {
+                  setReconnecting(true);
+                  void authorizeGitRepo?.(provider).finally(() => setReconnecting(false));
+                }}
+              >
+                {reconnecting ? "Redirecting…" : `Reconnect ${gitLabel} OAuth →`}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </form>
