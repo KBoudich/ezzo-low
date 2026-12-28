@@ -75,7 +75,7 @@ ezzo-sst-deploy:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger"'
 ${idTokensBlock}  script:
-    - bun install
+    - bun install || (sleep 10 && bun install --no-cache)
 ${awsSetupScript}${cfCheckScript}    - |
       if [ "$ACTION" = "remove" ]; then
         bunx sst remove --stage "$STAGE"

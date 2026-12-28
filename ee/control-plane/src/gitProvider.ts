@@ -188,7 +188,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
-      - run: bun install
+      - run: bun install || (sleep 10 && bun install --no-cache)
 ${awsSteps}${cfSteps}      - name: Run SST
         env:
           STAGE: \${{ inputs.stage || '${defaultStage}' }}
