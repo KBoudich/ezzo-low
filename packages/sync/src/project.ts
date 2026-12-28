@@ -272,10 +272,29 @@ export function projectFiles(g: Graph, existing: Files = {}): Files {
             ]
           : []),
       ];
+      const boundDos = g.edges
+        .filter((e) => e.from === n.id && e.kind === "link")
+        .map((e) => g.nodes.find((m) => m.id === e.to))
+        .filter((m): m is NonNullable<typeof m> => m?.kind === "cloudflare.DurableObject");
+      const doClasses = boundDos
+        .map((doNode) => {
+          const className =
+            typeof doNode.props.className === "string" && doNode.props.className.trim()
+              ? doNode.props.className.trim()
+              : doNode.name;
+          return `export class ${className} {
+  constructor(private readonly state: unknown, private readonly env: unknown) {}
+
+  async fetch(_request: Request): Promise<Response> {
+    return Response.json({ ok: true, durableObject: ${JSON.stringify(className)} });
+  }
+}`;
+        })
+        .join("\n\n");
       once(
         handler,
         `// ${n.name}: created by the designer once. This file is yours; it is never regenerated.
-export default {\n${methods.join(",\n")}\n};\n`,
+${doClasses ? `${doClasses}\n\n` : ""}export default {\n${methods.join(",\n")}\n};\n`,
       );
       continue;
     }

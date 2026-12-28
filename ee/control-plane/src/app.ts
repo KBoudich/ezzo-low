@@ -1502,6 +1502,37 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         },
       )
 
+      .get("/rpc/git/:provider/stacks/:stackId/runs", async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+        const provider = c.req.param("provider");
+        if (provider !== "github" && provider !== "gitlab") {
+          return c.json({ error: "Unsupported git provider" }, 400);
+        }
+        if (!gitTokens) return c.json({ error: "Git OAuth integration not configured" }, 503);
+        const stackId = c.req.param("stackId");
+        const stack = await store.getStack(stackId);
+        if (!stack) return c.json({ error: "Stack not found" }, 404);
+        const membership = await store.getMembership(stack.orgId, actor.userId);
+        if (!membership) return c.json({ error: "Forbidden" }, 403);
+        const repoFullName = (c.req.query("repoFullName") ?? "").trim();
+        const branch = (c.req.query("branch") ?? "main").trim() || "main";
+        if (!repoFullName) return c.json({ run: null });
+        const token = await gitTokens.getAccessToken(actor.userId, provider);
+        if (!token) return c.json({ run: null });
+        try {
+          const run = await userGitClient.getLatestWorkflowRun(provider, token, {
+            repoFullName,
+            branch,
+          });
+          return c.json({ run });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          const status = msg.includes("(401)") ? 401 : msg.includes("(403)") ? 403 : 502;
+          return c.json({ error: msg, run: null }, status);
+        }
+      })
+
       .post("/rpc/rooms/token", zValidator("json", roomTokenRequest), async (c) => {
         const actor = await resolveActor(c.req.raw);
         if (!actor) return c.json({ error: "Unauthorized" }, 401);

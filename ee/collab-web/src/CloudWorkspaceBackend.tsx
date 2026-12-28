@@ -790,6 +790,55 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
           } catch {
             // ignore storage errors
           }
+          if (stored && connected) {
+            try {
+              const qs = new URLSearchParams({
+                repoFullName: `${stored.owner}/${stored.name}`,
+                branch: stored.defaultBranch || "main",
+              });
+              const live = await cpRequest<{
+                run: {
+                  id: string;
+                  status: string;
+                  conclusion: string | null;
+                  url: string;
+                  updatedAt: string;
+                } | null;
+              }>(
+                `/rpc/git/${stored.provider}/stacks/${encodeURIComponent(id)}/runs?${qs.toString()}`,
+              );
+              if (live?.run) {
+                const { status, conclusion, url } = live.run;
+                const isRemoving = stored.phase === "removing";
+                let nextPhase = stored.phase ?? ("ready" as const);
+                if (status === "completed" || conclusion !== null) {
+                  if (conclusion === "success") {
+                    nextPhase = isRemoving ? "removed" : "deployed";
+                  } else {
+                    nextPhase = "failed";
+                  }
+                } else if (status === "in_progress" || status === "running") {
+                  nextPhase = isRemoving ? "removing" : "deploying";
+                } else if (
+                  status === "queued" ||
+                  status === "waiting" ||
+                  status === "requested" ||
+                  status === "pending" ||
+                  status === "created"
+                ) {
+                  nextPhase = isRemoving ? "removing" : "starting";
+                }
+                stored = { ...stored, phase: nextPhase, runUrl: url };
+                try {
+                  localStorage.setItem(`ezzo-cloud.preview.${id}`, JSON.stringify(stored));
+                } catch {
+                  // ignore storage errors
+                }
+              }
+            } catch {
+              // keep last known local state if GitHub run check fails transiently
+            }
+          }
           return {
             connected,
             preview: stored

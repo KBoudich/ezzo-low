@@ -647,6 +647,78 @@ export function createUserGitClient(options: GitProviderOptions = {}) {
         },
       );
     },
+
+    /** Fetches the latest Ezzo SST deploy workflow/pipeline run status for live preview polling. */
+    async getLatestWorkflowRun(
+      provider: GitProviderKind,
+      token: string,
+      input: { repoFullName: string; branch?: string },
+    ): Promise<{
+      id: string;
+      status: string;
+      conclusion: string | null;
+      url: string;
+      updatedAt: string;
+    } | null> {
+      if (provider === "github") {
+        const [owner, repo] = input.repoFullName.split("/");
+        if (!owner || !repo) throw new Error(`Invalid GitHub repo: ${input.repoFullName}`);
+        const qs = new URLSearchParams({ per_page: "1" });
+        if (input.branch) qs.set("branch", input.branch);
+        try {
+          const res = await ghFetch<{
+            workflow_runs?: Array<{
+              id: number;
+              status: string;
+              conclusion: string | null;
+              html_url: string;
+              updated_at: string;
+            }>;
+          }>(
+            token,
+            `/repos/${owner}/${repo}/actions/workflows/ezzo-deploy.yml/runs?${qs.toString()}`,
+          );
+          const run = res?.workflow_runs?.[0];
+          if (!run) return null;
+          return {
+            id: String(run.id),
+            status: run.status,
+            conclusion: run.conclusion ?? null,
+            url: run.html_url,
+            updatedAt: run.updated_at,
+          };
+        } catch (err) {
+          if (err instanceof Error && err.message.includes("(404)")) return null;
+          throw err;
+        }
+      }
+
+      const encodedProject = encodeURIComponent(input.repoFullName);
+      const qs = new URLSearchParams({ per_page: "1" });
+      if (input.branch) qs.set("ref", input.branch);
+      try {
+        const runs = await glFetch<
+          Array<{ id: number; status: string; web_url: string; updated_at: string }>
+        >(token, `/projects/${encodedProject}/pipelines?${qs.toString()}`);
+        const run = runs?.[0];
+        if (!run) return null;
+        return {
+          id: String(run.id),
+          status: run.status,
+          conclusion:
+            run.status === "success"
+              ? "success"
+              : run.status === "failed" || run.status === "canceled"
+                ? run.status
+                : null,
+          url: run.web_url,
+          updatedAt: run.updated_at,
+        };
+      } catch (err) {
+        if (err instanceof Error && err.message.includes("(404)")) return null;
+        throw err;
+      }
+    },
   };
 }
 

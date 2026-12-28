@@ -901,9 +901,24 @@ export function CloudPreview({
             <h3>{preview?.createdByUs ? "4" : "3"} · Result</h3>
             <div className="identity" aria-live="polite">
               <b>{PHASE_LABEL[phase]}</b>
+              {phase === "starting" && (
+                <span className="sub">
+                  Starting workflow in{" "}
+                  {github?.provider === "gitlab" ? "GitLab CI" : "GitHub Actions"}… Polling every 5
+                  seconds.
+                </span>
+              )}
               {phase === "deploying" && (
                 <span className="sub">
-                  Waiting for GitHub Actions. This usually takes a few minutes.
+                  Running SST deploy in{" "}
+                  {github?.provider === "gitlab" ? "GitLab CI" : "GitHub Actions"}. This usually
+                  takes 1–3 minutes.
+                </span>
+              )}
+              {phase === "removing" && (
+                <span className="sub">
+                  Removing preview resources in{" "}
+                  {github?.provider === "gitlab" ? "GitLab CI" : "GitHub Actions"}…
                 </span>
               )}
               {phase !== "deployed" && phase !== "removed" && preview.expiresAt && (
@@ -1010,6 +1025,63 @@ export function CloudPreview({
       </aside>
 
       <div className="ds-note">
+        {preview && phase && phase !== "ready" && (
+          <div
+            className="identity"
+            role="status"
+            aria-live="polite"
+            style={{
+              marginBottom: 16,
+              padding: "12px 14px",
+              borderRadius: 8,
+              border:
+                phase === "failed"
+                  ? "1px solid var(--err, #e05252)"
+                  : phase === "deployed"
+                    ? "1px solid var(--ok, #34c759)"
+                    : "1px solid var(--accent)",
+            }}
+          >
+            <b>
+              Preview status: {PHASE_LABEL[phase]}
+              {BUSY.includes(phase) ? "…" : ""}
+            </b>
+            <span className="sub">
+              {phase === "starting"
+                ? `Queued in ${github?.provider === "gitlab" ? "GitLab CI" : "GitHub Actions"} — checking status every 5s.`
+                : phase === "deploying"
+                  ? `Running SST deploy in ${github?.provider === "gitlab" ? "GitLab CI" : "GitHub Actions"} — checking status every 5s.`
+                  : phase === "removing"
+                    ? `Removing preview resources in ${github?.provider === "gitlab" ? "GitLab CI" : "GitHub Actions"}…`
+                    : phase === "deployed"
+                      ? "Preview deployed successfully."
+                      : phase === "failed"
+                        ? "The latest workflow run failed. Open the run log to inspect the error, then push any fix and click Redeploy preview."
+                        : "Preview removed."}
+            </span>
+            {preview.runUrl && (
+              <div className="actions" style={{ marginTop: 8 }}>
+                <a
+                  href={preview.runUrl}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    padding: "5px 12px",
+                    borderRadius: 6,
+                    textDecoration: "none",
+                    background: "var(--accent)",
+                    color: "var(--bg)",
+                    fontWeight: 600,
+                  }}
+                >
+                  Open workflow run on {github?.provider === "gitlab" ? "GitLab" : "GitHub"} →
+                </a>
+              </div>
+            )}
+          </div>
+        )}
         <h3>No domain needed</h3>
         <p>
           AWS and Cloudflare give every app a working address of its own, such as an API Gateway
