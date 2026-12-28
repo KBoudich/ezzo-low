@@ -148,7 +148,7 @@ export type AgentResult = {
  * files read), so the person's key pays for every step. Canvas work needs a proposal and at most one fix; a
  * site may search, install packages, read files, propose changes and self-fix.
  */
-const MAX_STEPS = { canvas: 7, site: 10 } as const;
+const MAX_STEPS = { canvas: 10, site: 10 } as const;
 const VALID_NPM_PKG = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
 const VALID_NPM_VER = /^(\^|~|>=|<=|>|<)?[0-9a-zA-Z.*-]+$/;
 const MAX_FILE_CHARS = 60_000;
@@ -181,7 +181,7 @@ export function canvasInstructions(
     ...(clouds.includes("cloudflare") ? CLOUDFLARE_PALETTE : []),
   ];
   const fileGuidance = hasProjectFiles
-    ? `For runtime, handler, Cloudflare Worker / Durable Object, Dockerfile, or package.json issues (including CI deploy failures), inspect the actual project files first with list_files / read_file / search_files before diagnosing, then propose exact fixes with propose_file_changes. Never invent file contents you did not read, and never edit infra/app.ts, sst.config.ts, or lowcode/app.graph.json with file tools (use propose_canvas_changes for infrastructure).`
+    ? `For runtime, handler, Cloudflare Worker / Durable Object, Dockerfile, or package.json issues (including CI deploy failures), inspect ONLY the 1-2 relevant project files (call read_file in parallel in ONE turn, never one file per turn), then immediately propose exact fixes with propose_file_changes and explain in the same reply. Never invent file contents you did not read, and never edit infra/app.ts, sst.config.ts, or lowcode/app.graph.json with file tools (use propose_canvas_changes for infrastructure).`
     : `You never write code here.`;
   return `You are the assistant of ezzo-low, a designer for SST apps. Here the person is looking at the canvas: the system's components and connections.
 You change the canvas only through the tool propose_canvas_changes. Send the full list of operations for the change in one call, and put your one- or two-line explanation in the same reply as the call. If the tool answers with errors, call it again with the corrected full list. ${fileGuidance}
@@ -919,7 +919,11 @@ export async function runAgent(opts: {
 
   const context = site
     ? `Site files:\n${untrusted("file names", Object.keys(site.files).sort().map(plainName).join("\n"))}${site.proposed?.length ? `\n\nNot saved yet (an open proposal the person has not accepted; they are in the list above and you may build on them): ${site.proposed.map(plainName).join(", ")}` : ""}\n\nThe generated API client:\n${untrusted(site.template.ai.apiClient, site.files[site.template.ai.apiClient] ?? "(none)")}\n\nWhat the backend offers (generated, locked):\n${untrusted(site.template.ai.contract, site.files[site.template.ai.contract] ?? "(none)")}\n\nRequest: ${opts.request}`
-    : userPrompt(opts.graph, opts.request, opts.turns ?? []);
+    : `${userPrompt(opts.graph, opts.request, opts.turns ?? [])}${
+        canvasProjectFiles
+          ? `\n\nProject files (read only the relevant 1-2 files in parallel with read_file):\n${untrusted("file names", Object.keys(canvasProjectFiles).sort().map(plainName).join("\n"))}`
+          : ""
+      }`;
 
   const userContent: ModelMessage["content"] =
     opts.images && opts.images.length > 0
