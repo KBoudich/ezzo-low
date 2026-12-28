@@ -783,6 +783,9 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
               | "failed"
               | "unconfirmed";
             runUrl?: string;
+            lastRunId?: string;
+            previousRunId?: string;
+            triggeredAt?: number;
           } | null = null;
           try {
             const raw = localStorage.getItem(`ezzo-cloud.preview.${id}`);
@@ -808,31 +811,46 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
                 `/rpc/git/${stored.provider}/stacks/${encodeURIComponent(id)}/runs?${qs.toString()}`,
               );
               if (live?.run) {
-                const { status, conclusion, url } = live.run;
-                const isRemoving = stored.phase === "removing";
-                let nextPhase = stored.phase ?? ("ready" as const);
-                if (status === "completed" || conclusion !== null) {
-                  if (conclusion === "success") {
-                    nextPhase = isRemoving ? "removed" : "deployed";
-                  } else {
-                    nextPhase = "failed";
+                const { id: runId, status, conclusion, url, updatedAt } = live.run;
+                const recentlyTriggered =
+                  (stored.phase === "starting" || stored.phase === "removing") &&
+                  typeof stored.triggeredAt === "number" &&
+                  Date.now() - stored.triggeredAt < 60_000;
+                const updatedMs = Date.parse(updatedAt);
+                const isStalePreviousRun =
+                  recentlyTriggered &&
+                  ((stored.previousRunId && runId === stored.previousRunId) ||
+                    (Number.isFinite(updatedMs) &&
+                      typeof stored.triggeredAt === "number" &&
+                      updatedMs < stored.triggeredAt - 5_000));
+
+                if (!isStalePreviousRun) {
+                  const isRemoving = stored.phase === "removing";
+                  let nextPhase = stored.phase ?? ("ready" as const);
+                  if (status === "completed" || conclusion !== null) {
+                    if (conclusion === "success") {
+                      nextPhase = isRemoving ? "removed" : "deployed";
+                    } else {
+                      nextPhase = "failed";
+                    }
+                  } else if (status === "in_progress" || status === "running") {
+                    nextPhase = isRemoving ? "removing" : "deploying";
+                  } else if (
+                    status === "queued" ||
+                    status === "waiting" ||
+                    status === "requested" ||
+                    status === "pending" ||
+                    status === "created"
+                  ) {
+                    nextPhase = isRemoving ? "removing" : "starting";
                   }
-                } else if (status === "in_progress" || status === "running") {
-                  nextPhase = isRemoving ? "removing" : "deploying";
-                } else if (
-                  status === "queued" ||
-                  status === "waiting" ||
-                  status === "requested" ||
-                  status === "pending" ||
-                  status === "created"
-                ) {
-                  nextPhase = isRemoving ? "removing" : "starting";
-                }
-                stored = { ...stored, phase: nextPhase, runUrl: url };
-                try {
-                  localStorage.setItem(`ezzo-cloud.preview.${id}`, JSON.stringify(stored));
-                } catch {
-                  // ignore storage errors
+                  const { previousRunId: _prev, triggeredAt: _trig, ...rest } = stored;
+                  stored = { ...rest, phase: nextPhase, runUrl: url, lastRunId: runId };
+                  try {
+                    localStorage.setItem(`ezzo-cloud.preview.${id}`, JSON.stringify(stored));
+                  } catch {
+                    // ignore storage errors
+                  }
                 }
               }
             } catch {
@@ -970,6 +988,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
                 name: string;
                 defaultBranch: string;
                 createdByUs?: boolean;
+                lastRunId?: string;
               })
             : null;
           if (!stored) throw new Error("Create or link a repository first.");
@@ -987,7 +1006,13 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
           );
           const phase = action === "remove" ? ("removing" as const) : ("starting" as const);
           const runUrl = triggered.runUrl ?? triggered.url;
-          const next = { ...stored, phase, ...(runUrl ? { runUrl } : {}) };
+          const next = {
+            ...stored,
+            phase,
+            triggeredAt: Date.now(),
+            ...(stored.lastRunId ? { previousRunId: stored.lastRunId } : {}),
+            ...(runUrl ? { runUrl } : {}),
+          };
           try {
             localStorage.setItem(`ezzo-cloud.preview.${id}`, JSON.stringify(next));
           } catch {
