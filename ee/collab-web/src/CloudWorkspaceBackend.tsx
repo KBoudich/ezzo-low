@@ -876,7 +876,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
             warnings: [],
           };
         },
-        createRepo: async (id, repoName) => {
+        createRepo: async (id, repoName, opts) => {
           const accounts = await fetchGitAccounts();
           const provider = accounts.providers.includes("github") ? "github" : accounts.providers[0];
           if (!provider) {
@@ -890,18 +890,24 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
             method: "POST",
             body: JSON.stringify({
               name: (repoName || id).trim(),
-              private: true,
-              description: "Managed by ezzo-low",
+              isPrivate: true,
+              ...(opts?.org ? { org: opts.org } : {}),
+              ...(opts?.namespaceId ? { namespaceId: opts.namespaceId } : {}),
             }),
           });
           const fullName = created.repo.fullName;
           const [owner = options.localUser.name, name = created.repo.name] = fullName.split("/");
           const defaultBranch = created.repo.defaultBranch || "main";
+          const runner = opts?.runner?.trim() || undefined;
           const pushed = await cpRequest<{ filesWritten?: number; commitSha?: string }>(
             `/rpc/git/${provider}/stacks/${encodeURIComponent(id)}/push`,
             {
               method: "POST",
-              body: JSON.stringify({ repoFullName: fullName, branch: defaultBranch }),
+              body: JSON.stringify({
+                repoFullName: fullName,
+                branch: defaultBranch,
+                ...(runner ? { runner } : {}),
+              }),
             },
           );
           const stored = {
@@ -911,6 +917,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
             defaultBranch,
             createdByUs: true,
             phase: "ready" as const,
+            ...(runner ? { runner } : {}),
           };
           try {
             localStorage.setItem(`ezzo-cloud.preview.${id}`, JSON.stringify(stored));
@@ -964,6 +971,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
                 owner: string;
                 name: string;
                 defaultBranch: string;
+                runner?: string;
               })
             : null;
           if (!stored) throw new Error("Create or link a repository first.");
@@ -974,6 +982,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
               body: JSON.stringify({
                 repoFullName: `${stored.owner}/${stored.name}`,
                 branch: stored.defaultBranch || "main",
+                ...(stored.runner ? { runner: stored.runner } : {}),
               }),
             },
           );
@@ -1094,6 +1103,18 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
           return cpRequest(
             `/rpc/git/${provider}/stacks/${encodeURIComponent(id)}/run-logs?${qs.toString()}`,
           );
+        },
+        listGitOrgs: async () => {
+          const accounts = await fetchGitAccounts().catch(() => ({
+            providers: [] as Array<"github" | "gitlab">,
+          }));
+          const provider = accounts.providers.includes("github")
+            ? "github"
+            : (accounts.providers[0] ?? "github");
+          const res = await cpRequest<{
+            orgs?: Array<{ login: string; id?: number; name?: string }>;
+          }>(`/rpc/git/${provider}/orgs`);
+          return res.orgs ?? [];
         },
       }
     : LocalLoopbackBackend.api;

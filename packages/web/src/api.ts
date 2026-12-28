@@ -195,8 +195,15 @@ export const api = {
     }),
   disconnectGithub: () =>
     request<{ connected: boolean }>("/api/github/token", { method: "DELETE" }),
-  createRepo: (id: string, name?: string) =>
-    request<{ preview: PreviewInfo; files: number }>(`/api/stacks/${id}/repo`, post({ name })),
+  createRepo: (
+    id: string,
+    name?: string,
+    opts?: { org?: string; namespaceId?: number; runner?: string },
+  ) =>
+    request<{ preview: PreviewInfo; files: number }>(
+      `/api/stacks/${id}/repo`,
+      post({ name, ...opts }),
+    ),
   pushRepo: (id: string) => request<{ files: number }>(`/api/stacks/${id}/repo/push`, post({})),
   awsRole: (id: string) => request<AwsRoleStatus>(`/api/stacks/${id}/aws-role`),
   createAwsRole: (id: string, profile: string, confirmAccountId: string) =>

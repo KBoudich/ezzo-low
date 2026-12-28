@@ -314,11 +314,20 @@ function defaultMinDeployRoleForStage(stage: string): WorkspaceRole {
 const createGitRepoRequest = z.object({
   name: z.string().min(1).max(100),
   isPrivate: z.boolean().default(true),
+  org: z
+    .string()
+    .regex(/^[A-Za-z0-9_.-]{1,100}$/)
+    .optional(),
+  namespaceId: z.number().int().positive().optional(),
 });
 
 const pushStackGitRequest = z.object({
   repoFullName: z.string().min(3),
   branch: z.string().min(1).optional(),
+  runner: z
+    .string()
+    .regex(/^[A-Za-z0-9._-]{1,64}$/)
+    .optional(),
 });
 
 const triggerGitDeployRequest = z.object({
@@ -920,6 +929,24 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         return c.json({ providers, accounts });
       })
 
+      .get("/rpc/git/:provider/orgs", async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+        const provider = c.req.param("provider");
+        if (provider !== "github" && provider !== "gitlab") {
+          return c.json({ error: "Unsupported git provider" }, 400);
+        }
+        if (!gitTokens) return c.json({ error: "Git OAuth integration not configured" }, 503);
+        const token = await gitTokens.getAccessToken(actor.userId, provider);
+        if (!token) return c.json({ orgs: [] });
+        try {
+          const orgs = await userGitClient.listOrgs(provider, token);
+          return c.json({ orgs });
+        } catch {
+          return c.json({ orgs: [] });
+        }
+      })
+
       .get("/rpc/git/:provider/repos", async (c) => {
         const actor = await resolveActor(c.req.raw);
         if (!actor) return c.json({ error: "Unauthorized" }, 401);
@@ -1099,6 +1126,7 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
             const pushed = await userGitClient.pushStackAndCi(provider, token, {
               repoFullName: body.repoFullName,
               ...(body.branch ? { branch: body.branch } : {}),
+              ...(body.runner ? { runner: body.runner } : {}),
               stackName: stack.name,
               graph: stack.headGraph ?? emptyGraph(stack.name),
               userFiles,

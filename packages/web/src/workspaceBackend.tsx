@@ -47,6 +47,7 @@ export type WorkspaceApi = typeof api & {
     stackId: string,
     opts?: { repoFullName?: string; branch?: string },
   ) => Promise<{ runId?: string; runUrl?: string; jobName?: string; logs: string }>;
+  listGitOrgs?: () => Promise<Array<{ login: string; id?: number; name?: string }>>;
 };
 
 export interface WorkspaceSlotContext {

@@ -24,7 +24,7 @@ export function CreateRepository({
   onDone: () => void;
   provider?: "github" | "gitlab";
 }) {
-  const { api, authorizeGitRepo } = useWorkspaceBackend();
+  const { api, mode, authorizeGitRepo } = useWorkspaceBackend();
   const initialName =
     (defaultName ?? stackId)
       .trim()
@@ -32,14 +32,28 @@ export function CreateRepository({
       .replace(/[^a-z0-9._-]+/g, "-")
       .replace(/^-+|-+$/g, "") || stackId;
   const [name, setName] = useState(initialName);
+  const [orgs, setOrgs] = useState<Array<{ login: string; id?: number; name?: string }>>([]);
+  const [selectedOrg, setSelectedOrg] = useState("");
+  const [runner, setRunner] = useState("");
   const [busy, setBusy] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    if (mode !== "cloud" || !api.listGitOrgs) return;
+    void api
+      .listGitOrgs()
+      .then(setOrgs)
+      .catch(() => {});
+  }, [api, mode]);
+
   const needsReconnect =
     !!error &&
     !!authorizeGitRepo &&
     /\(401\)|Bad credentials|GIT_TOKEN_REVOKED|GIT_SCOPE_REQUIRED|permissions/i.test(error);
   const gitLabel = provider === "gitlab" ? "GitLab" : "GitHub";
+  const selectedOrgObj = orgs.find((o) => o.login === selectedOrg);
+
   return (
     <form
       className="setup-form"
@@ -47,8 +61,15 @@ export function CreateRepository({
         e.preventDefault();
         setBusy(true);
         setError(undefined);
+        const cleanRunner = runner.trim();
         api
-          .createRepo(stackId, name.trim())
+          .createRepo(stackId, name.trim(), {
+            ...(selectedOrg ? { org: selectedOrg } : {}),
+            ...(selectedOrgObj?.id && provider === "gitlab"
+              ? { namespaceId: selectedOrgObj.id }
+              : {}),
+            ...(cleanRunner ? { runner: cleanRunner } : {}),
+          })
           .then(onDone)
           .catch((err) => {
             setError(message(err));
@@ -57,16 +78,50 @@ export function CreateRepository({
           .finally(() => setBusy(false));
       }}
     >
+      {mode === "cloud" && (
+        <label className="field stacked">
+          <span>{provider === "gitlab" ? "Namespace / Group" : "Owner / Organization"}</span>
+          <select value={selectedOrg} onChange={(e) => setSelectedOrg(e.target.value)}>
+            <option value="">Personal account</option>
+            {orgs.map((o) => (
+              <option key={o.login} value={o.login}>
+                {o.login}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <label className="field stacked">
         <span>Name of the new private repository</span>
         <input type="text" value={name} onChange={(e) => setName(e.target.value)} />
       </label>
+      {mode === "cloud" && (
+        <label className="field stacked">
+          <span>
+            CI runner{" "}
+            <span className="sub">
+              (optional — default:{" "}
+              <code>{provider === "gitlab" ? "shared runner" : "ubuntu-latest"}</code>)
+            </span>
+          </span>
+          <input
+            type="text"
+            value={runner}
+            placeholder={
+              provider === "gitlab"
+                ? "Leave empty for shared runner, or enter runner tag"
+                : "ubuntu-latest (or self-hosted / custom runner label)"
+            }
+            onChange={(e) => setRunner(e.target.value)}
+          />
+        </label>
+      )}
       <button type="submit" className="primary" disabled={busy || name.trim().length === 0}>
         {busy ? "Creating…" : "Create the repository"}
       </button>
       <span className="sub">
-        It is created on your {gitLabel} account, private, with this stack and the deploy workflows
-        in it.
+        It is created under <b>{selectedOrg || `your personal ${gitLabel} account`}</b>, private,
+        with this stack and the deploy workflows in it.
       </span>
       {error && (
         <div className="error" role="alert">

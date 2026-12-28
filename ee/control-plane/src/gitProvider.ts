@@ -111,10 +111,12 @@ export function generateGitHubActionsYaml(
     awsRegion?: string;
     usesAws?: boolean;
     providers?: readonly string[];
+    runsOn?: string;
   } = {},
 ): string {
   const defaultStage = options.defaultStage ?? "staging";
   const awsRegion = options.awsRegion ?? "us-east-1";
+  const runsOn = options.runsOn?.trim() || "ubuntu-latest";
   const providers = options.providers
     ? [...options.providers]
     : options.usesAws === false
@@ -184,7 +186,7 @@ concurrency:
 
 jobs:
   sst:
-    runs-on: ubuntu-latest
+    runs-on: ${runsOn}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -284,19 +286,39 @@ export function createUserGitClient(options: GitProviderOptions = {}) {
       }));
     },
 
+    async listOrgs(
+      provider: GitProviderKind,
+      token: string,
+    ): Promise<Array<{ login: string; id?: number; name?: string }>> {
+      if (provider === "github") {
+        const rows = await ghFetch<Array<{ login: string; id: number; description?: string }>>(
+          token,
+          "/user/orgs?per_page=100",
+        );
+        return (rows ?? []).map((r) => ({ login: r.login, id: r.id }));
+      }
+      const rows = await glFetch<Array<{ id: number; full_path: string; name: string }>>(
+        token,
+        "/groups?min_access_level=30&per_page=100",
+      );
+      return (rows ?? []).map((r) => ({ login: r.full_path, id: r.id, name: r.name }));
+    },
+
     async createRepo(
       provider: GitProviderKind,
       token: string,
-      input: { name: string; isPrivate?: boolean },
+      input: { name: string; isPrivate?: boolean; org?: string; namespaceId?: number },
     ): Promise<GitRepoSummary> {
       const isPrivate = input.isPrivate ?? true;
       if (provider === "github") {
+        const org = input.org?.trim();
+        const endpoint = org ? `/orgs/${encodeURIComponent(org)}/repos` : "/user/repos";
         const created = await ghFetch<{
           full_name: string;
           default_branch: string;
           private: boolean;
           html_url: string;
-        }>(token, "/user/repos", {
+        }>(token, endpoint, {
           method: "POST",
           body: JSON.stringify({
             name: input.name,
@@ -323,6 +345,7 @@ export function createUserGitClient(options: GitProviderOptions = {}) {
           name: input.name,
           visibility: isPrivate ? "private" : "public",
           initialize_with_readme: true,
+          ...(input.namespaceId ? { namespace_id: input.namespaceId } : {}),
         }),
       });
       return {
@@ -343,6 +366,7 @@ export function createUserGitClient(options: GitProviderOptions = {}) {
         stackName: string;
         graph: Graph;
         userFiles?: Files;
+        runner?: string;
       },
     ): Promise<{ branch: string; commitSha: string; ciFilePath: string; filesWritten: number }> {
       const generated = projectFiles(input.graph, input.userFiles ?? {});
@@ -363,6 +387,7 @@ export function createUserGitClient(options: GitProviderOptions = {}) {
             content: generateGitHubActionsYaml(input.stackName, {
               awsRegion: input.graph.app.region || "us-east-1",
               providers,
+              ...(input.runner ? { runsOn: input.runner } : {}),
             }),
           },
         ];
@@ -412,6 +437,7 @@ export function createUserGitClient(options: GitProviderOptions = {}) {
             stackName: input.stackName,
             awsRegion: input.graph.app.region || "eu-west-1",
             providers,
+            ...(input.runner ? { runnerTag: input.runner } : {}),
           }),
         },
       ];
