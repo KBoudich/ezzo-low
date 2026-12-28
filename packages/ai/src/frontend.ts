@@ -211,6 +211,80 @@ export function checkWrites(raw: unknown, t: Template, base: Files = {}): Writes
   return { files, rejected };
 }
 
+const CANVAS_MANAGED_FILES = new Set(["infra/app.ts", "sst.config.ts", "lowcode/app.graph.json"]);
+const CANVAS_WRITABLE_EXACT = new Set(["package.json", "tsconfig.json", "Dockerfile"]);
+const CANVAS_WRITABLE_PREFIXES = ["packages/", "src/", "apps/"];
+
+/**
+ * Whether a canonical project path may be edited by the Canvas Assistant's file tools.
+ * Blocks managed infra/graph files (owned by canvas graph tools), CI workflows, secrets, and VCS dirs.
+ */
+export function isCanvasProjectFileWritable(path: string): boolean {
+  const lower = path.toLowerCase();
+  if (CANVAS_MANAGED_FILES.has(lower)) return false;
+  if (
+    lower.startsWith(".git") ||
+    lower.startsWith(".sst/") ||
+    lower.startsWith("node_modules/") ||
+    lower.startsWith(".env") ||
+    lower.includes("/.env")
+  ) {
+    return false;
+  }
+  if (CANVAS_WRITABLE_EXACT.has(path)) return true;
+  return CANVAS_WRITABLE_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
+/**
+ * Validates file proposals from the Canvas Assistant (handlers, Workers, Durable Objects, package.json, Dockerfile).
+ * Enforces canonical paths, blocks managed infra/CI/env files, and applies exact search/replace edits.
+ */
+export function checkProjectWrites(raw: unknown, base: Files = {}): Writes {
+  const files: Files = {};
+  const rejected: string[] = [];
+  if (!Array.isArray(raw)) return { files, rejected: ["files must be an array"] };
+  for (const f of mergeSplitEntries(raw as Entry[])) {
+    if (typeof f?.path !== "string") {
+      rejected.push("a file without a path");
+      continue;
+    }
+    if (typeof f.contents !== "string" && f.edits === undefined) {
+      rejected.push(
+        `${f.path.slice(0, 120)} came with neither contents nor edits: send the complete file text as "contents", or "edits" as a list of { search, replace }`,
+      );
+      continue;
+    }
+    if (typeof f.contents === "string" && f.edits !== undefined) {
+      rejected.push(`${f.path.slice(0, 120)} has both contents and edits; send one of them`);
+      continue;
+    }
+    const path = canonicalPath(f.path);
+    if (path === undefined) {
+      rejected.push(`${f.path.slice(0, 120)} is not a plain project path`);
+      continue;
+    }
+    if (!isCanvasProjectFileWritable(path)) {
+      rejected.push(
+        `${path} is locked or managed by the canvas (edit infrastructure via propose_canvas_changes)`,
+      );
+      continue;
+    }
+    if (typeof f.contents === "string") {
+      files[path] = f.contents;
+    } else {
+      const before = Object.hasOwn(files, path) ? files[path] : base[path];
+      if (before === undefined) {
+        rejected.push(`${path} has no current version to edit; send its whole contents`);
+        continue;
+      }
+      const edited = applyEdits(before, f.edits);
+      if ("error" in edited) rejected.push(`${path}: ${edited.error}`);
+      else files[path] = edited.text;
+    }
+  }
+  return { files, rejected };
+}
+
 /** One model call that must answer with files for the frontend. */
 export async function askForFiles(opts: {
   apiKey: string;

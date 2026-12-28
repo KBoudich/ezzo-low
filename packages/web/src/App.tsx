@@ -2600,6 +2600,17 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
               goBack={goBack}
               onUndo={onUndo}
               rates={rates}
+              projectFiles={projectFiles(graph, userFiles)}
+              onAcceptFiles={async (changed) => {
+                const nextFiles = { ...latest.current.userFiles, ...changed };
+                latest.current.userFiles = nextFiles;
+                setUserFiles(nextFiles);
+                await flush();
+                const count = Object.keys(changed).length;
+                say(
+                  `Applied ${count} file change${count === 1 ? "" : "s"}. Open Test in cloud → Push latest to commit to your repo.`,
+                );
+              }}
               prefill={chatPrefill?.text}
               prefillAutoSend={chatPrefill?.autoSend}
               onPrefillConsumed={() => setChatPrefill(undefined)}

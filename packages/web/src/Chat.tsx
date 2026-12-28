@@ -1,6 +1,6 @@
 import { runAgent, type Turn } from "@ezzo-low/ai";
 import type { CostDelta, RateBundle } from "@ezzo-low/finops";
-import { cloudsOf, type Graph } from "@ezzo-low/graph";
+import { cloudsOf, type Files, type Graph } from "@ezzo-low/graph";
 import { useEffect, useRef, useState } from "react";
 import { errorText, type Live, LiveView, pastMessages, useAgentTurn } from "./agentTurn";
 import type { ChatMessage } from "./api";
@@ -56,12 +56,18 @@ export function Chat({
   accepting,
   discussion,
   rates,
+  projectFiles,
+  onAcceptFiles,
   prefill,
   prefillAutoSend,
   onPrefillConsumed,
 }: {
   discussion?: Discussion | undefined;
   rates?: RateBundle;
+  /** Project files snapshot (handlers, Workers, package.json, Dockerfile) so the assistant can read & fix CI errors. */
+  projectFiles?: Files;
+  /** Merges accepted project file edits back into the stack's userFiles and saves. */
+  onAcceptFiles?: (files: Files) => Promise<void>;
   prefill?: string;
   prefillAutoSend?: boolean;
   onPrefillConsumed?: () => void;
@@ -81,6 +87,8 @@ export function Chat({
   const [showSettings, setShowSettings] = useState(false);
   const { messages } = conversation;
   const [draft, setDraft] = useState("");
+  const [fileProposal, setFileProposal] = useState<{ files: Files; rejected: string[] }>();
+  const [acceptingFiles, setAcceptingFiles] = useState(false);
   const { live, run, stop } = useAgentTurn();
   const talking = !!discussion?.open;
   const activeLive = live ?? discussion?.live;
@@ -127,6 +135,7 @@ export function Chat({
     }
     pending.current = undefined;
     onPropose(undefined);
+    setFileProposal(undefined);
     setDraft("");
     const past = pastMessages(messages);
     append(message("user", request));
@@ -135,7 +144,7 @@ export function Chat({
         runAgent({
           model,
           graph,
-          focus: { kind: "canvas" },
+          focus: { kind: "canvas", ...(projectFiles ? { projectFiles } : {}) },
           request,
           turns: history,
           history: past,
@@ -146,11 +155,18 @@ export function Chat({
         }),
       );
       const canvas = result.canvas;
+      const proposedFiles =
+        result.files && Object.keys(result.files.files).length > 0 ? result.files : undefined;
+      const fileList = proposedFiles
+        ? Object.keys(proposedFiles.files)
+            .sort()
+            .map((p) => `Update ${p}`)
+        : [];
       const reply = message(
         "assistant",
-        result.text || (canvas ? "Proposed change:" : "No answer."),
+        result.text || (canvas || proposedFiles ? "Proposed change:" : "No answer."),
         {
-          ...(canvas ? { list: canvas.summary } : {}),
+          ...(canvas || fileList.length ? { list: [...(canvas?.summary ?? []), ...fileList] } : {}),
           steps: result.steps,
           usage: result.usage,
         },
@@ -158,6 +174,9 @@ export function Chat({
       if (canvas) {
         pending.current = { turn: { request, summary: canvas.summary }, graph: canvas.graph };
         onPropose({ ...canvas, request, messageId: reply.id, base: graph });
+      }
+      if (proposedFiles) {
+        setFileProposal({ files: proposedFiles.files, rejected: proposedFiles.rejected });
       }
       append(reply);
     } catch (err) {
@@ -257,6 +276,40 @@ export function Chat({
               Accept
             </button>
             <button type="button" disabled={accepting} onClick={() => onPropose(undefined)}>
+              Discard
+            </button>
+          </div>
+        )}
+        {fileProposal && onAcceptFiles && (
+          <div className="proposal">
+            <div>
+              <b>Proposed file changes ({Object.keys(fileProposal.files).length}):</b>{" "}
+              {Object.keys(fileProposal.files)
+                .sort()
+                .map((p) => p)
+                .join(", ")}
+            </div>
+            {fileProposal.rejected.length > 0 && (
+              <div className="sub">Skipped: {fileProposal.rejected.join("; ")}</div>
+            )}
+            <button
+              type="button"
+              className="primary"
+              disabled={acceptingFiles}
+              onClick={() => {
+                setAcceptingFiles(true);
+                void onAcceptFiles(fileProposal.files)
+                  .then(() => setFileProposal(undefined))
+                  .finally(() => setAcceptingFiles(false));
+              }}
+            >
+              {acceptingFiles ? "Applying…" : "Accept file changes"}
+            </button>
+            <button
+              type="button"
+              disabled={acceptingFiles}
+              onClick={() => setFileProposal(undefined)}
+            >
               Discard
             </button>
           </div>
