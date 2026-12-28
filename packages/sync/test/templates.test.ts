@@ -17,7 +17,7 @@ import {
   STARTER_IDS,
   STARTER_TEMPLATES,
 } from "@ezzo-low/graph/templates";
-import { emitConfig, emitFile, parse } from "../src";
+import { emitConfig, emitFile, parse, projectFiles } from "../src";
 
 const repoRoot = join(import.meta.dir, "../../..");
 
@@ -117,6 +117,41 @@ describe("architecture templates catalog", () => {
       expect(roundTrip.graph.nodes).toHaveLength(parsedGraph.nodes.length);
       expect(roundTrip.graph.edges).toHaveLength(parsedGraph.edges.length);
       expect(emitFile(roundTrip.graph)).toBe(code);
+
+      // Runtime deploy contract: every generated project must contain valid handler/issuer/Worker/DO/Dockerfile/site files.
+      const files = projectFiles(parsedGraph);
+      for (const n of parsedGraph.nodes) {
+        if (n.kind === "aws.Function") {
+          const h = String(n.props.handler ?? "");
+          const dot = h.lastIndexOf(".");
+          expect(dot).toBeGreaterThan(0);
+          const file = `${h.slice(0, dot)}.ts`;
+          const exp = h.slice(dot + 1);
+          expect(files[file]).toContain(`export async function ${exp}`);
+        } else if (n.kind === "aws.Auth") {
+          const h = String(n.props.issuer ?? "");
+          const dot = h.lastIndexOf(".");
+          expect(dot).toBeGreaterThan(0);
+          const file = `${h.slice(0, dot)}.ts`;
+          expect(files[file]).toContain("export const handler");
+        } else if (n.kind === "cloudflare.Worker") {
+          const h = String(n.props.handler ?? "");
+          expect(files[h]).toContain("export default");
+          const linkedDos = parsedGraph.edges
+            .filter((e) => e.from === n.id && e.kind === "link")
+            .map((e) => nodesById.get(e.to))
+            .filter((m) => m?.kind === "cloudflare.DurableObject");
+          for (const d of linkedDos) {
+            const cls = String(d!.props.className ?? d!.name);
+            expect(files[h]).toContain(`export class ${cls}`);
+          }
+        } else if ((n.kind === "aws.Service" || n.kind === "aws.Task") && !n.props.image) {
+          expect(files.Dockerfile).toContain("FROM ");
+        } else if (typeof n.props.path === "string" && n.props.path) {
+          const pkg = `${n.props.path.replace(/^\.?\/+|\/+$/g, "")}/package.json`;
+          expect(files[pkg]).toBeDefined();
+        }
+      }
     });
   }
 });

@@ -326,6 +326,23 @@ ${doClasses ? `${doClasses}\n\n` : ""}export default {\n${methods.join(",\n")}\n
   }
   if (auths.length && files["package.json"] !== undefined)
     files["package.json"] = withDependencies(files["package.json"], AUTH_PACKAGES);
+
+  // An ECS Service or Task without a custom image builds ./Dockerfile by default in SST.
+  const needsDockerfile = g.nodes.some(
+    (n) => (n.kind === "aws.Service" || n.kind === "aws.Task") && !n.props.image,
+  );
+  if (needsDockerfile) {
+    once(
+      "Dockerfile",
+      `# Created by ezzo-low once for aws.Service / aws.Task. This file is yours; it is never regenerated.
+FROM oven/bun:1-alpine
+WORKDIR /app
+EXPOSE 80
+CMD ["bun", "-e", "Bun.serve({ port: Number(process.env.PORT || 80), fetch: () => Response.json({ ok: true }) })"]
+`,
+    );
+  }
+
   // A frontend with a starter gets its project folder, once. After that it belongs to the user.
   for (const n of g.nodes) {
     const template = templateFor(n.kind);
