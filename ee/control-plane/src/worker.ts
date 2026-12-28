@@ -340,7 +340,7 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
         async getAccessToken(userId, provider) {
           const rows = await db
             .select({
-              accountId: baAccount.accountId,
+              id: baAccount.id,
               accessToken: baAccount.accessToken,
             })
             .from(baAccount)
@@ -349,8 +349,10 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
           const row = rows[0];
           if (!row) return null;
           try {
+            // Better Auth's `/get-access-token` matches `selection.accountId` against `account.id`
+            // (the Better Auth row primary key), NOT the upstream provider's `accountId`.
             const res = await auth.api.getAccessToken({
-              body: { accountId: row.accountId, userId },
+              body: { accountId: row.id, userId },
             });
             if (res?.accessToken) return res.accessToken;
           } catch {
