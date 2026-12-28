@@ -1048,6 +1048,28 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
             method: "PUT",
             body: JSON.stringify(body),
           }),
+        getDeployRunLogs: async (id, opts) => {
+          const raw = localStorage.getItem(`ezzo-cloud.preview.${id}`);
+          const stored = raw
+            ? (JSON.parse(raw) as {
+                provider?: "github" | "gitlab";
+                owner?: string;
+                name?: string;
+                defaultBranch?: string;
+              })
+            : null;
+          const provider = stored?.provider ?? "github";
+          const repoFullName =
+            opts?.repoFullName ??
+            (stored?.owner && stored?.name ? `${stored.owner}/${stored.name}` : "");
+          const branch = opts?.branch ?? stored?.defaultBranch ?? "main";
+          const qs = new URLSearchParams();
+          if (repoFullName) qs.set("repoFullName", repoFullName);
+          if (branch) qs.set("branch", branch);
+          return cpRequest(
+            `/rpc/git/${provider}/stacks/${encodeURIComponent(id)}/run-logs?${qs.toString()}`,
+          );
+        },
       }
     : LocalLoopbackBackend.api;
 

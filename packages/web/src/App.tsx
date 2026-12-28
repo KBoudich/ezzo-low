@@ -2735,6 +2735,11 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           providers={providersOf(graph)}
           graph={graph}
           ensureSaved={flush}
+          onAskAssistant={(prompt) => {
+            setCloudOpen(false);
+            setChatPrefill(prompt);
+            setTab("assistant");
+          }}
           onClose={() => setCloudOpen(false)}
         />
       )}

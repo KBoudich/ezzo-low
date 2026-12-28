@@ -719,6 +719,88 @@ export function createUserGitClient(options: GitProviderOptions = {}) {
         throw err;
       }
     },
+
+    /** Fetches the trimmed error log tail from the latest failed deploy job so the AI assistant can diagnose & fix it. */
+    async getLatestFailedRunLogs(
+      provider: GitProviderKind,
+      token: string,
+      input: { repoFullName: string; branch?: string },
+    ): Promise<{ runId?: string; runUrl?: string; jobName?: string; logs: string }> {
+      const stripAnsiAndTrim = (raw: string): string => {
+        // Strip ANSI escape sequences and trim to the last ~120 lines (max 8000 chars) around the failure.
+        const ansi = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[a-zA-Z]`, "g");
+        const clean = raw.replace(ansi, "").replace(/\r\n/g, "\n");
+        const lines = clean.split("\n");
+        const tail = lines.slice(-120).join("\n");
+        return tail.length > 8000 ? tail.slice(-8000) : tail;
+      };
+
+      const latest = await this.getLatestWorkflowRun(provider, token, input);
+      if (!latest) return { logs: "" };
+
+      if (provider === "github") {
+        const [owner, repo] = input.repoFullName.split("/");
+        if (!owner || !repo) throw new Error(`Invalid GitHub repo: ${input.repoFullName}`);
+        const jobsRes = await ghFetch<{
+          jobs?: Array<{ id: number; name: string; conclusion: string | null }>;
+        }>(token, `/repos/${owner}/${repo}/actions/runs/${encodeURIComponent(latest.id)}/jobs`);
+        const failedJob =
+          jobsRes?.jobs?.find((j) => j.conclusion === "failure") ?? jobsRes?.jobs?.[0];
+        if (!failedJob) {
+          return { runId: latest.id, runUrl: latest.url, logs: "" };
+        }
+        const logRes = await fetcher(
+          `${ghApi}/repos/${owner}/${repo}/actions/jobs/${failedJob.id}/logs`,
+          {
+            headers: {
+              accept: "application/vnd.github+json",
+              authorization: `Bearer ${token}`,
+              "x-github-api-version": "2022-11-28",
+              "user-agent": "ezzo-low-control-plane",
+            },
+          },
+        );
+        if (!logRes.ok) {
+          return { runId: latest.id, runUrl: latest.url, jobName: failedJob.name, logs: "" };
+        }
+        const rawText = await logRes.text();
+        return {
+          runId: latest.id,
+          runUrl: latest.url,
+          jobName: failedJob.name,
+          logs: stripAnsiAndTrim(rawText),
+        };
+      }
+
+      const encodedProject = encodeURIComponent(input.repoFullName);
+      const jobs = await glFetch<Array<{ id: number; name: string; status: string }>>(
+        token,
+        `/projects/${encodedProject}/pipelines/${encodeURIComponent(latest.id)}/jobs`,
+      );
+      const failedJob = jobs?.find((j) => j.status === "failed") ?? jobs?.[0];
+      if (!failedJob) {
+        return { runId: latest.id, runUrl: latest.url, logs: "" };
+      }
+      const traceRes = await fetcher(
+        `${glApi}/projects/${encodedProject}/jobs/${failedJob.id}/trace`,
+        {
+          headers: {
+            authorization: `Bearer ${token}`,
+            "user-agent": "ezzo-low-control-plane",
+          },
+        },
+      );
+      if (!traceRes.ok) {
+        return { runId: latest.id, runUrl: latest.url, jobName: failedJob.name, logs: "" };
+      }
+      const rawText = await traceRes.text();
+      return {
+        runId: latest.id,
+        runUrl: latest.url,
+        jobName: failedJob.name,
+        logs: stripAnsiAndTrim(rawText),
+      };
+    },
   };
 }
 

@@ -476,6 +476,7 @@ export function CloudPreview({
   providers,
   graph,
   ensureSaved,
+  onAskAssistant,
   onClose,
 }: {
   stackId: string;
@@ -485,6 +486,8 @@ export function CloudPreview({
   providers: RegistryProvider[];
   graph?: Graph;
   ensureSaved: () => Promise<void>;
+  /** Hands a failed CI deploy log directly to the AI Assistant to diagnose and propose fixes. */
+  onAskAssistant?: (prompt: string) => void;
   onClose: () => void;
 }) {
   const { api, authorizeGitRepo } = useWorkspaceBackend();
@@ -497,6 +500,7 @@ export function CloudPreview({
   const [owner, setOwner] = useState("");
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [diagnosing, setDiagnosing] = useState(false);
   const [understood, setUnderstood] = useState(false);
 
   // Surface OAuth return state (success or cancelled/denied) without disrupting the active session.
@@ -584,6 +588,31 @@ export function CloudPreview({
   const needsRole = usesAws && !!preview?.createdByUs && role?.state !== "done";
   const canDeploy =
     !!preview && !offline && !working && !needsRole && (warnings.length === 0 || understood);
+
+  const diagnoseFailureWithAi = async () => {
+    if (!onAskAssistant || !preview) return;
+    setDiagnosing(true);
+    setError(undefined);
+    try {
+      const repoFullName = `${preview.repo.owner}/${preview.repo.name}`;
+      const logData = api.getDeployRunLogs
+        ? await api
+            .getDeployRunLogs(stackId, {
+              repoFullName,
+              branch: preview.repo.defaultBranch,
+            })
+            .catch(() => ({ logs: "", runUrl: preview.runUrl, jobName: undefined }))
+        : { logs: "", runUrl: preview.runUrl, jobName: undefined };
+      const runRef = logData.runUrl || preview.runUrl || repoFullName;
+      const logSection = logData.logs?.trim()
+        ? `\n\nCI error output${logData.jobName ? ` (job: ${logData.jobName})` : ""}:\n\`\`\`text\n${logData.logs.trim()}\n\`\`\``
+        : "\n\n(Could not fetch the raw CI log automatically — inspect the stack files, handlers, and SST config for deploy issues.)";
+      const prompt = `My preview deploy for "${stackName}" failed in CI (${runRef}). Read the CI error output below, identify the exact root cause (in infra/app.ts, a handler/Worker/DurableObject file, Dockerfile, package.json, or cloud permissions), explain it clearly, and propose the exact fix.${logSection}`;
+      onAskAssistant(prompt);
+    } finally {
+      setDiagnosing(false);
+    }
+  };
 
   return (
     <div className="devstage">
@@ -1059,25 +1088,37 @@ export function CloudPreview({
                         ? "The latest workflow run failed. Open the run log to inspect the error, then push any fix and click Redeploy preview."
                         : "Preview removed."}
             </span>
-            {preview.runUrl && (
+            {(preview.runUrl || (phase === "failed" && onAskAssistant)) && (
               <div className="actions" style={{ marginTop: 8 }}>
-                <a
-                  href={preview.runUrl}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    padding: "5px 12px",
-                    borderRadius: 6,
-                    textDecoration: "none",
-                    background: "var(--accent)",
-                    color: "var(--bg)",
-                    fontWeight: 600,
-                  }}
-                >
-                  Open workflow run on {github?.provider === "gitlab" ? "GitLab" : "GitHub"} →
-                </a>
+                {phase === "failed" && onAskAssistant && (
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={diagnosing}
+                    onClick={() => void diagnoseFailureWithAi()}
+                  >
+                    {diagnosing ? "Reading CI logs…" : "Diagnose & fix with AI →"}
+                  </button>
+                )}
+                {preview.runUrl && (
+                  <a
+                    href={preview.runUrl}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      padding: "5px 12px",
+                      borderRadius: 6,
+                      textDecoration: "none",
+                      border: "1px solid var(--border)",
+                      color: "var(--fg)",
+                      fontWeight: 500,
+                    }}
+                  >
+                    Open workflow run on {github?.provider === "gitlab" ? "GitLab" : "GitHub"} →
+                  </a>
+                )}
               </div>
             )}
           </div>

@@ -43,6 +43,10 @@ export type WorkspaceApi = typeof api & {
       keyId: string;
     },
   ) => Promise<{ ok: true; name: string }>;
+  getDeployRunLogs?: (
+    stackId: string,
+    opts?: { repoFullName?: string; branch?: string },
+  ) => Promise<{ runId?: string; runUrl?: string; jobName?: string; logs: string }>;
 };
 
 export interface WorkspaceSlotContext {
