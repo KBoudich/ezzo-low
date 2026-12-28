@@ -57,11 +57,13 @@ export function Chat({
   discussion,
   rates,
   prefill,
+  prefillAutoSend,
   onPrefillConsumed,
 }: {
   discussion?: Discussion | undefined;
   rates?: RateBundle;
   prefill?: string;
+  prefillAutoSend?: boolean;
   onPrefillConsumed?: () => void;
   /** True while an accepted proposal is being kept and applied. */
   accepting: boolean;
@@ -79,12 +81,6 @@ export function Chat({
   const [showSettings, setShowSettings] = useState(false);
   const { messages } = conversation;
   const [draft, setDraft] = useState("");
-  useEffect(() => {
-    if (prefill) {
-      setDraft(prefill);
-      onPrefillConsumed?.();
-    }
-  }, [prefill, onPrefillConsumed]);
   const { live, run, stop } = useAgentTurn();
   const talking = !!discussion?.open;
   const activeLive = live ?? discussion?.live;
@@ -107,10 +103,11 @@ export function Chat({
     end.current?.scrollIntoView({ block: "end" });
   }, [messages, proposal, activeLive]);
 
-  const send = async () => {
-    const request = draft.trim();
+  const send = async (overrideText?: string) => {
+    const request = (overrideText ?? draft).trim();
     if (!request || busy) return;
     if (!ai.connected) {
+      if (overrideText !== undefined) setDraft(overrideText);
       setShowSettings(true);
       return;
     }
@@ -167,6 +164,18 @@ export function Chat({
       append(message("assistant", errorText(err), { error: true }));
     }
   };
+
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  useEffect(() => {
+    if (!prefill) return;
+    onPrefillConsumed?.();
+    if (prefillAutoSend) {
+      void sendRef.current(prefill);
+    } else {
+      setDraft(prefill);
+    }
+  }, [prefill, prefillAutoSend, onPrefillConsumed]);
 
   return (
     <div className="chat">

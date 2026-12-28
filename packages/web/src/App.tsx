@@ -438,7 +438,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   const [tab, setTab] = useState<"properties" | "cost" | "assistant" | "team">("properties");
   const [rates, setRates] = useState<RateBundle>(() => defaultRateBundle(graph.app.region));
   const [refreshingRates, setRefreshingRates] = useState(false);
-  const [chatPrefill, setChatPrefill] = useState<string>();
+  const [chatPrefill, setChatPrefill] = useState<{ text: string; autoSend?: boolean }>();
   const region = graph.app.region || "eu-west-1";
   useEffect(() => {
     let active = true;
@@ -2600,7 +2600,8 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
               goBack={goBack}
               onUndo={onUndo}
               rates={rates}
-              prefill={chatPrefill}
+              prefill={chatPrefill?.text}
+              prefillAutoSend={chatPrefill?.autoSend}
               onPrefillConsumed={() => setChatPrefill(undefined)}
             />
           ) : tab === "cost" ? (
@@ -2627,7 +2628,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                   });
                 }}
                 onAskAssistant={(prompt) => {
-                  setChatPrefill(prompt);
+                  setChatPrefill({ text: prompt });
                   setTab("assistant");
                 }}
                 onSelectNode={(nodeId) => {
@@ -2737,7 +2738,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           ensureSaved={flush}
           onAskAssistant={(prompt) => {
             setCloudOpen(false);
-            setChatPrefill(prompt);
+            setChatPrefill({ text: prompt, autoSend: true });
             setTab("assistant");
           }}
           onClose={() => setCloudOpen(false)}
