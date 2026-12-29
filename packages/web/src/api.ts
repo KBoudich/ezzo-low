@@ -112,6 +112,8 @@ export type PreviewInfo = {
   conclusion?: string | null;
   /** True when ezzo-low created the repository, so it can push to it and set up the AWS role for it. */
   createdByUs?: boolean;
+  /** Optional custom CI runner label (`runs-on` on GitHub, `tags` on GitLab). */
+  runner?: string;
   /** AWS actions the last failed run was refused, read from its log. */
   denied?: DeniedAction[];
   deployedAt?: string;
@@ -204,7 +206,8 @@ export const api = {
       `/api/stacks/${id}/repo`,
       post({ name, ...opts }),
     ),
-  pushRepo: (id: string) => request<{ files: number }>(`/api/stacks/${id}/repo/push`, post({})),
+  pushRepo: (id: string, opts?: { runner?: string }) =>
+    request<{ files: number }>(`/api/stacks/${id}/repo/push`, post(opts ?? {})),
   awsRole: (id: string) => request<AwsRoleStatus>(`/api/stacks/${id}/aws-role`),
   createAwsRole: (id: string, profile: string, confirmAccountId: string) =>
     request<AwsRoleStatus>(`/api/stacks/${id}/aws-role`, post({ profile, confirmAccountId })),

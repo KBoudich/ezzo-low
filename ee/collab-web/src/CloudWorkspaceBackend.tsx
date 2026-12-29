@@ -783,6 +783,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
               | "failed"
               | "unconfirmed";
             runUrl?: string;
+            runner?: string;
             lastRunId?: string;
             previousRunId?: string;
             triggeredAt?: number;
@@ -869,6 +870,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
                   stage: "preview",
                   phase: stored.phase ?? "ready",
                   ...(stored.createdByUs ? { createdByUs: true } : {}),
+                  ...(stored.runner ? { runner: stored.runner } : {}),
                   ...(stored.runUrl ? { runUrl: stored.runUrl } : {}),
                 }
               : null,
@@ -963,7 +965,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
             },
           };
         },
-        pushRepo: async (id) => {
+        pushRepo: async (id, opts) => {
           const raw = localStorage.getItem(`ezzo-cloud.preview.${id}`);
           const stored = raw
             ? (JSON.parse(raw) as {
@@ -971,10 +973,25 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
                 owner: string;
                 name: string;
                 defaultBranch: string;
+                createdByUs?: boolean;
+                phase?: string;
+                runUrl?: string;
+                lastRunId?: string;
                 runner?: string;
               })
             : null;
           if (!stored) throw new Error("Create or link a repository first.");
+          const nextRunner =
+            opts && "runner" in opts ? opts.runner?.trim() || undefined : stored.runner;
+          if (opts && "runner" in opts) {
+            const { runner: _old, ...rest } = stored;
+            const updated = { ...rest, ...(nextRunner ? { runner: nextRunner } : {}) };
+            try {
+              localStorage.setItem(`ezzo-cloud.preview.${id}`, JSON.stringify(updated));
+            } catch {
+              // ignore storage errors
+            }
+          }
           const pushed = await cpRequest<{ filesWritten?: number }>(
             `/rpc/git/${stored.provider}/stacks/${encodeURIComponent(id)}/push`,
             {
@@ -982,7 +999,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
               body: JSON.stringify({
                 repoFullName: `${stored.owner}/${stored.name}`,
                 branch: stored.defaultBranch || "main",
-                ...(stored.runner ? { runner: stored.runner } : {}),
+                ...(nextRunner ? { runner: nextRunner } : {}),
               }),
             },
           );

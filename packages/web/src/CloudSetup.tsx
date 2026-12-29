@@ -152,16 +152,46 @@ export function PushLatest({
   stackId,
   ensureSaved,
   disabled,
+  defaultRunner,
+  provider,
 }: {
   stackId: string;
   ensureSaved: () => Promise<void>;
   disabled?: boolean;
+  defaultRunner?: string;
+  provider?: "github" | "gitlab";
 }) {
-  const { api } = useWorkspaceBackend();
+  const { api, mode } = useWorkspaceBackend();
+  const [runner, setRunner] = useState(defaultRunner ?? "");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string }>();
+
+  useEffect(() => {
+    setRunner(defaultRunner ?? "");
+  }, [defaultRunner]);
+
   return (
     <div className="setup-form">
+      {mode === "cloud" && (
+        <label className="field stacked">
+          <span>
+            CI runner{" "}
+            <span className="sub">
+              (default: <code>{provider === "gitlab" ? "shared runner" : "ubuntu-latest"}</code>)
+            </span>
+          </span>
+          <input
+            type="text"
+            value={runner}
+            placeholder={
+              provider === "gitlab"
+                ? "Leave empty for shared runner, or enter runner tag"
+                : "ubuntu-latest (or self-hosted / custom runner label)"
+            }
+            onChange={(e) => setRunner(e.target.value)}
+          />
+        </label>
+      )}
       <button
         type="button"
         disabled={busy || disabled}
@@ -169,8 +199,17 @@ export function PushLatest({
           setBusy(true);
           setNote(undefined);
           ensureSaved()
-            .then(() => api.pushRepo(stackId))
-            .then((r) => setNote({ ok: true, text: `Pushed ${r.files} files.` }))
+            .then(() =>
+              mode === "cloud"
+                ? api.pushRepo(stackId, { runner: runner.trim() })
+                : api.pushRepo(stackId),
+            )
+            .then((r) =>
+              setNote({
+                ok: true,
+                text: `Pushed ${r.files} files${mode === "cloud" ? ` (runner: ${runner.trim() || (provider === "gitlab" ? "shared" : "ubuntu-latest")})` : ""}.`,
+              }),
+            )
             .catch((err) => setNote({ ok: false, text: message(err) }))
             .finally(() => setBusy(false));
         }}
@@ -178,7 +217,8 @@ export function PushLatest({
         {busy ? "Pushing…" : "Push latest changes"}
       </button>
       <span className="sub">
-        Updates the repository only. Nothing deploys until you click Deploy preview.
+        Updates the repository (including the CI workflow runner). Nothing deploys until you click
+        Deploy preview.
       </span>
       {note && (
         <span className={note.ok ? "sub" : "error"} role={note.ok ? "status" : "alert"}>

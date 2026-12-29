@@ -780,7 +780,13 @@ export function CloudPreview({
                 )}
               </div>
               {preview.createdByUs && (
-                <PushLatest stackId={stackId} ensureSaved={ensureSaved} disabled={offline} />
+                <PushLatest
+                  stackId={stackId}
+                  ensureSaved={ensureSaved}
+                  disabled={offline}
+                  defaultRunner={preview.runner}
+                  provider={github?.provider}
+                />
               )}
             </>
           ) : state && !state.connected ? (
