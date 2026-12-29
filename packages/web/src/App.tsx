@@ -2579,16 +2579,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
               </button>
             )}
           </div>
-          {tab === "team" && backend.slots?.renderRightPanelExtras ? (
-            <div className="inspector">
-              {backend.slots.renderRightPanelExtras({
-                stackId: initial.meta.id,
-                graph,
-                ...(selNode ? { selectedNodeId: selNode.id } : {}),
-                ...(selEdge ? { selectedEdgeId: selEdge.id } : {}),
-              })}
-            </div>
-          ) : tab === "assistant" ? (
+          <div style={{ display: tab === "assistant" ? "contents" : "none" }}>
             <Chat
               conversation={conversation}
               graph={graph}
@@ -2615,7 +2606,17 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
               prefillAutoSend={chatPrefill?.autoSend}
               onPrefillConsumed={() => setChatPrefill(undefined)}
             />
-          ) : tab === "cost" ? (
+          </div>
+          {tab === "team" && backend.slots?.renderRightPanelExtras ? (
+            <div className="inspector">
+              {backend.slots.renderRightPanelExtras({
+                stackId: initial.meta.id,
+                graph,
+                ...(selNode ? { selectedNodeId: selNode.id } : {}),
+                ...(selEdge ? { selectedEdgeId: selEdge.id } : {}),
+              })}
+            </div>
+          ) : tab === "assistant" ? null : tab === "cost" ? (
             <div className="inspector">
               <FinOpsPanel
                 graph={graph}
