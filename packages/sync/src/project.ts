@@ -72,6 +72,13 @@ const app = issuer({
   },
 });
 
+// AWS API Gateway v2 JWT authorizers require OIDC discovery at /.well-known/openid-configuration,
+// whereas OpenAuth serves RFC 8414 metadata at /.well-known/oauth-authorization-server.
+app.get("/.well-known/openid-configuration", (c) => {
+  const url = new URL("/.well-known/oauth-authorization-server", c.req.url);
+  return app.fetch(new Request(url, c.req.raw));
+});
+
 export const handler = handle(app);
 `;
 }

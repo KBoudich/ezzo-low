@@ -134,6 +134,7 @@ describe("architecture templates catalog", () => {
           expect(dot).toBeGreaterThan(0);
           const file = `${h.slice(0, dot)}.ts`;
           expect(files[file]).toContain("export const handler");
+          expect(files[file]).toContain("/.well-known/openid-configuration");
         } else if (n.kind === "cloudflare.Worker") {
           const h = String(n.props.handler ?? "");
           expect(files[h]).toContain("export default");
