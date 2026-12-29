@@ -144,6 +144,8 @@ describe("architecture templates catalog", () => {
           for (const d of linkedDos) {
             const cls = String(d!.props.className ?? d!.name);
             expect(files[h]).toContain(`export class ${cls}`);
+            expect(code).toContain("newSqliteClasses");
+            expect(code).toContain(cls);
           }
         } else if ((n.kind === "aws.Service" || n.kind === "aws.Task") && !n.props.image) {
           expect(files.Dockerfile).toContain("FROM ");

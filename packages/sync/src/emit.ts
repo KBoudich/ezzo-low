@@ -102,6 +102,21 @@ function emitNode(n: Node, g: Graph): string {
     g.edges.some((e) => e.to === n.id && e.kind === "url")
   )
     args.url = true;
+  // Cloudflare requires an explicit Durable Object migration on any Worker that binds a Durable Object class.
+  if (n.kind === "cloudflare.Worker" && args.migrations === undefined) {
+    const doClasses = g.edges
+      .filter((e) => e.from === n.id && e.kind === "link")
+      .map((e) => byId.get(e.to))
+      .filter((t): t is Node => t?.kind === "cloudflare.DurableObject")
+      .map((d) =>
+        typeof d.props.className === "string" && d.props.className.trim()
+          ? d.props.className.trim()
+          : d.name,
+      );
+    if (doClasses.length > 0) {
+      args.migrations = [{ tag: "v1", newSqliteClasses: doClasses }];
+    }
+  }
   for (const syntax of rulesFor(n.kind)) {
     if (syntax.syntax === "call") continue;
     const targets = g.edges
