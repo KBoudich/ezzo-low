@@ -32,6 +32,8 @@ export function fixFinopsFinding(graph: Graph, finding: FinOpsFinding): Graph | 
         scaling: { ...existing, min: "0 ACU" },
       });
     }
+    case "aurora-proxy-fixed-cost":
+      return cloneWithNodeProp(graph, node.id, { proxy: false });
     case "fargate-spot-candidate":
       return cloneWithNodeProp(graph, node.id, { capacity: "spot" });
     case "missing-concurrency-cap": {
@@ -153,7 +155,7 @@ export function finopsFindings(
       }
     }
 
-    // 3b. Aurora Serverless v2 non-zero ACU floor (always-on idle billing caveat)
+    // 3b. Aurora Serverless v2 non-zero ACU floor & RDS Proxy fixed billing caveats
     if (n.kind === "aws.Aurora") {
       const scaling = isObj(n.props.scaling) ? n.props.scaling : undefined;
       const minAcu = scaling && scaling.min !== undefined ? parseAcu(scaling.min, 0) : 0;
@@ -167,6 +169,19 @@ export function finopsFindings(
           message: `${n.name} sets scaling.min to ${minAcu} ACU, keeping capacity warm 24/7 (~$${nc.fixedMonthlyUsd.toFixed(2)}/mo fixed even with zero traffic). Setting scaling.min to "0 ACU" auto-pauses when idle${saved > 0 ? ` (saves ~$${saved.toFixed(2)}/mo)` : ""} at the cost of a ~15s cold wake.`,
           ...(saved > 0 ? { estimatedSavingsMonthlyUsd: saved } : {}),
           fixLabel: "Scale to 0 ACU",
+          autoFixable: true,
+        });
+      }
+      if (n.props.proxy && lowScale) {
+        const saved = savingsIf(n, { proxy: false });
+        out.push({
+          code: "aurora-proxy-fixed-cost",
+          target: n.id,
+          name: n.name,
+          severity: "savings",
+          message: `${n.name} enables RDS Proxy, which bills a 2 vCPU minimum 24/7 (~$${saved > 0 ? saved.toFixed(2) : "21.90"}/mo fixed) even when Aurora scales to 0 ACU. Disable it at ${estimate.preset} scale unless Lambda connection pooling is required.`,
+          ...(saved > 0 ? { estimatedSavingsMonthlyUsd: saved } : {}),
+          fixLabel: "Disable RDS Proxy",
           autoFixable: true,
         });
       }
@@ -186,6 +201,35 @@ export function finopsFindings(
         message: `${n.name} (${n.kind}) bills ~$${nc.fixedMonthlyUsd.toFixed(2)}/mo even at ${estimate.preset} scale. Consider aws.Aurora with min 0 ACU to scale to zero when idle.`,
         autoFixable: false,
         assistantPrompt: `Replace ${n.name} (${n.kind}) with aws.Aurora configured with scaling min 0 ACU so it scales to zero when idle.`,
+      });
+    }
+
+    // 4b. Always-on Redis/Valkey at low scale -> DynamoDB or Cloudflare KV
+    if (n.kind === "aws.Redis" && lowScale && nc.fixedMonthlyUsd >= 8) {
+      const alt = clouds.includes("cloudflare")
+        ? "cloudflare.Kv or aws.Dynamo"
+        : "aws.Dynamo (pay-per-request)";
+      out.push({
+        code: "redis-idle-at-low-scale",
+        target: n.id,
+        name: n.name,
+        severity: "crossover",
+        message: `${n.name} (ElastiCache) runs 24/7 and bills ~$${nc.fixedMonthlyUsd.toFixed(2)}/mo even with zero traffic. At ${estimate.preset} scale, ${alt} scales to $0 when idle.`,
+        autoFixable: false,
+        assistantPrompt: `Compare keeping ${n.name} (aws.Redis) vs replacing it with ${alt} to eliminate always-on idle cost at ${estimate.preset} scale.`,
+      });
+    }
+
+    // 4c. Always-on OpenSearch at low scale
+    if (n.kind === "aws.OpenSearch" && lowScale && nc.fixedMonthlyUsd >= 15) {
+      out.push({
+        code: "opensearch-idle-at-low-scale",
+        target: n.id,
+        name: n.name,
+        severity: "crossover",
+        message: `${n.name} (OpenSearch) runs 24/7 and bills ~$${nc.fixedMonthlyUsd.toFixed(2)}/mo even with zero queries. At ${estimate.preset} scale, Postgres full-text search (on aws.Aurora 0 ACU) avoids always-on search cluster costs.`,
+        autoFixable: false,
+        assistantPrompt: `Compare keeping ${n.name} (aws.OpenSearch) vs using Postgres full-text search on aws.Aurora (0 ACU) at ${estimate.preset} scale.`,
       });
     }
 

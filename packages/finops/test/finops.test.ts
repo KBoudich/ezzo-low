@@ -173,4 +173,50 @@ describe("@ezzo-low/finops", () => {
     expect(merged.awsSource).toBe("live-api");
     expect(merged.rates["aws.lambda.reqPerMillion"]).toBe(0.25);
   });
+
+  test("surfaces scale-to-zero caveats for Aurora floor/proxy, Redis, and OpenSearch", () => {
+    const g = emptyGraph("caveats", "us-east-1");
+    g.nodes = [
+      {
+        id: "a1",
+        kind: "aws.Aurora",
+        name: "OrdersDb",
+        props: { engine: "postgres", scaling: { min: "0.5 ACU", max: "4 ACU" }, proxy: true },
+        position: { x: 0, y: 0 },
+        managed: true,
+      },
+      {
+        id: "r1",
+        kind: "aws.Redis",
+        name: "SessionCache",
+        props: { instance: "t4g.micro" },
+        position: { x: 200, y: 0 },
+        managed: true,
+      },
+      {
+        id: "o1",
+        kind: "aws.OpenSearch",
+        name: "CatalogSearch",
+        props: { instance: "t3.small" },
+        position: { x: 400, y: 0 },
+        managed: true,
+      },
+    ];
+    const est = estimateStack(g, { preset: "mvp" });
+    const findings = finopsFindings(g, est);
+    const codes = findings.map((f) => f.code);
+    expect(codes).toContain("aurora-always-on-floor");
+    expect(codes).toContain("aurora-proxy-fixed-cost");
+    expect(codes).toContain("redis-idle-at-low-scale");
+    expect(codes).toContain("opensearch-idle-at-low-scale");
+
+    const floorFix = findings.find((f) => f.code === "aurora-always-on-floor")!;
+    const fixedFloor = fixFinopsFinding(g, floorFix)!;
+    expect((fixedFloor.nodes[0]!.props.scaling as { min: string }).min).toBe("0 ACU");
+
+    const proxyFix = findings.find((f) => f.code === "aurora-proxy-fixed-cost")!;
+    const fixedProxy = fixFinopsFinding(fixedFloor, proxyFix)!;
+    expect(fixedProxy.nodes[0]!.props.proxy).toBe(false);
+    expect(estimateStack(fixedProxy, { preset: "idle" }).nodes[0]!.fixedMonthlyUsd).toBe(0);
+  });
 });
