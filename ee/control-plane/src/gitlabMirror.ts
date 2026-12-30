@@ -81,7 +81,7 @@ ${idTokensBlock}  script:
     - bun install || (sleep 10 && bun install --no-cache)
 ${awsSetupScript}${cfCheckScript}    - |
       if [ "$ACTION" = "remove" ]; then
-        bunx sst remove --stage "$STAGE"
+        bunx sst remove --stage "$STAGE" || (sleep 15 && bunx sst remove --stage "$STAGE")
       else
         bunx sst deploy --stage "$STAGE"
       fi

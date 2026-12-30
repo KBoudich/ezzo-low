@@ -197,7 +197,7 @@ ${awsSteps}${cfSteps}      - name: Run SST
           ACTION: \${{ inputs.action || 'deploy' }}${extraEnvLines ? `\n${extraEnvLines}` : ""}
         run: |
           if [ "$ACTION" = "remove" ]; then
-            bunx sst remove --stage "$STAGE"
+            bunx sst remove --stage "$STAGE" || (sleep 15 && bunx sst remove --stage "$STAGE")
           else
             bunx sst deploy --stage "$STAGE"
           fi
