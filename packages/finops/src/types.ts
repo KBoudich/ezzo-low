@@ -102,6 +102,7 @@ export type FinOpsFindingSeverity = "savings" | "crossover" | "guard" | "budget"
 export type FinOpsFindingCode =
   | "arm64-graviton"
   | "vpc-nat-managed"
+  | "aurora-always-on-floor"
   | "db-idle-at-low-scale"
   | "service-idle-at-low-scale"
   | "lambda-to-fargate-crossover"

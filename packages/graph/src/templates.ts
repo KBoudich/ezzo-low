@@ -913,7 +913,10 @@ function ecommerceAws(): Graph {
   const vpc = b.node("n11", "aws.Vpc", "CommerceVpc", 4, 2);
   const redis = b.node("n12", "aws.Redis", "HotProductCache", 3, -1);
   const catalog = b.table("n13", "ProductCatalog", "productId", 4, -1);
-  const aurora = b.node("n14", "aws.Aurora", "OrdersAurora", 5, 1, { engine: "postgres" });
+  const aurora = b.node("n14", "aws.Aurora", "OrdersAurora", 5, 1, {
+    engine: "postgres",
+    scaling: { min: "0 ACU", max: "4 ACU" },
+  });
   const holdCron = b.node("n15", "aws.CronV2", "StaleCartSweep", 4, 3, {
     schedule: "rate(1 hour)",
   });
@@ -977,7 +980,10 @@ function ecommerceHybrid(): Graph {
   const cartWriter = b.fn("n6", "CartProcessor", 4, 0);
   const catalog = b.table("n7", "ProductCatalog", "productId", 4, -1);
   const vpc = b.node("n8", "aws.Vpc", "CommerceVpc", 4, 2);
-  const aurora = b.node("n9", "aws.Aurora", "OrdersAurora", 5, 1, { engine: "postgres" });
+  const aurora = b.node("n9", "aws.Aurora", "OrdersAurora", 5, 1, {
+    engine: "postgres",
+    scaling: { min: "0 ACU", max: "4 ACU" },
+  });
   const holdCron = b.node("n10", "aws.CronV2", "StaleCartSweep", 4, 3, {
     schedule: "rate(1 hour)",
   });
@@ -1044,7 +1050,10 @@ function shopifyAws(): Graph {
   });
   const cache = b.node("n5", "aws.Redis", "ProductCache", 2, 0);
   const catalog = b.table("n6", "PerStoreCatalog", "storeProductId", 2, 1);
-  const ordersDb = b.node("n7", "aws.Aurora", "SharedOrdersDb", 2, 2, { engine: "mysql" });
+  const ordersDb = b.node("n7", "aws.Aurora", "SharedOrdersDb", 2, 2, {
+    engine: "mysql",
+    scaling: { min: "0 ACU", max: "4 ACU" },
+  });
   const stream = b.node("n8", "aws.KinesisStream", "StoreClickstream", 2, -1);
   const lakeFn = b.fn("n9", "ClickstreamIngest", 3, -1);
   const lake = b.node("n10", "aws.Bucket", "AnalyticsDataLake", 4, -1);
@@ -1104,7 +1113,10 @@ function shopifyHybrid(): Graph {
     scaling: { min: 2, max: 10 },
   });
   const catalog = b.table("n7", "PerStoreCatalog", "storeProductId", 5, 1);
-  const ordersDb = b.node("n8", "aws.Aurora", "SharedOrdersDb", 5, 2, { engine: "mysql" });
+  const ordersDb = b.node("n8", "aws.Aurora", "SharedOrdersDb", 5, 2, {
+    engine: "mysql",
+    scaling: { min: "0 ACU", max: "4 ACU" },
+  });
   const lake = b.node("n9", "aws.Bucket", "AnalyticsDataLake", 3, 0);
 
   b.ref(cluster, vpc, "vpc");
@@ -1168,7 +1180,10 @@ function ticketmasterAws(): Graph {
   const bookingApi = b.node("n7", "aws.ApiGatewayV2", "SeatBookingApi", 1, 1);
   const lockFn = b.fn("n8", "LockSeat5Min", 2, 1);
   const confirmFn = b.fn("n9", "ConfirmTicketOrder", 2, 2);
-  const seatsDb = b.node("n10", "aws.Aurora", "SeatInventoryDb", 4, 1, { engine: "postgres" });
+  const seatsDb = b.node("n10", "aws.Aurora", "SeatInventoryDb", 4, 1, {
+    engine: "postgres",
+    scaling: { min: "0 ACU", max: "4 ACU" },
+  });
   const holdCron = b.node("n11", "aws.CronV2", "ExpiredHoldSweep", 3, 3, {
     schedule: "rate(1 minute)",
   });
@@ -1234,7 +1249,10 @@ function ticketmasterHybrid(): Graph {
   const lockFn = b.fn("n6", "LockSeat5Min", 3, 1);
   const confirmFn = b.fn("n7", "ConfirmTicketOrder", 3, 2);
   const vpc = b.node("n8", "aws.Vpc", "BookingVpc", 4, 2);
-  const seatsDb = b.node("n9", "aws.Aurora", "SeatInventoryDb", 5, 1, { engine: "postgres" });
+  const seatsDb = b.node("n9", "aws.Aurora", "SeatInventoryDb", 5, 1, {
+    engine: "postgres",
+    scaling: { min: "0 ACU", max: "4 ACU" },
+  });
   const holdCron = b.node("n10", "aws.CronV2", "ExpiredHoldSweep", 4, 3, {
     schedule: "rate(1 minute)",
   });

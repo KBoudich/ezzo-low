@@ -350,8 +350,8 @@ function priceNode(
 
     case "aws.Aurora": {
       const scaling = isObj(p.scaling) ? p.scaling : undefined;
-      // AWS Aurora Serverless v2 defaults to 0.5 ACU minimum unless scaling.min is explicitly set to "0 ACU".
-      const minAcu = scaling && scaling.min !== undefined ? parseAcu(scaling.min, 0.5) : 0.5;
+      // SST v4 sst.aws.Aurora defaults scaling to { min: "0 ACU", max: "4 ACU" } (auto-pause when idle).
+      const minAcu = scaling && scaling.min !== undefined ? parseAcu(scaling.min, 0) : 0;
       const maxAcu = scaling ? parseAcu(scaling.max, 4) : 4;
       const replicas = typeof p.replicas === "number" && p.replicas > 0 ? p.replicas : 0;
       const acuRate = r(rates, "aws.aurora.acuHr");
@@ -405,7 +405,9 @@ function priceNode(
         );
       }
       assumptions.push(
-        `Aurora Serverless v2 (${minAcu}–${maxAcu} ACU, ${profile.activeHoursPerDay}h/day active)`,
+        minAcu === 0
+          ? `Aurora Serverless v2 (0–${maxAcu} ACU, scales to zero when idle · ${profile.activeHoursPerDay}h/day active)`
+          : `Aurora Serverless v2 (${minAcu}–${maxAcu} ACU, always-on floor ~$${(minAcu * (1 + replicas) * HOURS_PER_MONTH * acuRate).toFixed(0)}/mo · ${profile.activeHoursPerDay}h/day active)`,
       );
       return makeNodeCost(node, items, assumptions);
     }

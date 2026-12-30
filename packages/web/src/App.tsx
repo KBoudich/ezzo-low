@@ -273,7 +273,9 @@ function newNode(g: Graph, kind: string, position: { x: number; y: number }): GN
           ? { schedule: "rate(1 day)" }
           : kind === "aws.Auth"
             ? { issuer: `packages/${kebab(name)}/src/issuer.handler` }
-            : (templateFor(kind)?.nodeProps(`packages/${kebab(name)}`) ?? {});
+            : kind === "aws.Aurora"
+              ? { engine: "postgres", scaling: { min: "0 ACU", max: "4 ACU" } }
+              : (templateFor(kind)?.nodeProps(`packages/${kebab(name)}`) ?? {});
   return { id: nextNodeId(g), kind, name, props, position, managed: true };
 }
 

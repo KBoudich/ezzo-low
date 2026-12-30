@@ -1,5 +1,5 @@
 import { cloudsOf, type Graph, type Node } from "@ezzo-low/graph";
-import { estimateStack, parseSizeGb } from "./estimate";
+import { estimateStack, parseAcu, parseSizeGb } from "./estimate";
 import type { FinOpsFinding, RateBundle, StackEstimate } from "./types";
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -26,6 +26,12 @@ export function fixFinopsFinding(graph: Graph, finding: FinOpsFinding): Graph | 
       return cloneWithNodeProp(graph, node.id, { architecture: "arm64" });
     case "vpc-nat-managed":
       return cloneWithNodeProp(graph, node.id, { nat: "ec2" });
+    case "aurora-always-on-floor": {
+      const existing = isObj(node.props.scaling) ? node.props.scaling : {};
+      return cloneWithNodeProp(graph, node.id, {
+        scaling: { ...existing, min: "0 ACU" },
+      });
+    }
     case "fargate-spot-candidate":
       return cloneWithNodeProp(graph, node.id, { capacity: "spot" });
     case "missing-concurrency-cap": {
@@ -142,6 +148,25 @@ export function finopsFindings(
           message: `${n.name} runs on regular Fargate. If it tolerates occasional interruption, Fargate Spot saves ~$${saved.toFixed(2)}/mo.`,
           estimatedSavingsMonthlyUsd: saved,
           fixLabel: "Use Fargate Spot",
+          autoFixable: true,
+        });
+      }
+    }
+
+    // 3b. Aurora Serverless v2 non-zero ACU floor (always-on idle billing caveat)
+    if (n.kind === "aws.Aurora") {
+      const scaling = isObj(n.props.scaling) ? n.props.scaling : undefined;
+      const minAcu = scaling && scaling.min !== undefined ? parseAcu(scaling.min, 0) : 0;
+      if (minAcu > 0 && nc.fixedMonthlyUsd >= 5) {
+        const saved = savingsIf(n, { scaling: { ...scaling, min: "0 ACU" } });
+        out.push({
+          code: "aurora-always-on-floor",
+          target: n.id,
+          name: n.name,
+          severity: "savings",
+          message: `${n.name} sets scaling.min to ${minAcu} ACU, keeping capacity warm 24/7 (~$${nc.fixedMonthlyUsd.toFixed(2)}/mo fixed even with zero traffic). Setting scaling.min to "0 ACU" auto-pauses when idle${saved > 0 ? ` (saves ~$${saved.toFixed(2)}/mo)` : ""} at the cost of a ~15s cold wake.`,
+          ...(saved > 0 ? { estimatedSavingsMonthlyUsd: saved } : {}),
+          fixLabel: "Scale to 0 ACU",
           autoFixable: true,
         });
       }
