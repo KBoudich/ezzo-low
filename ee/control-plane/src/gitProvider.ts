@@ -204,6 +204,38 @@ ${awsSteps}${cfSteps}      - name: Run SST
 `;
 }
 
+/** Extracts deployed endpoint URLs from SST's `✓  Complete` output block in CI job logs. */
+export function parseSstOutputUrls(rawLogs: string): Array<{ label: string; url: string }> {
+  const ansi = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[a-zA-Z]`, "g");
+  const clean = rawLogs.replace(ansi, "").replace(/\r\n/g, "\n");
+  const lines = clean.split("\n");
+  let startIdx = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (/✓\s+Complete\b/.test(lines[i]!)) {
+      startIdx = i + 1;
+      break;
+    }
+  }
+  if (startIdx === -1) return [];
+  const seen = new Set<string>();
+  const out: Array<{ label: string; url: string }> = [];
+  for (let i = startIdx; i < Math.min(lines.length, startIdx + 40); i++) {
+    const line = lines[i]!;
+    if (/Post job cleanup|##\[endgroup\]/.test(line)) break;
+    const m = line.match(/(?:^|\s)([A-Za-z][A-Za-z0-9_-]{1,63}):\s+(https:\/\/[^\s"'<>]+)/);
+    if (m) {
+      const label = m[1]!;
+      const url = m[2]!.replace(/[.,;)]+$/, "");
+      const key = `${label}:${url}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push({ label, url });
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * Unified GitHub + GitLab repository & CI/CD management client using the signed-in
  * user's OAuth token (`repo`/`workflow` on GitHub, `api` on GitLab).
@@ -674,7 +706,7 @@ export function createUserGitClient(options: GitProviderOptions = {}) {
       );
     },
 
-    /** Fetches the latest Ezzo SST deploy workflow/pipeline run status for live preview polling. */
+    /** Fetches the latest Ezzo SST deploy workflow/pipeline run status (and deployed URLs on success). */
     async getLatestWorkflowRun(
       provider: GitProviderKind,
       token: string,
@@ -685,6 +717,7 @@ export function createUserGitClient(options: GitProviderOptions = {}) {
       conclusion: string | null;
       url: string;
       updatedAt: string;
+      urls?: Array<{ label: string; url: string }>;
     } | null> {
       if (provider === "github") {
         const [owner, repo] = input.repoFullName.split("/");
@@ -706,12 +739,42 @@ export function createUserGitClient(options: GitProviderOptions = {}) {
           );
           const run = res?.workflow_runs?.[0];
           if (!run) return null;
+          let urls: Array<{ label: string; url: string }> | undefined;
+          if (run.status === "completed" && run.conclusion === "success") {
+            try {
+              const jobsRes = await ghFetch<{
+                jobs?: Array<{ id: number; conclusion: string | null }>;
+              }>(token, `/repos/${owner}/${repo}/actions/runs/${run.id}/jobs`);
+              const okJob =
+                jobsRes?.jobs?.find((j) => j.conclusion === "success") ?? jobsRes?.jobs?.[0];
+              if (okJob) {
+                const logRes = await fetcher(
+                  `${ghApi}/repos/${owner}/${repo}/actions/jobs/${okJob.id}/logs`,
+                  {
+                    headers: {
+                      accept: "application/vnd.github+json",
+                      authorization: `Bearer ${token}`,
+                      "x-github-api-version": "2022-11-28",
+                      "user-agent": "ezzo-low-control-plane",
+                    },
+                  },
+                );
+                if (logRes.ok) {
+                  const parsed = parseSstOutputUrls(await logRes.text());
+                  if (parsed.length > 0) urls = parsed;
+                }
+              }
+            } catch {
+              // Best-effort URL extraction; never fail run status polling.
+            }
+          }
           return {
             id: String(run.id),
             status: run.status,
             conclusion: run.conclusion ?? null,
             url: run.html_url,
             updatedAt: run.updated_at,
+            ...(urls ? { urls } : {}),
           };
         } catch (err) {
           if (err instanceof Error && err.message.includes("(404)")) return null;
@@ -728,6 +791,33 @@ export function createUserGitClient(options: GitProviderOptions = {}) {
         >(token, `/projects/${encodedProject}/pipelines?${qs.toString()}`);
         const run = runs?.[0];
         if (!run) return null;
+        let urls: Array<{ label: string; url: string }> | undefined;
+        if (run.status === "success") {
+          try {
+            const jobs = await glFetch<Array<{ id: number; status: string }>>(
+              token,
+              `/projects/${encodedProject}/pipelines/${run.id}/jobs`,
+            );
+            const okJob = jobs?.find((j) => j.status === "success") ?? jobs?.[0];
+            if (okJob) {
+              const traceRes = await fetcher(
+                `${glApi}/projects/${encodedProject}/jobs/${okJob.id}/trace`,
+                {
+                  headers: {
+                    authorization: `Bearer ${token}`,
+                    "user-agent": "ezzo-low-control-plane",
+                  },
+                },
+              );
+              if (traceRes.ok) {
+                const parsed = parseSstOutputUrls(await traceRes.text());
+                if (parsed.length > 0) urls = parsed;
+              }
+            }
+          } catch {
+            // Best-effort URL extraction.
+          }
+        }
         return {
           id: String(run.id),
           status: run.status,
@@ -739,6 +829,7 @@ export function createUserGitClient(options: GitProviderOptions = {}) {
                 : null,
           url: run.web_url,
           updatedAt: run.updated_at,
+          ...(urls ? { urls } : {}),
         };
       } catch (err) {
         if (err instanceof Error && err.message.includes("(404)")) return null;

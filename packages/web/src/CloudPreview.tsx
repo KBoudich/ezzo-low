@@ -1094,6 +1094,18 @@ export function CloudPreview({
                         ? "The latest workflow run failed. Open the run log to inspect the error, then push any fix and click Redeploy preview."
                         : "Preview removed."}
             </span>
+            {phase === "deployed" && state?.view?.urls && state.view.urls.length > 0 && (
+              <ul className="urls" style={{ marginTop: 8, marginBottom: 4 }}>
+                {state.view.urls.map((u) => (
+                  <li key={`${u.label}:${u.url}`}>
+                    <b>{u.label}</b>{" "}
+                    <a href={u.url} target="_blank" rel="noreferrer noopener">
+                      {u.url}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            )}
             {(preview.runUrl || (phase === "failed" && onAskAssistant)) && (
               <div className="actions" style={{ marginTop: 8 }}>
                 {phase === "failed" && onAskAssistant && (

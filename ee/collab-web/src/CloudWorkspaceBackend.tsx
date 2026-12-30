@@ -784,6 +784,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
               | "unconfirmed";
             runUrl?: string;
             runner?: string;
+            urls?: Array<{ label: string; url: string }>;
             lastRunId?: string;
             previousRunId?: string;
             triggeredAt?: number;
@@ -807,12 +808,13 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
                   conclusion: string | null;
                   url: string;
                   updatedAt: string;
+                  urls?: Array<{ label: string; url: string }>;
                 } | null;
               }>(
                 `/rpc/git/${stored.provider}/stacks/${encodeURIComponent(id)}/runs?${qs.toString()}`,
               );
               if (live?.run) {
-                const { id: runId, status, conclusion, url, updatedAt } = live.run;
+                const { id: runId, status, conclusion, url, updatedAt, urls } = live.run;
                 const recentlyTriggered =
                   (stored.phase === "starting" || stored.phase === "removing") &&
                   typeof stored.triggeredAt === "number" &&
@@ -846,7 +848,13 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
                     nextPhase = isRemoving ? "removing" : "starting";
                   }
                   const { previousRunId: _prev, triggeredAt: _trig, ...rest } = stored;
-                  stored = { ...rest, phase: nextPhase, runUrl: url, lastRunId: runId };
+                  stored = {
+                    ...rest,
+                    phase: nextPhase,
+                    runUrl: url,
+                    lastRunId: runId,
+                    ...(urls && urls.length > 0 ? { urls } : {}),
+                  };
                   try {
                     localStorage.setItem(`ezzo-cloud.preview.${id}`, JSON.stringify(stored));
                   } catch {
@@ -874,7 +882,10 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
                   ...(stored.runUrl ? { runUrl: stored.runUrl } : {}),
                 }
               : null,
-            view: null,
+            view:
+              stored?.urls && stored.urls.length > 0
+                ? { deployed: true, urls: stored.urls, resources: [] }
+                : null,
             warnings: [],
           };
         },
