@@ -8,6 +8,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, type StackMeta, type Starter } from "./api";
 import { formatUsd } from "./FinOpsPanel";
+import { StackListSkeleton } from "./Skeleton";
 import { useWorkspaceBackend } from "./workspaceBackend";
 
 /** Shown when the local server cannot be reached: the designer alone has nowhere to keep stacks. */
@@ -76,6 +77,8 @@ export function StackList({
   const [starter, setStarter] = useState<Starter>("orders");
   const [filter, setFilter] = useState<GalleryFilter>("all");
   const [search, setSearch] = useState("");
+  const [stackSearch, setStackSearch] = useState("");
+  const [stackSort, setStackSort] = useState<"updated" | "name">("updated");
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -141,6 +144,40 @@ export function StackList({
   };
 
   const create = () => createWith(name, starter);
+  const visibleStacks = useMemo(() => {
+    if (!stacks) return [];
+    const q = stackSearch.trim().toLowerCase();
+    const list = q
+      ? stacks.filter((s) => `${s.name} ${s.id}`.toLowerCase().includes(q))
+      : [...stacks];
+    if (stackSort === "name") {
+      list.sort((a, b) => a.name.localeCompare(b.name));
+    } else {
+      list.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+    }
+    return list;
+  }, [stacks, stackSearch, stackSort]);
+
+  const deleteOptimistic = useCallback(
+    async (stackId: string, force = false) => {
+      const prev = stacks;
+      setConfirmDelete(undefined);
+      setDeployedStack(undefined);
+      setStacks((cur) => cur?.filter((s) => s.id !== stackId));
+      try {
+        await api.deleteStack(stackId, force);
+      } catch (err) {
+        setStacks(prev);
+        if (!force && err instanceof ApiError && err.status === 409) {
+          setDeployedStack(stackId);
+        } else {
+          fail(err);
+        }
+      }
+    },
+    [api, fail, stacks],
+  );
+
   const showGallery = stacks !== undefined && (stacks.length === 0 || galleryOpen);
 
   return (
@@ -161,6 +198,8 @@ export function StackList({
           }}
         >
           <input
+            id="new-stack-name"
+            name="stackName"
             type="text"
             aria-label="Stack name"
             placeholder="Name of a new stack, e.g. Orders API (or pick a template below)"
@@ -169,6 +208,8 @@ export function StackList({
             onChange={(e) => setName(e.target.value)}
           />
           <select
+            id="new-stack-starter"
+            name="starter"
             aria-label="Starter"
             title="What the new stack starts with. AWS and Cloudflare can both be turned on or off on the canvas."
             value={starter}
@@ -198,7 +239,7 @@ export function StackList({
         {error && <div className="error">{error}</div>}
 
         {!stacks ? (
-          <div className="sub">Loading…</div>
+          <StackListSkeleton rows={4} />
         ) : stacks.length === 0 ? (
           <div className="quickstart-samples">
             <div className="sub">
@@ -221,81 +262,89 @@ export function StackList({
           </div>
         ) : (
           <>
-            <ul className="stacks">
-              {stacks.map((stack) => (
-                <li key={stack.id}>
-                  <button type="button" className="open" onClick={() => onOpen(stack.id)}>
-                    <b>{stack.name}</b>
-                    <span className="sub">
-                      {stack.id} · changed {ago(stack.updatedAt)}
-                    </span>
-                  </button>
-                  {deployedStack === stack.id ? (
-                    <span className="confirm">
-                      May still be deployed to dev. Deleting now leaves its AWS resources running.{" "}
-                      <button type="button" onClick={() => onOpen(stack.id)}>
-                        Open to remove
-                      </button>
+            {stacks.length > 1 && (
+              <div className="stacks-toolbar">
+                <input
+                  id="stack-list-search"
+                  name="stackSearch"
+                  type="search"
+                  aria-label="Search your stacks"
+                  placeholder={`Search ${stacks.length} stacks…`}
+                  value={stackSearch}
+                  onChange={(e) => setStackSearch(e.target.value)}
+                />
+                <select
+                  id="stack-list-sort"
+                  name="stackSort"
+                  aria-label="Sort stacks"
+                  value={stackSort}
+                  onChange={(e) => setStackSort(e.target.value as "updated" | "name")}
+                >
+                  <option value="updated">Recently updated</option>
+                  <option value="name">Name (A–Z)</option>
+                </select>
+              </div>
+            )}
+            {visibleStacks.length === 0 ? (
+              <div className="sub" style={{ padding: "10px 0" }}>
+                No stacks match &ldquo;{stackSearch}&rdquo;.
+              </div>
+            ) : (
+              <ul className="stacks">
+                {visibleStacks.map((stack) => (
+                  <li key={stack.id}>
+                    <button type="button" className="open" onClick={() => onOpen(stack.id)}>
+                      <b>{stack.name}</b>
+                      <span className="sub">
+                        {stack.id} · changed {ago(stack.updatedAt)}
+                      </span>
+                    </button>
+                    {deployedStack === stack.id ? (
+                      <span className="confirm">
+                        May still be deployed to dev. Deleting now leaves its AWS resources running.{" "}
+                        <button type="button" onClick={() => onOpen(stack.id)}>
+                          Open to remove
+                        </button>
+                        <button
+                          type="button"
+                          className="danger"
+                          onClick={() => void deleteOptimistic(stack.id, true)}
+                        >
+                          Delete anyway
+                        </button>
+                        <button type="button" onClick={() => setDeployedStack(undefined)}>
+                          Keep
+                        </button>
+                      </span>
+                    ) : confirmDelete === stack.id ? (
+                      <span className="confirm">
+                        {mode === "cloud"
+                          ? "Delete this stack from Ezzo Cloud?"
+                          : "Delete the folder on disk?"}{" "}
+                        <button
+                          type="button"
+                          className="danger"
+                          onClick={() => void deleteOptimistic(stack.id, false)}
+                        >
+                          Delete
+                        </button>
+                        <button type="button" onClick={() => setConfirmDelete(undefined)}>
+                          Keep
+                        </button>
+                      </span>
+                    ) : (
                       <button
                         type="button"
-                        className="danger"
-                        onClick={() =>
-                          void api
-                            .deleteStack(stack.id, true)
-                            .then(() => {
-                              setDeployedStack(undefined);
-                              return load();
-                            })
-                            .catch(fail)
-                        }
-                      >
-                        Delete anyway
-                      </button>
-                      <button type="button" onClick={() => setDeployedStack(undefined)}>
-                        Keep
-                      </button>
-                    </span>
-                  ) : confirmDelete === stack.id ? (
-                    <span className="confirm">
-                      {mode === "cloud"
-                        ? "Delete this stack from Ezzo Cloud?"
-                        : "Delete the folder on disk?"}{" "}
-                      <button
-                        type="button"
-                        className="danger"
-                        onClick={() =>
-                          void api
-                            .deleteStack(stack.id)
-                            .then(() => {
-                              setConfirmDelete(undefined);
-                              return load();
-                            })
-                            .catch((err) => {
-                              setConfirmDelete(undefined);
-                              if (err instanceof ApiError && err.status === 409)
-                                setDeployedStack(stack.id);
-                              else fail(err);
-                            })
-                        }
+                        onClick={() => setConfirmDelete(stack.id)}
+                        title={mode === "cloud" ? "Delete this stack" : "Delete this stack's folder"}
                       >
                         Delete
                       </button>
-                      <button type="button" onClick={() => setConfirmDelete(undefined)}>
-                        Keep
-                      </button>
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDelete(stack.id)}
-                      title={mode === "cloud" ? "Delete this stack" : "Delete this stack's folder"}
-                    >
-                      Delete
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
             <div className="tpl-toggle-row">
               <button
                 type="button"

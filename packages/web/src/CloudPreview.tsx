@@ -934,6 +934,38 @@ export function CloudPreview({
         {preview && phase && phase !== "ready" && (
           <section>
             <h3>{preview?.createdByUs ? "4" : "3"} · Result</h3>
+            {(() => {
+              const isRemove = phase === "removing" || phase === "removed";
+              const step1Done = true;
+              const step2Active =
+                phase === "starting" || phase === "deploying" || phase === "removing";
+              const step2Done =
+                phase === "deployed" || phase === "removed" || phase === "unconfirmed";
+              const step2Failed = phase === "failed";
+              const step3Done = phase === "deployed" || phase === "removed";
+              const step3Label = isRemove ? "Resources removed" : "Live endpoints";
+              const step2Label = isRemove ? "Removing in CI" : "Running SST deploy";
+              return (
+                <ol className="deploy-stepper" aria-label="Deployment progress">
+                  <li className={step1Done ? "done" : ""}>
+                    <span className="step-dot" aria-hidden="true" />
+                    <span>1. Triggered</span>
+                  </li>
+                  <li
+                    className={
+                      step2Failed ? "failed" : step2Done ? "done" : step2Active ? "active" : ""
+                    }
+                  >
+                    <span className="step-dot" aria-hidden="true" />
+                    <span>2. {step2Label}</span>
+                  </li>
+                  <li className={step3Done ? "done" : step2Failed ? "failed" : ""}>
+                    <span className="step-dot" aria-hidden="true" />
+                    <span>3. {step3Label}</span>
+                  </li>
+                </ol>
+              );
+            })()}
             <div className="identity" aria-live="polite">
               <b>{PHASE_LABEL[phase]}</b>
               {phase === "starting" && (

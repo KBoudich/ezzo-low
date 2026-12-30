@@ -9,6 +9,7 @@ import {
 } from "./api";
 import { Busy } from "./Busy";
 import { blockedReason } from "./run-hint";
+import { Skeleton } from "./Skeleton";
 import { useWorkspaceBackend } from "./workspaceBackend";
 
 const PROFILE_KEY = "ezzo-low.awsProfile";
@@ -374,7 +375,11 @@ export function DevStage({
         <section>
           <h3>{mode === "cloud" ? "What is on dev" : "3 · What is on dev"}</h3>
           {!view ? (
-            <div className="sub">Loading…</div>
+            <div style={{ display: "grid", gap: 8, padding: "4px 0" }} role="status" aria-label="Loading dev stage status">
+              <Skeleton width="48%" height={12} />
+              <Skeleton width="82%" height={14} />
+              <Skeleton width="66%" height={14} />
+            </div>
           ) : !view.deployed ? (
             <div className="sub">{view.note ?? "Nothing is deployed to dev."}</div>
           ) : (

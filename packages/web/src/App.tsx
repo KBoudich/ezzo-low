@@ -86,6 +86,8 @@ import {
 } from "@xyflow/react";
 import {
   createContext,
+  lazy,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -106,7 +108,6 @@ import {
 } from "./annotation";
 import { ApiError, type Saved, type SnapshotSummary, type StackContents } from "./api";
 import { Chat, type Discussion, type Proposal } from "./Chat";
-import { CloudPreview } from "./CloudPreview";
 import { ConnectSection, type Outcome } from "./ConnectSection";
 import { CloudPill, CloudsControl, isProviderEnabled, paletteForClouds } from "./clouds";
 import {
@@ -120,8 +121,9 @@ import {
 } from "./connecting";
 import { message, view as messageView, useConversation } from "./conversation";
 import type { LinkState, PulumiLink } from "./DesignReport";
-import { DevStage } from "./DevStage";
 import { DropPicker } from "./DropPicker";
+import { ErrorBoundary } from "./ErrorBoundary";
+import { DesignerSkeleton, PanelSkeleton } from "./Skeleton";
 import {
   canvasShape,
   type DesignSession,
@@ -166,8 +168,17 @@ import { ServerDown, StackList } from "./Stacks";
 import { saveSettings, useAiConnection, useModelCatalog, useSettings } from "./settings";
 import { filesAfterStackRestore, filesUnder, replaceSite } from "./siteScope";
 import { tidyLayout, wouldMove } from "./tidy";
-import { Workbench } from "./Workbench";
 import { useWorkspaceBackend } from "./workspaceBackend";
+
+const CloudPreview = lazy(() =>
+  import("./CloudPreview").then((m) => ({ default: m.CloudPreview })),
+);
+const DevStage = lazy(() => import("./DevStage").then((m) => ({ default: m.DevStage })));
+const Workbench = lazy(() => import("./Workbench").then((m) => ({ default: m.Workbench })));
+const CodeEditor = lazy(() => import("./CodeEditor").then((m) => ({ default: m.CodeEditor })));
+const FileExplorer = lazy(() =>
+  import("./FileExplorer").then((m) => ({ default: m.FileExplorer })),
+);
 
 const PALETTE_OPEN_KEY = "ezzo-low.palette.open";
 const PALETTE_CATEGORIES: readonly Category[] = [
@@ -355,6 +366,8 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   );
   // Files the user or the assistant has written: frontend sources, handlers.
   const [userFiles, setUserFiles] = useState<Files>(initial.userFiles);
+  // Memoized full SST project file tree so hover/drag/keystroke renders never re-emit every file.
+  const allProjectFiles = useMemo(() => projectFiles(graph, userFiles), [graph, userFiles]);
   const [workbench, setWorkbench] = useState<string>();
   const [rfNodes, setRfNodes] = useState<RFNode[]>([]);
   const [rfEdges, setRfEdges] = useState<RFEdge[]>([]);
@@ -435,7 +448,13 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     side: "source" | "target";
   }>();
   const [origin, setOrigin] = useState<"canvas" | "code">("canvas");
-  const [tab, setTab] = useState<"properties" | "cost" | "assistant" | "team">("properties");
+  const [tab, setTab] = useState<"properties" | "cost" | "files" | "assistant" | "team">(
+    "properties",
+  );
+  const [mobilePane, setMobilePane] = useState<"palette" | "canvas" | "inspector">("canvas");
+  const undoStack = useRef<Graph[]>([]);
+  const redoStack = useRef<Graph[]>([]);
+  const [historyCounts, setHistoryCounts] = useState({ undo: 0, redo: 0 });
   const [rates, setRates] = useState<RateBundle>(() => defaultRateBundle(graph.app.region));
   const [refreshingRates, setRefreshingRates] = useState(false);
   const [chatPrefill, setChatPrefill] = useState<{ text: string; autoSend?: boolean }>();
@@ -535,11 +554,20 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
 
   /** A canvas edit: the graph changes and the code is patched to match. */
   const applyCanvas = useCallback(
-    (input: Graph, opts: { layoutOnly?: boolean; fromRemote?: boolean } = {}) => {
+    (
+      input: Graph,
+      opts: { layoutOnly?: boolean; fromRemote?: boolean; skipHistory?: boolean } = {},
+    ) => {
       // Members of something that is gone, steps on an edge that is gone: dropped.
       const g = pruneDiagram(input);
       try {
+        const prevGraph = live.current.graph;
         const nextCode = opts.layoutOnly ? live.current.code : patch(live.current.code, g);
+        if (!opts.fromRemote && !opts.skipHistory && prevGraph !== g) {
+          undoStack.current = [...undoStack.current.slice(-39), prevGraph];
+          redoStack.current = [];
+          setHistoryCounts({ undo: undoStack.current.length, redo: 0 });
+        }
         live.current = { graph: g, code: nextCode };
         setGraph(g);
         setCode(nextCode);
@@ -554,6 +582,26 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     },
     [say, backend, initial.meta.id],
   );
+
+  const undoCanvas = useCallback(() => {
+    const prev = undoStack.current[undoStack.current.length - 1];
+    if (!prev) return;
+    undoStack.current = undoStack.current.slice(0, -1);
+    redoStack.current = [...redoStack.current.slice(-39), live.current.graph];
+    setHistoryCounts({ undo: undoStack.current.length, redo: redoStack.current.length });
+    applyCanvas(prev, { skipHistory: true });
+    say("Undid canvas change.");
+  }, [applyCanvas, say]);
+
+  const redoCanvas = useCallback(() => {
+    const next = redoStack.current[redoStack.current.length - 1];
+    if (!next) return;
+    redoStack.current = redoStack.current.slice(0, -1);
+    undoStack.current = [...undoStack.current.slice(-39), live.current.graph];
+    setHistoryCounts({ undo: undoStack.current.length, redo: redoStack.current.length });
+    applyCanvas(next, { skipHistory: true });
+    say("Redid canvas change.");
+  }, [applyCanvas, say]);
 
   // Subscribe to remote peer graph updates & "Follow peer" camera jumps in collaborative Cloud mode
   useEffect(() => {
@@ -1449,6 +1497,8 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     } else if (a === "selectAll")
       flow.setNodes((ns) => ns.map((n) => (n.type === "area" ? n : { ...n, selected: true })));
     else if (a === "tidy") void tidy();
+    else if (a === "undo") undoCanvas();
+    else if (a === "redo") redoCanvas();
     else if (a === "fit") void flow.fitView({ duration: 300 });
     else if (a === "escape")
       flow.setNodes((ns) => ns.map((n) => (n.selected ? { ...n, selected: false } : n)));
@@ -1947,7 +1997,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   const lockedCount = graph.nodes.filter((n) => !n.managed).length;
 
   return (
-    <div className="app">
+    <div className="app" data-mobile-pane={mobilePane}>
       <header>
         <button
           type="button"
@@ -2000,6 +2050,20 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
         </span>
         <ThemeToggle />
       </header>
+
+      <nav className="mobile-pane-bar" aria-label="Workspace panels">
+        {(["palette", "canvas", "inspector"] as const).map((pane) => (
+          <button
+            key={pane}
+            type="button"
+            className={mobilePane === pane ? "active" : undefined}
+            aria-pressed={mobilePane === pane}
+            onClick={() => setMobilePane(pane)}
+          >
+            {pane === "palette" ? "Components" : pane === "canvas" ? "Canvas" : "Inspector"}
+          </button>
+        ))}
+      </nav>
 
       <aside className="palette" aria-label="Component palette">
         <div className="palette-head">
@@ -2265,6 +2329,26 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           <button
             type="button"
             className="tidy"
+            disabled={historyCounts.undo === 0 || !!proposal}
+            title="Undo canvas edit (Cmd/Ctrl+Z)"
+            aria-label="Undo canvas edit"
+            onClick={undoCanvas}
+          >
+            ↶
+          </button>
+          <button
+            type="button"
+            className="tidy"
+            disabled={historyCounts.redo === 0 || !!proposal}
+            title="Redo canvas edit (Cmd/Ctrl+Shift+Z)"
+            aria-label="Redo canvas edit"
+            onClick={redoCanvas}
+          >
+            ↷
+          </button>
+          <button
+            type="button"
+            className="tidy"
             disabled={!!proposal}
             title="Turn a picture of an architecture (PNG, JPG, WebP) or a .drawio file into a proposal. You can also drop it on the canvas."
             onClick={() => importInput.current?.click()}
@@ -2272,6 +2356,8 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             Import…
           </button>
           <input
+            id="diagram-import-input"
+            name="diagramImport"
             ref={importInput}
             type="file"
             accept="image/png,image/jpeg,image/webp,.drawio,.xml,application/pdf"
@@ -2296,6 +2382,8 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
               <div className="canvas-menu-group">
                 <div className="canvas-menu-label">Display</div>
                 <select
+                  id="canvas-view-filter"
+                  name="viewFilter"
                   className="export-menu"
                   aria-label="Show"
                   value={viewFilter}
@@ -2312,6 +2400,8 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                   title="Line components up with their neighbours and a grid while dragging"
                 >
                   <input
+                    id="canvas-snap-grid"
+                    name="snapToGrid"
                     type="checkbox"
                     checked={snapOn}
                     onChange={(e) => setSnapOn(e.target.checked)}
@@ -2323,6 +2413,8 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                   title="Draw an AWS Cloud box around every AWS component"
                 >
                   <input
+                    id="canvas-cloud-box"
+                    name="showCloudBox"
                     type="checkbox"
                     checked={showCloud}
                     onChange={(e) => setShowCloud(e.target.checked)}
@@ -2563,6 +2655,14 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             <button
               type="button"
               role="tab"
+              aria-selected={tab === "files"}
+              onClick={() => setTab("files")}
+            >
+              Files · {Object.keys(allProjectFiles).length}
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={tab === "assistant"}
               onClick={() => setTab("assistant")}
             >
@@ -2580,32 +2680,34 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             )}
           </div>
           <div style={{ display: tab === "assistant" ? "contents" : "none" }}>
-            <Chat
-              conversation={conversation}
-              graph={graph}
-              proposal={proposal}
-              onPropose={setProposal}
-              onAccept={() => void acceptProposal()}
-              accepting={accepting}
-              discussion={discussion}
-              goBack={goBack}
-              onUndo={onUndo}
-              rates={rates}
-              projectFiles={projectFiles(graph, userFiles)}
-              onAcceptFiles={async (changed) => {
-                const nextFiles = { ...latest.current.userFiles, ...changed };
-                latest.current.userFiles = nextFiles;
-                setUserFiles(nextFiles);
-                await flush();
-                const count = Object.keys(changed).length;
-                say(
-                  `Applied ${count} file change${count === 1 ? "" : "s"}. Open Test in cloud → Push latest to commit to your repo.`,
-                );
-              }}
-              prefill={chatPrefill?.text}
-              prefillAutoSend={chatPrefill?.autoSend}
-              onPrefillConsumed={() => setChatPrefill(undefined)}
-            />
+            <ErrorBoundary label="Assistant" compact>
+              <Chat
+                conversation={conversation}
+                graph={graph}
+                proposal={proposal}
+                onPropose={setProposal}
+                onAccept={() => void acceptProposal()}
+                accepting={accepting}
+                discussion={discussion}
+                goBack={goBack}
+                onUndo={onUndo}
+                rates={rates}
+                projectFiles={allProjectFiles}
+                onAcceptFiles={async (changed) => {
+                  const nextFiles = { ...latest.current.userFiles, ...changed };
+                  latest.current.userFiles = nextFiles;
+                  setUserFiles(nextFiles);
+                  await flush();
+                  const count = Object.keys(changed).length;
+                  say(
+                    `Applied ${count} file change${count === 1 ? "" : "s"}. Open Test in cloud → Push latest to commit to your repo.`,
+                  );
+                }}
+                prefill={chatPrefill?.text}
+                prefillAutoSend={chatPrefill?.autoSend}
+                onPrefillConsumed={() => setChatPrefill(undefined)}
+              />
+            </ErrorBoundary>
           </div>
           {tab === "team" && backend.slots?.renderRightPanelExtras ? (
             <div className="inspector">
@@ -2616,7 +2718,37 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                 ...(selEdge ? { selectedEdgeId: selEdge.id } : {}),
               })}
             </div>
-          ) : tab === "assistant" ? null : tab === "cost" ? (
+          ) : tab === "assistant" ? null : tab === "files" ? (
+            <ErrorBoundary label="Project Files" compact>
+              <Suspense
+                fallback={
+                  <div className="inspector">
+                    <div className="sub">Loading project files…</div>
+                  </div>
+                }
+              >
+                <FileExplorer
+                  files={allProjectFiles}
+                  userFiles={userFiles}
+                  onSaveFile={async (path, content) => {
+                    const nextFiles = { ...latest.current.userFiles, [path]: content };
+                    latest.current.userFiles = nextFiles;
+                    setUserFiles(nextFiles);
+                    await flush();
+                    say(`Saved ${path}.`);
+                  }}
+                  onRevertFile={async (path) => {
+                    const nextFiles = { ...latest.current.userFiles };
+                    delete nextFiles[path];
+                    latest.current.userFiles = nextFiles;
+                    setUserFiles(nextFiles);
+                    await flush();
+                    say(`Reverted ${path} to generated output.`);
+                  }}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          ) : tab === "cost" ? (
             <div className="inspector">
               <FinOpsPanel
                 graph={graph}
@@ -2735,86 +2867,112 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             </span>
           </div>
           {!codeCollapsed && (
-            <textarea spellCheck={false} value={code} onChange={(e) => applyCode(e.target.value)} />
+            <Suspense
+              fallback={
+                <textarea
+                  spellCheck={false}
+                  value={code}
+                  onChange={(e) => applyCode(e.target.value)}
+                />
+              }
+            >
+              <CodeEditor
+                value={code}
+                path="infra/app.ts"
+                onChange={applyCode}
+              />
+            </Suspense>
           )}
         </div>
       </section>
 
       {cloudOpen && (
-        <CloudPreview
-          stackId={stackId}
-          stackName={initial.meta.name}
-          region={graph.app.region}
-          providers={providersOf(graph)}
-          graph={graph}
-          ensureSaved={flush}
-          onAskAssistant={(prompt) => {
-            setCloudOpen(false);
-            setChatPrefill({ text: prompt, autoSend: true });
-            setTab("assistant");
-          }}
-          onClose={() => setCloudOpen(false)}
-        />
+        <ErrorBoundary label="Test in cloud" onReset={() => setCloudOpen(false)}>
+          <Suspense fallback={<PanelSkeleton label="Loading Test in cloud…" />}>
+            <CloudPreview
+              stackId={stackId}
+              stackName={initial.meta.name}
+              region={graph.app.region}
+              providers={providersOf(graph)}
+              graph={graph}
+              ensureSaved={flush}
+              onAskAssistant={(prompt) => {
+                setCloudOpen(false);
+                setChatPrefill({ text: prompt, autoSend: true });
+                setTab("assistant");
+              }}
+              onClose={() => setCloudOpen(false)}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
 
       {devOpen && (
-        <DevStage
-          stackId={stackId}
-          stackName={initial.meta.name}
-          region={graph.app.region}
-          ensureSaved={flush}
-          onOpenCloudPreview={() => {
-            setDevOpen(false);
-            setCloudOpen(true);
-          }}
-          onClose={() => setDevOpen(false)}
-        />
+        <ErrorBoundary label="Dev stage" onReset={() => setDevOpen(false)}>
+          <Suspense fallback={<PanelSkeleton label="Loading Dev stage…" />}>
+            <DevStage
+              stackId={stackId}
+              stackName={initial.meta.name}
+              region={graph.app.region}
+              ensureSaved={flush}
+              onOpenCloudPreview={() => {
+                setDevOpen(false);
+                setCloudOpen(true);
+              }}
+              onClose={() => setDevOpen(false)}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
 
       {site && siteTemplate && siteRoot && (
-        <Workbench
-          key={site.id}
-          stackId={stackId}
-          node={site}
-          graph={graph}
-          template={siteTemplate as Template}
-          files={siteFiles}
-          conversation={conversation}
-          siteName={siteName}
-          getCollabFileText={
-            backend.liveSync?.getFileText
-              ? (path) => backend.liveSync?.getFileText?.(initial.meta.id, siteRoot + path)
-              : undefined
-          }
-          onWrite={(changed) =>
-            setUserFiles((f) => ({
-              ...f,
-              ...Object.fromEntries(
-                Object.entries(changed).map(([path, contents]) => [siteRoot + path, contents]),
-              ),
-            }))
-          }
-          onAccept={async (changed, base, label, messageId) => {
-            // Files edited since the proposal was made would be overwritten.
-            const moved = Object.keys(changed).filter(
-              (path) => (siteFilesNow.current[path] ?? "") !== (base[path] ?? ""),
-            );
-            if (moved.length) {
-              say(`${moved[0]} changed since this was proposed. Discard it and ask again.`);
-              return false;
-            }
-            if (!(await siteCheckpoint(label, messageId))) return false;
-            setUserFiles((f) => ({
-              ...f,
-              ...Object.fromEntries(
-                Object.entries(changed).map(([path, contents]) => [siteRoot + path, contents]),
-              ),
-            }));
-            return true;
-          }}
-          goBack={goBackSite}
-          onClose={() => setWorkbench(undefined)}
-        />
+        <ErrorBoundary label="Frontend Workbench" onReset={() => setWorkbench(undefined)}>
+          <Suspense fallback={<PanelSkeleton label="Loading Frontend Workbench…" />}>
+            <Workbench
+              key={site.id}
+              stackId={stackId}
+              node={site}
+              graph={graph}
+              template={siteTemplate as Template}
+              files={siteFiles}
+              conversation={conversation}
+              siteName={siteName}
+              getCollabFileText={
+                backend.liveSync?.getFileText
+                  ? (path) => backend.liveSync?.getFileText?.(initial.meta.id, siteRoot + path)
+                  : undefined
+              }
+              onWrite={(changed) =>
+                setUserFiles((f) => ({
+                  ...f,
+                  ...Object.fromEntries(
+                    Object.entries(changed).map(([path, contents]) => [siteRoot + path, contents]),
+                  ),
+                }))
+              }
+              onAccept={async (changed, base, label, messageId) => {
+                // Files edited since the proposal was made would be overwritten.
+                const moved = Object.keys(changed).filter(
+                  (path) => (siteFilesNow.current[path] ?? "") !== (base[path] ?? ""),
+                );
+                if (moved.length) {
+                  say(`${moved[0]} changed since this was proposed. Discard it and ask again.`);
+                  return false;
+                }
+                if (!(await siteCheckpoint(label, messageId))) return false;
+                setUserFiles((f) => ({
+                  ...f,
+                  ...Object.fromEntries(
+                    Object.entries(changed).map(([path, contents]) => [siteRoot + path, contents]),
+                  ),
+                }));
+                return true;
+              }}
+              goBack={goBackSite}
+              onClose={() => setWorkbench(undefined)}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
     </div>
   );
@@ -3663,10 +3821,12 @@ export function App() {
       </div>
     );
   }
-  if (!stack) return <div className="center">Loading…</div>;
+  if (!stack) return <DesignerSkeleton />;
   return (
-    <ReactFlowProvider>
-      <Designer key={stack.meta.id} stack={stack} onBack={() => openStack()} />
-    </ReactFlowProvider>
+    <ErrorBoundary label="Designer" onReset={() => setAttempt((n) => n + 1)}>
+      <ReactFlowProvider>
+        <Designer key={stack.meta.id} stack={stack} onBack={() => openStack()} />
+      </ReactFlowProvider>
+    </ErrorBoundary>
   );
 }

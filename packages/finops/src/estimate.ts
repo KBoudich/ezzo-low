@@ -349,8 +349,10 @@ function priceNode(
     }
 
     case "aws.Aurora": {
-      const minAcu = isObj(p.scaling) ? parseAcu(p.scaling.min, 0) : 0;
-      const maxAcu = isObj(p.scaling) ? parseAcu(p.scaling.max, 4) : 4;
+      const scaling = isObj(p.scaling) ? p.scaling : undefined;
+      // AWS Aurora Serverless v2 defaults to 0.5 ACU minimum unless scaling.min is explicitly set to "0 ACU".
+      const minAcu = scaling && scaling.min !== undefined ? parseAcu(scaling.min, 0.5) : 0.5;
+      const maxAcu = scaling ? parseAcu(scaling.max, 4) : 4;
       const replicas = typeof p.replicas === "number" && p.replicas > 0 ? p.replicas : 0;
       const acuRate = r(rates, "aws.aurora.acuHr");
       if (minAcu > 0) {

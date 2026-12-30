@@ -87,12 +87,20 @@ export interface StackChatsStore {
   delete?(stackId: string): Promise<void>;
 }
 
+export interface StackPreviewStateStore {
+  get(stackId: string): Promise<Record<string, unknown> | null>;
+  put(stackId: string, state: Record<string, unknown> | null): Promise<void>;
+  delete?(stackId: string): Promise<void>;
+}
+
 export interface ControlPlaneOptions {
   store: ControlPlaneStore;
   /** Optional persistent store for stack frontend/handler `userFiles` (backed by R2 in production). */
   userFilesStore?: UserFilesStore;
   /** Optional persistent store for stack AI conversations (backed by R2 in production). */
   chatsStore?: StackChatsStore;
+  /** Optional persistent store for stack Cloud Preview repo/runner/run state (backed by R2 in production). */
+  previewStateStore?: StackPreviewStateStore;
   /** Ed25519 private key used to mint short-lived (5-min) Room JWTs. */
   roomSigningKey: CryptoKey;
   /** Resolves the authenticated session user from a request (backed by self-hosted `better-auth`). */
@@ -508,6 +516,19 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
       memoryChats.delete(stackId);
     },
   };
+  const memoryPreviewState = new Map<string, Record<string, unknown> | null>();
+  const previewStateStore: StackPreviewStateStore = options.previewStateStore ?? {
+    async get(stackId) {
+      return memoryPreviewState.get(stackId) ?? null;
+    },
+    async put(stackId, state) {
+      if (state === null) memoryPreviewState.delete(stackId);
+      else memoryPreviewState.set(stackId, state);
+    },
+    async delete(stackId) {
+      memoryPreviewState.delete(stackId);
+    },
+  };
   const activeSandboxByUser = new Map<string, string>();
 
   const healthPayload = async () => {
@@ -858,6 +879,7 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         if (deleted) {
           await userFilesStore.delete?.(stackId).catch(() => {});
           await chatsStore.delete?.(stackId).catch(() => {});
+          await previewStateStore.delete?.(stackId).catch(() => {});
         }
         return c.json({ ok: deleted });
       })
@@ -891,6 +913,41 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
           return c.json({ error: "chats must be an array" }, 400);
         }
         await chatsStore.put(stackId, body.chats.slice(0, 50));
+        return c.json({ ok: true });
+      })
+
+      .get("/rpc/stacks/:stackId/preview-state", async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+        const stackId = c.req.param("stackId");
+        const stack = await store.getStack(stackId);
+        if (!stack) return c.json({ error: "Stack not found" }, 404);
+        const membership = await store.getMembership(stack.orgId, actor.userId);
+        if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+        const state = await previewStateStore.get(stackId);
+        return c.json({ state });
+      })
+
+      .put("/rpc/stacks/:stackId/preview-state", async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+        const stackId = c.req.param("stackId");
+        const stack = await store.getStack(stackId);
+        if (!stack) return c.json({ error: "Stack not found" }, 404);
+        const membership = await store.getMembership(stack.orgId, actor.userId);
+        if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+        const body = (await c.req.json().catch(() => ({}))) as { state?: unknown };
+        if (body.state !== null && (typeof body.state !== "object" || Array.isArray(body.state))) {
+          return c.json({ error: "state must be an object or null" }, 400);
+        }
+        await previewStateStore.put(
+          stackId,
+          body.state === null ? null : (body.state as Record<string, unknown>),
+        );
         return c.json({ ok: true });
       })
 

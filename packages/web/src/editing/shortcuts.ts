@@ -1,5 +1,13 @@
 export type ShortcutAction =
-  "copy" | "paste" | "duplicate" | "selectAll" | "tidy" | "fit" | "escape";
+  | "copy"
+  | "paste"
+  | "duplicate"
+  | "selectAll"
+  | "tidy"
+  | "fit"
+  | "escape"
+  | "undo"
+  | "redo";
 
 export type ShortcutKeyEvent = {
   key: string;
@@ -40,10 +48,15 @@ export function actionFor(e: ShortcutKeyEvent, isMac: boolean): ShortcutAction |
 
   if (e.shiftKey) {
     if (lower === "l") return "tidy";
+    if (lower === "z") return "redo";
     return undefined;
   }
 
   switch (lower) {
+    case "z":
+      return "undo";
+    case "y":
+      return isMac ? undefined : "redo";
     case "c":
       return "copy";
     case "v":

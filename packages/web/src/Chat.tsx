@@ -8,6 +8,7 @@ import { type ConversationHandle, message, view } from "./conversation";
 import { DesignReport, type LinkState, type PulumiLink } from "./DesignReport";
 import { readDesignReport } from "./designSession";
 import { formatUsd } from "./FinOpsPanel";
+import { FileDiffPreview, MarkdownText } from "./RichText";
 import { ModelPicker, SettingsForm, useAiConnection } from "./settings";
 
 /** A change the assistant suggests. Nothing on the canvas changes until it is accepted. */
@@ -283,11 +284,20 @@ export function Chat({
         {fileProposal && onAcceptFiles && (
           <div className="proposal">
             <div>
-              <b>Proposed file changes ({Object.keys(fileProposal.files).length}):</b>{" "}
-              {Object.keys(fileProposal.files)
-                .sort()
-                .map((p) => p)
-                .join(", ")}
+              <b>Proposed file changes ({Object.keys(fileProposal.files).length}):</b>
+            </div>
+            <div className="diff-list">
+              {Object.entries(fileProposal.files)
+                .sort(([a], [b]) => a.localeCompare(b))
+                .map(([path, nextContent], idx) => (
+                  <FileDiffPreview
+                    key={path}
+                    path={path}
+                    before={projectFiles?.[path] ?? ""}
+                    after={nextContent}
+                    defaultOpen={idx === 0}
+                  />
+                ))}
             </div>
             {fileProposal.rejected.length > 0 && (
               <div className="sub">Skipped: {fileProposal.rejected.join("; ")}</div>
@@ -340,6 +350,8 @@ export function Chat({
           </div>
         )}
         <textarea
+          id="chat-composer"
+          name="chatMessage"
           aria-label="Message to the assistant"
           placeholder={
             !ai.connected
@@ -349,7 +361,7 @@ export function Chat({
                 : "Describe what to build or change"
           }
           value={draft}
-          rows={2}
+          rows={Math.min(7, Math.max(2, draft.split("\n").length))}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
@@ -399,11 +411,29 @@ export function MessageView({
   const focus = m.metadata?.focus;
   const isError = Boolean(m.metadata?.error);
   const roleLabel = isError ? "Error" : m.role === "user" ? "You" : "Ezzo AI";
+  const [copiedMsg, setCopiedMsg] = useState(false);
   return (
     <div className={`msg ${isError ? "error" : m.role}`}>
       <div className="msg-head">
         <span className={`msg-role ${isError ? "err" : m.role}`}>{roleLabel}</span>
         {focus && <span className="msg-focus">{siteName ? siteName(focus) : focus}</span>}
+        {m.role === "assistant" && text && (
+          <button
+            type="button"
+            className="msg-copy-btn"
+            onClick={() => {
+              void navigator.clipboard?.writeText(text).then(
+                () => {
+                  setCopiedMsg(true);
+                  setTimeout(() => setCopiedMsg(false), 1500);
+                },
+                () => {},
+              );
+            }}
+          >
+            {copiedMsg ? "Copied" : "Copy"}
+          </button>
+        )}
       </div>
       {image && <img className="msg-image" src={image.dataUrl} alt={`Picture: ${image.name}`} />}
       {steps.length > 0 && (
@@ -416,7 +446,7 @@ export function MessageView({
           ))}
         </ul>
       )}
-      {text}
+      {m.role === "assistant" ? <MarkdownText text={text} /> : text}
       {list.length > 0 && (
         <ul>
           {list.map((line, i) => (

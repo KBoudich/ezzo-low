@@ -5,6 +5,8 @@
   "type": "module",
   "exports": {
     "./App": "./src/App.tsx",
+    "./ErrorBoundary": "./src/ErrorBoundary.tsx",
+    "./Skeleton": "./src/Skeleton.tsx",
     "./styles.css": "./src/styles.css",
     "./workspaceBackend": "./src/workspaceBackend.tsx"
   },

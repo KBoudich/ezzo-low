@@ -767,7 +767,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
           }));
           const primary = pickPrimaryAccount(accounts);
           const connected = Boolean(primary?.hasRepoAccess);
-          let stored: {
+          type StoredPreview = {
             provider: "github" | "gitlab";
             owner: string;
             name: string;
@@ -788,12 +788,48 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
             lastRunId?: string;
             previousRunId?: string;
             triggeredAt?: number;
-          } | null = null;
+          };
+          let stored: StoredPreview | null = null;
+          const readLocalPreview = (): StoredPreview | null => {
+            try {
+              const raw = localStorage.getItem(`ezzo-cloud.preview.${id}`);
+              return raw ? (JSON.parse(raw) as StoredPreview) : null;
+            } catch {
+              return null;
+            }
+          };
+          const persistPreview = (next: StoredPreview) => {
+            try {
+              localStorage.setItem(`ezzo-cloud.preview.${id}`, JSON.stringify(next));
+            } catch {
+              // ignore storage errors
+            }
+            void cpRequest(`/rpc/stacks/${encodeURIComponent(id)}/preview-state`, {
+              method: "PUT",
+              body: JSON.stringify({ state: next }),
+            }).catch(() => {});
+          };
+          // Prefer server-persisted preview state so repo link, runner label & URLs survive across browsers/devices.
           try {
-            const raw = localStorage.getItem(`ezzo-cloud.preview.${id}`);
-            if (raw) stored = JSON.parse(raw);
+            const remote = await cpRequest<{ state: StoredPreview | null }>(
+              `/rpc/stacks/${encodeURIComponent(id)}/preview-state`,
+            );
+            if (remote?.state && remote.state.owner && remote.state.name) {
+              stored = remote.state;
+              try {
+                localStorage.setItem(`ezzo-cloud.preview.${id}`, JSON.stringify(stored));
+              } catch {}
+            } else {
+              stored = readLocalPreview();
+              if (stored) {
+                void cpRequest(`/rpc/stacks/${encodeURIComponent(id)}/preview-state`, {
+                  method: "PUT",
+                  body: JSON.stringify({ state: stored }),
+                }).catch(() => {});
+              }
+            }
           } catch {
-            // ignore storage errors
+            stored = readLocalPreview();
           }
           if (stored && connected) {
             try {
@@ -855,11 +891,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
                     lastRunId: runId,
                     ...(urls && urls.length > 0 ? { urls } : {}),
                   };
-                  try {
-                    localStorage.setItem(`ezzo-cloud.preview.${id}`, JSON.stringify(stored));
-                  } catch {
-                    // ignore storage errors
-                  }
+                  persistPreview(stored);
                 }
               }
             } catch {
@@ -937,6 +969,10 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
           } catch {
             // ignore storage errors
           }
+          void cpRequest(`/rpc/stacks/${encodeURIComponent(id)}/preview-state`, {
+            method: "PUT",
+            body: JSON.stringify({ state: stored }),
+          }).catch(() => {});
           return {
             preview: {
               repo: { owner, name, defaultBranch },
@@ -968,6 +1004,10 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
           } catch {
             // ignore storage errors
           }
+          void cpRequest(`/rpc/stacks/${encodeURIComponent(id)}/preview-state`, {
+            method: "PUT",
+            body: JSON.stringify({ state: stored }),
+          }).catch(() => {});
           return {
             preview: {
               repo: { owner, name, defaultBranch: "main" },
@@ -1002,6 +1042,10 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
             } catch {
               // ignore storage errors
             }
+            void cpRequest(`/rpc/stacks/${encodeURIComponent(id)}/preview-state`, {
+              method: "PUT",
+              body: JSON.stringify({ state: updated }),
+            }).catch(() => {});
           }
           const pushed = await cpRequest<{ filesWritten?: number }>(
             `/rpc/git/${stored.provider}/stacks/${encodeURIComponent(id)}/push`,
@@ -1055,6 +1099,10 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
           } catch {
             // ignore storage errors
           }
+          void cpRequest(`/rpc/stacks/${encodeURIComponent(id)}/preview-state`, {
+            method: "PUT",
+            body: JSON.stringify({ state: next }),
+          }).catch(() => {});
           return {
             preview: {
               repo: {

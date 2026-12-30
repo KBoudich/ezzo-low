@@ -439,6 +439,36 @@ export function createControlPlaneWorker(connectDb: (env: ControlPlaneWorkerEnv)
                   await snapshotsR2.delete(`stacks/${stackId}/chats.json`);
                 },
               },
+              previewStateStore: {
+                async get(stackId) {
+                  try {
+                    const obj = await snapshotsR2.get(`stacks/${stackId}/preview-state.json`);
+                    if (!obj) return null;
+                    const parsed = await obj.json();
+                    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+                      ? (parsed as Record<string, unknown>)
+                      : null;
+                  } catch {
+                    return null;
+                  }
+                },
+                async put(stackId, state) {
+                  if (state === null) {
+                    await snapshotsR2.delete(`stacks/${stackId}/preview-state.json`);
+                    return;
+                  }
+                  await snapshotsR2.put(
+                    `stacks/${stackId}/preview-state.json`,
+                    JSON.stringify(state),
+                    {
+                      httpMetadata: { contentType: "application/json; charset=utf-8" },
+                    },
+                  );
+                },
+                async delete(stackId) {
+                  await snapshotsR2.delete(`stacks/${stackId}/preview-state.json`);
+                },
+              },
             }
           : {}),
         roomSigningKey: cachedPrivateKey,

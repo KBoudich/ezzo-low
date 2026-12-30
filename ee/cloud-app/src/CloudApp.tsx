@@ -200,8 +200,18 @@ export function CloudApp() {
 
   if (checking) {
     return (
-      <div style={{ padding: "48px", fontFamily: "system-ui, sans-serif", color: "var(--muted)" }}>
-        Connecting to Ezzo Cloud…
+      <div className="skel-cloud-boot" role="status" aria-label="Connecting to Ezzo Cloud">
+        <div className="skel-boot-bar">
+          <span className="skel" style={{ width: 112, height: 18, borderRadius: 6 }} />
+          <span className="skel" style={{ width: 72, height: 22, borderRadius: 99, marginLeft: "auto" }} />
+        </div>
+        <div className="skel-boot-card">
+          <span className="skel" style={{ width: 140, height: 20, borderRadius: 6 }} />
+          <span className="skel" style={{ width: "68%", height: 13, borderRadius: 6 }} />
+          <span className="skel" style={{ width: "100%", height: 38, borderRadius: 8 }} />
+          <span className="skel" style={{ width: "100%", height: 54, borderRadius: 8 }} />
+          <span className="skel" style={{ width: "100%", height: 54, borderRadius: 8 }} />
+        </div>
       </div>
     );
   }
