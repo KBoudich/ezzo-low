@@ -122,8 +122,6 @@ import {
 import { message, view as messageView, useConversation } from "./conversation";
 import type { LinkState, PulumiLink } from "./DesignReport";
 import { DropPicker } from "./DropPicker";
-import { ErrorBoundary } from "./ErrorBoundary";
-import { DesignerSkeleton, PanelSkeleton } from "./Skeleton";
 import {
   canvasShape,
   type DesignSession,
@@ -133,6 +131,7 @@ import {
   sessionRecord,
 } from "./designSession";
 import { CATEGORY_LABEL, type Category, categoryOf, edgeLook, glyphOf } from "./diagramStyle";
+import { ErrorBoundary } from "./ErrorBoundary";
 import {
   type AlignMode,
   alignBoxes,
@@ -164,6 +163,7 @@ import { grantsEverything, needsPermissions } from "./linking";
 import { plainText } from "./plain-text";
 import { SecurityPanel } from "./SecurityPanel";
 import { AreaNode, ShapeContext, ShapeInspector, ShapeNode } from "./ShapeNodes";
+import { DesignerSkeleton, PanelSkeleton } from "./Skeleton";
 import { ServerDown, StackList } from "./Stacks";
 import { saveSettings, useAiConnection, useModelCatalog, useSettings } from "./settings";
 import { filesAfterStackRestore, filesUnder, replaceSite } from "./siteScope";
@@ -2876,11 +2876,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                 />
               }
             >
-              <CodeEditor
-                value={code}
-                path="infra/app.ts"
-                onChange={applyCode}
-              />
+              <CodeEditor value={code} path="infra/app.ts" onChange={applyCode} />
             </Suspense>
           )}
         </div>

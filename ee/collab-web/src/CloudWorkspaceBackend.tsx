@@ -814,7 +814,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
             const remote = await cpRequest<{ state: StoredPreview | null }>(
               `/rpc/stacks/${encodeURIComponent(id)}/preview-state`,
             );
-            if (remote?.state && remote.state.owner && remote.state.name) {
+            if (remote?.state?.owner && remote.state.name) {
               stored = remote.state;
               try {
                 localStorage.setItem(`ezzo-cloud.preview.${id}`, JSON.stringify(stored));

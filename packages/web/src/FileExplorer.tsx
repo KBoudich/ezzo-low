@@ -37,6 +37,7 @@ export function FileExplorer({
   const isInfra = activePath === INFRA_FILE;
   const dirty = !isInfra && draft !== serverContent;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset draft whenever selected file changes even if content matches
   useEffect(() => {
     setDraft(serverContent);
   }, [activePath, serverContent]);

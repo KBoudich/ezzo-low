@@ -126,9 +126,10 @@ export function MarkdownText({ text }: { text: string }) {
   return (
     <div className="md-body">
       {blocks.map((b, idx) => {
+        const blockKey = `${b.kind}-${idx}`;
         if (b.kind === "code") {
           return (
-            <div key={idx} className="md-code-block">
+            <div key={blockKey} className="md-code-block">
               <div className="md-code-head">
                 <span>{b.lang || "code"}</span>
                 <CopyBtn text={b.code} />
@@ -142,33 +143,36 @@ export function MarkdownText({ text }: { text: string }) {
         if (b.kind === "heading") {
           const Tag = b.level === 1 ? "h4" : b.level === 2 ? "h5" : "h6";
           return (
-            <Tag key={idx} className="md-heading">
+            <Tag key={blockKey} className="md-heading">
               {renderInline(b.text)}
             </Tag>
           );
         }
         if (b.kind === "ul") {
           return (
-            <ul key={idx} className="md-list">
+            <ul key={blockKey} className="md-list">
               {b.items.map((item, j) => (
-                <li key={j}>{renderInline(item)}</li>
+                // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown items never reorder
+                <li key={`${blockKey}-li-${j}`}>{renderInline(item)}</li>
               ))}
             </ul>
           );
         }
         if (b.kind === "ol") {
           return (
-            <ol key={idx} className="md-list">
+            <ol key={blockKey} className="md-list">
               {b.items.map((item, j) => (
-                <li key={j}>{renderInline(item)}</li>
+                // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown items never reorder
+                <li key={`${blockKey}-li-${j}`}>{renderInline(item)}</li>
               ))}
             </ol>
           );
         }
         return (
-          <p key={idx} className="md-p">
+          <p key={blockKey} className="md-p">
             {b.lines.map((l, j) => (
-              <Fragment key={j}>
+              // biome-ignore lint/suspicious/noArrayIndexKey: static parsed paragraph lines never reorder
+              <Fragment key={`${blockKey}-ln-${j}`}>
                 {j > 0 && <br />}
                 {renderInline(l)}
               </Fragment>
@@ -211,8 +215,7 @@ function computeLineDiff(before: string, after: string): DiffLine[] {
   const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
   for (let i = n - 1; i >= 0; i--) {
     for (let j = m - 1; j >= 0; j--) {
-      dp[i]![j] =
-        a[i] === b[j] ? 1 + dp[i + 1]![j + 1]! : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
+      dp[i]![j] = a[i] === b[j] ? 1 + dp[i + 1]![j + 1]! : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
     }
   }
   const full: DiffLine[] = [];
@@ -272,8 +275,11 @@ export function FileDiffPreview({
       </summary>
       <pre className="diff-body">
         {lines.slice(0, 120).map((l, idx) => (
-          <div key={idx} className={`diff-line ${l.type}`}>
-            <span className="diff-sigil">{l.type === "add" ? "+" : l.type === "del" ? "-" : " "}</span>
+          // biome-ignore lint/suspicious/noArrayIndexKey: static diff lines never reorder
+          <div key={`${l.type}-${idx}`} className={`diff-line ${l.type}`}>
+            <span className="diff-sigil">
+              {l.type === "add" ? "+" : l.type === "del" ? "-" : " "}
+            </span>
             <span>{l.text}</span>
           </div>
         ))}

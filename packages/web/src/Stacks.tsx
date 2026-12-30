@@ -336,7 +336,9 @@ export function StackList({
                       <button
                         type="button"
                         onClick={() => setConfirmDelete(stack.id)}
-                        title={mode === "cloud" ? "Delete this stack" : "Delete this stack's folder"}
+                        title={
+                          mode === "cloud" ? "Delete this stack" : "Delete this stack's folder"
+                        }
                       >
                         Delete
                       </button>

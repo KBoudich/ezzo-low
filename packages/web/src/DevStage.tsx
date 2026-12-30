@@ -375,7 +375,11 @@ export function DevStage({
         <section>
           <h3>{mode === "cloud" ? "What is on dev" : "3 · What is on dev"}</h3>
           {!view ? (
-            <div style={{ display: "grid", gap: 8, padding: "4px 0" }} role="status" aria-label="Loading dev stage status">
+            <div
+              style={{ display: "grid", gap: 8, padding: "4px 0" }}
+              role="status"
+              aria-label="Loading dev stage status"
+            >
               <Skeleton width="48%" height={12} />
               <Skeleton width="82%" height={14} />
               <Skeleton width="66%" height={14} />

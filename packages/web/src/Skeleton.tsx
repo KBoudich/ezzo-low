@@ -26,11 +26,11 @@ export function Skeleton({
 export function StackListSkeleton({ rows = 4 }: { rows?: number }) {
   return (
     <div className="skel-stack-list" role="status" aria-label="Loading stacks">
-      {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className="skel-stack-row">
+      {Array.from({ length: rows }, (_, i) => i + 1).map((n) => (
+        <div key={`skel-row-${n}`} className="skel-stack-row">
           <div className="skel-stack-meta">
-            <Skeleton width={`${42 + ((i * 17) % 28)}%`} height={15} />
-            <Skeleton width={`${26 + ((i * 13) % 22)}%`} height={11} />
+            <Skeleton width={`${42 + (((n - 1) * 17) % 28)}%`} height={15} />
+            <Skeleton width={`${26 + (((n - 1) * 13) % 22)}%`} height={11} />
           </div>
           <Skeleton width={64} height={28} radius={6} />
         </div>
@@ -58,8 +58,8 @@ export function DesignerSkeleton() {
           <Skeleton width="100%" height={30} radius={7} />
         </div>
         <div className="palette-body" style={{ display: "grid", gap: 10 }}>
-          {Array.from({ length: 11 }, (_, i) => (
-            <Skeleton key={i} width={`${62 + ((i * 11) % 30)}%`} height={20} />
+          {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((n) => (
+            <Skeleton key={`skel-pal-${n}`} width={`${62 + (((n - 1) * 11) % 30)}%`} height={20} />
           ))}
         </div>
       </aside>
