@@ -448,12 +448,13 @@ function youtubeHybrid(): Graph {
     clouds: ["aws", "cloudflare"],
   });
   // Cloudflare Edge
+  const web = b.site("cf0", "cloudflare.StaticSite", "VodWeb", -1, 0);
   const edge = b.worker("cf1", "StreamingEdge", 0, 0);
   const searchKv = b.node("cf2", "cloudflare.Kv", "HotSearchKv", 1, -1);
   const hlsR2 = b.node("cf3", "cloudflare.Bucket", "HlsVideoR2", 1, 0);
 
   // AWS Core
-  b.auth("n1", 1, 2);
+  const auth = b.auth("n1", 1, 2);
   const api = b.node("n2", "aws.ApiGatewayV2", "VodApi", 2, 1);
   const uploadFn = b.fn("n3", "UploadInit", 3, 0);
   const searchFn = b.fn("n4", "VideoSearch", 3, 2);
@@ -467,6 +468,14 @@ function youtubeHybrid(): Graph {
   const moderator = b.fn("n9", "ContentModerator", 6, 2, { timeout: "2 minutes" });
   const index = b.node("n10", "aws.OpenSearch", "VideoCatalog", 4, 2);
 
+  b.url(web, edge);
+  b.url(web, auth);
+  b.waive(
+    edge,
+    "worker-url-public",
+    "public-read",
+    "StreamingEdge is the public edge entrypoint for VodWeb; protected writes forward JWT to VodApi",
+  );
   b.link(edge, searchKv);
   b.link(edge, hlsR2);
   b.link(edge, api);
@@ -526,7 +535,8 @@ function twitterAws(): Graph {
     title: "Twitter / X Hybrid Fan-Out Feed (AWS)",
     clouds: ["aws"],
   });
-  b.auth("n1", 0, 2);
+  const web = b.site("n0", "aws.StaticSite", "TimelineWeb", -1, 0);
+  const auth = b.auth("n1", 0, 2);
   const api = b.node("n2", "aws.ApiGatewayV2", "TimelineApi", 0, 0);
   const postFn = b.fn("n3", "PostTweet", 1, 0);
   const readFn = b.fn("n4", "ReadTimeline", 1, 2);
@@ -541,6 +551,8 @@ function twitterAws(): Graph {
   const archiveFn = b.fn("n13", "ArchiveWriter", 3, -2);
   const archiveBucket = b.node("n14", "aws.Bucket", "TweetArchive", 4, -2);
 
+  b.url(web, api);
+  b.url(web, auth);
   b.ref(cache, vpc, "vpc");
   b.route(api, postFn, "POST /tweets", "jwt");
   b.route(api, readFn, "GET /timeline", "jwt");
@@ -576,12 +588,13 @@ function twitterHybrid(): Graph {
     clouds: ["aws", "cloudflare"],
   });
   // Cloudflare Edge
+  const web = b.site("cf0", "cloudflare.StaticSite", "TimelineWeb", -1, 0);
   const edge = b.worker("cf1", "EdgeFeedMerger", 0, 0);
   const celebKv = b.node("cf2", "cloudflare.Kv", "CelebrityAndTrendsKv", 1, -1);
   const mediaR2 = b.node("cf3", "cloudflare.Bucket", "TweetMediaR2", 1, -2);
 
   // AWS Core (eliminates AWS Redis + VPC)
-  b.auth("n1", 1, 2);
+  const auth = b.auth("n1", 1, 2);
   const api = b.node("n2", "aws.ApiGatewayV2", "TimelineApi", 1, 1);
   const postFn = b.fn("n3", "PostTweet", 2, 0);
   const readFn = b.fn("n4", "ReadTimeline", 2, 2);
@@ -592,6 +605,14 @@ function twitterHybrid(): Graph {
   const stream = b.node("n9", "aws.KinesisStream", "HashtagStream", 3, -1);
   const trendSync = b.fn("n10", "TrendEdgeSync", 4, -1);
 
+  b.url(web, edge);
+  b.url(web, auth);
+  b.waive(
+    edge,
+    "worker-url-public",
+    "public-read",
+    "EdgeFeedMerger is the public edge entrypoint for TimelineWeb; protected mutations forward JWT to TimelineApi",
+  );
   b.link(edge, celebKv);
   b.link(edge, mediaR2);
   b.link(edge, api);
@@ -651,6 +672,7 @@ function whatsappAws(): Graph {
     title: "WhatsApp / Telegram Bi-Directional Messaging (AWS)",
     clouds: ["aws"],
   });
+  const web = b.site("n0", "aws.StaticSite", "ChatWeb", -1, 1);
   const ws = b.node("n1", "aws.ApiGatewayWebSocket", "ChatSocket", 0, 1);
   const connectFn = b.fn("n2", "AuthorizeConnect", 1, 0);
   const routerFn = b.fn("n3", "SocketIngress", 1, 1);
@@ -703,6 +725,7 @@ function whatsappHybrid(): Graph {
     clouds: ["aws", "cloudflare"],
   });
   // Cloudflare Edge
+  const web = b.site("cf0", "cloudflare.StaticSite", "ChatWeb", -1, 0);
   const edge = b.worker("cf1", "WssEdgeGateway", 0, 0);
   const chatDo = b.node("cf2", "cloudflare.DurableObject", "ChatRoomCoordinator", 1, -1, {
     className: "ChatRoomCoordinator",
@@ -719,6 +742,13 @@ function whatsappHybrid(): Graph {
   const messages = b.table("n5", "Messages", "messageId", 5, 0);
   const presence = b.table("n6", "UserPresence", "userId", 5, 1);
 
+  b.url(web, edge);
+  b.waive(
+    edge,
+    "worker-url-public",
+    "public-read",
+    "WssEdgeGateway is the public WebSocket edge entrypoint for ChatWeb; authenticates socket upgrades in the Worker",
+  );
   b.link(edge, chatDo);
   b.link(edge, mediaR2);
   b.link(edge, cfOutbox);
@@ -773,7 +803,8 @@ function tinderAws(): Graph {
     title: "Tinder Geo-Radius Match & Chat (AWS)",
     clouds: ["aws"],
   });
-  b.auth("n1", 0, 2);
+  const web = b.site("n0", "aws.StaticSite", "SwipeWeb", -1, 0);
+  const auth = b.auth("n1", 0, 2);
   const api = b.node("n2", "aws.ApiGatewayV2", "SwipeApi", 0, 0);
   const ws = b.node("n3", "aws.ApiGatewayWebSocket", "MatchChatSocket", 0, 3);
   const swipeFn = b.fn("n4", "SwipeAndDeckService", 1, 0);
@@ -793,6 +824,8 @@ function tinderAws(): Graph {
   const wsAuth = b.fn("n13", "ChatConnectAuth", 1, 3);
   const chatFn = b.fn("n14", "ChatMessageHandler", 1, 4);
 
+  b.url(web, api);
+  b.url(web, auth);
   b.ref(deckCache, vpc, "vpc");
   b.route(api, swipeFn, "GET /deck", "jwt");
   b.route(api, swipeFn, "POST /swipes", "jwt");
@@ -829,6 +862,7 @@ function tinderHybrid(): Graph {
     clouds: ["aws", "cloudflare"],
   });
   // Cloudflare Edge
+  const web = b.site("cf0", "cloudflare.StaticSite", "SwipeWeb", -1, 0);
   const edge = b.worker("cf1", "SwipeEdgeGateway", 0, 0);
   const photosR2 = b.node("cf2", "cloudflare.Bucket", "ProfilePhotosR2", 1, -1);
   const matchDo = b.node("cf3", "cloudflare.DurableObject", "MatchChatRoom", 1, 1, {
@@ -836,7 +870,7 @@ function tinderHybrid(): Graph {
   });
 
   // AWS Core
-  b.auth("n1", 1, 2);
+  const auth = b.auth("n1", 1, 2);
   const api = b.node("n2", "aws.ApiGatewayV2", "DiscoveryApi", 2, 0);
   const swipeFn = b.fn("n3", "SwipeAndDeckService", 3, 0);
   const geoSearch = b.node("n4", "aws.OpenSearch", "GeoProfilesIndex", 4, 0);
@@ -851,6 +885,14 @@ function tinderHybrid(): Graph {
     timeout: "10 minutes",
   });
 
+  b.url(web, edge);
+  b.url(web, auth);
+  b.waive(
+    edge,
+    "worker-url-public",
+    "public-read",
+    "SwipeEdgeGateway is the public edge entrypoint for SwipeWeb; verifies OpenAuth JWT before forwarding to DiscoveryApi",
+  );
   b.ref(deckCache, vpc, "vpc");
   b.link(edge, photosR2);
   b.link(edge, matchDo);
@@ -965,6 +1007,7 @@ function ecommerceHybrid(): Graph {
     clouds: ["aws", "cloudflare"],
   });
   // Cloudflare Edge
+  const web = b.site("cf0", "cloudflare.StaticSite", "StorefrontWeb", -1, 0);
   const edge = b.worker("cf1", "StorefrontEdge", 0, 0);
   const catalogKv = b.node("cf2", "cloudflare.Kv", "HotCatalogKv", 1, -1);
   const mediaR2 = b.node("cf3", "cloudflare.Bucket", "ProductImagesR2", 1, -2);
@@ -972,7 +1015,7 @@ function ecommerceHybrid(): Graph {
   const cartBridge = b.worker("cf5", "CartForwarder", 2, 0);
 
   // AWS Core (eliminates AWS Redis + CloudFront/S3 media egress)
-  b.auth("n1", 1, 2);
+  const auth = b.auth("n1", 1, 2);
   const api = b.node("n2", "aws.ApiGatewayV2", "CommerceApi", 2, 1);
   const catalogFn = b.fn("n3", "CatalogOrigin", 3, -1);
   const checkoutFn = b.fn("n4", "OrderCheckout", 3, 1);
@@ -989,6 +1032,14 @@ function ecommerceHybrid(): Graph {
   });
   const releaseFn = b.fn("n11", "ReleaseStaleStock", 5, 3);
 
+  b.url(web, edge);
+  b.url(web, auth);
+  b.waive(
+    edge,
+    "worker-url-public",
+    "public-read",
+    "StorefrontEdge is the public edge entrypoint for StorefrontWeb; forwards authenticated checkout calls to CommerceApi",
+  );
   b.ref(aurora, vpc, "vpc");
   b.link(edge, catalogKv);
   b.link(edge, mediaR2);
@@ -1040,6 +1091,7 @@ function shopifyAws(): Graph {
     title: "Shopify Multi-Tenant Storefront SaaS (AWS)",
     clouds: ["aws"],
   });
+  const web = b.site("n0", "aws.StaticSite", "MerchantWeb", -1, 1);
   const router = b.node("n1", "aws.Router", "MerchantEdgeCdn", 0, 1, { waf: true });
   const vpc = b.node("n2", "aws.Vpc", "TenantVpc", 1, 3);
   const cluster = b.node("n3", "aws.Cluster", "MultiStoreCluster", 1, 2);
@@ -1095,6 +1147,7 @@ function shopifyHybrid(): Graph {
     clouds: ["aws", "cloudflare"],
   });
   // Cloudflare Edge
+  const web = b.site("cf0", "cloudflare.StaticSite", "MerchantWeb", -1, 0);
   const edge = b.worker("cf1", "SaasDomainRouter", 0, 0);
   const themeKv = b.node("cf2", "cloudflare.Kv", "MerchantThemeKv", 1, -1);
   const mediaR2 = b.node("cf3", "cloudflare.Bucket", "StorefrontMediaR2", 1, -2);
@@ -1102,7 +1155,7 @@ function shopifyHybrid(): Graph {
   const lakeSync = b.worker("cf5", "LakeIcebergWriter", 2, 0);
 
   // AWS Core
-  b.auth("n1", 1, 2);
+  const auth = b.auth("n1", 1, 2);
   const api = b.node("n2", "aws.ApiGatewayV2", "MerchantCheckoutApi", 2, 1);
   const checkoutProxy = b.fn("n3", "CheckoutGateway", 3, 1);
   const vpc = b.node("n4", "aws.Vpc", "TenantVpc", 3, 3);
@@ -1123,6 +1176,14 @@ function shopifyHybrid(): Graph {
   b.ref(service, cluster, "cluster");
   b.ref(ordersDb, vpc, "vpc");
 
+  b.url(web, edge);
+  b.url(web, auth);
+  b.waive(
+    edge,
+    "worker-url-public",
+    "public-read",
+    "SaasDomainRouter is the public custom-domain edge entrypoint for MerchantWeb; forwards authenticated checkout to MerchantCheckoutApi",
+  );
   b.link(edge, themeKv);
   b.link(edge, mediaR2);
   b.link(edge, clickQueue);
@@ -1168,7 +1229,8 @@ function ticketmasterAws(): Graph {
     title: "Ticketmaster / Fandango Two-Segment Seat Booking (AWS)",
     clouds: ["aws"],
   });
-  b.auth("n1", 0, 1);
+  const web = b.site("n0", "aws.StaticSite", "TicketmasterWeb", -1, 0);
+  const auth = b.auth("n1", 0, 1);
   // Segment 1: Unpredictable High-Read Catalog
   const catalogApi = b.node("n2", "aws.ApiGatewayV2", "EventDetailsApi", 1, -1);
   const detailsFn = b.fn("n3", "ShowDetailsService", 2, -1);
@@ -1189,6 +1251,8 @@ function ticketmasterAws(): Graph {
   });
   const releaseFn = b.fn("n12", "ReleaseExpiredLocks", 4, 3);
 
+  b.url(web, catalogApi);
+  b.url(web, auth);
   b.ref(showCache, vpc, "vpc");
   b.ref(seatsDb, vpc, "vpc");
 
@@ -1233,6 +1297,7 @@ function ticketmasterHybrid(): Graph {
     clouds: ["aws", "cloudflare"],
   });
   // Cloudflare Edge
+  const web = b.site("cf0", "cloudflare.StaticSite", "TicketmasterWeb", -1, 0);
   const edge = b.worker("cf1", "OnSaleEdgeGate", 0, 0);
   const showKv = b.node("cf2", "cloudflare.Kv", "ShowDetailsKv", 1, -1);
   const waitingDo = b.node("cf3", "cloudflare.DurableObject", "VirtualWaitingRoom", 1, 1, {
@@ -1240,7 +1305,7 @@ function ticketmasterHybrid(): Graph {
   });
 
   // AWS Core (eliminates AWS Redis)
-  b.auth("n1", 1, 2);
+  const auth = b.auth("n1", 1, 2);
   const catalogApi = b.node("n2", "aws.ApiGatewayV2", "CatalogOriginApi", 2, -1);
   const detailsFn = b.fn("n3", "ShowDetailsOrigin", 3, -1);
   const events = b.table("n4", "EventCatalog", "eventId", 4, -1);
@@ -1260,6 +1325,14 @@ function ticketmasterHybrid(): Graph {
 
   b.ref(seatsDb, vpc, "vpc");
 
+  b.url(web, edge);
+  b.url(web, auth);
+  b.waive(
+    edge,
+    "worker-url-public",
+    "public-read",
+    "OnSaleEdgeGate is the public waiting-room edge entrypoint for TicketmasterWeb; verifies Turnstile & JWT before forwarding to AWS Core APIs",
+  );
   b.link(edge, showKv);
   b.link(edge, waitingDo);
   b.link(edge, catalogApi);
@@ -1327,8 +1400,9 @@ function urlShortenerAws(): Graph {
     title: "URL Shortener — Base62 Counter Ranges (AWS)",
     clouds: ["aws"],
   });
+  const web = b.site("n0", "aws.StaticSite", "ShortenerWeb", -1, 0);
   const router = b.node("n1", "aws.Router", "ShortLinkCdn", 0, 0);
-  b.auth("n2", 0, 2);
+  const auth = b.auth("n2", 0, 2);
   const api = b.node("n3", "aws.ApiGatewayV2", "ShortenerApi", 1, 0);
   const shortenFn = b.fn("n4", "CreateShortUrl", 2, -1);
   const redirectFn = b.fn("n5", "ResolveRedirect", 2, 1);
@@ -1339,6 +1413,8 @@ function urlShortenerAws(): Graph {
   const clickQueue = b.node("n10", "aws.Queue", "ClickEventsQueue", 3, 3);
   const clickFn = b.fn("n11", "ClickAnalyticsWorker", 4, 3);
 
+  b.url(web, api);
+  b.url(web, auth);
   b.ref(cache, vpc, "vpc");
   b.route(router, api, "/*");
   b.route(api, shortenFn, "POST /shorten", "jwt");
@@ -1376,19 +1452,28 @@ function urlShortenerHybrid(): Graph {
     clouds: ["aws", "cloudflare"],
   });
   // Cloudflare Edge (99% read traffic served at edge in <10ms, zero AWS Redis)
+  const web = b.site("cf0", "cloudflare.StaticSite", "ShortenerWeb", -1, 0);
   const edge = b.worker("cf1", "RedirectEdgeWorker", 0, 0);
   const linksKv = b.node("cf2", "cloudflare.Kv", "GlobalShortLinksKv", 1, -1);
   const clickQueue = b.node("cf3", "cloudflare.Queue", "EdgeClickTelemetry", 1, 0);
   const clickWorker = b.worker("cf4", "ClickRollupWorker", 2, 0);
 
   // AWS Core (1% write path + DynamoDB Stream sync to CF KV)
-  b.auth("n1", 1, 2);
+  const auth = b.auth("n1", 1, 2);
   const api = b.node("n2", "aws.ApiGatewayV2", "ShortenWriteApi", 2, 1);
   const shortenFn = b.fn("n3", "CreateShortUrl", 3, 1);
   const ranges = b.table("n4", "CounterRanges", "rangeId", 4, 2);
   const urls = b.table("n5", "ShortUrls", "shortCode", 4, 1, { stream: "new-image" });
   const kvSyncFn = b.fn("n6", "DynamoToKvSync", 5, 0);
 
+  b.url(web, edge);
+  b.url(web, auth);
+  b.waive(
+    edge,
+    "worker-url-public",
+    "public-read",
+    "RedirectEdgeWorker is the public redirect edge entrypoint for ShortenerWeb; authenticated link creation forwards JWT to ShortenWriteApi",
+  );
   b.link(edge, linksKv);
   b.link(edge, clickQueue);
   b.link(edge, api);

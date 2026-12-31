@@ -39,9 +39,9 @@ import { handle } from "hono/aws-lambda";
 import { Resource } from "sst";
 import { subjects } from "${subjectsImport}";
 
-// The sites allowed to send people here to sign in, by host name; localhost is always allowed. Add each
-// deployed site's host after its first deploy (for example "d1234abcd.cloudfront.net"). Without it, OpenAuth
-// would only accept sites on this server's own domain, which a CloudFront site is not.
+// The sites allowed to send people here to sign in, by host name; localhost is always allowed.
+// In non-production stages, deployed CloudFront / Workers / Pages preview hosts are also accepted so
+// you can test sign-in immediately. For production, add your custom domain(s) to SITE_HOSTS.
 const SITE_HOSTS: string[] = [];
 
 const app = issuer({
@@ -49,7 +49,17 @@ const app = issuer({
   allow: async ({ clientID, redirectURI }) => {
     if (clientID !== "web") return false;
     const host = new URL(redirectURI).hostname;
-    return host === "localhost" || host === "127.0.0.1" || SITE_HOSTS.includes(host);
+    if (host === "localhost" || host === "127.0.0.1" || SITE_HOSTS.includes(host)) return true;
+    if (Resource.App.stage !== "production") {
+      return (
+        host.endsWith(".cloudfront.net") ||
+        host.endsWith(".workers.dev") ||
+        host.endsWith(".pages.dev") ||
+        host.endsWith(".lambda-url.eu-west-1.on.aws") ||
+        host.endsWith(".on.aws")
+      );
+    }
+    return false;
   },
   providers: {
     code: CodeProvider(
@@ -70,6 +80,22 @@ const app = issuer({
     }
     throw new Error("Unknown sign-in method");
   },
+});
+
+// Friendly status & test sign-in page at / so opening the deployed Auth URL never shows a 404.
+app.get("/", (c) => {
+  const origin = new URL(c.req.url).origin;
+  const code = new URL(c.req.url).searchParams.get("code");
+  const testUrl = \`\${origin}/authorize?client_id=web&redirect_uri=\${encodeURIComponent(origin + "/")}&response_type=code\`;
+  return c.html(
+    \`<!doctype html><meta charset="utf-8"><title>${name} — OpenAuth Issuer</title>
+<style>body{font:14px/1.6 system-ui,sans-serif;max-width:600px;margin:48px auto;padding:0 20px;background:#151412;color:#ece9df}a.btn{display:inline-block;padding:8px 14px;border-radius:8px;background:#fb923c;color:#151412;font-weight:600;text-decoration:none}code{background:#252420;padding:2px 6px;border-radius:4px}</style>
+<h1>${name} (OpenAuth)</h1>
+<p>Stage: <code>\${Resource.App.stage}</code> · OIDC Discovery: <a style="color:#93c5fd" href="/.well-known/openid-configuration">/.well-known/openid-configuration</a></p>
+\${code ? \`<p style="color:#4ade80"><strong>Sign-in succeeded!</strong> Authorization code received: <code>\${code.slice(0, 12)}…</code></p>\` : ""}
+<p><a class="btn" href="\${testUrl}">Test email code sign-in →</a></p>
+<p style="color:#9b998f;font-size:12px">In non-production stages, the 6-digit sign-in code is logged to CloudWatch Logs for this Auth Lambda.</p>\`,
+  );
 });
 
 // AWS API Gateway v2 JWT authorizers require OIDC discovery at /.well-known/openid-configuration,
