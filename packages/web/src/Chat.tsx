@@ -412,6 +412,9 @@ export function MessageView({
   const isError = Boolean(m.metadata?.error);
   const roleLabel = isError ? "Error" : m.role === "user" ? "You" : "Ezzo AI";
   const [copiedMsg, setCopiedMsg] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const lineCount = text ? text.split("\n").length : 0;
+  const isLongUserMsg = m.role === "user" && (lineCount > 8 || text.length > 480);
   return (
     <div className={`msg ${isError ? "error" : m.role}`}>
       <div className="msg-head">
@@ -446,7 +449,25 @@ export function MessageView({
           ))}
         </ul>
       )}
-      {m.role === "assistant" ? <MarkdownText text={text} /> : text}
+      {m.role === "assistant" ? (
+        <MarkdownText text={text} />
+      ) : isLongUserMsg ? (
+        <>
+          <div className={expanded ? "msg-user-body" : "msg-user-body clamped"}>{text}</div>
+          <button
+            type="button"
+            className="msg-expand-btn"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((v) => !v)}
+          >
+            {expanded
+              ? "Show less"
+              : `Show full message (${lineCount > 1 ? `${lineCount} lines` : `${text.length} chars`})`}
+          </button>
+        </>
+      ) : (
+        text
+      )}
       {list.length > 0 && (
         <ul>
           {list.map((line, i) => (
