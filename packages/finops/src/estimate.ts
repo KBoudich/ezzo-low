@@ -691,8 +691,10 @@ function priceNode(
     // --- Cloudflare ---
     case "cloudflare.Worker":
     case "cloudflare.Astro":
+    case "cloudflare.StaticSite":
     case "cloudflare.StaticSiteV2": {
-      const isStaticOnly = node.kind === "cloudflare.StaticSiteV2";
+      const isStaticOnly =
+        node.kind === "cloudflare.StaticSite" || node.kind === "cloudflare.StaticSiteV2";
       if (
         !isStaticOnly &&
         !cfWorkersPaidAssigned.used &&
