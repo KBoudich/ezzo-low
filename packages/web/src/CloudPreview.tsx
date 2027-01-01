@@ -4,7 +4,10 @@ import { cloudflareTokenPlan } from "@ezzo-low/trust";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AwsRoleStatus, GithubStatus, PreviewPhase, PreviewState } from "./api";
 import { AwsAccess, CreateRepository, PushLatest } from "./CloudSetup";
+import { LogsPanel } from "./LogsPanel";
+import { Skeleton } from "./Skeleton";
 import { sealGitHubSecret } from "./sealSecret";
+import { Button } from "./ui/Button";
 import { useWorkspaceBackend } from "./workspaceBackend";
 
 const PHASE_LABEL: Record<PreviewPhase, string> = {
@@ -515,8 +518,16 @@ export function CloudPreview({
   const [owner, setOwner] = useState("");
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [activeAction, setActiveAction] = useState<"deploy" | "remove" | null>(null);
   const [diagnosing, setDiagnosing] = useState(false);
   const [understood, setUnderstood] = useState(false);
+  const [rightTab, setRightTab] = useState<"preview" | "logs" | "ci" | "guide">("preview");
+  const [selectedUrl, setSelectedUrl] = useState("");
+  const [iframeKey, setIframeKey] = useState(0);
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+  const [ciLog, setCiLog] = useState<string | null>(null);
+  const [ciLogLoading, setCiLogLoading] = useState(false);
+  const [ciLogError, setCiLogError] = useState<string | null>(null);
 
   // Surface OAuth return state (success or cancelled/denied) without disrupting the active session.
   useEffect(() => {
@@ -916,29 +927,49 @@ export function CloudPreview({
               </div>
             )}
             <div className="actions">
-              <button
-                type="button"
-                className="primary"
+              <Button
+                variant="primary"
                 disabled={!canDeploy}
-                onClick={() =>
+                onClick={() => {
+                  setActiveAction("deploy");
                   void act(async () => {
-                    await ensureSaved();
-                    await api.runPreview(stackId, "deploy");
-                  })
-                }
+                    try {
+                      await ensureSaved();
+                      await api.runPreview(stackId, "deploy");
+                    } finally {
+                      setActiveAction(null);
+                    }
+                  });
+                }}
               >
-                {phase === "deployed" || phase === "unconfirmed" || phase === "failed"
-                  ? "Redeploy preview"
-                  : "Deploy preview"}
-              </button>
-              <button
-                type="button"
+                {activeAction === "deploy" || phase === "starting" || phase === "deploying"
+                  ? "Deploying…"
+                  : phase === "deployed" || phase === "unconfirmed" || phase === "failed"
+                    ? "Redeploy preview"
+                    : "Deploy preview"}
+              </Button>
+              <Button
                 disabled={offline || working || phase === "ready" || phase === "removed"}
-                onClick={() => void act(() => api.runPreview(stackId, "remove"))}
+                onClick={() => {
+                  setActiveAction("remove");
+                  void act(async () => {
+                    try {
+                      await api.runPreview(stackId, "remove");
+                    } finally {
+                      setActiveAction(null);
+                    }
+                  });
+                }}
               >
-                Remove
-              </button>
+                {activeAction === "remove" || phase === "removing" ? "Removing…" : "Remove"}
+              </Button>
             </div>
+            {(working || (phase && BUSY.includes(phase))) && (
+              <div className="cp-inline-skeleton" aria-hidden="true">
+                <Skeleton width="100%" height={8} />
+                <Skeleton width="72%" height={8} />
+              </div>
+            )}
             <div className="sub">
               Deploys the saved version of the stack from the repository's{" "}
               {preview.repo.defaultBranch} branch. Commit your latest changes there first.
@@ -1106,116 +1137,369 @@ export function CloudPreview({
         )}
       </aside>
 
-      <div className="ds-note">
-        {preview && phase && phase !== "ready" && (
-          <div
-            className="identity"
-            role="status"
-            aria-live="polite"
-            style={{
-              marginBottom: 16,
-              padding: "12px 14px",
-              borderRadius: 8,
-              border:
-                phase === "failed"
-                  ? "1px solid var(--err, #e05252)"
-                  : phase === "deployed"
-                    ? "1px solid var(--ok, #34c759)"
-                    : "1px solid var(--accent)",
-            }}
-          >
-            <b>
-              Preview status: {PHASE_LABEL[phase]}
-              {BUSY.includes(phase) ? "…" : ""}
-            </b>
-            <span className="sub">
-              {phase === "starting"
-                ? `Queued in ${github?.provider === "gitlab" ? "GitLab CI" : "GitHub Actions"} — checking status every 5s.`
-                : phase === "deploying"
-                  ? `Running SST deploy in ${github?.provider === "gitlab" ? "GitLab CI" : "GitHub Actions"} — checking status every 5s.`
-                  : phase === "removing"
-                    ? `Removing preview resources in ${github?.provider === "gitlab" ? "GitLab CI" : "GitHub Actions"}…`
-                    : phase === "deployed"
-                      ? "Preview deployed successfully."
-                      : phase === "failed"
-                        ? "The latest workflow run failed. Open the run log to inspect the error, then push any fix and click Redeploy preview."
-                        : "Preview removed."}
-            </span>
-            {phase === "deployed" && state?.view?.urls && state.view.urls.length > 0 && (
-              <ul className="urls" style={{ marginTop: 8, marginBottom: 4 }}>
-                {state.view.urls.map((u) => (
-                  <li key={`${u.label}:${u.url}`}>
-                    <b>{u.label}</b>{" "}
-                    <a href={u.url} target="_blank" rel="noreferrer noopener">
-                      {u.url}
+      {/* Right-Hand Deployment Mission Control Pane */}
+      <div className="cp-pane">
+        {/* Top Status Header + Progress Stepper */}
+        <div className="cp-header">
+          {!state ? (
+            <div className="cp-status-skeleton" role="status" aria-label="Loading preview status">
+              <Skeleton width="35%" height={16} />
+              <Skeleton width="68%" height={12} />
+            </div>
+          ) : (
+            <div
+              className={`cp-status-banner ${phase ?? "ready"}`}
+              role="status"
+              aria-live="polite"
+            >
+              <div className="cp-status-top">
+                <div className="cp-status-title">
+                  <span className={`cp-dot ${phase ?? "ready"}`} aria-hidden="true" />
+                  <b>
+                    {phase ? PHASE_LABEL[phase] : "Ready to deploy"}
+                    {phase && BUSY.includes(phase) ? "…" : ""}
+                  </b>
+                  <span className="cp-status-sub">
+                    {!phase || phase === "ready"
+                      ? "Configure access on the left and click Deploy preview."
+                      : phase === "starting"
+                        ? `Queued in ${github?.provider === "gitlab" ? "GitLab CI" : "GitHub Actions"} — polling every 5s.`
+                        : phase === "deploying"
+                          ? `Running SST deploy in ${github?.provider === "gitlab" ? "GitLab CI" : "GitHub Actions"} (1–3 min).`
+                          : phase === "removing"
+                            ? `Removing preview resources in ${github?.provider === "gitlab" ? "GitLab CI" : "GitHub Actions"}…`
+                            : phase === "deployed"
+                              ? `${state.view?.urls?.length ?? 0} live endpoint${(state.view?.urls?.length ?? 0) === 1 ? "" : "s"} active.`
+                              : phase === "failed"
+                                ? "Latest workflow run failed — inspect CI output or diagnose with AI."
+                                : "Preview resources removed."}
+                  </span>
+                </div>
+                <div className="cp-status-actions">
+                  {phase === "failed" && onAskAssistant && (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={diagnosing}
+                      onClick={() => void diagnoseFailureWithAi()}
+                    >
+                      {diagnosing ? "Reading CI logs…" : "Diagnose & fix with AI →"}
+                    </Button>
+                  )}
+                  {preview?.runUrl && (
+                    <a
+                      className="btn btn-secondary btn-sm"
+                      href={preview.runUrl}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      style={{ textDecoration: "none" }}
+                    >
+                      Open on {github?.provider === "gitlab" ? "GitLab" : "GitHub"} ↗
                     </a>
-                  </li>
-                ))}
-              </ul>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Tab Strip */}
+          <div className="cp-tabs" role="tablist" aria-label="Preview workbench">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rightTab === "preview"}
+              className={rightTab === "preview" ? "cp-tab active" : "cp-tab"}
+              onClick={() => setRightTab("preview")}
+            >
+              Endpoints &amp; Preview
+              {phase === "deployed" && state?.view?.urls?.length ? (
+                <span className="cp-tab-badge">{state.view.urls.length}</span>
+              ) : null}
+            </button>
+            {graph && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={rightTab === "logs"}
+                className={rightTab === "logs" ? "cp-tab active" : "cp-tab"}
+                onClick={() => setRightTab("logs")}
+              >
+                Live Logs
+              </button>
             )}
-            {(preview.runUrl || (phase === "failed" && onAskAssistant)) && (
-              <div className="actions" style={{ marginTop: 8 }}>
-                {phase === "failed" && onAskAssistant && (
-                  <button
-                    type="button"
-                    className="primary"
-                    disabled={diagnosing}
-                    onClick={() => void diagnoseFailureWithAi()}
-                  >
-                    {diagnosing ? "Reading CI logs…" : "Diagnose & fix with AI →"}
-                  </button>
-                )}
-                {preview.runUrl && (
-                  <a
-                    href={preview.runUrl}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      padding: "5px 12px",
-                      borderRadius: 6,
-                      textDecoration: "none",
-                      border: "1px solid var(--border)",
-                      color: "var(--fg)",
-                      fontWeight: 500,
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rightTab === "ci"}
+              className={rightTab === "ci" ? "cp-tab active" : "cp-tab"}
+              onClick={() => {
+                setRightTab("ci");
+                if (!ciLog && !ciLogLoading && preview?.repo && api.getDeployRunLogs) {
+                  setCiLogLoading(true);
+                  setCiLogError(null);
+                  void api
+                    .getDeployRunLogs(stackId, {
+                      repoFullName: `${preview.repo.owner}/${preview.repo.name}`,
+                      branch: preview.repo.defaultBranch,
+                    })
+                    .then((res) => setCiLog(res.logs || "No CI log output yet."))
+                    .catch((err) => setCiLogError(err instanceof Error ? err.message : String(err)))
+                    .finally(() => setCiLogLoading(false));
+                }
+              }}
+            >
+              CI Output
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rightTab === "guide"}
+              className={rightTab === "guide" ? "cp-tab active" : "cp-tab"}
+              onClick={() => setRightTab("guide")}
+            >
+              Guide
+            </button>
+          </div>
+        </div>
+
+        {/* Tab Body */}
+        <div className="cp-body">
+          {rightTab === "preview" &&
+            (() => {
+              const urls = phase === "deployed" ? (state?.view?.urls ?? []) : [];
+              const previewable =
+                urls.find((u) => /web|site|app|front/i.test(u.label)) ??
+                urls.find((u) => /auth/i.test(u.label)) ??
+                urls[0];
+              const activeIframeUrl =
+                urls.some((u) => u.url === selectedUrl) && selectedUrl
+                  ? selectedUrl
+                  : (previewable?.url ?? "");
+
+              if (!state || working || (phase && BUSY.includes(phase))) {
+                return (
+                  <div className="cp-skeleton-stage" aria-busy="true">
+                    <div className="cp-endpoints-grid">
+                      {[0, 1, 2, 3].map((idx) => (
+                        <div key={`ep-skel-${idx}`} className="cp-endpoint-card">
+                          <Skeleton width="42%" height={12} />
+                          <Skeleton width="88%" height={14} />
+                        </div>
+                      ))}
+                    </div>
+                    <div className="cp-iframe-shell cp-iframe-skeleton">
+                      <Skeleton width="30%" height={14} />
+                      <Skeleton width="100%" height={220} />
+                    </div>
+                  </div>
+                );
+              }
+
+              if (urls.length === 0) {
+                return (
+                  <div className="cp-empty-stage">
+                    <b>
+                      {phase === "failed"
+                        ? "Deploy failed — no live endpoints"
+                        : phase === "removed"
+                          ? "Preview removed"
+                          : "No live preview deployed yet"}
+                    </b>
+                    <p className="sub">
+                      {phase === "failed"
+                        ? "Switch to the CI Output tab or click Diagnose & fix with AI above to resolve the failure."
+                        : "Click Deploy preview on the left to deploy real AWS & Cloudflare resources. Live endpoint URLs and an embedded app preview will appear here."}
+                    </p>
+                  </div>
+                );
+              }
+
+              return (
+                <div className="cp-preview-stack">
+                  <div className="cp-endpoints-grid">
+                    {urls.map((u) => (
+                      <div
+                        key={`${u.label}:${u.url}`}
+                        className={
+                          activeIframeUrl === u.url ? "cp-endpoint-card active" : "cp-endpoint-card"
+                        }
+                      >
+                        <div className="cp-endpoint-head">
+                          <b>{u.label}</b>
+                          <div className="cp-endpoint-btns">
+                            <button
+                              type="button"
+                              className="cp-mini-btn"
+                              onClick={() => setSelectedUrl(u.url)}
+                            >
+                              Preview
+                            </button>
+                            <button
+                              type="button"
+                              className="cp-mini-btn"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(u.url).then(() => {
+                                  setCopiedUrl(u.url);
+                                  window.setTimeout(() => setCopiedUrl(null), 1500);
+                                });
+                              }}
+                            >
+                              {copiedUrl === u.url ? "Copied ✓" : "Copy"}
+                            </button>
+                            <a
+                              className="cp-mini-btn"
+                              href={u.url}
+                              target="_blank"
+                              rel="noreferrer noopener"
+                            >
+                              Open ↗
+                            </a>
+                          </div>
+                        </div>
+                        <a
+                          className="cp-endpoint-url"
+                          href={u.url}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                        >
+                          {u.url}
+                        </a>
+                      </div>
+                    ))}
+                  </div>
+
+                  {activeIframeUrl && (
+                    <div className="cp-iframe-shell">
+                      <div className="cp-iframe-bar">
+                        <select
+                          aria-label="Preview endpoint URL"
+                          value={activeIframeUrl}
+                          onChange={(e) => setSelectedUrl(e.target.value)}
+                        >
+                          {urls.map((u) => (
+                            <option key={u.url} value={u.url}>
+                              {u.label} — {u.url}
+                            </option>
+                          ))}
+                        </select>
+                        <Button size="sm" onClick={() => setIframeKey((k) => k + 1)}>
+                          ↻ Reload
+                        </Button>
+                        <a
+                          className="btn btn-secondary btn-sm"
+                          href={activeIframeUrl}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                          style={{ textDecoration: "none" }}
+                        >
+                          Open ↗
+                        </a>
+                      </div>
+                      <iframe
+                        key={`${activeIframeUrl}:${iframeKey}`}
+                        src={activeIframeUrl}
+                        title={`${stackName} live preview`}
+                        className="cp-iframe"
+                        sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+          {rightTab === "logs" && graph && (
+            <div className="cp-logs-wrap">
+              <LogsPanel
+                stackId={stackId}
+                graph={graph}
+                onAskAssistant={(prompt) => {
+                  onAskAssistant?.(prompt);
+                  onClose();
+                }}
+              />
+            </div>
+          )}
+
+          {rightTab === "ci" && (
+            <div className="cp-ci-wrap">
+              <div className="cp-ci-bar">
+                <span className="sub">
+                  {preview?.repo
+                    ? `${preview.repo.owner}/${preview.repo.name} · latest workflow output`
+                    : "Connect a repository to inspect CI logs."}
+                </span>
+                {preview?.repo && api.getDeployRunLogs && (
+                  <Button
+                    size="sm"
+                    disabled={ciLogLoading}
+                    onClick={() => {
+                      setCiLogLoading(true);
+                      setCiLogError(null);
+                      void api.getDeployRunLogs!(stackId, {
+                        repoFullName: `${preview.repo.owner}/${preview.repo.name}`,
+                        branch: preview.repo.defaultBranch,
+                      })
+                        .then((res) => setCiLog(res.logs || "No CI log output yet."))
+                        .catch((err) =>
+                          setCiLogError(err instanceof Error ? err.message : String(err)),
+                        )
+                        .finally(() => setCiLogLoading(false));
                     }}
                   >
-                    Open workflow run on {github?.provider === "gitlab" ? "GitLab" : "GitHub"} →
-                  </a>
+                    {ciLogLoading ? "Loading…" : "↻ Refresh CI log"}
+                  </Button>
                 )}
               </div>
-            )}
-          </div>
-        )}
-        <h3>No domain needed</h3>
-        <p>
-          AWS and Cloudflare give every app a working address of its own, such as an API Gateway
-          URL, a CloudFront address or <code>workers.dev</code>. They appear here once the preview
-          is deployed. A custom domain is only for production.
-        </p>
-        <h3>How results get here</h3>
-        <p>
-          When the run finishes, ezzo-low reads the report the workflow uploaded to the run, using
-          your GitHub token. Nothing needs to reach this machine from the internet, so this works
-          from a laptop. The 24-hour removal runs in your repository on a schedule, so it happens
-          even when ezzo-low is switched off.
-        </p>
-        <h3>What a preview proves</h3>
-        <ul>
-          <li>
-            <b>Tested for real:</b> the stack deploys to your account, its permissions work, and you
-            can open its URLs and use it.
-          </li>
-          <li>
-            <b>Not tested here:</b> anything that depends on a custom domain, production data, or
-            load.
-          </li>
-          <li>
-            <b>Only simulated:</b> the canvas checks and the in-browser frontend preview run nothing
-            in AWS. A green canvas does not mean the backend works.
-          </li>
-        </ul>
+              {ciLogError && <div className="error">{ciLogError}</div>}
+              {ciLogLoading ? (
+                <div className="cp-ci-skeleton">
+                  <Skeleton width="92%" height={13} />
+                  <Skeleton width="78%" height={13} />
+                  <Skeleton width="85%" height={13} />
+                  <Skeleton width="66%" height={13} />
+                </div>
+              ) : (
+                <pre className="cp-ci-pre">
+                  {ciLog ??
+                    "Click Refresh CI log to fetch the latest GitHub Actions / GitLab CI output."}
+                </pre>
+              )}
+            </div>
+          )}
+
+          {rightTab === "guide" && (
+            <div className="ds-note">
+              <h3>No domain needed</h3>
+              <p>
+                AWS and Cloudflare give every app a working address of its own, such as an API
+                Gateway URL, a CloudFront address or <code>workers.dev</code>. They appear in{" "}
+                <b>Endpoints &amp; Preview</b> once deployed.
+              </p>
+              <h3>How results get here</h3>
+              <p>
+                When the run finishes, ezzo-low reads the workflow output using your Git token. The
+                24-hour auto-removal runs in your repository on a schedule so forgotten previews
+                never bill indefinitely.
+              </p>
+              <h3>What a preview proves</h3>
+              <ul>
+                <li>
+                  <b>Tested for real:</b> the stack deploys to your account, its permissions work,
+                  and you can open its URLs and inspect live logs.
+                </li>
+                <li>
+                  <b>Not tested here:</b> anything that depends on a custom domain, production data,
+                  or load.
+                </li>
+                <li>
+                  <b>Only simulated:</b> the canvas checks and the in-browser frontend preview run
+                  nothing in AWS.
+                </li>
+              </ul>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
