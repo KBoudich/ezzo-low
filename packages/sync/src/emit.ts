@@ -138,6 +138,10 @@ function emitNode(n: Node, g: Graph): string {
       args.migrations = [{ tag: "v1", newSqliteClasses: doClasses }];
     }
   }
+  // Enable Cloudflare Workers Observability (Logs) by default so deployed Workers stream telemetry into the Logs tab.
+  if (n.kind === "cloudflare.Worker" && args.transform === undefined) {
+    args.transform = { worker: { observability: { enabled: true } } };
+  }
   for (const syntax of rulesFor(n.kind)) {
     if (syntax.syntax === "call") continue;
     const targets = g.edges

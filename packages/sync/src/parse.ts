@@ -347,6 +347,17 @@ export function parse(
                 continue;
               }
             }
+            if (kind === "cloudflare.Worker" && key === "transform") {
+              const parsed = literal(value);
+              if (
+                JSON.stringify(parsed) ===
+                JSON.stringify({ worker: { observability: { enabled: true } } })
+              ) {
+                continue;
+              }
+              props[key] = parsed;
+              continue;
+            }
             if (
               kind === "aws.Function" &&
               key === "permissions" &&
