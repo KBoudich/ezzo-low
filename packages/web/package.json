@@ -23,7 +23,7 @@
     "@codemirror/lang-json": "^6.0.2",
     "@codemirror/language": "^6.13.1",
     "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.44.3",
+    "@codemirror/view": "^6.44.5",
     "@dagrejs/dagre": "^3.1.5",
     "@ezzo-low/ai": "workspace:*",
     "@ezzo-low/catalog": "workspace:*",
@@ -38,15 +38,15 @@
     "esbuild-wasm": "^0.28.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tweetsodium": "^0.0.4",
+    "tweetsodium": "^0.0.6",
     "y-codemirror.next": "^0.3.6",
     "yjs": "^13.6.33"
   },
   "devDependencies": {
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.0",
-    "vite": "^8.4.2"
+    "@vitejs/plugin-react": "^6.4.0",
+    "vite": "^8.4.6"
   },
   "license": "MIT"
 }

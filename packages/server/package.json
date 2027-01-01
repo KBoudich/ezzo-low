@@ -24,7 +24,7 @@
     "@ezzo-low/sync": "workspace:*",
     "@ezzo-low/trust": "workspace:*",
     "fflate": "0.8.4",
-    "hono": "^4.13.26",
+    "hono": "^4.13.28",
     "zod": "^3.25.76"
   }
 }
