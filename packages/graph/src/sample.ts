@@ -129,6 +129,15 @@ export const sampleCloudflare: Graph = {
   edges: [e("link", "n1", "n2"), e("url", "n3", "n1")],
 };
 
+function workerFingerprint(name: string): string {
+  const exposure = JSON.stringify({ secrets: [] });
+  let h = 0x811c9dc5;
+  for (let i = 0; i < exposure.length; i++) {
+    h = Math.imul(h ^ exposure.charCodeAt(i), 0x01000193);
+  }
+  return `cloudflare.Worker|${name}|${(h >>> 0).toString(16)}`;
+}
+
 /**
  * A hybrid stack: a Cloudflare StaticSite + edge Worker + KV cache fronting the OpenAuth-protected
  * serverless AWS Orders backend. State lives on AWS; both clouds are declared, so SST sets up both providers.
@@ -183,4 +192,16 @@ export const sampleHybrid: Graph = {
     e("link", "n20", "n1"),
     e("link", "n2", "n23"),
   ],
+  security: {
+    waivers: [
+      {
+        target: "n20",
+        code: "worker-url-public",
+        about: workerFingerprint("EdgeApi"),
+        category: "public-read",
+        reason:
+          "EdgeApi is the public edge entrypoint for EdgeWeb; protected writes forward JWT to Api",
+      },
+    ],
+  },
 };
