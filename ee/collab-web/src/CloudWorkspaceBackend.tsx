@@ -786,6 +786,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
             runner?: string;
             urls?: Array<{ label: string; url: string }>;
             lastRunId?: string;
+            lastAction?: "deploy" | "remove";
             previousRunId?: string;
             triggeredAt?: number;
           };
@@ -844,13 +845,14 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
                   conclusion: string | null;
                   url: string;
                   updatedAt: string;
+                  action?: "deploy" | "remove";
                   urls?: Array<{ label: string; url: string }>;
                 } | null;
               }>(
                 `/rpc/git/${stored.provider}/stacks/${encodeURIComponent(id)}/runs?${qs.toString()}`,
               );
               if (live?.run) {
-                const { id: runId, status, conclusion, url, updatedAt, urls } = live.run;
+                const { id: runId, status, conclusion, url, updatedAt, action, urls } = live.run;
                 const recentlyTriggered =
                   (stored.phase === "starting" || stored.phase === "removing") &&
                   typeof stored.triggeredAt === "number" &&
@@ -864,7 +866,13 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
                       updatedMs < stored.triggeredAt - 5_000));
 
                 if (!isStalePreviousRun) {
-                  const isRemoving = stored.phase === "removing";
+                  const effectiveAction =
+                    action ??
+                    (stored.phase === "removing" ||
+                    (stored.phase === "removed" && runId === stored.lastRunId)
+                      ? "remove"
+                      : stored.lastAction);
+                  const isRemoving = effectiveAction === "remove";
                   let nextPhase = stored.phase ?? ("ready" as const);
                   if (status === "completed" || conclusion !== null) {
                     if (conclusion === "success") {
@@ -883,13 +891,25 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
                   ) {
                     nextPhase = isRemoving ? "removing" : "starting";
                   }
-                  const { previousRunId: _prev, triggeredAt: _trig, ...rest } = stored;
+                  const {
+                    previousRunId: _prev,
+                    triggeredAt: _trig,
+                    urls: existingUrls,
+                    ...rest
+                  } = stored;
                   stored = {
                     ...rest,
                     phase: nextPhase,
                     runUrl: url,
                     lastRunId: runId,
-                    ...(urls && urls.length > 0 ? { urls } : {}),
+                    ...(effectiveAction ? { lastAction: effectiveAction } : {}),
+                    ...(nextPhase === "removed"
+                      ? {}
+                      : urls && urls.length > 0
+                        ? { urls }
+                        : existingUrls
+                          ? { urls: existingUrls }
+                          : {}),
                   };
                   persistPreview(stored);
                 }
@@ -1090,6 +1110,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
           const next = {
             ...stored,
             phase,
+            lastAction: action,
             triggeredAt: Date.now(),
             ...(stored.lastRunId ? { previousRunId: stored.lastRunId } : {}),
             ...(runUrl ? { runUrl } : {}),
