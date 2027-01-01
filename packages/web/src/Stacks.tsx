@@ -6,9 +6,11 @@ import {
   TEMPLATE_CATEGORY_LABELS,
   type TemplateCategory,
 } from "@ezzo-low/graph/templates";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, type StackMeta, type Starter } from "./api";
+import { diagramToSvg } from "./export/svg";
 import { formatUsd } from "./FinOpsPanel";
+import { deriveAreas } from "./groups";
 import { StackListSkeleton } from "./Skeleton";
 import { useWorkspaceBackend } from "./workspaceBackend";
 
@@ -52,88 +54,45 @@ function monogram(name: string): string {
   return (name.trim().slice(0, 2) || "ST").toUpperCase();
 }
 
-/**
- * Miniature SVG topology preview rendered directly from a template's real graph coordinates.
- * Amber nodes = AWS, blue nodes = Cloudflare, dashed/neutral = custom.
- */
-function TemplateMiniGraph({ graph }: { graph: Graph }) {
-  const { nodes, edges } = graph;
-  if (nodes.length === 0) {
-    return (
-      <div className="tpl-minimap tpl-minimap-empty" aria-hidden="true">
-        <span>Empty canvas</span>
-      </div>
-    );
-  }
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minY = Infinity;
-  let maxY = -Infinity;
-  for (const n of nodes) {
-    if (n.position.x < minX) minX = n.position.x;
-    if (n.position.x > maxX) maxX = n.position.x;
-    if (n.position.y < minY) minY = n.position.y;
-    if (n.position.y > maxY) maxY = n.position.y;
-  }
-  const spanX = Math.max(1, maxX - minX);
-  const spanY = Math.max(1, maxY - minY);
-  const W = 280;
-  const H = 74;
-  const padX = 18;
-  const padY = 14;
-  const pos = new Map<string, { x: number; y: number }>();
-  for (const n of nodes) {
-    const x = nodes.length === 1 ? W / 2 : padX + ((n.position.x - minX) / spanX) * (W - padX * 2);
-    const y = nodes.length === 1 ? H / 2 : padY + ((n.position.y - minY) / spanY) * (H - padY * 2);
-    pos.set(n.id, { x, y });
-  }
-  return (
-    <div className="tpl-minimap" aria-hidden="true">
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        width="100%"
-        height="74"
-        preserveAspectRatio="xMidYMid meet"
-        aria-hidden="true"
-      >
-        {edges.map((e) => {
-          const a = pos.get(e.from);
-          const b = pos.get(e.to);
-          if (!a || !b) return null;
-          return (
-            <line
-              key={e.id}
-              x1={a.x}
-              y1={a.y}
-              x2={b.x}
-              y2={b.y}
-              className="tpl-mini-edge"
-              strokeWidth="1.2"
-            />
-          );
-        })}
-        {nodes.map((n) => {
-          const p = pos.get(n.id)!;
-          const tone = n.kind.startsWith("cloudflare.")
-            ? "cf"
-            : n.kind.startsWith("aws.")
-              ? "aws"
-              : "other";
-          return (
-            <rect
-              key={n.id}
-              x={p.x - 5}
-              y={p.y - 3.5}
-              width="10"
-              height="7"
-              rx="2"
-              className={`tpl-mini-node ${tone}`}
-            />
-          );
-        })}
-      </svg>
-    </div>
+function currentTheme(): "dark" | "light" {
+  if (typeof document === "undefined") return "dark";
+  const explicit = document.documentElement.dataset.theme;
+  if (explicit === "dark" || explicit === "light") return explicit;
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+/** Renders the real Ezzo Low architecture SVG (actual icons, labels, routes & cloud boxes) as an img data URL. */
+export function renderStackSnapshot(graph: Graph, theme: "dark" | "light"): string | null {
+  if (graph.nodes.length === 0) return null;
+  const fallback = { w: 128, h: 104 };
+  const boxes = new Map(
+    graph.nodes.map((n) => [
+      n.id,
+      { x: n.position.x, y: n.position.y, w: fallback.w, h: fallback.h },
+    ]),
   );
+  const groups = deriveAreas(graph, boxes, { cloud: true }).map((a) => ({
+    id: a.id,
+    label: a.label,
+    tone: a.tone,
+    rect: a.rect,
+  }));
+  const svg = diagramToSvg(graph, {
+    sizes: new Map(),
+    fallback,
+    view: "icons",
+    theme,
+    groups,
+  });
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function readCachedStackThumb(stackId: string): string | null {
+  try {
+    return localStorage.getItem(`ezzo-low.thumb.${stackId}`);
+  } catch {
+    return null;
+  }
 }
 
 const QUICKSTART_SAMPLES = ARCHITECTURE_TEMPLATES.filter((t) => t.category === "starter");
@@ -159,7 +118,7 @@ function variantBadgeLabel(variant: ArchitectureTemplate["variant"]): string {
   return "Blank";
 }
 
-/** The workspace home screen: active stacks, quick starters, and visual architecture blueprints. */
+/** The workspace home screen: active stacks with real snapshots, quick starters, and interactive blueprint previews. */
 export function StackList({
   onOpen,
   onServerDown,
@@ -179,22 +138,65 @@ export function StackList({
   const [busy, setBusy] = useState(false);
   const [creatingId, setCreatingId] = useState<string>();
   const [confirmDelete, setConfirmDelete] = useState<string>();
-  /** A stack the server refused to delete because it may still be deployed. */
   const [deployedStack, setDeployedStack] = useState<string>();
+  const [theme, setTheme] = useState<"dark" | "light">(currentTheme);
 
-  // Pre-compute Startup monthly cost estimates once from bundled regional rates.
-  const templateCosts = useMemo(() => {
+  // Hover / Quick-Inspect blueprint preview state
+  const [previewTpl, setPreviewTpl] = useState<ArchitectureTemplate | null>(null);
+  const [pinnedPreview, setPinnedPreview] = useState(false);
+  const hoverTimer = useRef<number | undefined>(undefined);
+  const closeTimer = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    const obs = new MutationObserver(() => setTheme(currentTheme()));
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => obs.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!previewTpl) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPreviewTpl(null);
+        setPinnedPreview(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [previewTpl]);
+
+  // Pre-compute Idle / Startup / Growth cost tiers once from bundled regional rates.
+  const templateMetrics = useMemo(() => {
     const rates = defaultRateBundle("eu-west-1");
-    const out = new Map<Starter, number>();
+    const out = new Map<
+      Starter,
+      { idle: number; startup: number; growth: number; hasAuth: boolean; hasWeb: boolean }
+    >();
     for (const tpl of ARCHITECTURE_TEMPLATES) {
       if (tpl.graph.nodes.length === 0) {
-        out.set(tpl.id, 0);
+        out.set(tpl.id, { idle: 0, startup: 0, growth: 0, hasAuth: false, hasWeb: false });
       } else {
-        out.set(tpl.id, estimateStack(tpl.graph, { rates }).totalMonthlyUsd.expected);
+        const idle = estimateStack(tpl.graph, { rates, preset: "idle" }).totalMonthlyUsd.expected;
+        const startup = estimateStack(tpl.graph, { rates, preset: "startup" }).totalMonthlyUsd
+          .expected;
+        const growth = estimateStack(tpl.graph, { rates, preset: "growth" }).totalMonthlyUsd
+          .expected;
+        const hasAuth = tpl.graph.nodes.some((n) => n.kind === "aws.Auth");
+        const hasWeb = tpl.graph.nodes.some((n) => n.kind.endsWith(".StaticSite"));
+        out.set(tpl.id, { idle, startup, growth, hasAuth, hasWeb });
       }
     }
     return out;
   }, []);
+
+  // Pre-render authentic SVG snapshots of every architecture template matching the active theme.
+  const templateSnapshots = useMemo(() => {
+    const map = new Map<Starter, string | null>();
+    for (const tpl of ARCHITECTURE_TEMPLATES) {
+      map.set(tpl.id, renderStackSnapshot(tpl.graph, theme));
+    }
+    return map;
+  }, [theme]);
 
   const filteredTemplates = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -276,6 +278,26 @@ export function StackList({
     },
     [api, fail, stacks],
   );
+
+  const scheduleHoverOpen = (tpl: ArchitectureTemplate) => {
+    window.clearTimeout(closeTimer.current);
+    if (pinnedPreview) return;
+    window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = window.setTimeout(() => {
+      setPreviewTpl(tpl);
+    }, 320);
+  };
+
+  const scheduleHoverClose = () => {
+    window.clearTimeout(hoverTimer.current);
+    if (pinnedPreview) return;
+    closeTimer.current = window.setTimeout(() => {
+      setPreviewTpl(null);
+    }, 180);
+  };
+
+  const activeMetrics = previewTpl ? templateMetrics.get(previewTpl.id) : undefined;
+  const activeSnap = previewTpl ? templateSnapshots.get(previewTpl.id) : null;
 
   return (
     <div className="home-shell">
@@ -418,81 +440,93 @@ export function StackList({
             </div>
           ) : (
             <div className="home-stack-grid">
-              {visibleStacks.map((stack) => (
-                <div key={stack.id} className="stack-card">
-                  <button
-                    type="button"
-                    className="stack-card-main"
-                    onClick={() => onOpen(stack.id)}
-                  >
-                    <span className="stack-monogram" aria-hidden="true">
-                      {monogram(stack.name)}
-                    </span>
-                    <span className="stack-card-info">
-                      <span className="stack-card-name">{stack.name}</span>
-                      <span className="stack-card-meta">
-                        <span>Updated {ago(stack.updatedAt)}</span>
-                        <span className="stack-meta-sep" aria-hidden="true">
-                          ·
-                        </span>
-                        <code title={stack.id}>{shortId(stack.id)}</code>
-                      </span>
-                    </span>
-                    <span className="stack-card-arrow" aria-hidden="true">
-                      →
-                    </span>
-                  </button>
-
-                  {deployedStack === stack.id ? (
-                    <div className="stack-card-confirm">
-                      <span>May still be deployed to dev.</span>
-                      <div className="stack-confirm-btns">
-                        <button type="button" onClick={() => onOpen(stack.id)}>
-                          Open
-                        </button>
-                        <button
-                          type="button"
-                          className="danger"
-                          onClick={() => void deleteOptimistic(stack.id, true)}
-                        >
-                          Delete anyway
-                        </button>
-                        <button type="button" onClick={() => setDeployedStack(undefined)}>
-                          Keep
-                        </button>
-                      </div>
-                    </div>
-                  ) : confirmDelete === stack.id ? (
-                    <div className="stack-card-confirm">
-                      <span>
-                        {mode === "cloud" ? "Delete from Ezzo Cloud?" : "Delete folder on disk?"}
-                      </span>
-                      <div className="stack-confirm-btns">
-                        <button
-                          type="button"
-                          className="danger"
-                          onClick={() => void deleteOptimistic(stack.id, false)}
-                        >
-                          Delete
-                        </button>
-                        <button type="button" onClick={() => setConfirmDelete(undefined)}>
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
+              {visibleStacks.map((stack) => {
+                const thumb = readCachedStackThumb(stack.id);
+                return (
+                  <div key={stack.id} className="stack-card">
                     <button
                       type="button"
-                      className="stack-delete-btn"
-                      aria-label={`Delete ${stack.name}`}
-                      title={mode === "cloud" ? "Delete this stack" : "Delete this stack's folder"}
-                      onClick={() => setConfirmDelete(stack.id)}
+                      className="stack-card-main"
+                      onClick={() => onOpen(stack.id)}
                     >
-                      ×
+                      {thumb ? (
+                        <div className="stack-card-thumb">
+                          <img src={thumb} alt="" loading="lazy" />
+                        </div>
+                      ) : null}
+                      <div className="stack-card-row">
+                        <span className="stack-monogram" aria-hidden="true">
+                          {monogram(stack.name)}
+                        </span>
+                        <span className="stack-card-info">
+                          <span className="stack-card-name">{stack.name}</span>
+                          <span className="stack-card-meta">
+                            <span>Updated {ago(stack.updatedAt)}</span>
+                            <span className="stack-meta-sep" aria-hidden="true">
+                              ·
+                            </span>
+                            <code title={stack.id}>{shortId(stack.id)}</code>
+                          </span>
+                        </span>
+                        <span className="stack-card-arrow" aria-hidden="true">
+                          →
+                        </span>
+                      </div>
                     </button>
-                  )}
-                </div>
-              ))}
+
+                    {deployedStack === stack.id ? (
+                      <div className="stack-card-confirm">
+                        <span>May still be deployed to dev.</span>
+                        <div className="stack-confirm-btns">
+                          <button type="button" onClick={() => onOpen(stack.id)}>
+                            Open
+                          </button>
+                          <button
+                            type="button"
+                            className="danger"
+                            onClick={() => void deleteOptimistic(stack.id, true)}
+                          >
+                            Delete anyway
+                          </button>
+                          <button type="button" onClick={() => setDeployedStack(undefined)}>
+                            Keep
+                          </button>
+                        </div>
+                      </div>
+                    ) : confirmDelete === stack.id ? (
+                      <div className="stack-card-confirm">
+                        <span>
+                          {mode === "cloud" ? "Delete from Ezzo Cloud?" : "Delete folder on disk?"}
+                        </span>
+                        <div className="stack-confirm-btns">
+                          <button
+                            type="button"
+                            className="danger"
+                            onClick={() => void deleteOptimistic(stack.id, false)}
+                          >
+                            Delete
+                          </button>
+                          <button type="button" onClick={() => setConfirmDelete(undefined)}>
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="stack-delete-btn"
+                        aria-label={`Delete ${stack.name}`}
+                        title={
+                          mode === "cloud" ? "Delete this stack" : "Delete this stack's folder"
+                        }
+                        onClick={() => setConfirmDelete(stack.id)}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </section>
@@ -507,7 +541,7 @@ export function StackList({
           </div>
           <div className="home-starter-grid">
             {QUICKSTART_SAMPLES.map((s) => {
-              const est = templateCosts.get(s.id) ?? 0;
+              const m = templateMetrics.get(s.id);
               return (
                 <button
                   key={s.id}
@@ -527,7 +561,7 @@ export function StackList({
                     <span>
                       {s.graph.nodes.length === 0
                         ? "Start fresh"
-                        : `${s.graph.nodes.length} nodes · ~${formatUsd(est)}/mo`}
+                        : `${s.graph.nodes.length} nodes · ~${formatUsd(m?.startup ?? 0)}/mo`}
                     </span>
                     <span className="starter-launch">
                       {creatingId === s.id ? "Creating…" : "Launch →"}
@@ -539,7 +573,7 @@ export function StackList({
           </div>
         </section>
 
-        {/* Visual Reference Architecture Blueprints */}
+        {/* Visual Reference Architecture Blueprints with Real SVG Snapshots & Hover Preview */}
         <section className="home-section" aria-label="Reference Architecture Blueprints">
           <div className="home-section-head">
             <div>
@@ -548,8 +582,8 @@ export function StackList({
                 <span className="home-count-pill">{REFERENCE_TEMPLATES.length}</span>
               </div>
               <p className="sub home-section-sub">
-                Full-stack SST v4 systems (AWS-only vs. Hybrid Cloudflare Edge + AWS Core) with live
-                FinOps estimates, Zero-Trust OpenAuth, and StaticSite frontends wired in.
+                Hover any blueprint to inspect its full diagram, cost tiers, and services — or click
+                to create a stack immediately.
               </p>
             </div>
             <input
@@ -589,48 +623,78 @@ export function StackList({
           ) : (
             <div className="tpl-grid">
               {filteredTemplates.map((tpl) => {
-                const est = templateCosts.get(tpl.id) ?? 0;
+                const m = templateMetrics.get(tpl.id);
+                const snap = templateSnapshots.get(tpl.id);
                 return (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    className={`tpl-card variant-${tpl.variant}`}
-                    disabled={busy}
-                    onClick={() => void createWith(name.trim() || tpl.name, tpl.id)}
-                  >
-                    <TemplateMiniGraph graph={tpl.graph} />
-                    <div className="tpl-card-body">
-                      <div className="tpl-card-top">
-                        <b>{tpl.name}</b>
-                        <span className="tpl-badges">
-                          <span className={`tpl-pill cloud-${tpl.variant}`}>
-                            {variantBadgeLabel(tpl.variant)}
-                          </span>
-                          <span
-                            className="tpl-pill cost"
-                            title="Estimated monthly cost (Startup preset)"
-                          >
-                            ~{formatUsd(est)}/mo
-                          </span>
-                        </span>
+                  <article key={tpl.id} className={`tpl-card variant-${tpl.variant}`}>
+                    <button
+                      type="button"
+                      className="tpl-card-trigger"
+                      disabled={busy}
+                      onMouseEnter={() => scheduleHoverOpen(tpl)}
+                      onMouseLeave={scheduleHoverClose}
+                      onClick={() => void createWith(name.trim() || tpl.name, tpl.id)}
+                    >
+                      <div className="tpl-snap-frame">
+                        {snap ? (
+                          <img
+                            src={snap}
+                            alt={`${tpl.name} architecture diagram`}
+                            className="tpl-snap-img"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <span className="sub">Blank canvas</span>
+                        )}
                       </div>
-                      <span className="sub tpl-summary">{tpl.summary}</span>
-                      <div className="tpl-card-foot">
-                        <span className="tpl-tags">
-                          {tpl.highlights.slice(0, 4).map((h) => (
-                            <span key={h} className="tpl-tag">
-                              {h}
+                      <div className="tpl-card-body">
+                        <div className="tpl-card-top">
+                          <b>{tpl.name}</b>
+                          <span className="tpl-badges">
+                            <span className={`tpl-pill cloud-${tpl.variant}`}>
+                              {variantBadgeLabel(tpl.variant)}
                             </span>
-                          ))}
-                        </span>
-                        <span className="tpl-count">
-                          {creatingId === tpl.id
-                            ? "Creating…"
-                            : `${tpl.graph.nodes.length} nodes →`}
-                        </span>
+                            <span
+                              className="tpl-pill cost"
+                              title="Estimated monthly cost (Startup preset)"
+                            >
+                              ~{formatUsd(m?.startup ?? 0)}/mo
+                            </span>
+                          </span>
+                        </div>
+                        <span className="sub tpl-summary">{tpl.summary}</span>
+                        <div className="tpl-card-foot">
+                          <span className="tpl-tags">
+                            {tpl.highlights.slice(0, 4).map((h) => (
+                              <span key={h} className="tpl-tag">
+                                {h}
+                              </span>
+                            ))}
+                          </span>
+                          <span className="tpl-count">
+                            {creatingId === tpl.id
+                              ? "Creating…"
+                              : `${tpl.graph.nodes.length} nodes →`}
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                  </button>
+                    </button>
+                    <button
+                      type="button"
+                      className="tpl-inspect-btn"
+                      aria-label={`Inspect ${tpl.name} architecture`}
+                      title="Inspect full diagram & cost breakdown"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        window.clearTimeout(hoverTimer.current);
+                        window.clearTimeout(closeTimer.current);
+                        setPinnedPreview(true);
+                        setPreviewTpl(tpl);
+                      }}
+                    >
+                      ⤢ Inspect
+                    </button>
+                  </article>
                 );
               })}
             </div>
@@ -643,6 +707,116 @@ export function StackList({
             : "Deleting a stack removes its local folder only. Stacks that may still be deployed to dev require confirmation."}
         </footer>
       </div>
+
+      {/* Rich Blueprint Hover / Quick-Inspect Preview Overlay */}
+      {previewTpl && (
+        <div className={pinnedPreview ? "tpl-preview-backdrop pinned" : "tpl-preview-backdrop"}>
+          {pinnedPreview && (
+            <button
+              type="button"
+              className="tpl-preview-scrim"
+              aria-label="Close preview"
+              onClick={() => {
+                setPreviewTpl(null);
+                setPinnedPreview(false);
+              }}
+            />
+          )}
+          <section
+            className="tpl-preview-sheet"
+            role="dialog"
+            aria-label={`${previewTpl.name} architecture preview`}
+            onMouseEnter={() => window.clearTimeout(closeTimer.current)}
+            onMouseLeave={scheduleHoverClose}
+          >
+            <div className="tpl-preview-head">
+              <div>
+                <div className="tpl-preview-title-row">
+                  <h3>{previewTpl.name}</h3>
+                  <span className={`tpl-pill cloud-${previewTpl.variant}`}>
+                    {variantBadgeLabel(previewTpl.variant)}
+                  </span>
+                  {activeMetrics?.hasWeb && <span className="tpl-pill">StaticSite UI</span>}
+                  {activeMetrics?.hasAuth && <span className="tpl-pill">OpenAuth JWT</span>}
+                </div>
+                <p className="sub">{previewTpl.summary}</p>
+              </div>
+              <button
+                type="button"
+                className="tpl-preview-close"
+                aria-label="Close preview"
+                onClick={() => {
+                  setPreviewTpl(null);
+                  setPinnedPreview(false);
+                }}
+              >
+                ×
+              </button>
+            </div>
+
+            {activeSnap && (
+              <div className="tpl-preview-diagram">
+                <img src={activeSnap} alt={`${previewTpl.name} full architecture`} />
+              </div>
+            )}
+
+            <div className="tpl-preview-meta">
+              <div className="tpl-preview-costs">
+                <div className="tpl-cost-tier">
+                  <span>Idle</span>
+                  <b>~{formatUsd(activeMetrics?.idle ?? 0)}/mo</b>
+                </div>
+                <div className="tpl-cost-tier active">
+                  <span>Startup</span>
+                  <b>~{formatUsd(activeMetrics?.startup ?? 0)}/mo</b>
+                </div>
+                <div className="tpl-cost-tier">
+                  <span>Growth</span>
+                  <b>~{formatUsd(activeMetrics?.growth ?? 0)}/mo</b>
+                </div>
+              </div>
+
+              <div className="tpl-preview-components">
+                <span className="tpl-preview-label">
+                  Components ({previewTpl.graph.nodes.length} nodes ·{" "}
+                  {previewTpl.graph.edges.length} links)
+                </span>
+                <div className="tpl-comp-chips">
+                  {previewTpl.graph.nodes.map((n) => (
+                    <span
+                      key={n.id}
+                      className={`tpl-comp-chip ${n.kind.startsWith("cloudflare.") ? "cf" : "aws"}`}
+                      title={n.kind}
+                    >
+                      <b>{n.name}</b>
+                      <span>{n.kind.replace(/^(aws|cloudflare)\./, "")}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="tpl-preview-foot">
+              <span className="sub">
+                {pinnedPreview ? "Press Esc to close" : "Click Inspect or press Esc to dismiss"}
+              </span>
+              <button
+                type="button"
+                className="primary"
+                disabled={busy}
+                onClick={() => {
+                  const target = previewTpl;
+                  setPreviewTpl(null);
+                  setPinnedPreview(false);
+                  void createWith(name.trim() || target.name, target.id);
+                }}
+              >
+                {creatingId === previewTpl.id ? "Creating…" : "Create stack from blueprint →"}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

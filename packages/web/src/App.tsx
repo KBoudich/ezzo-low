@@ -164,7 +164,7 @@ import { plainText } from "./plain-text";
 import { SecurityPanel } from "./SecurityPanel";
 import { AreaNode, ShapeContext, ShapeInspector, ShapeNode } from "./ShapeNodes";
 import { DesignerSkeleton, PanelSkeleton } from "./Skeleton";
-import { ServerDown, StackList } from "./Stacks";
+import { renderStackSnapshot, ServerDown, StackList } from "./Stacks";
 import { saveSettings, useAiConnection, useModelCatalog, useSettings } from "./settings";
 import { filesAfterStackRestore, filesUnder, replaceSite } from "./siteScope";
 import { tidyLayout, wouldMove } from "./tidy";
@@ -369,6 +369,29 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
   );
   // Files the user or the assistant has written: frontend sources, handlers.
   const [userFiles, setUserFiles] = useState<Files>(initial.userFiles);
+  // Cache a real SVG snapshot of this stack for the workspace home screen (best-effort, non-blocking).
+  useEffect(() => {
+    if (graph.nodes.length === 0) return;
+    const timer = window.setTimeout(() => {
+      try {
+        const explicit = document.documentElement.dataset.theme;
+        const theme =
+          explicit === "dark" || explicit === "light"
+            ? explicit
+            : window.matchMedia?.("(prefers-color-scheme: dark)").matches
+              ? "dark"
+              : "light";
+        const snap = renderStackSnapshot(graph, theme);
+        if (snap && snap.length < 180_000) {
+          localStorage.setItem(`ezzo-low.thumb.${initial.meta.id}`, snap);
+        }
+      } catch {
+        // ignore storage quota errors
+      }
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [graph, initial.meta.id]);
+
   // Memoized full SST project file tree so hover/drag/keystroke renders never re-emit every file.
   const allProjectFiles = useMemo(() => projectFiles(graph, userFiles), [graph, userFiles]);
   const [workbench, setWorkbench] = useState<string>();
