@@ -121,9 +121,10 @@ export function LogsPanel({
     }
   }, []);
 
-  const hasCloudCreds = Boolean(
-    (cfAccountId.trim() && cfToken.trim()) || (awsAccessKey.trim() && awsSecretKey.trim()),
-  );
+  const cfAccountValid = /^[0-9a-f]{32}$/i.test(cfAccountId.trim());
+  const hasCfCreds = Boolean(cfAccountValid && cfToken.trim());
+  const hasAwsCreds = Boolean(awsAccessKey.trim() && awsSecretKey.trim());
+  const hasCloudCreds = hasCfCreds || hasAwsCreds;
 
   const fetchLogs = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -133,7 +134,10 @@ export function LogsPanel({
           stage,
           events: [],
           components: [],
-          note: "Click Credentials to attach a session-only Cloudflare Workers Observability token and/or temporary AWS STS credentials.",
+          note:
+            cfAccountId.trim() && !cfAccountValid
+              ? "Cloudflare Account ID must be a 32-character hex ID (found in Cloudflare Dashboard → Workers & Pages → Account ID)."
+              : "Click Keys to attach a session-only Cloudflare Workers Observability token and/or temporary AWS STS credentials.",
         });
         return;
       }
@@ -150,10 +154,10 @@ export function LogsPanel({
           ...(level ? { level } : {}),
           ...(query.trim() ? { q: query.trim() } : {}),
           ...(savedProfile ? { profile: savedProfile } : {}),
-          ...(cfAccountId.trim() && cfToken.trim()
+          ...(hasCfCreds
             ? { cloudflare: { accountId: cfAccountId.trim(), apiToken: cfToken.trim() } }
             : {}),
-          ...(awsAccessKey.trim() && awsSecretKey.trim()
+          ...(hasAwsCreds
             ? {
                 aws: {
                   accessKeyId: awsAccessKey.trim(),
@@ -166,8 +170,13 @@ export function LogsPanel({
         });
         setResult(res);
         setEvents(res.events);
+        if (res.note && /rate limit|429/i.test(res.note)) {
+          setLive(false);
+        }
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        const msg = err instanceof Error ? err.message : String(err);
+        setError(msg);
+        if (/rate limit|429/i.test(msg)) setLive(false);
       } finally {
         inFlightRef.current = false;
         if (!opts?.silent) setLoading(false);
@@ -177,6 +186,9 @@ export function LogsPanel({
       api,
       mode,
       hasCloudCreds,
+      hasCfCreds,
+      hasAwsCreds,
+      cfAccountValid,
       stackId,
       source,
       stage,
@@ -194,11 +206,19 @@ export function LogsPanel({
     ],
   );
 
+  // Debounce auto-fetch so typing credentials or search filters never fires a request per keystroke.
   useEffect(() => {
-    if (mode === "local" || hasCloudCreds) void fetchLogs();
+    if (mode !== "local" && !hasCloudCreds) {
+      void fetchLogs();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void fetchLogs();
+    }, 600);
+    return () => window.clearTimeout(timer);
   }, [mode, hasCloudCreds, fetchLogs]);
 
-  // Live streaming: SSE in local mode, 4-second poll in Cloud / Cloudflare mode
+  // Live streaming: SSE in local mode, 10-second poll in Cloud / Cloudflare mode (respects CF Observability rate limits)
   useEffect(() => {
     streamRef.current?.close();
     streamRef.current = null;
@@ -207,7 +227,7 @@ export function LogsPanel({
     if (mode === "cloud" || source === "cloudflare") {
       const timer = window.setInterval(() => {
         void fetchLogs({ silent: true });
-      }, 4000);
+      }, 10_000);
       return () => window.clearInterval(timer);
     }
 
