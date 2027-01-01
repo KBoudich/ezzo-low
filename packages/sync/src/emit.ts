@@ -70,9 +70,14 @@ function sortNodes(g: Graph): Node[] {
   const inlineDeps = new Map<string, string[]>();
   for (const e of g.edges) {
     const from = byId.get(e.from);
+    const to = byId.get(e.to);
     const syntax = from && rulesFor(from.kind).find((s) => ruleMatches(s, e));
     if (syntax && (syntax.syntax !== "call" || syntax.inlineWorker)) {
       inlineDeps.set(e.from, [...(inlineDeps.get(e.from) ?? []), e.to]);
+    }
+    // An aws.Function subscribed to an aws.Queue references `<queue>.arn` in its auto-emitted SQS permissions.
+    if (e.kind === "subscribe" && from?.kind === "aws.Queue" && to?.kind === "aws.Function") {
+      inlineDeps.set(e.to, [...(inlineDeps.get(e.to) ?? []), e.from]);
     }
   }
   const out: Node[] = [];
@@ -102,6 +107,22 @@ function emitNode(n: Node, g: Graph): string {
     g.edges.some((e) => e.to === n.id && e.kind === "url")
   )
     args.url = true;
+  // SST's `queue.subscribe(fn.arn)` wires an EventSourceMapping to an existing Lambda ARN without adding
+  // SQS polling permissions to that Lambda's execution role, so AWS rejects CreateEventSourceMapping unless attached.
+  if (n.kind === "aws.Function" && args.permissions === undefined) {
+    const subscribedQueues = g.edges
+      .filter((e) => e.kind === "subscribe" && e.to === n.id)
+      .map((e) => byId.get(e.from))
+      .filter((q): q is Node => q?.kind === "aws.Queue");
+    if (subscribedQueues.length > 0) {
+      args.permissions = [
+        {
+          actions: ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"],
+          resources: subscribedQueues.map((q) => new Raw(`${varOf(q)}.arn`)),
+        },
+      ];
+    }
+  }
   // Cloudflare requires an explicit Durable Object migration on any Worker that binds a Durable Object class.
   if (n.kind === "cloudflare.Worker" && args.migrations === undefined) {
     const doClasses = g.edges

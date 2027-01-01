@@ -347,6 +347,47 @@ export function parse(
                 continue;
               }
             }
+            if (
+              kind === "aws.Function" &&
+              key === "permissions" &&
+              N.isArrayLiteralExpression(value)
+            ) {
+              const els = value.getElements();
+              if (els.length === 1 && N.isObjectLiteralExpression(els[0]!)) {
+                const actionsProp = els[0]!.getProperty("actions");
+                const resourcesProp = els[0]!.getProperty("resources");
+                if (
+                  els[0]!.getProperties().length === 2 &&
+                  actionsProp &&
+                  N.isPropertyAssignment(actionsProp) &&
+                  resourcesProp &&
+                  N.isPropertyAssignment(resourcesProp)
+                ) {
+                  const actionsInit = actionsProp.getInitializer();
+                  const resourcesInit = resourcesProp.getInitializer();
+                  if (
+                    actionsInit &&
+                    resourcesInit &&
+                    N.isArrayLiteralExpression(actionsInit) &&
+                    N.isArrayLiteralExpression(resourcesInit) &&
+                    resourcesInit.getElements().length > 0 &&
+                    resourcesInit.getElements().every((r) => !!arnRef(r))
+                  ) {
+                    const actions = actionsInit
+                      .getElements()
+                      .map((a) => (N.isStringLiteral(a) ? a.getLiteralValue() : ""));
+                    if (
+                      actions.length === 3 &&
+                      actions[0] === "sqs:ReceiveMessage" &&
+                      actions[1] === "sqs:DeleteMessage" &&
+                      actions[2] === "sqs:GetQueueAttributes"
+                    ) {
+                      continue;
+                    }
+                  }
+                }
+              }
+            }
             const syntax = rulesFor(kind).find((s) => s.syntax !== "call" && s.prop === key);
             if (syntax?.syntax === "inline-handler") {
               const workerVar = addInlineWorker(value, varName, syntax.kind);

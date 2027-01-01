@@ -211,7 +211,16 @@ ${awsSteps}${cfSteps}      - name: Run SST
           if [ "$ACTION" = "remove" ]; then
             bunx sst remove --stage "$STAGE" || (sleep 15 && bunx sst remove --stage "$STAGE")
           else
-            bunx sst deploy --stage "$STAGE"
+            set -o pipefail
+            if ! bunx sst deploy --stage "$STAGE" 2>&1 | tee /tmp/sst-deploy.log; then
+              if grep -q "ResourceConflictException" /tmp/sst-deploy.log; then
+                echo "Transient AWS Lambda ResourceConflictException detected; retrying deploy in 15s..."
+                sleep 15
+                bunx sst deploy --stage "$STAGE"
+              else
+                exit 1
+              fi
+            fi
           fi
 `;
 }
