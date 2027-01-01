@@ -70,29 +70,47 @@ function toggleGlobalTheme(): "dark" | "light" {
   return next;
 }
 
-/** Renders the real Ezzo Low architecture SVG (actual icons, labels, routes & cloud boxes) as an img data URL. */
-export function renderStackSnapshot(graph: Graph, theme: "dark" | "light"): string | null {
+/** Renders the real Ezzo Low architecture SVG (actual icons, labels, routes & cloud boxes) seamlessly for card viewports. */
+export function renderStackSnapshot(
+  graph: Graph,
+  theme: "dark" | "light",
+  compact = true,
+): string | null {
   if (graph.nodes.length === 0) return null;
+  const targetGraph: Graph = compact
+    ? {
+        ...graph,
+        diagram: graph.diagram
+          ? {
+              ...graph.diagram,
+              title: undefined,
+              shapes: (graph.diagram.shapes ?? []).filter((s) => s.type !== "note"),
+            }
+          : undefined,
+      }
+    : graph;
   const fallback = { w: 128, h: 104 };
   const boxes = new Map(
-    graph.nodes.map((n) => [
+    targetGraph.nodes.map((n) => [
       n.id,
       { x: n.position.x, y: n.position.y, w: fallback.w, h: fallback.h },
     ]),
   );
-  const groups = deriveAreas(graph, boxes, { cloud: true }).map((a) => ({
+  const groups = deriveAreas(targetGraph, boxes, { cloud: !compact }).map((a) => ({
     id: a.id,
     label: a.label,
     tone: a.tone,
     rect: a.rect,
   }));
-  const svg = diagramToSvg(graph, {
+  const rawSvg = diagramToSvg(targetGraph, {
     sizes: new Map(),
     fallback,
     view: "icons",
     theme,
     groups,
   });
+  // Make the SVG canvas transparent so the diagram sits seamlessly on the card viewport with zero letterbox seam.
+  const svg = rawSvg.replace(/(<svg[^>]*>\n)<rect [^>]+fill="[^"]+"\/>\n/, "$1");
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
