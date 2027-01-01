@@ -42,7 +42,7 @@ function ago(iso: string): string {
 }
 
 function shortId(id: string): string {
-  return id.length > 14 ? `${id.slice(0, 8)}…` : id;
+  return id.length > 12 ? id.slice(0, 8) : id;
 }
 
 function monogram(name: string): string {
@@ -59,6 +59,15 @@ function currentTheme(): "dark" | "light" {
   const explicit = document.documentElement.dataset.theme;
   if (explicit === "dark" || explicit === "light") return explicit;
   return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function toggleGlobalTheme(): "dark" | "light" {
+  const next = currentTheme() === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try {
+    localStorage.setItem("ezzo-low.theme", next);
+  } catch {}
+  return next;
 }
 
 /** Renders the real Ezzo Low architecture SVG (actual icons, labels, routes & cloud boxes) as an img data URL. */
@@ -99,26 +108,29 @@ const QUICKSTART_SAMPLES = ARCHITECTURE_TEMPLATES.filter((t) => t.category === "
 const REFERENCE_TEMPLATES = ARCHITECTURE_TEMPLATES.filter((t) => t.category !== "starter");
 const REFERENCE_CATEGORIES: readonly TemplateCategory[] = ["media", "social", "commerce", "core"];
 
-type GalleryFilter = "all" | "aws" | "hybrid" | TemplateCategory;
+type NavSection = "overview" | "stacks" | "blueprints";
+type CloudFilter = "all" | "hybrid" | "aws";
+type DomainFilter = "all" | TemplateCategory;
 
-const FILTER_TABS: ReadonlyArray<{ id: GalleryFilter; label: string }> = [
-  { id: "all", label: "All (16)" },
-  { id: "hybrid", label: "Hybrid CF + AWS (8)" },
-  { id: "aws", label: "AWS Only (8)" },
-  { id: "media", label: "Media" },
-  { id: "social", label: "Social & Chat" },
+const DOMAIN_ITEMS: ReadonlyArray<{ id: DomainFilter; label: string }> = [
+  { id: "all", label: "All domains" },
+  { id: "media", label: "Media & streaming" },
+  { id: "social", label: "Social & real-time" },
   { id: "commerce", label: "Commerce & SaaS" },
-  { id: "core", label: "Core" },
+  { id: "core", label: "Core & edge" },
 ];
 
-function variantBadgeLabel(variant: ArchitectureTemplate["variant"]): string {
-  if (variant === "hybrid") return "CF + AWS";
+function variantLabel(variant: ArchitectureTemplate["variant"]): string {
+  if (variant === "hybrid") return "Hybrid CF + AWS";
   if (variant === "cloudflare") return "Cloudflare";
   if (variant === "aws") return "AWS";
   return "Blank";
 }
 
-/** The workspace home screen: active stacks with real snapshots, quick starters, and interactive blueprint previews. */
+/**
+ * Studio-grade Workspace Home: persistent navigation rail, unified ⌘K command bar,
+ * real SVG diagram cards (Grid/List), and a non-blocking right-hand Blueprint Inspector.
+ */
 export function StackList({
   onOpen,
   onServerDown,
@@ -128,24 +140,28 @@ export function StackList({
 }) {
   const { api, mode } = useWorkspaceBackend();
   const [stacks, setStacks] = useState<StackMeta[]>();
-  const [name, setName] = useState("");
-  const [starter, setStarter] = useState<Starter>("orders");
-  const [filter, setFilter] = useState<GalleryFilter>("all");
+  const [section, setSection] = useState<NavSection>("overview");
+  const [cloudFilter, setCloudFilter] = useState<CloudFilter>("all");
+  const [domainFilter, setDomainFilter] = useState<DomainFilter>("all");
   const [search, setSearch] = useState("");
-  const [stackSearch, setStackSearch] = useState("");
   const [stackSort, setStackSort] = useState<"updated" | "name">("updated");
+  const [stackLayout, setStackLayout] = useState<"grid" | "list">("grid");
+  const [theme, setTheme] = useState<"dark" | "light">(currentTheme);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [creatingId, setCreatingId] = useState<string>();
   const [confirmDelete, setConfirmDelete] = useState<string>();
   const [deployedStack, setDeployedStack] = useState<string>();
-  const [theme, setTheme] = useState<"dark" | "light">(currentTheme);
 
-  // Hover / Quick-Inspect blueprint preview state
-  const [previewTpl, setPreviewTpl] = useState<ArchitectureTemplate | null>(null);
-  const [pinnedPreview, setPinnedPreview] = useState(false);
-  const hoverTimer = useRef<number | undefined>(undefined);
-  const closeTimer = useRef<number | undefined>(undefined);
+  // New stack modal
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newStarter, setNewStarter] = useState<Starter>("orders");
+
+  // Right-side Blueprint Inspector (opens on click/Inspect; updates on hover when already open)
+  const [inspected, setInspected] = useState<ArchitectureTemplate | null>(null);
+  const [inspectName, setInspectName] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const obs = new MutationObserver(() => setTheme(currentTheme()));
@@ -153,17 +169,21 @@ export function StackList({
     return () => obs.disconnect();
   }, []);
 
+  // Global Cmd/Ctrl+K search shortcut & Esc to close overlays
   useEffect(() => {
-    if (!previewTpl) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setPreviewTpl(null);
-        setPinnedPreview(false);
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+      } else if (e.key === "Escape") {
+        if (createOpen) setCreateOpen(false);
+        else if (inspected) setInspected(null);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [previewTpl]);
+  }, [createOpen, inspected]);
 
   // Pre-compute Idle / Startup / Growth cost tiers once from bundled regional rates.
   const templateMetrics = useMemo(() => {
@@ -189,7 +209,7 @@ export function StackList({
     return out;
   }, []);
 
-  // Pre-render authentic SVG snapshots of every architecture template matching the active theme.
+  // Pre-render authentic SVG snapshots of every template matching the active theme.
   const templateSnapshots = useMemo(() => {
     const map = new Map<Starter, string | null>();
     for (const tpl of ARCHITECTURE_TEMPLATES) {
@@ -197,23 +217,6 @@ export function StackList({
     }
     return map;
   }, [theme]);
-
-  const filteredTemplates = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return REFERENCE_TEMPLATES.filter((t) => {
-      if (filter === "aws" && t.variant !== "aws") return false;
-      if (filter === "hybrid" && t.variant !== "hybrid") return false;
-      if (
-        (filter === "media" || filter === "social" || filter === "commerce" || filter === "core") &&
-        t.category !== filter
-      ) {
-        return false;
-      }
-      if (!q) return true;
-      const hay = `${t.name} ${t.summary} ${t.highlights.join(" ")}`.toLowerCase();
-      return hay.includes(q);
-    });
-  }, [filter, search]);
 
   const fail = useCallback(
     (err: unknown) => {
@@ -243,11 +246,9 @@ export function StackList({
     }
   };
 
-  const create = () => createWith(name, starter);
-
   const visibleStacks = useMemo(() => {
     if (!stacks) return [];
-    const q = stackSearch.trim().toLowerCase();
+    const q = search.trim().toLowerCase();
     const list = q
       ? stacks.filter((s) => `${s.name} ${s.id}`.toLowerCase().includes(q))
       : [...stacks];
@@ -257,7 +258,19 @@ export function StackList({
       list.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
     }
     return list;
-  }, [stacks, stackSearch, stackSort]);
+  }, [stacks, search, stackSort]);
+
+  const filteredBlueprints = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return REFERENCE_TEMPLATES.filter((t) => {
+      if (cloudFilter === "aws" && t.variant !== "aws") return false;
+      if (cloudFilter === "hybrid" && t.variant !== "hybrid") return false;
+      if (domainFilter !== "all" && t.category !== domainFilter) return false;
+      if (!q) return true;
+      const hay = `${t.name} ${t.summary} ${t.highlights.join(" ")}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [cloudFilter, domainFilter, search]);
 
   const deleteOptimistic = useCallback(
     async (stackId: string, force = false) => {
@@ -285,555 +298,693 @@ export function StackList({
     [api, fail, stacks],
   );
 
-  const scheduleHoverOpen = (tpl: ArchitectureTemplate) => {
-    window.clearTimeout(closeTimer.current);
-    if (pinnedPreview) return;
-    window.clearTimeout(hoverTimer.current);
-    hoverTimer.current = window.setTimeout(() => {
-      setPreviewTpl(tpl);
-    }, 320);
+  const openInspector = (tpl: ArchitectureTemplate) => {
+    setInspected(tpl);
+    setInspectName(tpl.name);
   };
 
-  const scheduleHoverClose = () => {
-    window.clearTimeout(hoverTimer.current);
-    if (pinnedPreview) return;
-    closeTimer.current = window.setTimeout(() => {
-      setPreviewTpl(null);
-    }, 180);
-  };
+  const showStacks = section === "overview" || section === "stacks";
+  const showBlueprints = section === "overview" || section === "blueprints";
+  const liveCount = stacks?.filter((s) => s.previewPhase === "deployed").length ?? 0;
 
-  const activeMetrics = previewTpl ? templateMetrics.get(previewTpl.id) : undefined;
-  const activeSnap = previewTpl ? templateSnapshots.get(previewTpl.id) : null;
+  const inspectedMetrics = inspected ? templateMetrics.get(inspected.id) : undefined;
+  const inspectedSnap = inspected ? templateSnapshots.get(inspected.id) : null;
+  const inspectedCfNodes = inspected
+    ? inspected.graph.nodes.filter((n) => n.kind.startsWith("cloudflare."))
+    : [];
+  const inspectedAwsNodes = inspected
+    ? inspected.graph.nodes.filter((n) => !n.kind.startsWith("cloudflare."))
+    : [];
 
   return (
-    <div className="home-shell">
-      <div className="home-inner">
-        {/* Hero & Command Create Bar */}
-        <section className="home-hero" aria-label="Create or open a stack">
-          <div className="home-hero-head">
-            <div>
-              <div className="home-eyebrow">
-                <span className="home-eyebrow-dot" aria-hidden="true" />
-                {mode === "cloud"
-                  ? "Ezzo Cloud · Real-time SST v4 Workspace"
-                  : "Local OSS · Real SST v4 Project Folders"}
-              </div>
-              <h1 className="home-title">Architecture Workspace</h1>
-              <p className="home-subtitle">
-                {mode === "cloud"
-                  ? "Design, price, and deploy multi-cloud AWS & Cloudflare stacks synced live with your team."
-                  : "Every stack is a real SST v4 project on disk — bidirectional TypeScript sync, zero lock-in."}
-              </p>
-            </div>
-            {stacks && (
-              <div className="home-stats">
-                <div className="home-stat">
-                  <span className="home-stat-num">{stacks.length}</span>
-                  <span className="home-stat-label">
-                    {stacks.length === 1 ? "Stack" : "Stacks"}
-                  </span>
-                </div>
-                <div className="home-stat">
-                  <span className="home-stat-num">{ARCHITECTURE_TEMPLATES.length}</span>
-                  <span className="home-stat-label">Blueprints</span>
-                </div>
-              </div>
-            )}
+    <div className={inspected ? "ws-frame has-inspector" : "ws-frame"}>
+      {/* Persistent Left Navigation Rail */}
+      <aside className="ws-rail" aria-label="Workspace navigation">
+        <div className="ws-brand">
+          <span className="ws-brand-mark" aria-hidden="true">
+            EL
+          </span>
+          <div className="ws-brand-text">
+            <b>Ezzo Low</b>
+            <span>{mode === "cloud" ? "Cloud Studio" : "Local SST v4"}</span>
           </div>
+        </div>
 
-          <form
-            className="home-create-bar"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void create();
+        <nav className="ws-nav-group" aria-label="Views">
+          <button
+            type="button"
+            className={section === "overview" ? "ws-nav-item active" : "ws-nav-item"}
+            onClick={() => setSection("overview")}
+          >
+            <span>Workspace</span>
+            {stacks && <span className="ws-nav-count">{stacks.length}</span>}
+          </button>
+          <button
+            type="button"
+            className={section === "stacks" ? "ws-nav-item active" : "ws-nav-item"}
+            onClick={() => setSection("stacks")}
+          >
+            <span>Your stacks</span>
+            {liveCount > 0 ? (
+              <span className="ws-nav-live">{liveCount} live</span>
+            ) : stacks ? (
+              <span className="ws-nav-count">{stacks.length}</span>
+            ) : null}
+          </button>
+          <button
+            type="button"
+            className={section === "blueprints" ? "ws-nav-item active" : "ws-nav-item"}
+            onClick={() => setSection("blueprints")}
+          >
+            <span>Blueprints</span>
+            <span className="ws-nav-count">{REFERENCE_TEMPLATES.length}</span>
+          </button>
+        </nav>
+
+        <div className="ws-rail-divider" />
+
+        <div className="ws-nav-group">
+          <div className="ws-rail-heading">Cloud target</div>
+          {(
+            [
+              ["all", "All clouds", REFERENCE_TEMPLATES.length],
+              [
+                "hybrid",
+                "Hybrid CF + AWS",
+                REFERENCE_TEMPLATES.filter((t) => t.variant === "hybrid").length,
+              ],
+              ["aws", "AWS only", REFERENCE_TEMPLATES.filter((t) => t.variant === "aws").length],
+            ] as const
+          ).map(([id, label, count]) => (
+            <button
+              key={id}
+              type="button"
+              className={cloudFilter === id ? "ws-nav-item active" : "ws-nav-item"}
+              onClick={() => {
+                setCloudFilter(id);
+                if (section === "stacks") setSection("blueprints");
+              }}
+            >
+              <span>{label}</span>
+              <span className="ws-nav-count">{count}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="ws-nav-group">
+          <div className="ws-rail-heading">Domains</div>
+          {DOMAIN_ITEMS.map((d) => (
+            <button
+              key={d.id}
+              type="button"
+              className={domainFilter === d.id ? "ws-nav-item active" : "ws-nav-item"}
+              onClick={() => {
+                setDomainFilter(d.id);
+                if (section === "stacks") setSection("blueprints");
+              }}
+            >
+              <span>{d.label}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="ws-rail-divider" />
+
+        <div className="ws-nav-group">
+          <div className="ws-rail-heading">Quick start</div>
+          {QUICKSTART_SAMPLES.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              className="ws-nav-item ws-quick-item"
+              disabled={busy}
+              onClick={() => void createWith(s.name, s.id)}
+            >
+              <span className={`ws-dot cloud-${s.variant}`} aria-hidden="true" />
+              <span>{creatingId === s.id ? "Creating…" : s.shortLabel}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="ws-rail-foot">
+          <button
+            type="button"
+            className="ws-theme-btn"
+            onClick={() => setTheme(toggleGlobalTheme())}
+          >
+            {theme === "dark" ? "Light theme" : "Dark theme"}
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Workspace Column */}
+      <div className="ws-main">
+        {/* Sticky Command Topbar */}
+        <header className={mode === "cloud" ? "ws-topbar cloud-mode" : "ws-topbar"}>
+          <div className="ws-search-wrap">
+            <input
+              ref={searchRef}
+              id="stack-list-search"
+              name="workspaceSearch"
+              type="search"
+              aria-label="Search stacks and blueprints"
+              placeholder="Search stacks, blueprints, or services (Aurora, Durable Objects)…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <kbd className="ws-kbd">⌘K</kbd>
+          </div>
+          <button
+            type="button"
+            className="primary ws-new-btn"
+            onClick={() => {
+              setNewName("");
+              setCreateOpen(true);
             }}
           >
-            <input
-              id="new-stack-name"
-              name="stackName"
-              type="text"
-              aria-label="New stack name"
-              placeholder="Name a new stack (e.g. Orders API) or launch any blueprint below…"
-              value={name}
-              maxLength={60}
-              onChange={(e) => setName(e.target.value)}
-            />
-            <select
-              id="new-stack-starter"
-              name="starter"
-              aria-label="Starter template"
-              title="Initial template. AWS and Cloudflare can both be toggled on the canvas."
-              value={starter}
-              onChange={(e) => setStarter(e.target.value as Starter)}
-            >
-              <optgroup label={TEMPLATE_CATEGORY_LABELS.starter}>
-                {ARCHITECTURE_TEMPLATES.filter((t) => t.category === "starter").map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.shortLabel}
-                  </option>
-                ))}
-              </optgroup>
-              {REFERENCE_CATEGORIES.map((cat) => (
-                <optgroup key={cat} label={TEMPLATE_CATEGORY_LABELS[cat]}>
-                  {REFERENCE_TEMPLATES.filter((t) => t.category === cat).map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.shortLabel}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
-            <button
-              type="submit"
-              className="primary home-create-btn"
-              disabled={!name.trim() || busy}
-            >
-              {busy && creatingId === starter ? "Creating…" : "+ Create stack"}
-            </button>
-          </form>
+            New stack
+          </button>
+        </header>
+
+        <div className="ws-content">
           {error && <div className="error">{error}</div>}
-        </section>
 
-        {/* Active Workspace Stacks */}
-        <section className="home-section" aria-label="Your stacks">
-          <div className="home-section-head">
-            <div className="home-section-title">
-              <h2>Your Stacks</h2>
-              {stacks && stacks.length > 0 && (
-                <span className="home-count-pill">{stacks.length}</span>
-              )}
-            </div>
-            {stacks && stacks.length > 1 && (
-              <div className="home-stack-controls">
-                <input
-                  id="stack-list-search"
-                  name="stackSearch"
-                  type="search"
-                  aria-label="Search your stacks"
-                  placeholder={`Search ${stacks.length} stacks…`}
-                  value={stackSearch}
-                  onChange={(e) => setStackSearch(e.target.value)}
-                />
-                <select
-                  id="stack-list-sort"
-                  name="stackSort"
-                  aria-label="Sort stacks"
-                  value={stackSort}
-                  onChange={(e) => setStackSort(e.target.value as "updated" | "name")}
-                >
-                  <option value="updated">Recently updated</option>
-                  <option value="name">Name (A–Z)</option>
-                </select>
-              </div>
-            )}
-          </div>
-
-          {!stacks ? (
-            <StackListSkeleton rows={3} />
-          ) : stacks.length === 0 ? (
-            <div className="home-empty-state">
-              <div>
-                <b>No stacks yet</b>
-                <p className="sub">
-                  Pick a 1-click starter below or browse the 16 production blueprints to launch your
-                  first SST v4 canvas.
-                </p>
-              </div>
-            </div>
-          ) : visibleStacks.length === 0 ? (
-            <div className="home-empty-state">
-              <span className="sub">No stacks match &ldquo;{stackSearch}&rdquo;.</span>
-            </div>
-          ) : (
-            <div className="home-stack-grid">
-              {visibleStacks.map((stack) => {
-                const thumb = readCachedStackThumb(stack.id);
-                return (
-                  <div key={stack.id} className="stack-card">
+          {/* Your Stacks */}
+          {showStacks && (
+            <section className="ws-section" aria-label="Your stacks">
+              <div className="ws-section-head">
+                <div className="ws-section-title">
+                  <h1>Your stacks</h1>
+                  {stacks && <span className="ws-count">{stacks.length}</span>}
+                </div>
+                <div className="ws-controls">
+                  {stacks && stacks.length > 1 && (
+                    <select
+                      id="stack-list-sort"
+                      name="stackSort"
+                      aria-label="Sort stacks"
+                      value={stackSort}
+                      onChange={(e) => setStackSort(e.target.value as "updated" | "name")}
+                    >
+                      <option value="updated">Recently updated</option>
+                      <option value="name">Name (A–Z)</option>
+                    </select>
+                  )}
+                  <div className="ws-seg">
                     <button
                       type="button"
-                      className="stack-card-main"
-                      onClick={() => onOpen(stack.id)}
+                      className={stackLayout === "grid" ? "active" : undefined}
+                      aria-pressed={stackLayout === "grid"}
+                      onClick={() => setStackLayout("grid")}
                     >
-                      {thumb ? (
-                        <div className="stack-card-thumb">
-                          <img src={thumb} alt="" loading="lazy" />
-                        </div>
-                      ) : null}
-                      <div className="stack-card-row">
-                        <span className="stack-monogram" aria-hidden="true">
+                      Grid
+                    </button>
+                    <button
+                      type="button"
+                      className={stackLayout === "list" ? "active" : undefined}
+                      aria-pressed={stackLayout === "list"}
+                      onClick={() => setStackLayout("list")}
+                    >
+                      List
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {!stacks ? (
+                <StackListSkeleton rows={3} />
+              ) : stacks.length === 0 ? (
+                <div className="ws-empty">
+                  <b>No stacks in this workspace yet</b>
+                  <p className="sub">
+                    Create a blank SST v4 stack or pick any production blueprint below to start on
+                    the visual canvas.
+                  </p>
+                  <div className="ws-empty-actions">
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={busy}
+                      onClick={() => void createWith("Orders API", "orders")}
+                    >
+                      Start with Orders API
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void createWith("My Stack", "empty")}
+                    >
+                      Blank canvas
+                    </button>
+                  </div>
+                </div>
+              ) : visibleStacks.length === 0 ? (
+                <div className="ws-empty">
+                  <span className="sub">No stacks match &ldquo;{search}&rdquo;.</span>
+                </div>
+              ) : stackLayout === "list" ? (
+                <ul className="ws-stack-table">
+                  {visibleStacks.map((stack) => (
+                    <li key={stack.id} className="ws-stack-row">
+                      <button
+                        type="button"
+                        className="ws-stack-row-open"
+                        onClick={() => onOpen(stack.id)}
+                      >
+                        <span className="ws-mono-badge" aria-hidden="true">
                           {monogram(stack.name)}
                         </span>
-                        <span className="stack-card-info">
-                          <span className="stack-card-title-row">
-                            <span className="stack-card-name">{stack.name}</span>
-                            {stack.previewPhase === "deployed" && (
-                              <span className="stack-live-pill deployed">● Live</span>
-                            )}
-                            {(stack.previewPhase === "deploying" ||
-                              stack.previewPhase === "starting") && (
-                              <span className="stack-live-pill busy">● Deploying</span>
-                            )}
-                          </span>
-                          <span className="stack-card-meta">
-                            <span>Updated {ago(stack.updatedAt)}</span>
-                            <span className="stack-meta-sep" aria-hidden="true">
-                              ·
-                            </span>
-                            <code title={stack.id}>{shortId(stack.id)}</code>
-                          </span>
-                        </span>
-                        <span className="stack-card-arrow" aria-hidden="true">
-                          →
-                        </span>
-                      </div>
-                    </button>
-
-                    {deployedStack === stack.id ? (
-                      <div className="stack-card-confirm">
-                        <span>
-                          {mode === "cloud"
-                            ? "Live cloud preview is still deployed — deleting leaves AWS/Cloudflare resources running."
-                            : "May still be deployed to dev."}
-                        </span>
-                        <div className="stack-confirm-btns">
+                        <span className="ws-row-name">{stack.name}</span>
+                        {stack.previewPhase === "deployed" && (
+                          <span className="ws-status-pill live">Live</span>
+                        )}
+                        {(stack.previewPhase === "deploying" ||
+                          stack.previewPhase === "starting") && (
+                          <span className="ws-status-pill busy">Deploying</span>
+                        )}
+                        <code className="ws-row-id" title={stack.id}>
+                          {shortId(stack.id)}
+                        </code>
+                        <span className="ws-row-time">{ago(stack.updatedAt)}</span>
+                      </button>
+                      {deployedStack === stack.id ? (
+                        <div className="ws-inline-confirm">
+                          <span>Live resources active</span>
                           <button type="button" onClick={() => onOpen(stack.id)}>
-                            {mode === "cloud" ? "Open to remove" : "Open"}
+                            Open
                           </button>
                           <button
                             type="button"
                             className="danger"
                             onClick={() => void deleteOptimistic(stack.id, true)}
                           >
-                            Delete anyway
+                            Force delete
                           </button>
                           <button type="button" onClick={() => setDeployedStack(undefined)}>
                             Keep
                           </button>
                         </div>
-                      </div>
-                    ) : confirmDelete === stack.id ? (
-                      <div className="stack-card-confirm">
-                        <span>
-                          {mode === "cloud" ? "Delete from Ezzo Cloud?" : "Delete folder on disk?"}
-                        </span>
-                        <div className="stack-confirm-btns">
+                      ) : confirmDelete === stack.id ? (
+                        <div className="ws-inline-confirm">
                           <button
                             type="button"
                             className="danger"
                             onClick={() => void deleteOptimistic(stack.id, false)}
                           >
-                            Delete
+                            Confirm delete
                           </button>
                           <button type="button" onClick={() => setConfirmDelete(undefined)}>
                             Cancel
                           </button>
                         </div>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className="stack-delete-btn"
-                        aria-label={`Delete ${stack.name}`}
-                        title={
-                          mode === "cloud" ? "Delete this stack" : "Delete this stack's folder"
-                        }
-                        onClick={() => setConfirmDelete(stack.id)}
-                      >
-                        ×
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        {/* Quick Starters Rail */}
-        <section className="home-section" aria-label="Quick starters">
-          <div className="home-section-head">
-            <div className="home-section-title">
-              <h2>Quick Starters</h2>
-              <span className="sub">Launch in 1 click · works offline</span>
-            </div>
-          </div>
-          <div className="home-starter-grid">
-            {QUICKSTART_SAMPLES.map((s) => {
-              const m = templateMetrics.get(s.id);
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  className="starter-card"
-                  disabled={busy}
-                  onClick={() => void createWith(name.trim() || s.name, s.id)}
-                >
-                  <div className="starter-card-top">
-                    <b>{s.shortLabel}</b>
-                    <span className={`tpl-pill cloud-${s.variant}`}>
-                      {variantBadgeLabel(s.variant)}
-                    </span>
-                  </div>
-                  <span className="sub starter-card-desc">{s.summary}</span>
-                  <div className="starter-card-foot">
-                    <span>
-                      {s.graph.nodes.length === 0
-                        ? "Start fresh"
-                        : `${s.graph.nodes.length} nodes · ~${formatUsd(m?.startup ?? 0)}/mo`}
-                    </span>
-                    <span className="starter-launch">
-                      {creatingId === s.id ? "Creating…" : "Launch →"}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Visual Reference Architecture Blueprints with Real SVG Snapshots & Hover Preview */}
-        <section className="home-section" aria-label="Reference Architecture Blueprints">
-          <div className="home-section-head">
-            <div>
-              <div className="home-section-title">
-                <h2>Production Architecture Blueprints</h2>
-                <span className="home-count-pill">{REFERENCE_TEMPLATES.length}</span>
-              </div>
-              <p className="sub home-section-sub">
-                Hover any blueprint to inspect its full diagram, cost tiers, and services — or click
-                to create a stack immediately.
-              </p>
-            </div>
-            <input
-              id="tpl-gallery-search"
-              name="templateSearch"
-              type="search"
-              className="tpl-search"
-              aria-label="Filter architecture templates"
-              placeholder="Filter (Durable Objects, Aurora, Video)…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
-
-          <div
-            className="tpl-filters"
-            role="tablist"
-            aria-label="Filter templates by cloud or domain"
-          >
-            {FILTER_TABS.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                className={filter === t.id ? "active" : undefined}
-                aria-pressed={filter === t.id}
-                onClick={() => setFilter(t.id)}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-
-          {filteredTemplates.length === 0 ? (
-            <div className="home-empty-state">
-              <span className="sub">No blueprints match &ldquo;{search}&rdquo;.</span>
-            </div>
-          ) : (
-            <div className="tpl-grid">
-              {filteredTemplates.map((tpl) => {
-                const m = templateMetrics.get(tpl.id);
-                const snap = templateSnapshots.get(tpl.id);
-                return (
-                  <article key={tpl.id} className={`tpl-card variant-${tpl.variant}`}>
-                    <button
-                      type="button"
-                      className="tpl-card-trigger"
-                      disabled={busy}
-                      onMouseEnter={() => scheduleHoverOpen(tpl)}
-                      onMouseLeave={scheduleHoverClose}
-                      onClick={() => void createWith(name.trim() || tpl.name, tpl.id)}
-                    >
-                      <div className="tpl-snap-frame">
-                        {snap ? (
-                          <img
-                            src={snap}
-                            alt={`${tpl.name} architecture diagram`}
-                            className="tpl-snap-img"
-                            loading="lazy"
-                          />
-                        ) : (
-                          <span className="sub">Blank canvas</span>
-                        )}
-                      </div>
-                      <div className="tpl-card-body">
-                        <div className="tpl-card-top">
-                          <b>{tpl.name}</b>
-                          <span className="tpl-badges">
-                            <span className={`tpl-pill cloud-${tpl.variant}`}>
-                              {variantBadgeLabel(tpl.variant)}
-                            </span>
-                            <span
-                              className="tpl-pill cost"
-                              title="Estimated monthly cost (Startup preset)"
-                            >
-                              ~{formatUsd(m?.startup ?? 0)}/mo
-                            </span>
-                          </span>
-                        </div>
-                        <span className="sub tpl-summary">{tpl.summary}</span>
-                        <div className="tpl-card-foot">
-                          <span className="tpl-tags">
-                            {tpl.highlights.slice(0, 4).map((h) => (
-                              <span key={h} className="tpl-tag">
-                                {h}
+                      ) : (
+                        <button
+                          type="button"
+                          className="ws-row-del"
+                          aria-label={`Delete ${stack.name}`}
+                          onClick={() => setConfirmDelete(stack.id)}
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="ws-stack-grid">
+                  {visibleStacks.map((stack) => {
+                    const thumb = readCachedStackThumb(stack.id);
+                    return (
+                      <article key={stack.id} className="ws-stack-card">
+                        <button
+                          type="button"
+                          className="ws-stack-card-btn"
+                          onClick={() => onOpen(stack.id)}
+                        >
+                          <div className="ws-card-viewport">
+                            {thumb ? (
+                              <img src={thumb} alt="" loading="lazy" />
+                            ) : (
+                              <span className="ws-viewport-placeholder" aria-hidden="true">
+                                {monogram(stack.name)}
                               </span>
-                            ))}
-                          </span>
-                          <span className="tpl-count">
-                            {creatingId === tpl.id
-                              ? "Creating…"
-                              : `${tpl.graph.nodes.length} nodes →`}
-                          </span>
-                        </div>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      className="tpl-inspect-btn"
-                      aria-label={`Inspect ${tpl.name} architecture`}
-                      title="Inspect full diagram & cost breakdown"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        window.clearTimeout(hoverTimer.current);
-                        window.clearTimeout(closeTimer.current);
-                        setPinnedPreview(true);
-                        setPreviewTpl(tpl);
-                      }}
-                    >
-                      ⤢ Inspect
-                    </button>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </section>
+                            )}
+                          </div>
+                          <div className="ws-card-meta">
+                            <div className="ws-card-title-row">
+                              <span className="ws-card-title">{stack.name}</span>
+                              {stack.previewPhase === "deployed" && (
+                                <span className="ws-status-pill live">Live</span>
+                              )}
+                              {(stack.previewPhase === "deploying" ||
+                                stack.previewPhase === "starting") && (
+                                <span className="ws-status-pill busy">Deploying</span>
+                              )}
+                            </div>
+                            <div className="ws-card-sub">
+                              <span>Updated {ago(stack.updatedAt)}</span>
+                              <code title={stack.id}>{shortId(stack.id)}</code>
+                            </div>
+                          </div>
+                        </button>
 
-        <footer className="home-footer">
-          {mode === "cloud"
-            ? "Deleting a stack removes it from this Ezzo Cloud workspace. Already-deployed cloud resources stay untouched until removed."
-            : "Deleting a stack removes its local folder only. Stacks that may still be deployed to dev require confirmation."}
-        </footer>
+                        {deployedStack === stack.id ? (
+                          <div className="ws-card-confirm">
+                            <span>
+                              {mode === "cloud"
+                                ? "Live preview is deployed. Removing it first avoids orphaned cloud resources."
+                                : "May still be deployed to dev."}
+                            </span>
+                            <div className="ws-confirm-actions">
+                              <button type="button" onClick={() => onOpen(stack.id)}>
+                                Open to remove
+                              </button>
+                              <button
+                                type="button"
+                                className="danger"
+                                onClick={() => void deleteOptimistic(stack.id, true)}
+                              >
+                                Delete anyway
+                              </button>
+                              <button type="button" onClick={() => setDeployedStack(undefined)}>
+                                Keep
+                              </button>
+                            </div>
+                          </div>
+                        ) : confirmDelete === stack.id ? (
+                          <div className="ws-card-confirm">
+                            <span>
+                              {mode === "cloud"
+                                ? "Delete this stack from Ezzo Cloud?"
+                                : "Delete this stack folder on disk?"}
+                            </span>
+                            <div className="ws-confirm-actions">
+                              <button
+                                type="button"
+                                className="danger"
+                                onClick={() => void deleteOptimistic(stack.id, false)}
+                              >
+                                Delete
+                              </button>
+                              <button type="button" onClick={() => setConfirmDelete(undefined)}>
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className="ws-card-del"
+                            aria-label={`Delete ${stack.name}`}
+                            title="Delete stack"
+                            onClick={() => setConfirmDelete(stack.id)}
+                          >
+                            ×
+                          </button>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Reference Architecture Blueprints */}
+          {showBlueprints && (
+            <section className="ws-section" aria-label="Production architecture blueprints">
+              <div className="ws-section-head">
+                <div>
+                  <div className="ws-section-title">
+                    <h2>Architecture blueprints</h2>
+                    <span className="ws-count">{filteredBlueprints.length}</span>
+                  </div>
+                  <p className="ws-section-desc">
+                    Click any blueprint to inspect its full diagram, cost tiers, and services, or
+                    launch directly into a new stack.
+                  </p>
+                </div>
+              </div>
+
+              {filteredBlueprints.length === 0 ? (
+                <div className="ws-empty">
+                  <span className="sub">No blueprints match the active filter.</span>
+                </div>
+              ) : (
+                <div className="ws-bp-grid">
+                  {filteredBlueprints.map((tpl) => {
+                    const m = templateMetrics.get(tpl.id);
+                    const snap = templateSnapshots.get(tpl.id);
+                    const isSelected = inspected?.id === tpl.id;
+                    return (
+                      <article
+                        key={tpl.id}
+                        className={isSelected ? "ws-bp-card selected" : "ws-bp-card"}
+                      >
+                        <button
+                          type="button"
+                          className="ws-bp-trigger"
+                          onMouseEnter={() => {
+                            if (inspected) openInspector(tpl);
+                          }}
+                          onClick={() => openInspector(tpl)}
+                        >
+                          <div className="ws-bp-viewport">
+                            {snap ? (
+                              <img
+                                src={snap}
+                                alt={`${tpl.name} architecture diagram`}
+                                loading="lazy"
+                              />
+                            ) : (
+                              <span className="sub">Blank canvas</span>
+                            )}
+                          </div>
+                          <div className="ws-bp-body">
+                            <div className="ws-bp-top">
+                              <b>{tpl.name}</b>
+                              <span className="ws-bp-cost">~{formatUsd(m?.startup ?? 0)}/mo</span>
+                            </div>
+                            <p className="ws-bp-summary">{tpl.summary}</p>
+                            <div className="ws-bp-foot">
+                              <span className={`ws-cloud-tag ${tpl.variant}`}>
+                                {variantLabel(tpl.variant)}
+                              </span>
+                              <span className="ws-bp-nodes">
+                                {tpl.graph.nodes.length} components
+                              </span>
+                            </div>
+                          </div>
+                        </button>
+                        <div className="ws-bp-hover-actions">
+                          <button
+                            type="button"
+                            className="ws-bp-action"
+                            onClick={() => openInspector(tpl)}
+                          >
+                            Inspect
+                          </button>
+                          <button
+                            type="button"
+                            className="primary ws-bp-action"
+                            disabled={busy}
+                            onClick={() => void createWith(tpl.name, tpl.id)}
+                          >
+                            {creatingId === tpl.id ? "Creating…" : "Use blueprint"}
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
       </div>
 
-      {/* Rich Blueprint Hover / Quick-Inspect Preview Overlay */}
-      {previewTpl && (
-        <div className={pinnedPreview ? "tpl-preview-backdrop pinned" : "tpl-preview-backdrop"}>
-          {pinnedPreview && (
+      {/* Non-Blocking Right Architecture Inspector Drawer */}
+      {inspected && (
+        <aside className="ws-inspector" aria-label={`${inspected.name} blueprint details`}>
+          <div className="ws-insp-head">
+            <div>
+              <h3>{inspected.name}</h3>
+              <span className={`ws-cloud-tag ${inspected.variant}`}>
+                {variantLabel(inspected.variant)}
+              </span>
+            </div>
             <button
               type="button"
-              className="tpl-preview-scrim"
-              aria-label="Close preview"
-              onClick={() => {
-                setPreviewTpl(null);
-                setPinnedPreview(false);
-              }}
-            />
-          )}
-          <section
-            className="tpl-preview-sheet"
-            role="dialog"
-            aria-label={`${previewTpl.name} architecture preview`}
-            onMouseEnter={() => window.clearTimeout(closeTimer.current)}
-            onMouseLeave={scheduleHoverClose}
-          >
-            <div className="tpl-preview-head">
-              <div>
-                <div className="tpl-preview-title-row">
-                  <h3>{previewTpl.name}</h3>
-                  <span className={`tpl-pill cloud-${previewTpl.variant}`}>
-                    {variantBadgeLabel(previewTpl.variant)}
-                  </span>
-                  {activeMetrics?.hasWeb && <span className="tpl-pill">StaticSite UI</span>}
-                  {activeMetrics?.hasAuth && <span className="tpl-pill">OpenAuth JWT</span>}
-                </div>
-                <p className="sub">{previewTpl.summary}</p>
-              </div>
-              <button
-                type="button"
-                className="tpl-preview-close"
-                aria-label="Close preview"
-                onClick={() => {
-                  setPreviewTpl(null);
-                  setPinnedPreview(false);
-                }}
-              >
-                ×
-              </button>
-            </div>
+              className="ws-insp-close"
+              aria-label="Close inspector"
+              onClick={() => setInspected(null)}
+            >
+              ×
+            </button>
+          </div>
 
-            {activeSnap && (
-              <div className="tpl-preview-diagram">
-                <img src={activeSnap} alt={`${previewTpl.name} full architecture`} />
+          <div className="ws-insp-body">
+            {inspectedSnap && (
+              <div className="ws-insp-diagram">
+                <img src={inspectedSnap} alt={`${inspected.name} full architecture`} />
               </div>
             )}
 
-            <div className="tpl-preview-meta">
-              <div className="tpl-preview-costs">
-                <div className="tpl-cost-tier">
+            <p className="ws-insp-summary">{inspected.summary}</p>
+
+            <div className="ws-insp-block">
+              <div className="ws-insp-label">Estimated monthly cost (eu-west-1)</div>
+              <div className="ws-insp-costs">
+                <div className="ws-cost-cell">
                   <span>Idle</span>
-                  <b>~{formatUsd(activeMetrics?.idle ?? 0)}/mo</b>
+                  <b>{formatUsd(inspectedMetrics?.idle ?? 0)}</b>
                 </div>
-                <div className="tpl-cost-tier active">
+                <div className="ws-cost-cell active">
                   <span>Startup</span>
-                  <b>~{formatUsd(activeMetrics?.startup ?? 0)}/mo</b>
+                  <b>{formatUsd(inspectedMetrics?.startup ?? 0)}</b>
                 </div>
-                <div className="tpl-cost-tier">
+                <div className="ws-cost-cell">
                   <span>Growth</span>
-                  <b>~{formatUsd(activeMetrics?.growth ?? 0)}/mo</b>
+                  <b>{formatUsd(inspectedMetrics?.growth ?? 0)}</b>
                 </div>
               </div>
+            </div>
 
-              <div className="tpl-preview-components">
-                <span className="tpl-preview-label">
-                  Components ({previewTpl.graph.nodes.length} nodes ·{" "}
-                  {previewTpl.graph.edges.length} links)
-                </span>
-                <div className="tpl-comp-chips">
-                  {previewTpl.graph.nodes.map((n) => (
-                    <span
-                      key={n.id}
-                      className={`tpl-comp-chip ${n.kind.startsWith("cloudflare.") ? "cf" : "aws"}`}
-                      title={n.kind}
-                    >
+            {inspectedCfNodes.length > 0 && (
+              <div className="ws-insp-block">
+                <div className="ws-insp-label">Cloudflare Edge ({inspectedCfNodes.length})</div>
+                <div className="ws-insp-chips">
+                  {inspectedCfNodes.map((n) => (
+                    <span key={n.id} className="ws-chip cf" title={n.kind}>
                       <b>{n.name}</b>
-                      <span>{n.kind.replace(/^(aws|cloudflare)\./, "")}</span>
+                      <span>{n.kind.replace("cloudflare.", "")}</span>
                     </span>
                   ))}
                 </div>
               </div>
-            </div>
+            )}
 
-            <div className="tpl-preview-foot">
-              <span className="sub">
-                {pinnedPreview ? "Press Esc to close" : "Click Inspect or press Esc to dismiss"}
-              </span>
+            {inspectedAwsNodes.length > 0 && (
+              <div className="ws-insp-block">
+                <div className="ws-insp-label">AWS Core ({inspectedAwsNodes.length})</div>
+                <div className="ws-insp-chips">
+                  {inspectedAwsNodes.map((n) => (
+                    <span key={n.id} className="ws-chip aws" title={n.kind}>
+                      <b>{n.name}</b>
+                      <span>{n.kind.replace("aws.", "")}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <form
+            className="ws-insp-foot"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void createWith(inspectName || inspected.name, inspected.id);
+            }}
+          >
+            <input
+              id="inspector-stack-name"
+              name="inspectStackName"
+              type="text"
+              aria-label="Stack name"
+              value={inspectName}
+              maxLength={60}
+              onChange={(e) => setInspectName(e.target.value)}
+              placeholder="Stack name"
+            />
+            <button
+              type="submit"
+              className="primary"
+              disabled={busy || !(inspectName.trim() || inspected.name)}
+            >
+              {creatingId === inspected.id ? "Creating…" : "Create stack"}
+            </button>
+          </form>
+        </aside>
+      )}
+
+      {/* Clean New Stack Modal Dialog */}
+      {createOpen && (
+        <div className="ws-modal-layer">
+          <button
+            type="button"
+            className="ws-modal-scrim"
+            aria-label="Close dialog"
+            onClick={() => setCreateOpen(false)}
+          />
+          <form
+            className="ws-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Create new stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void createWith(newName, newStarter);
+            }}
+          >
+            <div className="ws-modal-head">
+              <h3>New stack</h3>
               <button
                 type="button"
-                className="primary"
-                disabled={busy}
-                onClick={() => {
-                  const target = previewTpl;
-                  setPreviewTpl(null);
-                  setPinnedPreview(false);
-                  void createWith(name.trim() || target.name, target.id);
-                }}
+                className="ws-insp-close"
+                aria-label="Close"
+                onClick={() => setCreateOpen(false)}
               >
-                {creatingId === previewTpl.id ? "Creating…" : "Create stack from blueprint →"}
+                ×
               </button>
             </div>
-          </section>
+            <label className="ws-field">
+              <span>Stack name</span>
+              <input
+                id="new-stack-name"
+                name="stackName"
+                type="text"
+                required
+                maxLength={60}
+                placeholder="e.g. Orders API"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+              />
+            </label>
+            <label className="ws-field">
+              <span>Template</span>
+              <select
+                id="new-stack-starter"
+                name="starter"
+                value={newStarter}
+                onChange={(e) => setNewStarter(e.target.value as Starter)}
+              >
+                <optgroup label={TEMPLATE_CATEGORY_LABELS.starter}>
+                  {ARCHITECTURE_TEMPLATES.filter((t) => t.category === "starter").map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.shortLabel}
+                    </option>
+                  ))}
+                </optgroup>
+                {REFERENCE_CATEGORIES.map((cat) => (
+                  <optgroup key={cat} label={TEMPLATE_CATEGORY_LABELS[cat]}>
+                    {REFERENCE_TEMPLATES.filter((t) => t.category === cat).map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.shortLabel}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </label>
+            <div className="ws-modal-foot">
+              <button type="button" onClick={() => setCreateOpen(false)}>
+                Cancel
+              </button>
+              <button type="submit" className="primary" disabled={!newName.trim() || busy}>
+                {busy ? "Creating…" : "Create stack"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
