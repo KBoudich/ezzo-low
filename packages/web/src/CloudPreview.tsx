@@ -150,6 +150,13 @@ export function ProviderAccess({
         setRepoCfId(info.repoCloudflareAccountId);
         setRepoHasCfToken(!!info.repoHasCloudflareToken);
         if (info.cloudflareAccountId) setCfAccountId(info.cloudflareAccountId);
+        const activeCfId = info.repoCloudflareAccountId ?? info.cloudflareAccountId;
+        if (activeCfId) {
+          try {
+            sessionStorage.setItem("ezzo-logs.cfAccountId", activeCfId);
+            localStorage.setItem("ezzo-logs.cfAccountId", activeCfId);
+          } catch {}
+        }
       })
       .catch(() => {});
   }, [api, mode, usesCloudflare, stackId, repoFullName]);
@@ -218,6 +225,14 @@ export function ProviderAccess({
         encryptedValue,
         keyId: pub.keyId,
       });
+      // Reuse the same token in the Logs tab for this browser session (never stored on Ezzo servers).
+      try {
+        sessionStorage.setItem("ezzo-logs.cfToken", raw);
+        if (repoCfId) {
+          sessionStorage.setItem("ezzo-logs.cfAccountId", repoCfId);
+          localStorage.setItem("ezzo-logs.cfAccountId", repoCfId);
+        }
+      } catch {}
       setCfTokenInput("");
       setCfTokenEditing(false);
       setRepoHasCfToken(true);

@@ -84,7 +84,11 @@ export function LogsPanel({
   const [credsOpen, setCredsOpen] = useState(false);
   const [cfAccountId, setCfAccountId] = useState(() => {
     try {
-      return sessionStorage.getItem("ezzo-logs.cfAccountId") ?? "";
+      return (
+        sessionStorage.getItem("ezzo-logs.cfAccountId") ??
+        localStorage.getItem("ezzo-logs.cfAccountId") ??
+        ""
+      );
     } catch {
       return "";
     }
@@ -122,7 +126,8 @@ export function LogsPanel({
   }, []);
 
   const cfAccountValid = /^[0-9a-f]{32}$/i.test(cfAccountId.trim());
-  const hasCfCreds = Boolean(cfAccountValid && cfToken.trim());
+  const cfTokenLooksLikeAiKey = /^sk-/i.test(cfToken.trim());
+  const hasCfCreds = Boolean(cfAccountValid && cfToken.trim() && !cfTokenLooksLikeAiKey);
   const hasAwsCreds = Boolean(awsAccessKey.trim() && awsSecretKey.trim());
   const hasCloudCreds = hasCfCreds || hasAwsCreds;
 
@@ -134,10 +139,11 @@ export function LogsPanel({
           stage,
           events: [],
           components: [],
-          note:
-            cfAccountId.trim() && !cfAccountValid
+          note: cfTokenLooksLikeAiKey
+            ? "The Cloudflare token field contains an AI API key (sk-…) — likely browser autofill. Paste or save your Cloudflare token in Test in cloud (Step 2b)."
+            : cfAccountId.trim() && !cfAccountValid
               ? "Cloudflare Account ID must be a 32-character hex ID (found in Cloudflare Dashboard → Workers & Pages → Account ID)."
-              : "Click Keys to attach a session-only Cloudflare Workers Observability token and/or temporary AWS STS credentials.",
+              : "Save your Cloudflare token in Test in cloud (Step 2b) to auto-connect for this session, or click Connect to attach read-only Cloudflare / AWS STS credentials.",
         });
         return;
       }
@@ -189,6 +195,7 @@ export function LogsPanel({
       hasCfCreds,
       hasAwsCreds,
       cfAccountValid,
+      cfTokenLooksLikeAiKey,
       stackId,
       source,
       stage,
@@ -377,6 +384,10 @@ export function LogsPanel({
               id="logs-cf-account"
               name="cfAccountId"
               type="text"
+              autoComplete="off"
+              spellCheck={false}
+              data-1p-ignore="true"
+              data-lpignore="true"
               placeholder="Cloudflare Account ID"
               value={cfAccountId}
               onChange={(e) => {
@@ -388,9 +399,13 @@ export function LogsPanel({
             />
             <input
               id="logs-cf-token"
-              name="cfToken"
+              name="cfObservabilityToken"
               type="password"
-              placeholder="Cloudflare Token (Workers Observability: Read)"
+              autoComplete="new-password"
+              spellCheck={false}
+              data-1p-ignore="true"
+              data-lpignore="true"
+              placeholder="Cloudflare Token (auto-filled from Step 2b or paste)"
               value={cfToken}
               onChange={(e) => {
                 setCfToken(e.target.value);
@@ -405,6 +420,10 @@ export function LogsPanel({
                   id="logs-aws-key"
                   name="awsAccessKey"
                   type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  data-1p-ignore="true"
+                  data-lpignore="true"
                   placeholder="AWS STS Access Key ID (optional)"
                   value={awsAccessKey}
                   onChange={(e) => setAwsAccessKey(e.target.value)}
@@ -413,6 +432,10 @@ export function LogsPanel({
                   id="logs-aws-secret"
                   name="awsSecretKey"
                   type="password"
+                  autoComplete="new-password"
+                  spellCheck={false}
+                  data-1p-ignore="true"
+                  data-lpignore="true"
                   placeholder="AWS STS Secret Access Key"
                   value={awsSecretKey}
                   onChange={(e) => setAwsSecretKey(e.target.value)}

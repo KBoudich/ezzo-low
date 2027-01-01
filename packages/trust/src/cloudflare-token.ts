@@ -89,6 +89,13 @@ export function cloudflareTokenPlan(
           "Deploys and updates Cloudflare Workers, StaticSites, Cron triggers, and Durable Objects.",
           n.name,
         );
+        add(
+          "workers_observability",
+          "read",
+          "Workers Observability: Read",
+          "Reads live Worker execution logs in Ezzo Low's Logs tab.",
+          n.name,
+        );
         break;
       case "cloudflare.Kv":
         add(
