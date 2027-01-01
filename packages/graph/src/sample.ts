@@ -130,14 +130,22 @@ export const sampleCloudflare: Graph = {
 };
 
 /**
- * A hybrid stack: the orders service on AWS, with a Cloudflare Worker and a KV namespace at the edge as a cache in
- * front of it. State lives on AWS; both clouds are declared, so SST sets up both providers from the start.
+ * A hybrid stack: a Cloudflare StaticSite + edge Worker + KV cache fronting the OpenAuth-protected
+ * serverless AWS Orders backend. State lives on AWS; both clouds are declared, so SST sets up both providers.
  */
 export const sampleHybrid: Graph = {
   ...sample,
   app: { ...sample.app, name: "orders-edge", clouds: ["aws", "cloudflare"] },
   nodes: [
     ...sample.nodes,
+    {
+      id: "n22",
+      kind: "cloudflare.StaticSite",
+      name: "EdgeWeb",
+      props: { path: "packages/edge-web", build: { command: "npm run build", output: "dist" } },
+      position: { x: -260, y: -160 },
+      managed: true,
+    },
     {
       id: "n20",
       kind: "cloudflare.Worker",
@@ -154,6 +162,25 @@ export const sampleHybrid: Graph = {
       position: { x: 260, y: -160 },
       managed: true,
     },
+    {
+      id: "n23",
+      kind: "aws.Auth",
+      name: "Auth",
+      props: { issuer: "packages/auth/src/issuer.handler" },
+      position: { x: -260, y: 0 },
+      managed: true,
+    },
   ],
-  edges: [...sample.edges, e("link", "n20", "n21")],
+  edges: [
+    ...sample.edges.map((edge) =>
+      edge.kind === "route" && edge.from === "n1" && edge.to === "n2"
+        ? e("route", "n1", "n2", { route: "POST /orders", auth: "jwt" })
+        : edge,
+    ),
+    e("url", "n22", "n20"),
+    e("url", "n22", "n23"),
+    e("link", "n20", "n21"),
+    e("link", "n20", "n1"),
+    e("link", "n2", "n23"),
+  ],
 };

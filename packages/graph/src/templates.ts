@@ -1547,8 +1547,9 @@ const RAW_ARCHITECTURE_TEMPLATES: readonly Omit<ArchitectureTemplate, "doc">[] =
     shortLabel: "Hybrid (AWS + Cloudflare)",
     category: "starter",
     variant: "hybrid",
-    summary: "Cloudflare edge Worker + KV cache fronting the serverless AWS Orders backend.",
-    highlights: ["CF Worker", "CF KV", "ApiGatewayV2", "DynamoDB"],
+    summary:
+      "Cloudflare StaticSite + edge Worker + KV cache fronting an OpenAuth-protected serverless AWS Orders backend.",
+    highlights: ["CF StaticSite", "CF Worker + KV", "OpenAuth", "ApiGatewayV2", "DynamoDB"],
     graph: sampleHybrid,
   },
   {

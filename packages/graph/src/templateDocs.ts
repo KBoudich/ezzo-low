@@ -78,29 +78,30 @@ export const TEMPLATE_DOCS: Readonly<Record<StarterId, TemplateDoc>> = {
   },
 
   hybrid: {
-    tagline: "Cloudflare edge Worker + KV cache fronting a serverless AWS Orders core",
+    tagline:
+      "Cloudflare StaticSite + edge Worker & KV cache fronting an OpenAuth-protected AWS Orders core",
     overview:
-      "Shows Ezzo Low's signature multi-cloud pattern in a compact stack: Cloudflare Workers and KV absorb global read traffic at the edge while forwarding authenticated writes and async fulfillment to AWS API Gateway, Lambda, DynamoDB, and SQS.",
+      "Shows Ezzo Low's signature multi-cloud pattern in a compact, ready-to-test stack: a Cloudflare StaticSite frontend, OpenAuth sign-in, and Cloudflare Workers + KV absorbing global reads at the edge while forwarding authenticated writes and async fulfillment to AWS API Gateway, Lambda, DynamoDB, and SQS.",
     howItWorks: [
-      "Incoming user requests hit the Cloudflare Edge Worker closest to the caller.",
-      "Hot read requests are served directly from Cloudflare KV in milliseconds without touching AWS.",
-      "Cache misses and write operations proxy to the AWS API Gateway V2 backend.",
-      "AWS Lambda persists orders in DynamoDB, stores receipts in S3, and fans out fulfillment via SQS.",
+      "Users open the EdgeWeb StaticSite on Cloudflare and sign in via the AWS OpenAuth issuer.",
+      "Incoming read requests hit the Cloudflare EdgeApi Worker and serve cached data from EdgeCache KV in milliseconds.",
+      "Authenticated POST /orders writes go to AWS API Gateway V2 (JWT-verified via OpenAuth) -> CreateOrder Lambda.",
+      "CreateOrder persists orders in DynamoDB, writes receipts to S3, and fans out async fulfillment via SQS -> Fulfil Lambda.",
     ],
     bestFor: [
       "Teams exploring multi-cloud SST v4 (Cloudflare + AWS) in one repo",
+      "Testing both Cloudflare Workers Observability and AWS CloudWatch Logs together",
       "Cutting AWS API Gateway & data-transfer costs on read-heavy workloads",
-      "Adding edge rate-limiting or caching in front of existing AWS backends",
     ],
     architectureTradeoffs:
-      "Combines Cloudflare's global edge latency and $0 egress with AWS's deep serverless ecosystem. Requires both an AWS OIDC deploy role and a Cloudflare API token.",
+      "Combines Cloudflare's global edge latency and $0 egress with AWS's deep serverless ecosystem and OpenAuth JWT security. Requires both an AWS OIDC deploy role and a Cloudflare API token.",
     scaleAndCostNotes: [
       "Both the Cloudflare edge tier and AWS serverless core scale to zero when idle.",
-      "KV caching drastically reduces AWS API Gateway request volume and Lambda invocations under bursty reads.",
+      "All AWS API routes are protected with OpenAuth JWT verification by default.",
     ],
     quickTestSteps: [
       "Deploy with both AWS and Cloudflare credentials configured in Preview.",
-      "Hit the Cloudflare Worker URL to verify edge-cached reads and proxied AWS writes.",
+      "Open the EdgeWeb StaticSite URL, sign in via the OpenAuth email-code test page, and invoke POST /orders.",
       "Switch between AWS and Cloudflare sources in the Logs tab to trace requests end-to-end.",
     ],
   },

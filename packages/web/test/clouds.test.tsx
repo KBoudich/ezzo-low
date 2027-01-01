@@ -64,12 +64,12 @@ describe("refusing to turn off a cloud that has components on the canvas", () =>
     expect(cfRes.ok).toBe(false);
     if (!cfRes.ok) {
       expect(cfRes.reason).toContain("Cannot turn off Cloudflare");
-      expect(cfRes.reason).toContain("EdgeApi and EdgeCache");
+      expect(cfRes.reason).toContain("EdgeWeb, EdgeApi");
     }
 
     const html = renderToStaticMarkup(<CloudsControl graph={hybrid} onChange={() => {}} />);
     expect(html).toContain("Cannot turn off AWS");
-    expect(html).toContain("EdgeApi and EdgeCache");
+    expect(html).toContain("EdgeWeb, EdgeApi");
     expect((html.match(/aria-disabled="true"/g) ?? []).length).toBe(2);
   });
 
@@ -236,18 +236,17 @@ describe("the header cloud pill and starter form", () => {
     expect(renderToStaticMarkup(<CloudPill graph={empty} />)).toContain(">AWS<");
   });
 
-  test("the creation form offers the four starters, 16 reference architecture templates, and no Cloud dropdown", () => {
+  test("the workspace home offers the four starters, 16 reference architecture templates, and no Cloud dropdown", () => {
     const html = renderToStaticMarkup(<StackList onOpen={() => {}} onServerDown={() => {}} />);
     expect(html).not.toContain('aria-label="Cloud"');
     expect(html).not.toContain("State in AWS");
-    expect(html).toContain('aria-label="Starter"');
     expect(html).toContain("Orders (AWS)");
     expect(html).toContain("Links (Cloudflare)");
     expect(html).toContain("Hybrid (AWS + Cloudflare)");
     expect(html).toContain(">Empty<");
-    expect(html).toContain("YouTube / Netflix (AWS)");
-    expect(html).toContain("WhatsApp / Telegram (Hybrid)");
-    expect(html).toContain("Shopify SaaS (Hybrid)");
-    expect(html).toContain("URL Shortener (Hybrid)");
+    expect(html).toContain("YouTube / Netflix VOD (AWS)");
+    expect(html).toContain("WhatsApp / Telegram Chat (Hybrid)");
+    expect(html).toContain("Shopify Multi-Tenant SaaS (Hybrid)");
+    expect(html).toContain("URL Shortener — TinyURL (Hybrid)");
   });
 });
