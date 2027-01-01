@@ -796,11 +796,13 @@ export function createUserGitClient(options: GitProviderOptions = {}) {
                 );
                 if (logRes.ok) {
                   const logText = await logRes.text();
-                  if (
-                    /ACTION:\s*remove/i.test(logText) ||
-                    /\bsst remove\b/i.test(logText) ||
-                    /✓\s+Removed/i.test(logText)
-                  ) {
+                  // NOTE: Do NOT match raw `sst remove` because GitHub Actions echoes the
+                  // `if [ "$ACTION" = "remove" ]; then bunx sst remove ...` script header on every deploy!
+                  const isRemove =
+                    /\bACTION:\s*remove\b/i.test(logText) ||
+                    /✓\s+Removed\b/i.test(logText) ||
+                    (action === "remove" && !/\bACTION:\s*deploy\b/i.test(logText));
+                  if (isRemove) {
                     action = "remove";
                   } else {
                     action = "deploy";
