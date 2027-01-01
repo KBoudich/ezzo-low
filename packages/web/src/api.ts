@@ -273,7 +273,7 @@ export const api = {
   getLogs: (
     id: string,
     opts: {
-      source?: "auto" | "local" | "cloudwatch";
+      source?: "auto" | "local" | "cloudwatch" | "cloudflare";
       stage?: string;
       since?: string;
       component?: string;
@@ -281,18 +281,31 @@ export const api = {
       q?: string;
       profile?: string;
       limit?: number;
+      cloudflare?: { accountId?: string; apiToken?: string };
+      aws?: {
+        accessKeyId?: string;
+        secretAccessKey?: string;
+        sessionToken?: string;
+        region?: string;
+      };
     } = {},
   ) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(opts)) {
-      if (v !== undefined && v !== "") qs.set(k, String(v));
+      if (v !== undefined && v !== "" && typeof v !== "object") qs.set(k, String(v));
     }
-    return request<LogQueryResult>(`/api/stacks/${encodeURIComponent(id)}/logs?${qs.toString()}`);
+    if (opts.cloudflare?.accountId) qs.set("cfAccountId", opts.cloudflare.accountId);
+    const headers: Record<string, string> = {};
+    if (opts.cloudflare?.apiToken) headers["x-cloudflare-token"] = opts.cloudflare.apiToken;
+    return request<LogQueryResult>(
+      `/api/stacks/${encodeURIComponent(id)}/logs?${qs.toString()}`,
+      Object.keys(headers).length ? { headers } : undefined,
+    );
   },
   streamLogsUrl: (
     id: string,
     opts: {
-      source?: "auto" | "local" | "cloudwatch";
+      source?: "auto" | "local" | "cloudwatch" | "cloudflare";
       stage?: string;
       since?: string;
       component?: string;

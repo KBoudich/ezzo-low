@@ -27,6 +27,7 @@
     "@ezzo-low/finops": "workspace:*",
     "@ezzo-low/github": "workspace:*",
     "@ezzo-low/graph": "workspace:*",
+    "@ezzo-low/logs": "workspace:*",
     "@ezzo-low/sync": "workspace:*",
     "@ezzo-low/trust": "workspace:*",
     "@hono/zod-validator": "^0.9.1",

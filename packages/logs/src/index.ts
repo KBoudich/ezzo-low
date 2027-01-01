@@ -1,4 +1,11 @@
 export {
+  type AwsTempCredentials,
+  type CloudWatchHttpOptions,
+  readCloudWatchLogsHttp,
+  signAwsJsonRequest,
+} from "./aws-http";
+export { type CloudflareLogOptions, readCloudflareWorkerLogs } from "./cloudflare";
+export {
   type AwsCliExec,
   type AwsCliResult,
   type CloudWatchLogOptions,

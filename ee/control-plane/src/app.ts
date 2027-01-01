@@ -3,6 +3,11 @@ import { type RoomRole, signRoomToken } from "@ezzo-low/collab/auth";
 import type { GovernanceEvent } from "@ezzo-low/collab/protocol";
 import { emptyGraph, Graph } from "@ezzo-low/graph";
 import { createStarterGraph, STARTER_IDS } from "@ezzo-low/graph/templates";
+import {
+  type LogLevel,
+  readCloudflareWorkerLogs,
+  readCloudWatchLogsHttp,
+} from "@ezzo-low/logs/edge";
 import { oidcRoleTemplate, sstDeployPolicy, toJson } from "@ezzo-low/trust";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
@@ -949,6 +954,108 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
           body.state === null ? null : (body.state as Record<string, unknown>),
         );
         return c.json({ ok: true });
+      })
+
+      .post("/rpc/stacks/:stackId/logs", async (c) => {
+        const actor = await resolveActor(c.req.raw);
+        if (!actor) return c.json({ error: "Unauthorized" }, 401);
+
+        const stackId = c.req.param("stackId");
+        const stack = await store.getStack(stackId);
+        if (!stack) return c.json({ error: "Stack not found" }, 404);
+        const membership = await store.getMembership(stack.orgId, actor.userId);
+        if (!membership) return c.json({ error: "Forbidden" }, 403);
+
+        const body = (await c.req.json().catch(() => ({}))) as {
+          source?: "auto" | "cloudwatch" | "cloudflare";
+          stage?: string;
+          since?: string;
+          component?: string;
+          level?: LogLevel;
+          q?: string;
+          limit?: number;
+          cloudflare?: { accountId?: string; apiToken?: string };
+          aws?: {
+            accessKeyId?: string;
+            secretAccessKey?: string;
+            sessionToken?: string;
+            region?: string;
+          };
+        };
+
+        const graph = stack.headGraph ?? emptyGraph(stack.name);
+        const appName = graph.app.name || stack.slug || stack.id;
+        const stage = body.stage?.trim() || "preview";
+        const region = body.aws?.region?.trim() || graph.app.region || "eu-west-1";
+        const source = body.source ?? "auto";
+        const limit = Math.max(1, Math.min(500, Number(body.limit ?? 250) || 250));
+
+        const wantAws =
+          (source === "auto" || source === "cloudwatch") &&
+          Boolean(body.aws?.accessKeyId && body.aws?.secretAccessKey);
+        const wantCf =
+          (source === "auto" || source === "cloudflare") &&
+          Boolean(body.cloudflare?.accountId && body.cloudflare?.apiToken);
+
+        if (!wantAws && !wantCf) {
+          return c.json({
+            source: "none",
+            stage,
+            events: [],
+            components: [],
+            note: "Connect a read-only Cloudflare Workers Observability token and/or temporary AWS STS credentials (kept only in browser session memory, never stored on Ezzo servers) to view live logs.",
+          });
+        }
+
+        const [awsRes, cfRes] = await Promise.all([
+          wantAws
+            ? readCloudWatchLogsHttp({
+                app: appName,
+                stage,
+                region,
+                credentials: {
+                  accessKeyId: body.aws!.accessKeyId!,
+                  secretAccessKey: body.aws!.secretAccessKey!,
+                  ...(body.aws!.sessionToken ? { sessionToken: body.aws!.sessionToken } : {}),
+                },
+                since: body.since,
+                component: body.component,
+                level: body.level,
+                pattern: body.q,
+                limit,
+              })
+            : Promise.resolve(null),
+          wantCf
+            ? readCloudflareWorkerLogs({
+                accountId: body.cloudflare!.accountId!,
+                apiToken: body.cloudflare!.apiToken!,
+                app: appName,
+                stage,
+                region,
+                since: body.since,
+                component: body.component,
+                level: body.level,
+                pattern: body.q,
+                limit,
+              })
+            : Promise.resolve(null),
+        ]);
+
+        const events = [...(awsRes?.events ?? []), ...(cfRes?.events ?? [])].sort(
+          (a, b) => a.tsMs - b.tsMs,
+        );
+        const components = [
+          ...new Set([...(awsRes?.components ?? []), ...(cfRes?.components ?? [])]),
+        ].sort();
+        const notes = [awsRes?.note, cfRes?.note].filter(Boolean);
+
+        return c.json({
+          source: wantAws && wantCf ? "cloudwatch" : wantCf ? "cloudflare" : "cloudwatch",
+          stage,
+          events: events.slice(-limit),
+          components,
+          ...(events.length === 0 && notes.length > 0 ? { note: notes.join(" · ") } : {}),
+        });
       })
 
       .get("/rpc/git/accounts", async (c) => {

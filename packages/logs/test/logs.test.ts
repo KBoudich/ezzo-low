@@ -7,7 +7,9 @@ import {
   parseLambdaReport,
   parseLogLine,
   parseSinceMs,
+  readCloudflareWorkerLogs,
   readCloudWatchLogs,
+  readCloudWatchLogsHttp,
   readLocalLogs,
   remapLogError,
   SourceMapLookup,
@@ -159,5 +161,85 @@ describe("@ezzo-low/logs", () => {
     expect(res.events).toHaveLength(1);
     expect(res.events[0]?.lifecycle).toBe("report");
     expect(res.events[0]?.report?.durationMs).toBe(12.5);
+  });
+
+  test("queries Cloudflare Workers Observability telemetry API and normalizes events", async () => {
+    const res = await readCloudflareWorkerLogs({
+      accountId: "acc123",
+      apiToken: "tok_test",
+      app: "ticketmaster",
+      stage: "preview",
+      since: "15m",
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({
+            result: {
+              events: {
+                events: [
+                  {
+                    timestamp: 1_700_000_001_000,
+                    $metadata: {
+                      id: "cf-1",
+                      service: "ticketmaster-preview-OnSaleEdgeGateWorker",
+                      level: "error",
+                      message: "Turnstile verification failed",
+                      requestId: "req-cf-1",
+                    },
+                    $workers: {
+                      scriptName: "ticketmaster-preview-OnSaleEdgeGateWorker",
+                      wallTimeMs: 14.2,
+                      outcome: "exception",
+                    },
+                  },
+                ],
+              },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        )) as unknown as typeof fetch,
+    });
+    expect(res.source).toBe("cloudflare");
+    expect(res.components).toEqual(["OnSaleEdgeGate"]);
+    expect(res.events).toHaveLength(1);
+    expect(res.events[0]?.level).toBe("ERROR");
+    expect(res.events[0]?.report?.durationMs).toBe(14.2);
+  });
+
+  test("signs and queries AWS CloudWatch Logs over HTTP using WebCrypto SigV4", async () => {
+    const seenHeaders: Array<Record<string, string>> = [];
+    const res = await readCloudWatchLogsHttp({
+      app: "ticketmaster",
+      stage: "preview",
+      region: "eu-west-1",
+      credentials: {
+        accessKeyId: "ASIATEST1234567890",
+        secretAccessKey: "secret-test-key",
+        sessionToken: "session-tok",
+      },
+      fetchImpl: (async (_url: RequestInfo | URL, init?: RequestInit) => {
+        const hdrs = (init?.headers ?? {}) as Record<string, string>;
+        seenHeaders.push(hdrs);
+        if (hdrs["x-amz-target"]?.includes("DescribeLogGroups")) {
+          return new Response(
+            JSON.stringify({
+              logGroups: [
+                { logGroupName: "/aws/lambda/ticketmaster-preview-LockSeat5MinFunction-xyz123" },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            events: [{ eventId: "e1", timestamp: 1_700_000_002_000, message: "INFO seat locked" }],
+          }),
+          { status: 200 },
+        );
+      }) as unknown as typeof fetch,
+    });
+    expect(seenHeaders[0]?.authorization).toContain("AWS4-HMAC-SHA256");
+    expect(seenHeaders[0]?.["x-amz-security-token"]).toBe("session-tok");
+    expect(res.components).toEqual(["LockSeat5Min"]);
+    expect(res.events[0]?.message).toBe("INFO seat locked");
   });
 });

@@ -70,8 +70,8 @@ export function LogsPanel({
   onAskAssistant: (prompt: string) => void;
 }) {
   const { api, mode } = useWorkspaceBackend();
-  const [source, setSource] = useState<"auto" | "local" | "cloudwatch">("auto");
-  const [stage, setStage] = useState("dev");
+  const [source, setSource] = useState<"auto" | "local" | "cloudwatch" | "cloudflare">("auto");
+  const [stage, setStage] = useState(mode === "cloud" ? "preview" : "dev");
   const [since, setSince] = useState<(typeof SINCE_OPTIONS)[number]>("15m");
   const [level, setLevel] = useState<"" | LogLevel>("");
   const [component, setComponent] = useState(selectedComponent ?? "");
@@ -81,6 +81,24 @@ export function LogsPanel({
   const [result, setResult] = useState<LogQueryResult | null>(null);
   const [events, setEvents] = useState<LogEvent[]>([]);
   const [error, setError] = useState<string>();
+  const [credsOpen, setCredsOpen] = useState(false);
+  const [cfAccountId, setCfAccountId] = useState(() => {
+    try {
+      return sessionStorage.getItem("ezzo-logs.cfAccountId") ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [cfToken, setCfToken] = useState(() => {
+    try {
+      return sessionStorage.getItem("ezzo-logs.cfToken") ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [awsAccessKey, setAwsAccessKey] = useState("");
+  const [awsSecretKey, setAwsSecretKey] = useState("");
+  const [awsSessionToken, setAwsSessionToken] = useState("");
   const streamRef = useRef<EventSource | null>(null);
 
   const knownComponents = useMemo(() => {
@@ -102,8 +120,21 @@ export function LogsPanel({
     }
   }, []);
 
+  const hasCloudCreds = Boolean(
+    (cfAccountId.trim() && cfToken.trim()) || (awsAccessKey.trim() && awsSecretKey.trim()),
+  );
+
   const fetchLogs = useCallback(async () => {
-    if (mode === "cloud" && !api.getLogs) return;
+    if (mode === "cloud" && !hasCloudCreds) {
+      setResult({
+        source: "none",
+        stage,
+        events: [],
+        components: [],
+        note: "Click Credentials to attach a session-only Cloudflare Workers Observability token and/or temporary AWS STS credentials.",
+      });
+      return;
+    }
     setLoading(true);
     setError(undefined);
     try {
@@ -115,6 +146,19 @@ export function LogsPanel({
         ...(level ? { level } : {}),
         ...(query.trim() ? { q: query.trim() } : {}),
         ...(savedProfile ? { profile: savedProfile } : {}),
+        ...(cfAccountId.trim() && cfToken.trim()
+          ? { cloudflare: { accountId: cfAccountId.trim(), apiToken: cfToken.trim() } }
+          : {}),
+        ...(awsAccessKey.trim() && awsSecretKey.trim()
+          ? {
+              aws: {
+                accessKeyId: awsAccessKey.trim(),
+                secretAccessKey: awsSecretKey.trim(),
+                ...(awsSessionToken.trim() ? { sessionToken: awsSessionToken.trim() } : {}),
+                region: graph.app.region,
+              },
+            }
+          : {}),
       });
       setResult(res);
       setEvents(res.events);
@@ -123,17 +167,42 @@ export function LogsPanel({
     } finally {
       setLoading(false);
     }
-  }, [api, mode, stackId, source, stage, since, component, level, query, savedProfile]);
+  }, [
+    api,
+    mode,
+    hasCloudCreds,
+    stackId,
+    source,
+    stage,
+    since,
+    component,
+    level,
+    query,
+    savedProfile,
+    cfAccountId,
+    cfToken,
+    awsAccessKey,
+    awsSecretKey,
+    awsSessionToken,
+    graph.app.region,
+  ]);
 
   useEffect(() => {
-    if (mode === "local") void fetchLogs();
-  }, [mode, fetchLogs]);
+    if (mode === "local" || hasCloudCreds) void fetchLogs();
+  }, [mode, hasCloudCreds, fetchLogs]);
 
-  // Live SSE tailing when `live` is toggled on (local mode)
+  // Live streaming: SSE in local mode, 4-second poll in Cloud / Cloudflare mode
   useEffect(() => {
     streamRef.current?.close();
     streamRef.current = null;
-    if (!live || mode !== "local") return;
+    if (!live) return;
+
+    if (mode === "cloud" || source === "cloudflare") {
+      const timer = window.setInterval(() => {
+        void fetchLogs();
+      }, 4000);
+      return () => window.clearInterval(timer);
+    }
 
     const url = api.streamLogsUrl(stackId, {
       source,
@@ -182,22 +251,20 @@ export function LogsPanel({
       es.close();
       streamRef.current = null;
     };
-  }, [live, mode, api, stackId, source, stage, since, component, level, query, savedProfile]);
-
-  if (mode === "cloud") {
-    return (
-      <div className="logs-panel">
-        <div className="logs-empty">
-          <b>Live Stack Logs</b>
-          <p className="sub">
-            Local <code>sst dev</code> and AWS CloudWatch live log streaming are active in Ezzo Low
-            local mode (<code>bun run dev</code>). In Ezzo Cloud, connect a read-only CloudWatch
-            role (coming in Phase 3) or view CI deploy logs in <b>Test in cloud</b>.
-          </p>
-        </div>
-      </div>
-    );
-  }
+  }, [
+    live,
+    mode,
+    api,
+    stackId,
+    source,
+    stage,
+    since,
+    component,
+    level,
+    query,
+    savedProfile,
+    fetchLogs,
+  ]);
 
   return (
     <div className="logs-panel">
@@ -207,11 +274,14 @@ export function LogsPanel({
           name="logsSource"
           aria-label="Log source"
           value={source}
-          onChange={(e) => setSource(e.target.value as "auto" | "local" | "cloudwatch")}
+          onChange={(e) =>
+            setSource(e.target.value as "auto" | "local" | "cloudwatch" | "cloudflare")
+          }
         >
           <option value="auto">Auto</option>
-          <option value="local">Local (sst dev)</option>
-          <option value="cloudwatch">CloudWatch</option>
+          {mode === "local" && <option value="local">Local (sst dev)</option>}
+          <option value="cloudwatch">AWS CloudWatch</option>
+          <option value="cloudflare">Cloudflare Workers</option>
         </select>
         <input
           id="logs-stage"
@@ -261,7 +331,79 @@ export function LogsPanel({
         <button type="button" disabled={loading} onClick={() => void fetchLogs()}>
           {loading ? "…" : "↻"}
         </button>
+        {(mode === "cloud" || source === "cloudflare") && (
+          <button
+            type="button"
+            className={credsOpen || !hasCloudCreds ? "primary" : undefined}
+            onClick={() => setCredsOpen((v) => !v)}
+          >
+            {hasCloudCreds ? "Keys ✓" : "Connect"}
+          </button>
+        )}
       </div>
+
+      {(credsOpen || (mode === "cloud" && !hasCloudCreds)) && (
+        <div className="logs-creds">
+          <div className="sub">Session-only read credentials (never saved to Ezzo servers).</div>
+          <div className="logs-creds-grid">
+            <input
+              id="logs-cf-account"
+              name="cfAccountId"
+              type="text"
+              placeholder="Cloudflare Account ID"
+              value={cfAccountId}
+              onChange={(e) => {
+                setCfAccountId(e.target.value);
+                try {
+                  sessionStorage.setItem("ezzo-logs.cfAccountId", e.target.value);
+                } catch {}
+              }}
+            />
+            <input
+              id="logs-cf-token"
+              name="cfToken"
+              type="password"
+              placeholder="Cloudflare Token (Workers Observability: Read)"
+              value={cfToken}
+              onChange={(e) => {
+                setCfToken(e.target.value);
+                try {
+                  sessionStorage.setItem("ezzo-logs.cfToken", e.target.value);
+                } catch {}
+              }}
+            />
+            {mode === "cloud" && (
+              <>
+                <input
+                  id="logs-aws-key"
+                  name="awsAccessKey"
+                  type="text"
+                  placeholder="AWS STS Access Key ID (optional)"
+                  value={awsAccessKey}
+                  onChange={(e) => setAwsAccessKey(e.target.value)}
+                />
+                <input
+                  id="logs-aws-secret"
+                  name="awsSecretKey"
+                  type="password"
+                  placeholder="AWS STS Secret Access Key"
+                  value={awsSecretKey}
+                  onChange={(e) => setAwsSecretKey(e.target.value)}
+                />
+                <input
+                  id="logs-aws-session"
+                  name="awsSessionToken"
+                  type="password"
+                  placeholder="AWS STS Session Token (for temporary creds)"
+                  value={awsSessionToken}
+                  onChange={(e) => setAwsSessionToken(e.target.value)}
+                  style={{ gridColumn: "1 / -1" }}
+                />
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="logs-filters">
         <select

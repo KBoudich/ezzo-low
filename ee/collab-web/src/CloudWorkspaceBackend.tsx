@@ -1213,6 +1213,11 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
           }>(`/rpc/git/${provider}/orgs`);
           return res.orgs ?? [];
         },
+        getLogs: async (id, opts = {}) =>
+          cpRequest(`/rpc/stacks/${encodeURIComponent(id)}/logs`, {
+            method: "POST",
+            body: JSON.stringify(opts),
+          }),
       }
     : LocalLoopbackBackend.api;
 

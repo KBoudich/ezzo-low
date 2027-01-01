@@ -13,6 +13,7 @@ import type { Graph } from "@ezzo-low/graph";
 import {
   createLocalLogReader,
   type LogLevel,
+  readCloudflareWorkerLogs,
   readCloudWatchLogs,
   readLocalLogs,
 } from "@ezzo-low/logs";
@@ -639,6 +640,36 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     const { graph } = await store.read(id);
     const q = parseLogQuery(c);
     const projectDir = store.projectDir(id);
+
+    if (q.source === "cloudflare") {
+      const accountId =
+        c.req.query("cfAccountId")?.trim() || process.env.CLOUDFLARE_DEFAULT_ACCOUNT_ID?.trim();
+      const apiToken =
+        c.req.header("x-cloudflare-token")?.trim() || process.env.CLOUDFLARE_API_TOKEN?.trim();
+      if (!accountId || !apiToken) {
+        return c.json({
+          source: "cloudflare",
+          stage: q.stage,
+          events: [],
+          components: [],
+          note: "Set CLOUDFLARE_DEFAULT_ACCOUNT_ID and CLOUDFLARE_API_TOKEN (with Workers Observability: Read) to stream Cloudflare Worker logs locally.",
+        });
+      }
+      return c.json(
+        await readCloudflareWorkerLogs({
+          accountId,
+          apiToken,
+          app: graph.app.name,
+          stage: q.stage,
+          region: graph.app.region,
+          since: q.since,
+          component: q.component,
+          level: q.level,
+          pattern: q.pattern,
+          limit: q.limit,
+        }),
+      );
+    }
 
     if (q.source === "local" || q.source === "auto") {
       const local = readLocalLogs({
