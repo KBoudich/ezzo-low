@@ -1,6 +1,15 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { blockingFindings, REPAIRABLE, securityFindings } from "@ezzo-low/catalog";
+import {
+  blockingFindings,
+  components,
+  idleCostWarnings,
+  missingPrerequisites,
+  REPAIRABLE,
+  rulesFor,
+  securityFindings,
+  sstVersion,
+} from "@ezzo-low/catalog";
 import {
   type CostDelta,
   costDelta,
@@ -183,8 +192,9 @@ export function canvasInstructions(
   const fileGuidance = hasProjectFiles
     ? `For runtime, handler, Cloudflare Worker / Durable Object, Dockerfile, or package.json issues (including CI deploy failures), inspect ONLY the 1-2 relevant project files (call read_file in parallel in ONE turn, never one file per turn), then immediately propose exact fixes with propose_file_changes and explain in the same reply. Never invent file contents you did not read, and never edit infra/app.ts, sst.config.ts, or lowcode/app.graph.json with file tools (use propose_canvas_changes for infrastructure).`
     : `You never write code here.`;
-  return `You are the assistant of ezzo-low, a designer for SST apps. Here the person is looking at the canvas: the system's components and connections.
+  return `You are the assistant of ezzo-low, a designer for SST v4 (${sstVersion}) apps. Here the person is looking at the canvas: the system's components and connections.
 You change the canvas only through the tool propose_canvas_changes. Send the full list of operations for the change in one call, and put your one- or two-line explanation in the same reply as the call. If the tool answers with errors, call it again with the corrected full list. ${fileGuidance}
+Before claiming how an SST component's props, methods, or connections work (or diagnosing an SST/AWS/Cloudflare error), verify the exact SST ${sstVersion} schema with lookup_sst_component and inspect the real emitted infra/app.ts & findings with inspect_stack_diagnostics (and read_runtime_logs when available) — never guess SST signatures from memory.
 For cost, sizing, scaling, or architecture trade-off questions, call estimate_stack_cost (or compare_stack_variants to compare 2-3 options side by side). Never invent or guess dollar prices from memory: only quote numbers returned by those tools, together with the scale tier and region.
 If the person only asks a question, answer it without calling propose_canvas_changes.
 
@@ -359,6 +369,14 @@ export async function runAgent(opts: {
   clouds?: readonly Cloud[];
   /** Live or cached regional rate bundle for FinOps cost tools. */
   rates?: RateBundle;
+  /** Optional deterministic emitter/round-trip verifier (e.g. emitFile + parse check) run inside propose_canvas_changes. */
+  verifyCanvas?: (next: Graph) => { ok: boolean; errors: string[] };
+  /** Optional runtime/CI log reader for the read_runtime_logs tool. */
+  readLogs?: (opts: {
+    level?: "all" | "error" | "warn";
+    query?: string;
+    limit?: number;
+  }) => Promise<string>;
   onEvent?: (event: AgentEvent) => void;
   signal?: AbortSignal;
   /** A ceiling on what one model call may write; unset leaves the provider's default. */
@@ -406,7 +424,14 @@ export async function runAgent(opts: {
       const exposed = blockingFindings(securityFindings(next))
         .filter((f) => REPAIRABLE.has(f.code) && !before.has(`${f.target}\u0000${f.code}`))
         .map((f) => `zero trust: ${f.message} ${f.fix}`);
-      const problems = [...errors, ...result.incomplete, ...exposed];
+      const prereqs = missingPrerequisites(next).map((p) =>
+        "node" in p
+          ? `prerequisite: ${p.reason} (missing ${p.node.kind})`
+          : `prerequisite: ${p.reason} (missing ${p.edge.kind} edge)`,
+      );
+      const verified = opts.verifyCanvas ? opts.verifyCanvas(next) : { ok: true, errors: [] };
+      const verifyErrors = verified.ok ? [] : verified.errors.map((e) => `verify: ${e}`);
+      const problems = [...errors, ...result.incomplete, ...prereqs, ...exposed, ...verifyErrors];
       // The latest attempt is the proposal; one that changes nothing withdraws an earlier one.
       const delta =
         summary.length > 0 ? costDelta(opts.graph, next, { rates: opts.rates }) : undefined;
@@ -878,12 +903,160 @@ export async function runAgent(opts: {
     }),
   };
 
+  const lookupSstComponentTool = tool({
+    description:
+      "Look up the exact SST v4 component schema from @ezzo-low/catalog: constructor name, props, defaults, types, and valid connection/method rules (e.g. whether a method takes .arn, .url, or a component). Pass up to 6 component kinds in one call (e.g. ['aws.Queue', 'aws.Function', 'cloudflare.Worker']).",
+    inputSchema: jsonSchema<{ kinds: string[] }>({
+      type: "object",
+      required: ["kinds"],
+      properties: {
+        kinds: {
+          type: "array",
+          items: { type: "string" },
+          minItems: 1,
+          maxItems: 6,
+        },
+      },
+    }),
+    execute: async ({ kinds }) => {
+      const allKinds = [...components.keys()];
+      return {
+        sstVersion,
+        components: kinds.slice(0, 6).map((kind) => {
+          const comp = components.get(kind);
+          if (!comp) {
+            const needle = kind.toLowerCase().replace(/^sst\./, "");
+            const suggestions = allKinds
+              .filter((k) => k.toLowerCase().includes(needle) || needle.includes(k.toLowerCase()))
+              .slice(0, 6);
+            return { kind, found: false, suggestions };
+          }
+          return {
+            kind: comp.kind,
+            found: true,
+            ctor: comp.ctor,
+            linkable: comp.linkable,
+            methods: comp.methods,
+            ...(comp.description ? { description: comp.description.slice(0, 320) } : {}),
+            props: comp.props.slice(0, 40).map((p) => ({
+              name: p.name,
+              optional: p.optional,
+              type: p.type.slice(0, 120),
+              control: p.control,
+              ...(p.options ? { options: p.options } : {}),
+              ...(p.default !== undefined ? { default: p.default } : {}),
+              ...(p.description ? { description: p.description.slice(0, 140) } : {}),
+            })),
+            connectionRules: rulesFor(comp.kind).map((r) => ({
+              edgeKind: r.kind,
+              syntax: r.syntax,
+              ...(r.syntax === "call"
+                ? {
+                    method: r.method,
+                    targetForm: r.targetForm ?? "arn",
+                    ...(r.named ? { named: true } : {}),
+                    ...(r.argProp ? { argProp: r.argProp } : {}),
+                  }
+                : { prop: r.prop }),
+              to: r.to,
+            })),
+          };
+        }),
+      };
+    },
+  });
+
+  const inspectDiagnosticsTool = tool({
+    description:
+      "Inspect deterministic diagnostics for the active stack: missing prerequisites, security findings, idle-cost warnings, and the exact emitted infra/app.ts & sst.config.ts.",
+    inputSchema: jsonSchema<Record<string, never>>({ type: "object", properties: {} }),
+    execute: async () => {
+      const targetGraph = canvas?.graph ?? opts.graph;
+      const allFiles = staged();
+      const security = securityFindings(targetGraph, allFiles).map((f) => ({
+        code: f.code,
+        target: f.target,
+        name: f.name,
+        severity: f.severity,
+        waived: f.waived,
+        message: f.message,
+        fix: f.fix,
+      }));
+      const prereqs = missingPrerequisites(targetGraph).map((p) =>
+        "node" in p
+          ? { kind: p.node.kind, name: p.node.name, reason: p.reason }
+          : { edgeKind: p.edge.kind, from: p.edge.from, to: p.edge.to, reason: p.reason },
+      );
+      const idle = idleCostWarnings(targetGraph.nodes).map((w) => ({
+        node: w.name,
+        kind: w.kind,
+        reason: w.reason,
+      }));
+      const infra = allFiles["infra/app.ts"];
+      const config = allFiles["sst.config.ts"];
+      return {
+        sstVersion,
+        app: targetGraph.app,
+        nodeCount: targetGraph.nodes.length,
+        edgeCount: targetGraph.edges.length,
+        missingPrerequisites: prereqs,
+        securityFindings: security,
+        idleCostWarnings: idle,
+        ...(infra
+          ? {
+              infraAppTs: infra.length > 8000 ? `${infra.slice(0, 8000)}\n… (truncated)` : infra,
+            }
+          : {}),
+        ...(config
+          ? {
+              sstConfigTs:
+                config.length > 3000 ? `${config.slice(0, 3000)}\n… (truncated)` : config,
+            }
+          : {}),
+      };
+    },
+  });
+
+  const readRuntimeLogsTool = opts.readLogs
+    ? {
+        read_runtime_logs: tool({
+          description:
+            "Read recent runtime logs (AWS CloudWatch / Cloudflare Workers / local dev) for this stack. Filter by level ('all', 'error', 'warn') or substring query.",
+          inputSchema: jsonSchema<{
+            level?: "all" | "error" | "warn";
+            query?: string;
+            limit?: number;
+          }>({
+            type: "object",
+            properties: {
+              level: { type: "string", enum: ["all", "error", "warn"] },
+              query: { type: "string" },
+              limit: { type: "number", minimum: 1, maximum: 80 },
+            },
+          }),
+          execute: async ({ level, query, limit }) => {
+            const text = await opts.readLogs!({
+              level: level ?? "all",
+              ...(query ? { query } : {}),
+              limit: limit ?? 40,
+            });
+            return text.trim()
+              ? untrusted("runtime-logs", text.slice(0, 12000)) + REMINDER
+              : "No recent runtime logs available. (Open the Logs tab or connect Cloud credentials to fetch live logs.)";
+          },
+        }),
+      }
+    : {};
+
   const tools = site
     ? siteTools!
     : {
         propose_canvas_changes: proposeCanvas,
+        lookup_sst_component: lookupSstComponentTool,
+        inspect_stack_diagnostics: inspectDiagnosticsTool,
         estimate_stack_cost: estimateCostTool,
         compare_stack_variants: compareVariantsTool,
+        ...readRuntimeLogsTool,
         ...(canvasFileTools ?? {}),
       };
 
@@ -891,11 +1064,16 @@ export async function runAgent(opts: {
     const i = (input ?? {}) as {
       path?: string;
       query?: string;
+      kinds?: string[];
       packages?: { name?: string }[];
       files?: unknown[];
       operations?: unknown[];
       variants?: unknown[];
     };
+    if (name === "lookup_sst_component")
+      return `Checked SST schema for ${(i.kinds ?? []).join(", ") || "component"}`;
+    if (name === "inspect_stack_diagnostics") return "Inspected stack diagnostics & infra/app.ts";
+    if (name === "read_runtime_logs") return "Read recent runtime logs";
     if (name === "read_file") return `Read ${i.path ?? "a file"}`;
     if (name === "list_files") return "Listed the files";
     if (name === "search_files") return `Searched for "${(i.query ?? "").slice(0, 32)}"`;

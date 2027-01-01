@@ -2716,6 +2716,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
           <div style={{ display: tab === "assistant" ? "contents" : "none" }}>
             <ErrorBoundary label="Assistant" compact>
               <Chat
+                stackId={initial.meta.id}
                 conversation={conversation}
                 graph={graph}
                 proposal={proposal}

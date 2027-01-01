@@ -1,6 +1,7 @@
 import { runAgent, type Turn } from "@ezzo-low/ai";
 import type { CostDelta, RateBundle } from "@ezzo-low/finops";
 import { cloudsOf, type Files, type Graph } from "@ezzo-low/graph";
+import { emitConfig, emitFile, parse } from "@ezzo-low/sync";
 import { useEffect, useRef, useState } from "react";
 import { errorText, type Live, LiveView, pastMessages, useAgentTurn } from "./agentTurn";
 import type { ChatMessage } from "./api";
@@ -10,6 +11,7 @@ import { readDesignReport } from "./designSession";
 import { formatUsd } from "./FinOpsPanel";
 import { FileDiffPreview, MarkdownText } from "./RichText";
 import { ModelPicker, SettingsForm, useAiConnection } from "./settings";
+import { useWorkspaceBackend } from "./workspaceBackend";
 
 /** A change the assistant suggests. Nothing on the canvas changes until it is accepted. */
 export type Proposal = {
@@ -47,6 +49,7 @@ export type Discussion = {
 const SUGGESTIONS = ["Make it cheaper", "Why not Lambda?", "What would break at 10x?"];
 
 export function Chat({
+  stackId,
   conversation,
   graph,
   proposal,
@@ -78,12 +81,14 @@ export function Chat({
   goBack: (messageId: string) => (() => void) | undefined;
   /** Undo the newest accepted change, if any. */
   onUndo: (() => void) | undefined;
+  stackId?: string;
   conversation: ConversationHandle;
   graph: Graph;
   proposal: Proposal | undefined;
   onPropose: (p: Proposal | undefined) => void;
   onAccept: () => void;
 }) {
+  const { api } = useWorkspaceBackend();
   const ai = useAiConnection();
   const [showSettings, setShowSettings] = useState(false);
   const { messages } = conversation;
@@ -151,6 +156,57 @@ export function Chat({
           history: past,
           clouds: cloudsOf(graph),
           ...(rates ? { rates } : {}),
+          verifyCanvas: (next) => {
+            try {
+              const infra = emitFile(next);
+              emitConfig(next);
+              const rt = parse(infra, next);
+              if (rt.graph.nodes.length !== next.nodes.length) {
+                return {
+                  ok: false,
+                  errors: [
+                    `Emitted infra/app.ts parsed back ${rt.graph.nodes.length} nodes instead of ${next.nodes.length}; check component props or connections.`,
+                  ],
+                };
+              }
+              return { ok: true, errors: [] };
+            } catch (e) {
+              return { ok: false, errors: [e instanceof Error ? e.message : String(e)] };
+            }
+          },
+          ...(stackId && api.fetchLogs
+            ? {
+                readLogs: async ({ level, query, limit }) => {
+                  try {
+                    const res = await api.fetchLogs!(stackId, {
+                      since: "1h",
+                      limit: limit ?? 40,
+                      ...(level === "error"
+                        ? { level: "ERROR" }
+                        : level === "warn"
+                          ? { level: "WARN" }
+                          : {}),
+                      ...(query ? { search: query } : {}),
+                    });
+                    if (res.events.length === 0) return "";
+                    return res.events
+                      .map((ev) => {
+                        const base = `[${ev.timestamp}] ${ev.level} (${ev.source}/${ev.component}): ${ev.message}`;
+                        const frames = ev.error?.frames?.length
+                          ? `\n${ev.error.frames
+                              .slice(0, 4)
+                              .map((f) => `  at ${f.fn ? `${f.fn} ` : ""}(${f.file}:${f.line})`)
+                              .join("\n")}`
+                          : "";
+                        return base + frames;
+                      })
+                      .join("\n");
+                  } catch {
+                    return "";
+                  }
+                },
+              }
+            : {}),
           onEvent,
           signal,
         }),
