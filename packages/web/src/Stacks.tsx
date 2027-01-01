@@ -13,6 +13,7 @@ import { diagramToSvg } from "./export/svg";
 import { formatUsd } from "./FinOpsPanel";
 import { deriveAreas } from "./groups";
 import { StackListSkeleton } from "./Skeleton";
+import { Button } from "./ui/Button";
 import { useWorkspaceBackend } from "./workspaceBackend";
 
 /** Shown when the local server cannot be reached: the designer alone has nowhere to keep stacks. */
@@ -26,9 +27,9 @@ export function ServerDown({ onRetry }: { onRetry: () => void }) {
           with:
         </p>
         <pre className="cmd">bun run dev</pre>
-        <button type="button" className="primary" onClick={onRetry}>
+        <Button variant="primary" onClick={onRetry}>
           Try again
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -562,16 +563,16 @@ export function StackList({
             />
             <kbd className="ws-kbd">⌘K</kbd>
           </div>
-          <button
-            type="button"
-            className="primary ws-new-btn"
+          <Button
+            variant="primary"
+            className="ws-new-btn"
             onClick={() => {
               setNewName("");
               setCreateOpen(true);
             }}
           >
             New stack
-          </button>
+          </Button>
         </header>
 
         <div className="ws-body-grid">
@@ -679,32 +680,32 @@ export function StackList({
                         {deployedStack === stack.id ? (
                           <div className="ws-inline-confirm">
                             <span>Live resources active</span>
-                            <button type="button" onClick={() => onOpen(stack.id)}>
+                            <Button size="sm" onClick={() => onOpen(stack.id)}>
                               Open
-                            </button>
-                            <button
-                              type="button"
-                              className="danger"
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="danger"
                               onClick={() => void deleteOptimistic(stack.id, true)}
                             >
                               Force delete
-                            </button>
-                            <button type="button" onClick={() => setDeployedStack(undefined)}>
+                            </Button>
+                            <Button size="sm" onClick={() => setDeployedStack(undefined)}>
                               Keep
-                            </button>
+                            </Button>
                           </div>
                         ) : confirmDelete === stack.id ? (
                           <div className="ws-inline-confirm">
-                            <button
-                              type="button"
-                              className="danger"
+                            <Button
+                              size="sm"
+                              variant="danger"
                               onClick={() => void deleteOptimistic(stack.id, false)}
                             >
                               Confirm delete
-                            </button>
-                            <button type="button" onClick={() => setConfirmDelete(undefined)}>
+                            </Button>
+                            <Button size="sm" onClick={() => setConfirmDelete(undefined)}>
                               Cancel
-                            </button>
+                            </Button>
                           </div>
                         ) : (
                           <button
@@ -802,19 +803,19 @@ export function StackList({
                                   : "May still be deployed to dev."}
                               </span>
                               <div className="ws-confirm-actions">
-                                <button type="button" onClick={() => onOpen(stack.id)}>
+                                <Button size="sm" onClick={() => onOpen(stack.id)}>
                                   Open to remove
-                                </button>
-                                <button
-                                  type="button"
-                                  className="danger"
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="danger"
                                   onClick={() => void deleteOptimistic(stack.id, true)}
                                 >
                                   Delete anyway
-                                </button>
-                                <button type="button" onClick={() => setDeployedStack(undefined)}>
+                                </Button>
+                                <Button size="sm" onClick={() => setDeployedStack(undefined)}>
                                   Keep
-                                </button>
+                                </Button>
                               </div>
                             </div>
                           ) : confirmDelete === stack.id ? (
@@ -825,16 +826,16 @@ export function StackList({
                                   : "Delete this stack folder on disk?"}
                               </span>
                               <div className="ws-confirm-actions">
-                                <button
-                                  type="button"
-                                  className="danger"
+                                <Button
+                                  size="sm"
+                                  variant="danger"
                                   onClick={() => void deleteOptimistic(stack.id, false)}
                                 >
                                   Delete
-                                </button>
-                                <button type="button" onClick={() => setConfirmDelete(undefined)}>
+                                </Button>
+                                <Button size="sm" onClick={() => setConfirmDelete(undefined)}>
                                   Cancel
-                                </button>
+                                </Button>
                               </div>
                             </div>
                           ) : (
@@ -1171,13 +1172,13 @@ export function StackList({
                   onChange={(e) => setInspectName(e.target.value)}
                   placeholder="Stack name"
                 />
-                <button
+                <Button
                   type="submit"
-                  className="primary"
+                  variant="primary"
                   disabled={busy || !(inspectName.trim() || inspected.name)}
                 >
                   {creatingId === inspected.id ? "Creating…" : "Create stack"}
-                </button>
+                </Button>
               </form>
             </aside>
           )}
@@ -1254,12 +1255,10 @@ export function StackList({
               </select>
             </label>
             <div className="ws-modal-foot">
-              <button type="button" onClick={() => setCreateOpen(false)}>
-                Cancel
-              </button>
-              <button type="submit" className="primary" disabled={!newName.trim() || busy}>
+              <Button onClick={() => setCreateOpen(false)}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={!newName.trim() || busy}>
                 {busy ? "Creating…" : "Create stack"}
-              </button>
+              </Button>
             </div>
           </form>
         </div>
