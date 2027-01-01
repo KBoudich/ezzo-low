@@ -64,7 +64,7 @@ describe("architecture templates catalog", () => {
 
       expect(missingPrerequisites(parsedGraph)).toEqual([]);
 
-      if (tpl.category !== "starter" || tpl.id === "hybrid") {
+      if (tpl.category !== "starter" || tpl.id === "hybrid" || tpl.id === "links") {
         if (tpl.category !== "starter") {
           expect(parsedGraph.nodes.length).toBeGreaterThanOrEqual(7);
         }

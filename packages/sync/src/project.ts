@@ -122,6 +122,33 @@ export const subjects = createSubjects({
 });
 `;
 
+/** The Cloudflare Worker check: verifies the OpenAuth Bearer token on an edge Request. */
+function requireWorkerUserSource(authName: string, subjectsImport: string): string {
+  return `// Checks the OpenAuth sign-in token on a Cloudflare Worker request. Created by the designer once; this file is yours.
+import { createClient } from "@openauthjs/openauth/client";
+import { Resource } from "sst";
+import { subjects } from "${subjectsImport}";
+
+const client = createClient({ clientID: "api", issuer: Resource.${authName}.url });
+
+export type User = { id: string; email: string };
+
+/** The signed-in person, or a 401 Response to return as is. */
+export async function requireWorkerUser(
+  request: Request,
+): Promise<{ user: User } | { response: Response }> {
+  const token = request.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
+  const unauthorized = {
+    response: Response.json({ error: "Sign in first" }, { status: 401 }),
+  };
+  if (!token) return unauthorized;
+  const verified = await client.verify(subjects, token);
+  if (verified.err || verified.aud !== "web" || verified.subject.type !== "user") return unauthorized;
+  return { user: verified.subject.properties as User };
+}
+`;
+}
+
 /** The API's check: is there a valid sign-in token on this request, and whose is it. */
 function requireUserSource(authName: string, subjectsImport: string): string {
   return `// Checks the sign-in token on an API request. Created by the designer once; this file is yours.
@@ -314,10 +341,25 @@ export function projectFiles(g: Graph, existing: Files = {}): Files {
       const hasCron = incoming.some((e) => e.kind === "schedule");
       const needsFetch =
         (!hasQueue && !hasCron) || incoming.some((e) => e.kind === "link" || e.kind === "url");
+      const workerAuth = g.edges
+        .filter((e) => e.kind === "link" && e.from === n.id)
+        .map((e) => g.nodes.find((m) => m.id === e.to))
+        .find((m) => m?.kind === "aws.Auth" && typeof m.props.issuer === "string");
+      let workerAuthImport = "";
+      if (workerAuth && needsFetch) {
+        const helper = `${handler.split("/").slice(0, -1).join("/")}/auth.ts`;
+        once(
+          helper,
+          requireWorkerUserSource(workerAuth.name, importPath(helper, subjectsFileOf(workerAuth))),
+        );
+        workerAuthImport = `import { requireWorkerUser } from "${importPath(handler, helper)}";\n\n`;
+      }
       const methods = [
         ...(needsFetch
           ? [
-              `  async fetch(request: Request, env: unknown, ctx: unknown): Promise<Response> {\n    return Response.json({ ok: true, worker: ${JSON.stringify(n.name)} });\n  }`,
+              workerAuth
+                ? `  async fetch(request: Request, env: unknown, ctx: unknown): Promise<Response> {\n    const who = await requireWorkerUser(request);\n    if ("response" in who) return who.response;\n    return Response.json({ ok: true, worker: ${JSON.stringify(n.name)}, user: who.user });\n  }`
+                : `  async fetch(request: Request, env: unknown, ctx: unknown): Promise<Response> {\n    return Response.json({ ok: true, worker: ${JSON.stringify(n.name)} });\n  }`,
             ]
           : []),
         ...(hasQueue
@@ -353,7 +395,7 @@ export function projectFiles(g: Graph, existing: Files = {}): Files {
       once(
         handler,
         `// ${n.name}: created by the designer once. This file is yours; it is never regenerated.
-${doClasses ? `${doClasses}\n\n` : ""}export default {\n${methods.join(",\n")}\n};\n`,
+${workerAuthImport}${doClasses ? `${doClasses}\n\n` : ""}export default {\n${methods.join(",\n")}\n};\n`,
       );
       continue;
     }

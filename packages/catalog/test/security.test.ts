@@ -201,7 +201,7 @@ test("a Router sending the internet to a function or service is flagged, to an A
   expect(codes(to("aws.ApiGatewayV2"))).toEqual([]);
 });
 
-test("a Worker on a domain or with a URL string is public", () => {
+test("a Worker on a domain or with a URL string is public unless linked to a managed aws.Auth", () => {
   expect(codes(graph([node("w", "cloudflare.Worker", { domain: "api.example.com" })]))).toEqual([
     "worker-url-public",
   ]);
@@ -209,6 +209,17 @@ test("a Worker on a domain or with a URL string is public", () => {
     "worker-url-public",
   ]);
   expect(codes(graph([node("w", "cloudflare.Worker")]))).toEqual([]);
+  expect(
+    codes(
+      graph(
+        [
+          node("w", "cloudflare.Worker", { url: true }),
+          node("a", "aws.Auth", { issuer: "packages/auth/src/issuer.handler" }),
+        ],
+        [edge("link", "w", "a")],
+      ),
+    ),
+  ).toEqual([]);
 });
 
 test("more raw exposure classes and more secret shapes are caught", () => {

@@ -176,12 +176,16 @@ export function securityFindings(
 
     if (n.kind === "cloudflare.Worker") {
       const inbound = (into.get(n.id) ?? []).some((e) => e.kind === "url");
+      const linkedToAuth = (from.get(n.id) ?? []).some(
+        (e) => e.kind === "link" && byId.get(e.to)?.kind === "aws.Auth" && byId.get(e.to)?.managed,
+      );
       if (
-        n.props.url === true ||
-        isObject(n.props.url) ||
-        typeof n.props.url === "string" ||
-        n.props.domain !== undefined ||
-        inbound
+        !linkedToAuth &&
+        (n.props.url === true ||
+          isObject(n.props.url) ||
+          typeof n.props.url === "string" ||
+          n.props.domain !== undefined ||
+          inbound)
       ) {
         add({
           code: "worker-url-public",
@@ -189,7 +193,9 @@ export function securityFindings(
           name: n.name,
           severity: "block",
           message: `${n.name} has a public URL and no check on who calls it.`,
-          fix: "Verify a token or signature in the Worker, or put it behind Cloudflare Access.",
+          fix: hasAuth
+            ? "Link the Worker to Auth to verify OpenAuth tokens automatically, or put it behind Cloudflare Access."
+            : "Link the Worker to an aws.Auth service, verify a token/signature in code, or put it behind Cloudflare Access.",
         });
       }
     }

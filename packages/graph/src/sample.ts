@@ -127,6 +127,17 @@ export const sampleCloudflare: Graph = {
     },
   ],
   edges: [e("link", "n1", "n2"), e("url", "n3", "n1")],
+  security: {
+    waivers: [
+      {
+        target: "n1",
+        code: "worker-url-public",
+        about: workerFingerprint("Api"),
+        category: "public-read",
+        reason: "Api is the public Cloudflare Worker demo endpoint for the Links StaticSite",
+      },
+    ],
+  },
 };
 
 function workerFingerprint(name: string): string {
@@ -190,18 +201,7 @@ export const sampleHybrid: Graph = {
     e("url", "n22", "n23"),
     e("link", "n20", "n21"),
     e("link", "n20", "n1"),
+    e("link", "n20", "n23"),
     e("link", "n2", "n23"),
   ],
-  security: {
-    waivers: [
-      {
-        target: "n20",
-        code: "worker-url-public",
-        about: workerFingerprint("EdgeApi"),
-        category: "public-read",
-        reason:
-          "EdgeApi is the public edge entrypoint for EdgeWeb; protected writes forward JWT to Api",
-      },
-    ],
-  },
 };
