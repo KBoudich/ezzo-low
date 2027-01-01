@@ -14,7 +14,7 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
-    "ajv": "^8.17.1",
+    "ajv": "^8.21.0",
     "yaml": "^2.7.0"
   },
   "license": "MIT"

@@ -28,10 +28,10 @@
     "test:isolation": "bun scripts/isolation.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11",
-    "@types/bun": "^1.4.5",
-    "playwright-core": "^1.66.0",
-    "typescript": "^7.0.2"
+    "@biomejs/biome": "2.6.12",
+    "@types/bun": "^1.5.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2"
   },
   "license": "MIT"
 }
