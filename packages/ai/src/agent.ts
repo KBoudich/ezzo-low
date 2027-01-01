@@ -148,8 +148,8 @@ export type AgentResult = {
   files?: FilesProposal;
   /** One line per tool call, for the conversation log. */
   steps: string[];
-  /** Tokens sent and received over all calls, and how many calls (steps) it took. */
-  usage: { input?: number; output?: number; calls: number };
+  /** Tokens sent and received over all calls, how many calls (steps) it took, and the final finishReason. */
+  usage: { input?: number; output?: number; calls: number; finishReason?: string };
 };
 
 /**
@@ -1180,7 +1180,11 @@ export async function runAgent(opts: {
     stopped.name = "AbortError";
     throw stopped;
   }
-  const usage = await result.totalUsage;
+  const [usage, allSteps, finishReason] = await Promise.all([
+    result.totalUsage,
+    result.steps,
+    result.finishReason,
+  ]);
   return {
     text: text.trim(),
     ...(canvas ? { canvas } : {}),
@@ -1192,7 +1196,8 @@ export async function runAgent(opts: {
     usage: {
       input: usage.inputTokens,
       output: usage.outputTokens,
-      calls: (await result.steps).length,
+      calls: allSteps.length,
+      ...(finishReason ? { finishReason } : {}),
     },
   };
 }

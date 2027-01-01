@@ -38,7 +38,7 @@ export function message(
     focus?: string;
     /** Marks a page plan waiting to be confirmed; holds what the person first asked for. */
     plan?: string;
-    usage?: { calls: number; input?: number; output?: number };
+    usage?: { calls: number; input?: number; output?: number; finishReason?: string };
   } = {},
 ): ChatMessage {
   const parts: ChatPart[] = [];

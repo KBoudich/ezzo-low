@@ -543,6 +543,16 @@ export function MessageView({
           />
         </div>
       )}
+      {m.metadata?.usage?.finishReason === "length" && (
+        <div className="sub chat-problem">
+          Model hit its output token limit — the response or tool call was cut off before finishing.
+        </div>
+      )}
+      {m.metadata?.usage?.finishReason === "tool-calls" && (
+        <div className="sub chat-problem">
+          Reached the step limit while running tools before proposing a final change.
+        </div>
+      )}
       {m.metadata?.usage && <div className="msg-cost">{costLine(m.metadata.usage)}</div>}
       {goBack && (
         <button
@@ -647,9 +657,15 @@ export function ConversationBar({
 
 const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 /** "2 model calls · 3.1k tokens sent · 220 received": what an answer cost on the person's key. */
-export function costLine(u: { calls: number; input?: number; output?: number }): string {
+export function costLine(u: {
+  calls: number;
+  input?: number;
+  output?: number;
+  finishReason?: string;
+}): string {
   const parts = [`${u.calls} model call${u.calls === 1 ? "" : "s"}`];
   if (u.input !== undefined) parts.push(`${k(u.input)} tokens sent`);
   if (u.output !== undefined) parts.push(`${k(u.output)} received`);
+  if (u.finishReason) parts.push(`finish: ${u.finishReason}`);
   return parts.join(" · ");
 }

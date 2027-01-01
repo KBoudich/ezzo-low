@@ -33,7 +33,7 @@ export type ChatMessage = {
     error?: boolean;
     focus?: string;
     plan?: string;
-    usage?: { calls: number; input?: number; output?: number };
+    usage?: { calls: number; input?: number; output?: number; finishReason?: string };
   };
 };
 export type ChatTurn = { request: string; summary: string[] };
