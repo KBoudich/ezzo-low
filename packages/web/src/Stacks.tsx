@@ -5,6 +5,7 @@ import {
   type ArchitectureTemplate,
   TEMPLATE_CATEGORY_LABELS,
   type TemplateCategory,
+  templateToMarkdown,
 } from "@ezzo-low/graph/templates";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, type StackMeta, type Starter } from "./api";
@@ -179,6 +180,8 @@ export function StackList({
   // Right-side Blueprint Inspector (opens on click/Inspect; updates on hover when already open)
   const [inspected, setInspected] = useState<ArchitectureTemplate | null>(null);
   const [inspectName, setInspectName] = useState("");
+  const [inspectTab, setInspectTab] = useState<"overview" | "guide" | "components">("overview");
+  const [copiedDoc, setCopiedDoc] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -347,7 +350,8 @@ export function StackList({
       if (cloudFilter === "hybrid" && t.variant !== "hybrid") return false;
       if (domainFilter !== "all" && t.category !== domainFilter) return false;
       if (!q) return true;
-      const hay = `${t.name} ${t.summary} ${t.highlights.join(" ")}`.toLowerCase();
+      const hay =
+        `${t.name} ${t.summary} ${t.doc.tagline} ${t.doc.overview} ${t.doc.bestFor.join(" ")} ${t.highlights.join(" ")}`.toLowerCase();
       return hay.includes(q);
     });
   }, [cloudFilter, domainFilter, search]);
@@ -381,7 +385,26 @@ export function StackList({
   const openInspector = (tpl: ArchitectureTemplate) => {
     setInspected(tpl);
     setInspectName(tpl.name);
+    setCopiedDoc(false);
   };
+
+  const inspectedSibling = useMemo(() => {
+    if (!inspected?.systemKey) return undefined;
+    return ARCHITECTURE_TEMPLATES.find(
+      (t) => t.systemKey === inspected.systemKey && t.id !== inspected.id,
+    );
+  }, [inspected]);
+
+  const copyInspectedDoc = useCallback(async () => {
+    if (!inspected) return;
+    try {
+      await navigator.clipboard.writeText(templateToMarkdown(inspected, inspectName || undefined));
+      setCopiedDoc(true);
+      window.setTimeout(() => setCopiedDoc(false), 1800);
+    } catch {
+      // clipboard blocked in non-secure contexts
+    }
+  }, [inspected, inspectName]);
 
   const showStacks = section === "overview" || section === "stacks";
   const showBlueprints = section === "overview" || section === "blueprints";
@@ -496,9 +519,14 @@ export function StackList({
             <button
               key={s.id}
               type="button"
-              className="ws-nav-item ws-quick-item"
+              className={
+                inspected?.id === s.id
+                  ? "ws-nav-item ws-quick-item active"
+                  : "ws-nav-item ws-quick-item"
+              }
               disabled={busy}
-              onClick={() => void createWith(s.name, s.id)}
+              title={s.doc.tagline}
+              onClick={() => openInspector(s)}
             >
               <span className={`ws-dot cloud-${s.variant}`} aria-hidden="true" />
               <span>{creatingId === s.id ? "Creating…" : s.shortLabel}</span>
@@ -884,6 +912,13 @@ export function StackList({
                                 <span className="ws-bp-cost">~{formatUsd(m?.startup ?? 0)}/mo</span>
                               </div>
                               <p className="ws-bp-summary">{tpl.summary}</p>
+                              <div className="ws-bp-tags">
+                                {tpl.highlights.slice(0, 3).map((tag) => (
+                                  <span key={tag} className="ws-bp-tag">
+                                    {tag}
+                                  </span>
+                                ))}
+                              </div>
                               <div className="ws-bp-foot">
                                 <span className={`ws-cloud-tag ${tpl.variant}`}>
                                   {variantLabel(tpl.variant)}
@@ -924,11 +959,31 @@ export function StackList({
           {inspected && (
             <aside className="ws-inspector" aria-label={`${inspected.name} blueprint details`}>
               <div className="ws-insp-head">
-                <div>
+                <div className="ws-insp-head-main">
                   <h3>{inspected.name}</h3>
-                  <span className={`ws-cloud-tag ${inspected.variant}`}>
-                    {variantLabel(inspected.variant)}
-                  </span>
+                  <div className="ws-insp-meta-row">
+                    <span className={`ws-cloud-tag ${inspected.variant}`}>
+                      {variantLabel(inspected.variant)}
+                    </span>
+                    {inspectedSibling && (
+                      <button
+                        type="button"
+                        className="ws-insp-switch"
+                        onClick={() => openInspector(inspectedSibling)}
+                        title={`Compare with ${inspectedSibling.name}`}
+                      >
+                        Compare {inspectedSibling.variant === "hybrid" ? "Hybrid" : "AWS"} ⇄
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="ws-insp-copy"
+                      onClick={() => void copyInspectedDoc()}
+                      title="Copy full architecture documentation as Markdown"
+                    >
+                      {copiedDoc ? "Copied ✓" : "Copy doc"}
+                    </button>
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -940,59 +995,162 @@ export function StackList({
                 </button>
               </div>
 
+              <div
+                className="ws-insp-tabs"
+                role="tablist"
+                aria-label="Blueprint documentation tabs"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={inspectTab === "overview"}
+                  className={inspectTab === "overview" ? "ws-insp-tab active" : "ws-insp-tab"}
+                  onClick={() => setInspectTab("overview")}
+                >
+                  Overview
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={inspectTab === "guide"}
+                  className={inspectTab === "guide" ? "ws-insp-tab active" : "ws-insp-tab"}
+                  onClick={() => setInspectTab("guide")}
+                >
+                  How it works
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={inspectTab === "components"}
+                  className={inspectTab === "components" ? "ws-insp-tab active" : "ws-insp-tab"}
+                  onClick={() => setInspectTab("components")}
+                >
+                  Components ({inspected.graph.nodes.length})
+                </button>
+              </div>
+
               <div className="ws-insp-body">
-                {inspectedSnap && (
-                  <div className="ws-insp-diagram">
-                    <img src={inspectedSnap} alt={`${inspected.name} full architecture`} />
-                  </div>
+                {inspectTab === "overview" && (
+                  <>
+                    {inspectedSnap && (
+                      <div className="ws-insp-diagram">
+                        <img src={inspectedSnap} alt={`${inspected.name} full architecture`} />
+                      </div>
+                    )}
+
+                    <div className="ws-insp-block">
+                      <p className="ws-insp-tagline">{inspected.doc.tagline}</p>
+                      <p className="ws-insp-summary">{inspected.doc.overview}</p>
+                    </div>
+
+                    <div className="ws-insp-block">
+                      <div className="ws-insp-label">Estimated monthly cost (eu-west-1)</div>
+                      <div className="ws-insp-costs">
+                        <div className="ws-cost-cell">
+                          <span>Idle</span>
+                          <b>{formatUsd(inspectedMetrics?.idle ?? 0)}</b>
+                        </div>
+                        <div className="ws-cost-cell active">
+                          <span>Startup</span>
+                          <b>{formatUsd(inspectedMetrics?.startup ?? 0)}</b>
+                        </div>
+                        <div className="ws-cost-cell">
+                          <span>Growth</span>
+                          <b>{formatUsd(inspectedMetrics?.growth ?? 0)}</b>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="ws-insp-block">
+                      <div className="ws-insp-label">Architecture trade-offs</div>
+                      <div className="ws-insp-callout">{inspected.doc.architectureTradeoffs}</div>
+                    </div>
+
+                    <div className="ws-insp-block">
+                      <div className="ws-insp-label">Best for</div>
+                      <ul className="ws-insp-list">
+                        {inspected.doc.bestFor.map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </>
                 )}
 
-                <p className="ws-insp-summary">{inspected.summary}</p>
+                {inspectTab === "guide" && (
+                  <>
+                    <div className="ws-insp-block">
+                      <div className="ws-insp-label">Request & data flow</div>
+                      <ol className="ws-insp-steps">
+                        {inspected.doc.howItWorks.map((step) => (
+                          <li key={step}>{step}</li>
+                        ))}
+                      </ol>
+                    </div>
 
-                <div className="ws-insp-block">
-                  <div className="ws-insp-label">Estimated monthly cost (eu-west-1)</div>
-                  <div className="ws-insp-costs">
-                    <div className="ws-cost-cell">
-                      <span>Idle</span>
-                      <b>{formatUsd(inspectedMetrics?.idle ?? 0)}</b>
+                    <div className="ws-insp-block">
+                      <div className="ws-insp-label">Scale, FinOps & security notes</div>
+                      <ul className="ws-insp-list">
+                        {inspected.doc.scaleAndCostNotes.map((note) => (
+                          <li key={note}>{note}</li>
+                        ))}
+                      </ul>
                     </div>
-                    <div className="ws-cost-cell active">
-                      <span>Startup</span>
-                      <b>{formatUsd(inspectedMetrics?.startup ?? 0)}</b>
-                    </div>
-                    <div className="ws-cost-cell">
-                      <span>Growth</span>
-                      <b>{formatUsd(inspectedMetrics?.growth ?? 0)}</b>
-                    </div>
-                  </div>
-                </div>
 
-                {inspectedCfNodes.length > 0 && (
-                  <div className="ws-insp-block">
-                    <div className="ws-insp-label">Cloudflare Edge ({inspectedCfNodes.length})</div>
-                    <div className="ws-insp-chips">
-                      {inspectedCfNodes.map((n) => (
-                        <span key={n.id} className="ws-chip cf" title={n.kind}>
-                          <b>{n.name}</b>
-                          <span>{n.kind.replace("cloudflare.", "")}</span>
-                        </span>
-                      ))}
+                    <div className="ws-insp-block">
+                      <div className="ws-insp-label">Quick test after deploy</div>
+                      <ol className="ws-insp-steps">
+                        {inspected.doc.quickTestSteps.map((step) => (
+                          <li key={step}>{step}</li>
+                        ))}
+                      </ol>
                     </div>
-                  </div>
+                  </>
                 )}
 
-                {inspectedAwsNodes.length > 0 && (
-                  <div className="ws-insp-block">
-                    <div className="ws-insp-label">AWS Core ({inspectedAwsNodes.length})</div>
-                    <div className="ws-insp-chips">
-                      {inspectedAwsNodes.map((n) => (
-                        <span key={n.id} className="ws-chip aws" title={n.kind}>
-                          <b>{n.name}</b>
-                          <span>{n.kind.replace("aws.", "")}</span>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
+                {inspectTab === "components" && (
+                  <>
+                    {inspected.graph.nodes.length === 0 ? (
+                      <p className="ws-insp-summary">
+                        Blank canvas — drag components from the palette or prompt the AI Architect
+                        once created.
+                      </p>
+                    ) : (
+                      <>
+                        {inspectedCfNodes.length > 0 && (
+                          <div className="ws-insp-block">
+                            <div className="ws-insp-label">
+                              Cloudflare Edge ({inspectedCfNodes.length})
+                            </div>
+                            <div className="ws-insp-chips">
+                              {inspectedCfNodes.map((n) => (
+                                <span key={n.id} className="ws-chip cf" title={n.kind}>
+                                  <b>{n.name}</b>
+                                  <span>{n.kind.replace("cloudflare.", "")}</span>
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {inspectedAwsNodes.length > 0 && (
+                          <div className="ws-insp-block">
+                            <div className="ws-insp-label">
+                              AWS Core ({inspectedAwsNodes.length})
+                            </div>
+                            <div className="ws-insp-chips">
+                              {inspectedAwsNodes.map((n) => (
+                                <span key={n.id} className="ws-chip aws" title={n.kind}>
+                                  <b>{n.name}</b>
+                                  <span>{n.kind.replace("aws.", "")}</span>
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </>
                 )}
               </div>
 

@@ -18,6 +18,7 @@ test("a graph becomes a complete SST project pinned to the catalog's SST version
   const files = projectFiles(sample);
   expect(Object.keys(files).sort()).toEqual([
     ".gitignore",
+    "README.md",
     "infra/app.ts",
     "lowcode/app.graph.json",
     "package.json",

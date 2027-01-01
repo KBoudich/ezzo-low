@@ -1037,6 +1037,8 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .ws-bp-top b { font-size: 13.5px; font-weight: 600; color: var(--ink); }
 .ws-bp-cost { font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
 .ws-bp-summary { margin: 0; font-size: 12px; line-height: 1.45; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ws-bp-tags { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 2px; }
+.ws-bp-tag { font-size: 10.5px; line-height: 1.3; padding: 1px 6px; border-radius: 4px; background: var(--bg); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
 .ws-bp-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 4px; font-size: 11px; color: var(--muted); }
 .ws-cloud-tag { font-size: 11px; font-weight: 500; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); }
 .ws-cloud-tag.hybrid { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
@@ -1050,12 +1052,24 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 /* Right-Side Blueprint Inspector Drawer */
 .ws-inspector { border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .ws-insp-head { flex: none; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
-.ws-insp-head h3 { margin: 0 0 5px; font-size: 15px; font-weight: 650; }
+.ws-insp-head-main { min-width: 0; display: grid; gap: 6px; }
+.ws-insp-head h3 { margin: 0; font-size: 15px; font-weight: 650; }
+.ws-insp-meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ws-insp-switch, .ws-insp-copy { font: inherit; font-size: 11px; font-weight: 550; padding: 2px 7px; border-radius: 4px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+.ws-insp-switch:hover, .ws-insp-copy:hover { border-color: var(--accent); color: var(--accent); }
+.ws-insp-tabs { flex: none; display: flex; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.ws-insp-tab { font: inherit; font-size: 12px; font-weight: 550; padding: 8px 10px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); cursor: pointer; }
+.ws-insp-tab:hover { color: var(--ink); }
+.ws-insp-tab.active { color: var(--ink); border-bottom-color: var(--accent); }
 .ws-insp-close { width: 26px; height: 26px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font-size: 16px; line-height: 1; cursor: pointer; flex: none; }
 .ws-insp-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px; display: grid; align-content: start; gap: 16px; }
 .ws-insp-diagram { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 8px; }
 .ws-insp-diagram img { width: 100%; height: auto; max-height: 260px; object-fit: contain; display: block; }
-.ws-insp-summary { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+.ws-insp-tagline { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.4; color: var(--ink); }
+.ws-insp-summary { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--muted); }
+.ws-insp-callout { font-size: 12px; line-height: 1.55; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 6px; padding: 9px 11px; }
+.ws-insp-list, .ws-insp-steps { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.ws-insp-list li::marker, .ws-insp-steps li::marker { color: var(--accent); font-weight: 600; }
 .ws-insp-block { display: grid; gap: 7px; }
 .ws-insp-label { font-size: 11.5px; font-weight: 600; color: var(--ink); }
 .ws-insp-costs { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--bg); }

@@ -10,6 +10,9 @@ import {
   type SecurityWaiver,
 } from "./index";
 import { sample, sampleCloudflare, sampleHybrid } from "./sample";
+import { renderTemplateMarkdown, TEMPLATE_DOCS, type TemplateDoc } from "./templateDocs";
+
+export { renderTemplateMarkdown, TEMPLATE_DOCS, type TemplateDoc };
 
 export const STARTER_IDS = [
   // Quick Starters
@@ -54,6 +57,8 @@ export interface ArchitectureTemplate {
   systemKey?: string;
   summary: string;
   highlights: readonly string[];
+  /** Structured architecture documentation, flow, trade-offs, and test guide. */
+  doc: TemplateDoc;
   /** Reference diagram path under `examples/architectures/`, if backed by a system-design diagram. */
   diagramRef?: string;
   graph: Graph;
@@ -1513,7 +1518,7 @@ function urlShortenerHybrid(): Graph {
 // Master Registry (4 Quick Starters + 16 Reference System Designs)
 // ============================================================================
 
-export const ARCHITECTURE_TEMPLATES: readonly ArchitectureTemplate[] = [
+const RAW_ARCHITECTURE_TEMPLATES: readonly Omit<ArchitectureTemplate, "doc">[] = [
   // --- Quick Starters ---
   {
     id: "orders",
@@ -1774,6 +1779,32 @@ export const ARCHITECTURE_TEMPLATES: readonly ArchitectureTemplate[] = [
   },
 ] as const;
 
+export const ARCHITECTURE_TEMPLATES: readonly ArchitectureTemplate[] =
+  RAW_ARCHITECTURE_TEMPLATES.map((tpl) => ({
+    ...tpl,
+    doc: TEMPLATE_DOCS[tpl.id],
+  }));
+
+/** Renders a full Markdown architecture specification / README for a template. */
+export function templateToMarkdown(tpl: ArchitectureTemplate, stackName?: string): string {
+  const variantLabel =
+    tpl.variant === "hybrid"
+      ? "Hybrid Cloudflare Edge + AWS Core"
+      : tpl.variant === "cloudflare"
+        ? "Cloudflare Edge"
+        : tpl.variant === "aws"
+          ? "AWS Serverless"
+          : "Multi-Cloud SST v4";
+  return renderTemplateMarkdown({
+    title: tpl.name,
+    variantLabel,
+    summary: tpl.summary,
+    doc: tpl.doc,
+    nodes: tpl.graph.nodes,
+    stackName,
+  });
+}
+
 export const STARTER_TEMPLATES: readonly ArchitectureTemplate[] = ARCHITECTURE_TEMPLATES.filter(
   (t) => t.category === "starter",
 );
@@ -1805,11 +1836,13 @@ export function createStarterGraph(
     const g = emptyGraph(appName);
     g.app.home = "aws";
     g.app.clouds = ["aws", "cloudflare"];
+    g.app.templateId = "empty";
     return g;
   }
   const tpl = TEMPLATE_BY_ID.get(id) ?? TEMPLATE_BY_ID.get("orders")!;
   const graph = structuredClone(tpl.graph);
   graph.app.name = appName;
+  graph.app.templateId = tpl.id;
   graph.app.home = tpl.variant === "cloudflare" ? "cloudflare" : "aws";
   graph.app.clouds =
     tpl.variant === "aws"

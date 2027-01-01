@@ -169,6 +169,8 @@ export const Graph = z.object({
      * `home` stays where SST keeps the state: SST accepts a single state provider, so "hybrid" is never a home.
      */
     clouds: z.array(Cloud).min(1).optional(),
+    /** Optional template ID this stack was instantiated from (used for README/architecture docs). */
+    templateId: z.string().optional(),
   }),
   nodes: z.array(Node),
   edges: z.array(Edge),

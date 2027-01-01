@@ -118,8 +118,19 @@ describe("architecture templates catalog", () => {
       expect(roundTrip.graph.edges).toHaveLength(parsedGraph.edges.length);
       expect(emitFile(roundTrip.graph)).toBe(code);
 
-      // Runtime deploy contract: every generated project must contain valid handler/issuer/Worker/DO/Dockerfile/site files.
+      // Runtime deploy contract: every generated project must contain valid handler/issuer/Worker/DO/Dockerfile/site files
+      // plus rich architecture documentation in README.md.
+      expect(tpl.doc.tagline.length).toBeGreaterThan(10);
+      expect(tpl.doc.overview.length).toBeGreaterThan(30);
+      expect(tpl.doc.architectureTradeoffs.length).toBeGreaterThan(20);
+      expect(tpl.doc.howItWorks.length).toBeGreaterThanOrEqual(2);
+      expect(tpl.doc.bestFor.length).toBeGreaterThanOrEqual(2);
+      expect(tpl.doc.scaleAndCostNotes.length).toBeGreaterThanOrEqual(1);
+      expect(tpl.doc.quickTestSteps.length).toBeGreaterThanOrEqual(2);
+
       const files = projectFiles(parsedGraph);
+      expect(files["README.md"]).toContain(tpl.doc.tagline);
+      expect(files["README.md"]).toContain("## How It Works");
       for (const n of parsedGraph.nodes) {
         if (n.kind === "aws.Function") {
           const h = String(n.props.handler ?? "");
