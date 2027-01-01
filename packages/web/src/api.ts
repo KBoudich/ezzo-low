@@ -1,6 +1,7 @@
 import type { Preview24hEstimate, RateBundle } from "@ezzo-low/finops";
 import type { Files, Graph } from "@ezzo-low/graph";
 import type { StarterId } from "@ezzo-low/graph/templates";
+import type { LogLevel, LogQueryResult } from "@ezzo-low/logs/types";
 
 /** Mirrors the local server's answers. Kept here, not imported, so the browser bundle never touches server code. */
 export type StackMeta = { id: string; name: string; createdAt: string; updatedAt: string };
@@ -269,6 +270,43 @@ export const api = {
       (r) => r.lockfile,
     ),
   devView: (id: string) => request<DevView>(`/api/stacks/${id}/dev`),
+  getLogs: (
+    id: string,
+    opts: {
+      source?: "auto" | "local" | "cloudwatch";
+      stage?: string;
+      since?: string;
+      component?: string;
+      level?: LogLevel;
+      q?: string;
+      profile?: string;
+      limit?: number;
+    } = {},
+  ) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(opts)) {
+      if (v !== undefined && v !== "") qs.set(k, String(v));
+    }
+    return request<LogQueryResult>(`/api/stacks/${encodeURIComponent(id)}/logs?${qs.toString()}`);
+  },
+  streamLogsUrl: (
+    id: string,
+    opts: {
+      source?: "auto" | "local" | "cloudwatch";
+      stage?: string;
+      since?: string;
+      component?: string;
+      level?: LogLevel;
+      q?: string;
+      profile?: string;
+    } = {},
+  ) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(opts)) {
+      if (v !== undefined && v !== "") qs.set(k, String(v));
+    }
+    return `/api/stacks/${encodeURIComponent(id)}/logs/stream?${qs.toString()}`;
+  },
 };
 
 export type CloudAccessInfo = {

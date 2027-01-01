@@ -179,6 +179,7 @@ const CodeEditor = lazy(() => import("./CodeEditor").then((m) => ({ default: m.C
 const FileExplorer = lazy(() =>
   import("./FileExplorer").then((m) => ({ default: m.FileExplorer })),
 );
+const LogsPanel = lazy(() => import("./LogsPanel").then((m) => ({ default: m.LogsPanel })));
 
 const PALETTE_OPEN_KEY = "ezzo-low.palette.open";
 const PALETTE_CATEGORIES: readonly Category[] = [
@@ -450,7 +451,7 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
     side: "source" | "target";
   }>();
   const [origin, setOrigin] = useState<"canvas" | "code">("canvas");
-  const [tab, setTab] = useState<"properties" | "cost" | "files" | "assistant" | "team">(
+  const [tab, setTab] = useState<"properties" | "cost" | "files" | "logs" | "assistant" | "team">(
     "properties",
   );
   const [mobilePane, setMobilePane] = useState<"palette" | "canvas" | "inspector">("canvas");
@@ -2665,6 +2666,14 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
             <button
               type="button"
               role="tab"
+              aria-selected={tab === "logs"}
+              onClick={() => setTab("logs")}
+            >
+              Logs
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={tab === "assistant"}
               onClick={() => setTab("assistant")}
             >
@@ -2720,7 +2729,34 @@ function Designer({ stack: initial, onBack }: { stack: StackContents; onBack: ()
                 ...(selEdge ? { selectedEdgeId: selEdge.id } : {}),
               })}
             </div>
-          ) : tab === "assistant" ? null : tab === "files" ? (
+          ) : tab === "assistant" ? null : tab === "logs" ? (
+            <ErrorBoundary label="Stack Logs" compact>
+              <Suspense
+                fallback={
+                  <div className="inspector">
+                    <div className="sub">Loading logs…</div>
+                  </div>
+                }
+              >
+                <LogsPanel
+                  stackId={stackId}
+                  graph={graph}
+                  selectedComponent={
+                    selNode &&
+                    (selNode.kind === "aws.Function" ||
+                      selNode.kind === "cloudflare.Worker" ||
+                      selNode.kind === "aws.Auth")
+                      ? selNode.name
+                      : undefined
+                  }
+                  onAskAssistant={(prompt) => {
+                    setChatPrefill({ text: prompt, autoSend: true });
+                    setTab("assistant");
+                  }}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          ) : tab === "files" ? (
             <ErrorBoundary label="Project Files" compact>
               <Suspense
                 fallback={

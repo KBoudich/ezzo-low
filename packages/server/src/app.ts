@@ -10,13 +10,19 @@ import { deployFiles } from "@ezzo-low/deploy";
 import { estimatePreview24h } from "@ezzo-low/finops";
 import { createGitHubClient, GitHubError } from "@ezzo-low/github";
 import type { Graph } from "@ezzo-low/graph";
+import {
+  createLocalLogReader,
+  type LogLevel,
+  readCloudWatchLogs,
+  readLocalLogs,
+} from "@ezzo-low/logs";
 import { INFRA_FILE, isLinked, parse, projectFiles, providersOf } from "@ezzo-low/sync";
 import type { JwksSource } from "@ezzo-low/trust";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
-import { AwsError, identityFor, listProfiles } from "./aws";
+import { AwsError, identityFor, listProfiles, PROFILE } from "./aws";
 import { createAwsRoleService } from "./aws-role";
 import { ChatBody, createChatStore } from "./chats";
 import { type Config, DEV_STAGE } from "./config";
@@ -33,7 +39,7 @@ import { guard } from "./guard";
 import { createLockService } from "./locks";
 import { createPreviewService, loadPreview, type PreviewGitHub, previewView } from "./preview";
 import { AWS_REGION, createPricingService } from "./pricing";
-import { bunRunner, type Runner } from "./runner";
+import { bunRunner, exec, type Runner } from "./runner";
 import { createRunManager, RUN_ID, type RunKind } from "./runs";
 import { SECURITY_LOCK_FILE, securityLock, securityScript } from "./security-ci";
 import { createSnapshotStore, SnapshotBody } from "./snapshots";
@@ -609,6 +615,153 @@ export function createServer(config: Config, runner: Runner = bunRunner, deps: D
     const id = c.req.param("id");
     const { graph } = await store.read(id);
     return c.json(viewOf(await loadDevState(config.homeDir, id), graph));
+  });
+
+  // ---- stack observability: local .sst/log/lambda & AWS CloudWatch logs (REST + live SSE)
+  const VALID_LEVELS = new Set<LogLevel>(["ERROR", "WARN", "INFO", "DEBUG", "LOG"]);
+  const parseLogQuery = (c: { req: { query: (k: string) => string | undefined } }) => {
+    const source = c.req.query("source") ?? "auto";
+    const stage = c.req.query("stage")?.trim() || DEV_STAGE;
+    const since = c.req.query("since")?.trim() || "15m";
+    const component = c.req.query("component")?.trim() || undefined;
+    const rawLevel = c.req.query("level")?.trim().toUpperCase();
+    const level =
+      rawLevel && VALID_LEVELS.has(rawLevel as LogLevel) ? (rawLevel as LogLevel) : undefined;
+    const pattern = c.req.query("q")?.trim() || undefined;
+    const rawProfile = c.req.query("profile")?.trim();
+    const profile = rawProfile && PROFILE.test(rawProfile) ? rawProfile : undefined;
+    const limit = Number(c.req.query("limit") ?? 300) || 300;
+    return { source, stage, since, component, level, pattern, profile, limit };
+  };
+
+  app.get("/api/stacks/:id/logs", async (c) => {
+    const id = c.req.param("id");
+    const { graph } = await store.read(id);
+    const q = parseLogQuery(c);
+    const projectDir = store.projectDir(id);
+
+    if (q.source === "local" || q.source === "auto") {
+      const local = readLocalLogs({
+        projectDir,
+        app: graph.app.name,
+        stage: q.stage,
+        region: graph.app.region,
+        since: q.since,
+        component: q.component,
+        level: q.level,
+        pattern: q.pattern,
+        limit: q.limit,
+      });
+      if (local.source === "local" || q.source === "local") {
+        return c.json(local);
+      }
+    }
+
+    const cw = await readCloudWatchLogs({
+      app: graph.app.name,
+      stage: q.stage,
+      region: graph.app.region,
+      profile: q.profile,
+      since: q.since,
+      component: q.component,
+      level: q.level,
+      pattern: q.pattern,
+      limit: q.limit,
+      exec: (argv, opts) => exec(runner, argv, opts),
+    });
+    return c.json(cw);
+  });
+
+  app.get("/api/stacks/:id/logs/stream", async (c) => {
+    const id = c.req.param("id");
+    const { graph } = await store.read(id);
+    const q = parseLogQuery(c);
+    const projectDir = store.projectDir(id);
+
+    return streamSSE(c, async (stream) => {
+      let closed = false;
+      stream.onAbort(() => {
+        closed = true;
+      });
+      const seen = new Set<string>();
+      const sendEvent = async (ev: unknown, key: string) => {
+        if (closed || seen.has(key)) return;
+        seen.add(key);
+        if (seen.size > 5000) {
+          const first = seen.values().next().value;
+          if (first) seen.delete(first);
+        }
+        await stream.writeSSE({ event: "log", data: JSON.stringify(ev) });
+      };
+
+      const localReader =
+        q.source === "local" || q.source === "auto"
+          ? createLocalLogReader(
+              {
+                projectDir,
+                app: graph.app.name,
+                stage: q.stage,
+                region: graph.app.region,
+                since: q.since,
+                component: q.component,
+                level: q.level,
+                pattern: q.pattern,
+              },
+              (ev) => {
+                void sendEvent(ev, ev.dedupeKey);
+              },
+            )
+          : null;
+
+      if (localReader?.available) {
+        await stream.writeSSE({
+          event: "status",
+          data: JSON.stringify({ source: "local", stage: localReader.stage }),
+        });
+        while (!closed) {
+          localReader.scan();
+          await stream.sleep(1000);
+        }
+        return;
+      }
+
+      if (q.source === "local") {
+        await stream.writeSSE({
+          event: "status",
+          data: JSON.stringify({ source: "none", stage: q.stage, note: localReader?.reason }),
+        });
+        return;
+      }
+
+      await stream.writeSSE({
+        event: "status",
+        data: JSON.stringify({ source: "cloudwatch", stage: q.stage }),
+      });
+      while (!closed) {
+        const res = await readCloudWatchLogs({
+          app: graph.app.name,
+          stage: q.stage,
+          region: graph.app.region,
+          profile: q.profile,
+          since: q.since,
+          component: q.component,
+          level: q.level,
+          pattern: q.pattern,
+          limit: q.limit,
+          exec: (argv, opts) => exec(runner, argv, opts),
+        });
+        for (const ev of res.events) {
+          await sendEvent(ev, ev.dedupeKey);
+        }
+        if (res.note && res.events.length === 0) {
+          await stream.writeSSE({
+            event: "status",
+            data: JSON.stringify({ source: "cloudwatch", stage: q.stage, note: res.note }),
+          });
+        }
+        await stream.sleep(3000);
+      }
+    });
   });
 
   // ---- BYOK AI key (AES-256-GCM HttpOnly cookie), 1-click OpenRouter OAuth PKCE & multi-provider proxy

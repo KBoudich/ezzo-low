@@ -160,6 +160,10 @@
         "zod": "^3.25.76",
       },
     },
+    "packages/logs": {
+      "name": "@ezzo-low/logs",
+      "version": "0.0.0",
+    },
     "packages/preview": {
       "name": "@ezzo-low/preview",
       "version": "0.0.0",
@@ -183,6 +187,7 @@
         "@ezzo-low/finops": "workspace:*",
         "@ezzo-low/github": "workspace:*",
         "@ezzo-low/graph": "workspace:*",
+        "@ezzo-low/logs": "workspace:*",
         "@ezzo-low/state": "workspace:*",
         "@ezzo-low/sync": "workspace:*",
         "@ezzo-low/trust": "workspace:*",
@@ -242,6 +247,7 @@
         "@ezzo-low/catalog": "workspace:*",
         "@ezzo-low/finops": "workspace:*",
         "@ezzo-low/graph": "workspace:*",
+        "@ezzo-low/logs": "workspace:*",
         "@ezzo-low/preview": "workspace:*",
         "@ezzo-low/sync": "workspace:*",
         "@ezzo-low/templates": "workspace:*",
@@ -434,6 +440,8 @@
     "@ezzo-low/github": ["@ezzo-low/github@workspace:packages/github"],
 
     "@ezzo-low/graph": ["@ezzo-low/graph@workspace:packages/graph"],
+
+    "@ezzo-low/logs": ["@ezzo-low/logs@workspace:packages/logs"],
 
     "@ezzo-low/preview": ["@ezzo-low/preview@workspace:packages/preview"],
 

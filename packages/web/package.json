@@ -29,6 +29,7 @@
     "@ezzo-low/catalog": "workspace:*",
     "@ezzo-low/finops": "workspace:*",
     "@ezzo-low/graph": "workspace:*",
+    "@ezzo-low/logs": "workspace:*",
     "@ezzo-low/preview": "workspace:*",
     "@ezzo-low/sync": "workspace:*",
     "@ezzo-low/templates": "workspace:*",
