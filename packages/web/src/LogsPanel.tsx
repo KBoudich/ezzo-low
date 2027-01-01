@@ -125,71 +125,74 @@ export function LogsPanel({
     (cfAccountId.trim() && cfToken.trim()) || (awsAccessKey.trim() && awsSecretKey.trim()),
   );
 
-  const fetchLogs = useCallback(async (opts?: { silent?: boolean }) => {
-    if (mode === "cloud" && !hasCloudCreds) {
-      setResult({
-        source: "none",
-        stage,
-        events: [],
-        components: [],
-        note: "Click Credentials to attach a session-only Cloudflare Workers Observability token and/or temporary AWS STS credentials.",
-      });
-      return;
-    }
-    if (inFlightRef.current) return;
-    inFlightRef.current = true;
-    if (!opts?.silent) setLoading(true);
-    setError(undefined);
-    try {
-      const res = await api.getLogs(stackId, {
-        source,
-        stage,
-        since,
-        ...(component ? { component } : {}),
-        ...(level ? { level } : {}),
-        ...(query.trim() ? { q: query.trim() } : {}),
-        ...(savedProfile ? { profile: savedProfile } : {}),
-        ...(cfAccountId.trim() && cfToken.trim()
-          ? { cloudflare: { accountId: cfAccountId.trim(), apiToken: cfToken.trim() } }
-          : {}),
-        ...(awsAccessKey.trim() && awsSecretKey.trim()
-          ? {
-              aws: {
-                accessKeyId: awsAccessKey.trim(),
-                secretAccessKey: awsSecretKey.trim(),
-                ...(awsSessionToken.trim() ? { sessionToken: awsSessionToken.trim() } : {}),
-                region: graph.app.region,
-              },
-            }
-          : {}),
-      });
-      setResult(res);
-      setEvents(res.events);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      inFlightRef.current = false;
-      if (!opts?.silent) setLoading(false);
-    }
-  }, [
-    api,
-    mode,
-    hasCloudCreds,
-    stackId,
-    source,
-    stage,
-    since,
-    component,
-    level,
-    query,
-    savedProfile,
-    cfAccountId,
-    cfToken,
-    awsAccessKey,
-    awsSecretKey,
-    awsSessionToken,
-    graph.app.region,
-  ]);
+  const fetchLogs = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (mode === "cloud" && !hasCloudCreds) {
+        setResult({
+          source: "none",
+          stage,
+          events: [],
+          components: [],
+          note: "Click Credentials to attach a session-only Cloudflare Workers Observability token and/or temporary AWS STS credentials.",
+        });
+        return;
+      }
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
+      if (!opts?.silent) setLoading(true);
+      setError(undefined);
+      try {
+        const res = await api.getLogs(stackId, {
+          source,
+          stage,
+          since,
+          ...(component ? { component } : {}),
+          ...(level ? { level } : {}),
+          ...(query.trim() ? { q: query.trim() } : {}),
+          ...(savedProfile ? { profile: savedProfile } : {}),
+          ...(cfAccountId.trim() && cfToken.trim()
+            ? { cloudflare: { accountId: cfAccountId.trim(), apiToken: cfToken.trim() } }
+            : {}),
+          ...(awsAccessKey.trim() && awsSecretKey.trim()
+            ? {
+                aws: {
+                  accessKeyId: awsAccessKey.trim(),
+                  secretAccessKey: awsSecretKey.trim(),
+                  ...(awsSessionToken.trim() ? { sessionToken: awsSessionToken.trim() } : {}),
+                  region: graph.app.region,
+                },
+              }
+            : {}),
+        });
+        setResult(res);
+        setEvents(res.events);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        inFlightRef.current = false;
+        if (!opts?.silent) setLoading(false);
+      }
+    },
+    [
+      api,
+      mode,
+      hasCloudCreds,
+      stackId,
+      source,
+      stage,
+      since,
+      component,
+      level,
+      query,
+      savedProfile,
+      cfAccountId,
+      cfToken,
+      awsAccessKey,
+      awsSecretKey,
+      awsSessionToken,
+      graph.app.region,
+    ],
+  );
 
   useEffect(() => {
     if (mode === "local" || hasCloudCreds) void fetchLogs();
