@@ -174,11 +174,11 @@ export function Chat({
               return { ok: false, errors: [e instanceof Error ? e.message : String(e)] };
             }
           },
-          ...(stackId && api.fetchLogs
+          ...(stackId && api.getLogs
             ? {
                 readLogs: async ({ level, query, limit }) => {
                   try {
-                    const res = await api.fetchLogs!(stackId, {
+                    const res = await api.getLogs!(stackId, {
                       since: "1h",
                       limit: limit ?? 40,
                       ...(level === "error"
@@ -191,7 +191,7 @@ export function Chat({
                     if (res.events.length === 0) return "";
                     return res.events
                       .map((ev) => {
-                        const base = `[${ev.timestamp}] ${ev.level} (${ev.source}/${ev.component}): ${ev.message}`;
+                        const base = `[${ev.ts}] ${ev.level} (${ev.source}/${ev.component}): ${ev.message}`;
                         const frames = ev.error?.frames?.length
                           ? `\n${ev.error.frames
                               .slice(0, 4)
