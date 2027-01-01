@@ -100,6 +100,7 @@ export function LogsPanel({
   const [awsSecretKey, setAwsSecretKey] = useState("");
   const [awsSessionToken, setAwsSessionToken] = useState("");
   const streamRef = useRef<EventSource | null>(null);
+  const inFlightRef = useRef(false);
 
   const knownComponents = useMemo(() => {
     const names = new Set<string>();
@@ -124,7 +125,7 @@ export function LogsPanel({
     (cfAccountId.trim() && cfToken.trim()) || (awsAccessKey.trim() && awsSecretKey.trim()),
   );
 
-  const fetchLogs = useCallback(async () => {
+  const fetchLogs = useCallback(async (opts?: { silent?: boolean }) => {
     if (mode === "cloud" && !hasCloudCreds) {
       setResult({
         source: "none",
@@ -135,7 +136,9 @@ export function LogsPanel({
       });
       return;
     }
-    setLoading(true);
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    if (!opts?.silent) setLoading(true);
     setError(undefined);
     try {
       const res = await api.getLogs(stackId, {
@@ -165,7 +168,8 @@ export function LogsPanel({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      inFlightRef.current = false;
+      if (!opts?.silent) setLoading(false);
     }
   }, [
     api,
@@ -199,7 +203,7 @@ export function LogsPanel({
 
     if (mode === "cloud" || source === "cloudflare") {
       const timer = window.setInterval(() => {
-        void fetchLogs();
+        void fetchLogs({ silent: true });
       }, 4000);
       return () => window.clearInterval(timer);
     }
@@ -438,7 +442,7 @@ export function LogsPanel({
       )}
 
       <div className="logs-list" aria-live="polite">
-        {loading && events.length === 0 ? (
+        {loading && !result && events.length === 0 ? (
           <div style={{ display: "grid", gap: 8, padding: 10 }}>
             <Skeleton width="90%" height={14} />
             <Skeleton width="76%" height={14} />

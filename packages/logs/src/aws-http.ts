@@ -218,10 +218,16 @@ export async function readCloudWatchLogsHttp(
 
   events.sort((a, b) => a.tsMs - b.tsMs);
   const limit = Math.max(1, Math.min(2000, options.limit ?? 300));
+  const sliced = events.slice(-limit);
   return {
     source: "cloudwatch",
     stage: options.stage,
-    events: events.slice(-limit),
+    events: sliced,
     components,
+    ...(sliced.length === 0
+      ? {
+          note: `Connected to ${logGroups.length} AWS CloudWatch log groups (${components.join(", ")}), 0 events in the last ${options.since ?? "15m"}. Invoke an endpoint or widen the time window.`,
+        }
+      : {}),
   };
 }
