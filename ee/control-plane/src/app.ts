@@ -769,17 +769,24 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         if (!membership) return c.json({ error: "Forbidden" }, 403);
 
         const stacksList = await store.listStacksForOrg(orgId);
-        return c.json({
-          stacks: stacksList.map((s) => ({
-            id: s.id,
-            slug: s.slug,
-            name: s.name,
-            protectedMain: s.protectedMain,
-            nodeCount: s.headGraph?.nodes.length ?? 0,
-            ...(s.createdAt ? { createdAt: s.createdAt } : {}),
-            ...(s.updatedAt ? { updatedAt: s.updatedAt } : {}),
-          })),
-        });
+        const enriched = await Promise.all(
+          stacksList.map(async (s) => {
+            const pState = await previewStateStore.get(s.id).catch(() => null);
+            const previewPhase =
+              pState && typeof pState.phase === "string" ? pState.phase : undefined;
+            return {
+              id: s.id,
+              slug: s.slug,
+              name: s.name,
+              protectedMain: s.protectedMain,
+              nodeCount: s.headGraph?.nodes.length ?? 0,
+              ...(previewPhase ? { previewPhase } : {}),
+              ...(s.createdAt ? { createdAt: s.createdAt } : {}),
+              ...(s.updatedAt ? { updatedAt: s.updatedAt } : {}),
+            };
+          }),
+        );
+        return c.json({ stacks: enriched });
       })
 
       .post("/rpc/orgs/:orgId/stacks", zValidator("json", createStackRequest), async (c) => {
@@ -878,6 +885,28 @@ export function createControlPlaneApp(options: ControlPlaneOptions) {
         const membership = await store.getMembership(stack.orgId, actor.userId);
         if (!membership || !canApproveOrMerge(membership.role)) {
           return c.json({ error: "Architect, Admin, or Owner role required to delete stack" }, 403);
+        }
+
+        const force = c.req.query("force") === "1" || c.req.query("force") === "true";
+        if (!force) {
+          const preview = await previewStateStore.get(stackId).catch(() => null);
+          const phase = preview && typeof preview.phase === "string" ? preview.phase : undefined;
+          if (
+            phase === "deployed" ||
+            phase === "deploying" ||
+            phase === "starting" ||
+            phase === "unconfirmed"
+          ) {
+            return c.json(
+              {
+                error:
+                  "This stack still has a live cloud preview deployed. Remove the preview from Test in cloud first, or force delete to leave resources as-is.",
+                code: "STACK_DEPLOYED",
+                phase,
+              },
+              409,
+            );
+          }
         }
 
         const deleted = await store.deleteStack(stackId);

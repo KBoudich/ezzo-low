@@ -269,7 +269,13 @@ export function StackList({
         await api.deleteStack(stackId, force);
       } catch (err) {
         setStacks(prev);
-        if (!force && err instanceof ApiError && err.status === 409) {
+        const status =
+          err instanceof ApiError
+            ? err.status
+            : typeof (err as { status?: unknown })?.status === "number"
+              ? (err as { status: number }).status
+              : undefined;
+        if (!force && status === 409) {
           setDeployedStack(stackId);
         } else {
           fail(err);
@@ -459,7 +465,16 @@ export function StackList({
                           {monogram(stack.name)}
                         </span>
                         <span className="stack-card-info">
-                          <span className="stack-card-name">{stack.name}</span>
+                          <span className="stack-card-title-row">
+                            <span className="stack-card-name">{stack.name}</span>
+                            {stack.previewPhase === "deployed" && (
+                              <span className="stack-live-pill deployed">● Live</span>
+                            )}
+                            {(stack.previewPhase === "deploying" ||
+                              stack.previewPhase === "starting") && (
+                              <span className="stack-live-pill busy">● Deploying</span>
+                            )}
+                          </span>
                           <span className="stack-card-meta">
                             <span>Updated {ago(stack.updatedAt)}</span>
                             <span className="stack-meta-sep" aria-hidden="true">
@@ -476,10 +491,14 @@ export function StackList({
 
                     {deployedStack === stack.id ? (
                       <div className="stack-card-confirm">
-                        <span>May still be deployed to dev.</span>
+                        <span>
+                          {mode === "cloud"
+                            ? "Live cloud preview is still deployed — deleting leaves AWS/Cloudflare resources running."
+                            : "May still be deployed to dev."}
+                        </span>
                         <div className="stack-confirm-btns">
                           <button type="button" onClick={() => onOpen(stack.id)}>
-                            Open
+                            {mode === "cloud" ? "Open to remove" : "Open"}
                           </button>
                           <button
                             type="button"

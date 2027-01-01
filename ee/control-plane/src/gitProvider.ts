@@ -166,6 +166,9 @@ name: Ezzo SST Deploy
 run-name: "Ezzo SST \${{ inputs.action || 'deploy' }} (\${{ inputs.stage || '${defaultStage}' }})"
 
 on:
+  schedule:
+    # Auto-remove forgotten preview stacks older than 24h so they never bill indefinitely
+    - cron: "0 */6 * * *"
   workflow_dispatch:
     inputs:
       stage:
@@ -195,8 +198,16 @@ jobs:
 ${awsSteps}${cfSteps}      - name: Run SST
         env:
           STAGE: \${{ inputs.stage || '${defaultStage}' }}
-          ACTION: \${{ inputs.action || 'deploy' }}${extraEnvLines ? `\n${extraEnvLines}` : ""}
+          ACTION: \${{ github.event_name == 'schedule' && 'remove' || inputs.action || 'deploy' }}${extraEnvLines ? `\n${extraEnvLines}` : ""}
         run: |
+          if [ "\${{ github.event_name }}" = "schedule" ]; then
+            LAST_TS=$(git log -1 --format=%ct 2>/dev/null || echo 0)
+            NOW_TS=$(date +%s)
+            if [ $((NOW_TS - LAST_TS)) -lt 86400 ]; then
+              echo "Preview is less than 24h old; skipping scheduled auto-remove."
+              exit 0
+            fi
+          fi
           if [ "$ACTION" = "remove" ]; then
             bunx sst remove --stage "$STAGE" || (sleep 15 && bunx sst remove --stage "$STAGE")
           else

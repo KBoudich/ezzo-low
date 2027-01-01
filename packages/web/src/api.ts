@@ -4,7 +4,13 @@ import type { StarterId } from "@ezzo-low/graph/templates";
 import type { LogLevel, LogQueryResult } from "@ezzo-low/logs/types";
 
 /** Mirrors the local server's answers. Kept here, not imported, so the browser bundle never touches server code. */
-export type StackMeta = { id: string; name: string; createdAt: string; updatedAt: string };
+export type StackMeta = {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  previewPhase?: string;
+};
 export type Starter = StarterId;
 export type StackContents = { meta: StackMeta; graph: Graph; code: string; userFiles: Files };
 export type Saved = { graph: Graph; code: string; userFiles: Files };

@@ -974,7 +974,11 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); cur
 .stack-card-row { display: flex; align-items: center; gap: 12px; padding: 13px 40px 13px 14px; min-width: 0; }
 .stack-monogram { width: 34px; height: 34px; border-radius: 8px; flex: none; display: grid; place-items: center; font-size: 12px; font-weight: 700; letter-spacing: 0.03em; background: color-mix(in srgb, var(--accent) 14%, var(--bg)); color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line)); }
 .stack-card-info { min-width: 0; flex: 1; display: grid; gap: 3px; }
+.stack-card-title-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .stack-card-name { font-size: 14px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stack-live-pill { flex: none; font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 99px; line-height: 1.4; }
+.stack-live-pill.deployed { background: color-mix(in srgb, var(--ok) 16%, var(--bg)); color: var(--ok); border: 1px solid color-mix(in srgb, var(--ok) 40%, var(--line)); }
+.stack-live-pill.busy { background: color-mix(in srgb, var(--accent) 16%, var(--bg)); color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); }
 .stack-card-meta { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); }
 .stack-card-meta code { font: 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1px 5px; border-radius: 4px; background: var(--bg); color: var(--muted); }
 .stack-meta-sep { opacity: 0.5; }

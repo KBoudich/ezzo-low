@@ -166,6 +166,7 @@ export interface TeamStackSummary {
   name: string;
   protectedMain: boolean;
   nodeCount: number;
+  previewPhase?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -477,8 +478,9 @@ export class ControlPlaneClient {
     });
   }
 
-  deleteStack(stackId: string): Promise<{ ok: boolean }> {
-    return this.request(`/rpc/stacks/${encodeURIComponent(stackId)}`, {
+  deleteStack(stackId: string, force = false): Promise<{ ok: boolean }> {
+    const qs = force ? "?force=1" : "";
+    return this.request(`/rpc/stacks/${encodeURIComponent(stackId)}${qs}`, {
       method: "DELETE",
     });
   }

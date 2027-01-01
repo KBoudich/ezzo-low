@@ -572,6 +572,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
           return stacks.map((s) => ({
             id: s.id,
             name: s.name,
+            ...(s.previewPhase ? { previewPhase: s.previewPhase } : {}),
             createdAt: s.createdAt ?? nowIso(),
             updatedAt: s.updatedAt ?? s.createdAt ?? nowIso(),
           }));
@@ -614,7 +615,7 @@ export function createCloudWorkspaceBackend(options: CloudWorkspaceOptions): Wor
             },
           };
         },
-        deleteStack: async (id) => client.deleteStack(id),
+        deleteStack: async (id, force = false) => client.deleteStack(id, force),
         profiles: async () => ({ cliAvailable: false, profiles: [] }),
         listChats: async (id) => {
           const map = await ensureChatsHydrated(id);
