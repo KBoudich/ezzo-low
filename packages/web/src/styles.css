@@ -25,18 +25,14 @@
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; background: var(--bg); }
 
-/* Unified Base & Shared Button System */
-button {
+/* Unified Base & Shared Button System (zero-specificity base so library & layout buttons override cleanly) */
+:where(button:not(.react-flow__controls-button)) {
   appearance: none;
   font: inherit;
   font-size: 12.5px;
   font-weight: 500;
   line-height: 1.25;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 6px 12px;
+  padding: 5px 11px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--panel);
@@ -44,9 +40,23 @@ button {
   cursor: pointer;
   transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease, filter 120ms ease;
 }
-button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--ink) 32%, var(--line)); background: color-mix(in srgb, var(--bg) 55%, var(--panel)); }
-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-button:disabled { opacity: 0.5; cursor: not-allowed; }
+:where(button:not(.react-flow__controls-button)):hover:not(:disabled) { border-color: color-mix(in srgb, var(--ink) 32%, var(--line)); background: color-mix(in srgb, var(--bg) 55%, var(--panel)); }
+:where(button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:where(button):disabled { opacity: 0.5; cursor: not-allowed; }
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  cursor: pointer;
+}
 button.primary, .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 button.primary:hover:not(:disabled), .btn-primary:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); filter: brightness(1.06); }
 button.danger, .btn-danger { border-color: color-mix(in srgb, var(--err) 55%, var(--line)); color: var(--err); background: color-mix(in srgb, var(--err) 6%, var(--panel)); }
@@ -92,7 +102,7 @@ details.palette-group[open] > summary .palette-chevron { transform: rotate(90deg
 .palette-cats { display: grid; gap: 8px; padding-top: 4px; }
 .palette-cat-label { padding: 2px 7px 2px; font-size: 11.5px; font-weight: 600; color: var(--muted); letter-spacing: 0.02em; }
 .palette-items { display: grid; gap: 1px; padding-top: 2px; }
-.palette .item { width: 100%; min-width: 0; font: inherit; font-size: 12.5px; line-height: 1.35; color: var(--ink); text-align: left; display: flex; align-items: center; gap: 8px; padding: 5px 7px; border: 1px solid transparent; border-radius: 6px; cursor: grab; background: transparent; transition: background-color 100ms ease, border-color 100ms ease; }
+.palette .item { width: 100%; min-width: 0; font: inherit; font-size: 12.5px; line-height: 1.35; color: var(--ink); text-align: left; display: flex; align-items: center; justify-content: flex-start; gap: 8px; padding: 5px 7px; border: 1px solid transparent; border-radius: 6px; cursor: grab; background: transparent; transition: background-color 100ms ease, border-color 100ms ease; }
 .palette .item:hover { background: var(--bg); border-color: var(--line); }
 .palette .item:active { cursor: grabbing; background: color-mix(in srgb, var(--accent) 10%, var(--bg)); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .palette .item:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; background: var(--bg); }
