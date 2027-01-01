@@ -264,6 +264,68 @@ export function StackList({
     }
   };
 
+  // Live hydrated metadata (real SVG diagram, node count, clouds, cost) for user stacks
+  const [stackDetails, setStackDetails] = useState<
+    Record<
+      string,
+      {
+        thumb: string | null;
+        nodeCount: number;
+        clouds: string[];
+        startupCost: number;
+      }
+    >
+  >({});
+
+  // Hydrate real SVG diagrams + cloud/node metadata for visible stacks automatically (zero empty [TS] placeholders)
+  useEffect(() => {
+    if (!stacks || stacks.length === 0) return;
+    let cancelled = false;
+    const rates = defaultRateBundle("eu-west-1");
+    const toFetch = stacks.slice(0, 12);
+    void Promise.all(
+      toFetch.map(async (s) => {
+        try {
+          const full = await api.readStack(s.id);
+          if (cancelled) return;
+          const g = full.graph;
+          const thumb = renderStackSnapshot(g, theme, true);
+          if (thumb && thumb.length < 180_000) {
+            try {
+              localStorage.setItem(`ezzo-low.thumb.${s.id}`, thumb);
+            } catch {}
+          }
+          const clouds = [
+            ...new Set(
+              g.nodes
+                .map((n) =>
+                  n.kind.startsWith("cloudflare.")
+                    ? "cloudflare"
+                    : n.kind.startsWith("aws.")
+                      ? "aws"
+                      : null,
+                )
+                .filter((c): c is "aws" | "cloudflare" => c !== null),
+            ),
+          ];
+          const startupCost =
+            g.nodes.length > 0
+              ? estimateStack(g, { rates, preset: "startup" }).totalMonthlyUsd.expected
+              : 0;
+          setStackDetails((prev) => ({
+            ...prev,
+            [s.id]: { thumb, nodeCount: g.nodes.length, clouds, startupCost },
+          }));
+        } catch {
+          // keep cached thumbnail fallback if read fails transiently
+        }
+      }),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [stacks, api, theme]);
+
   const visibleStacks = useMemo(() => {
     if (!stacks) return [];
     const q = search.trim().toLowerCase();
@@ -631,7 +693,18 @@ export function StackList({
               ) : (
                 <div className="ws-stack-grid">
                   {visibleStacks.map((stack) => {
-                    const thumb = readCachedStackThumb(stack.id);
+                    const detail = stackDetails[stack.id];
+                    const thumb = detail ? detail.thumb : readCachedStackThumb(stack.id);
+                    const cloudTag =
+                      detail &&
+                      detail.clouds.includes("aws") &&
+                      detail.clouds.includes("cloudflare")
+                        ? "hybrid"
+                        : detail?.clouds.includes("cloudflare")
+                          ? "cloudflare"
+                          : detail?.clouds.includes("aws")
+                            ? "aws"
+                            : null;
                     return (
                       <article key={stack.id} className="ws-stack-card">
                         <button
@@ -641,16 +714,21 @@ export function StackList({
                         >
                           <div className="ws-card-viewport">
                             {thumb ? (
-                              <img src={thumb} alt="" loading="lazy" />
+                              <img src={thumb} alt={`${stack.name} diagram`} loading="lazy" />
+                            ) : detail && detail.nodeCount === 0 ? (
+                              <span className="ws-viewport-empty">Empty canvas</span>
                             ) : (
-                              <span className="ws-viewport-placeholder" aria-hidden="true">
-                                {monogram(stack.name)}
-                              </span>
+                              <span
+                                className="skel"
+                                style={{ width: "82%", height: "72%", borderRadius: 6 }}
+                              />
                             )}
                           </div>
                           <div className="ws-card-meta">
                             <div className="ws-card-title-row">
-                              <span className="ws-card-title">{stack.name}</span>
+                              <span className="ws-card-title" title={stack.id}>
+                                {stack.name}
+                              </span>
                               {stack.previewPhase === "deployed" && (
                                 <span className="ws-status-pill live">Live</span>
                               )}
@@ -658,10 +736,31 @@ export function StackList({
                                 stack.previewPhase === "starting") && (
                                 <span className="ws-status-pill busy">Deploying</span>
                               )}
+                              {detail && detail.nodeCount > 0 && (
+                                <span className="ws-bp-cost" style={{ marginLeft: "auto" }}>
+                                  ~{formatUsd(detail.startupCost)}/mo
+                                </span>
+                              )}
                             </div>
                             <div className="ws-card-sub">
+                              <span className="ws-card-badges">
+                                {cloudTag && (
+                                  <span className={`ws-cloud-tag ${cloudTag}`}>
+                                    {cloudTag === "hybrid"
+                                      ? "Hybrid CF + AWS"
+                                      : cloudTag === "cloudflare"
+                                        ? "Cloudflare"
+                                        : "AWS"}
+                                  </span>
+                                )}
+                                {detail && (
+                                  <span>
+                                    {detail.nodeCount}{" "}
+                                    {detail.nodeCount === 1 ? "component" : "components"}
+                                  </span>
+                                )}
+                              </span>
                               <span>Updated {ago(stack.updatedAt)}</span>
-                              <code title={stack.id}>{shortId(stack.id)}</code>
                             </div>
                           </div>
                         </button>
