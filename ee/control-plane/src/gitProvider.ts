@@ -194,7 +194,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
-      - run: bun install || (sleep 10 && bun install --no-cache)
+      - name: Install dependencies
+        run: |
+          bun install || (sleep 10 && bun install --no-cache)
+          for d in packages/*; do
+            if [ -f "$d/package.json" ]; then
+              (cd "$d" && (bun install || (sleep 5 && bun install --no-cache)))
+            fi
+          done
 ${awsSteps}${cfSteps}      - name: Run SST
         env:
           STAGE: \${{ inputs.stage || '${defaultStage}' }}

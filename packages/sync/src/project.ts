@@ -298,6 +298,7 @@ export function projectFiles(g: Graph, existing: Files = {}): Files {
         name: g.app.name,
         private: true,
         type: "module",
+        workspaces: ["packages/*"],
         scripts: { deploy: "sst deploy", remove: "sst remove" },
         dependencies: { sst: sstVersion },
         devDependencies: {

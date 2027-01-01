@@ -79,6 +79,12 @@ ${tagsBlock}  # Prevents two concurrent pipelines from mutating the same SST sta
     - if: '$CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger"'
 ${idTokensBlock}  script:
     - bun install || (sleep 10 && bun install --no-cache)
+    - |
+      for d in packages/*; do
+        if [ -f "$d/package.json" ]; then
+          (cd "$d" && (bun install || (sleep 5 && bun install --no-cache)))
+        fi
+      done
 ${awsSetupScript}${cfCheckScript}    - |
       if [ "$ACTION" = "remove" ]; then
         bunx sst remove --stage "$STAGE" || (sleep 15 && bunx sst remove --stage "$STAGE")
