@@ -160,6 +160,7 @@ import {
 } from "./importDiagram";
 import { LegendPanel, TitleField } from "./LegendPanel";
 import { grantsEverything, needsPermissions } from "./linking";
+import { ObservabilitySection } from "./ObservabilitySection";
 import { plainText } from "./plain-text";
 import { SecurityPanel } from "./SecurityPanel";
 import { AreaNode, ShapeContext, ShapeInspector, ShapeNode } from "./ShapeNodes";
@@ -3137,6 +3138,7 @@ function NodeInspector({
         connectTo={connectTo}
         connectFrom={connectFrom}
       />
+      <ObservabilitySection node={node} setProp={set} />
       {isPulumiKind(node.kind) && isLinked(graph, node) && (
         <LinkSettings
           ctor={pulumiCtorOf(node.kind) ?? ""}

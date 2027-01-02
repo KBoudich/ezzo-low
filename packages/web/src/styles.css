@@ -416,6 +416,10 @@ header .pill.save.error { color: var(--err); border-color: var(--err); }
 .ds-note ul { margin: 0; padding-left: 18px; display: grid; gap: 8px; }
 .ds-note li b { color: var(--ink); }
 
+.obs-box { display: grid; gap: 6px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
+.obs-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; }
+.obs-head b { font-weight: 600; color: var(--ink); }
+
 /* Test in cloud — Right-Hand Deployment Mission Control Pane */
 .cp-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); overflow: hidden; }
 .cp-header { flex: none; background: var(--panel); border-bottom: 1px solid var(--line); display: flex; flex-direction: column; }
